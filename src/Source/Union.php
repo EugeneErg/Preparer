@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Query\SelectQuery;
 use InvalidArgumentException;
 
@@ -18,6 +19,7 @@ use InvalidArgumentException;
 final class Union implements Source
 {
     use HasFields;
+    use Embeddable;
 
     /** @var list<SelectQuery> */
     public readonly array $parts;

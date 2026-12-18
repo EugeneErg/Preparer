@@ -6,12 +6,14 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Syntax\Embeddable;
 use InvalidArgumentException;
 
 /** An array of rows used as a source (П8). Every row has the same keys, in the same order. */
 final class Values implements Source
 {
     use HasFields;
+    use Embeddable;
 
     /** @var list<array<string, int|float|string|bool|null>> */
     public readonly array $rows;

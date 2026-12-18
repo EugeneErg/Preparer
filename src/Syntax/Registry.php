@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Syntax;
+
+use LogicException;
+use WeakMap;
+use WeakReference;
+
+/**
+ * Objects put into a string by interpolation: "{$users}" calls __toString(), which returns a token
+ * "⟦t:17⟧"; the parser takes the object back by it.
+ *
+ * Objects are held weakly, so the registry does not grow forever (the static array of 2019 did), plus
+ * strongly for the last RECENT tokens: an object made right inside the string — "{$t->getString('x')}",
+ * "{$q($value)}" — has no other owner and would be gone before the string is parsed.
+ *
+ * @internal
+ */
+final class Registry
+{
+    public const PATTERN = '⟦t:(\d+)⟧';
+
+    private const RECENT = 4096;
+
+    private static int $counter = 0;
+
+    /**
+     * @var array<int, object> the last RECENT objects, kept alive
+     * @phpstan-ignore property.onlyWritten (holding the references is the purpose)
+     */
+    private static array $recent = [];
+
+    /** @var WeakMap<object, int>|null */
+    private static ?WeakMap $ids = null;
+
+    /** @var array<int, WeakReference<object>> */
+    private static array $objects = [];
+
+    public static function token(object $object): string
+    {
+        $ids = self::$ids ??= new WeakMap();
+        $id = $ids[$object] ?? null;
+
+        if ($id === null) {
+            $id = ++self::$counter;
+            $ids[$object] = $id;
+            self::$objects[$id] = WeakReference::create($object);
+            self::$recent[$id % self::RECENT] = $object;
+
+            if ($id % 1024 === 0) {
+                self::collect();
+            }
+        }
+
+        return '⟦t:' . $id . '⟧';
+    }
+
+    public static function object(int $id): object
+    {
+        return (isset(self::$objects[$id]) ? self::$objects[$id]->get() : null)
+            ?? throw new LogicException(sprintf(
+                'The object of token ⟦t:%d⟧ no longer exists: parse a string soon after building it, while its objects are alive.',
+                $id,
+            ));
+    }
+
+    private static function collect(): void
+    {
+        self::$objects = array_filter(self::$objects, static fn (WeakReference $r): bool => $r->get() !== null);
+    }
+}

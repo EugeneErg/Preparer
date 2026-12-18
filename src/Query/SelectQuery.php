@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
 use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\NumericType;
@@ -25,6 +26,8 @@ use EugeneErg\Preparer\Type\NumericType;
  */
 final class SelectQuery implements Source, Statement
 {
+    use Embeddable;
+
     /** @var list<Join> */
     private array $joins = [];
 

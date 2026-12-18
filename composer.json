@@ -5,6 +5,7 @@
     "type": "library",
     "require": {
         "php": "^8.2",
+        "eugene-erg/peg-parser": "^1.0",
         "eugeneerg/collections": "^1.4"
     },
     "require-dev": {
@@ -23,5 +24,12 @@
     },
     "config": {
         "sort-packages": true
+    },
+    "extra": {
+        "phpstan": {
+            "includes": [
+                "extension.neon"
+            ]
+        }
     }
 }

@@ -6,10 +6,12 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Syntax\Embeddable;
 
 final class Table implements Source
 {
     use HasFields;
+    use Embeddable;
 
     public function __construct(
         public readonly string $name,

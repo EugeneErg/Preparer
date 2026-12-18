@@ -35,6 +35,7 @@ use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
@@ -67,7 +68,7 @@ final class Compilation
     /** @var array<int, Node> source id => node, for the original tree */
     private array $nodes = [];
 
-    /** @var list<int|float|string|bool|null> */
+    /** @var list<int|float|string|bool|null|Param> */
     private array $params = [];
 
     /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
@@ -100,10 +101,15 @@ final class Compilation
 
     private function renderInsert(InsertQuery $insert): string
     {
-        $columns = array_map($this->dialect->quote(...), array_keys($insert->getSet()));
+        $set = $insert->getSet();
+        $selectsItself = $set === [] && $insert->source instanceof SelectQuery && $insert->source->getSelect() !== [];
+        $columns = array_map($this->dialect->quote(...), array_keys($selectsItself ? $insert->source->getSelect() : $set));
         $head = 'INSERT INTO ' . $this->table($insert->into) . ' (' . implode(', ', $columns) . ')';
 
-        if ($insert->source === null) {
+        if ($selectsItself) {
+            // INSERT INTO t (cols) SELECT …: the query's own select list, named after the columns.
+            $body = ' ' . $this->renderQuery($this->tree($insert->source));
+        } elseif ($insert->source === null) {
             $scope = $this->tree(new SelectQuery());
             $values = array_map(fn ($v): string => $this->ref($scope, $v->expression), array_values($insert->getSet()));
             $body = ' VALUES (' . implode(', ', $values) . ')';
@@ -347,6 +353,7 @@ final class Compilation
     {
         return match (true) {
             $expression instanceof Literal => $this->param($expression->value),
+            $expression instanceof Param => $this->param($expression),
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),
             $expression instanceof Exists => 'EXISTS (' . $this->renderQuery(
@@ -990,7 +997,7 @@ final class Compilation
         return $this->dialect->quote((string) $node->alias) . '.' . $this->dialect->quote($name);
     }
 
-    private function param(int|float|string|bool|null $value): string
+    private function param(int|float|string|bool|null|Param $value): string
     {
         $this->params[] = $value;
 

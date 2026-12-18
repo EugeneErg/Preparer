@@ -19,6 +19,7 @@ enum PlacementError: string
     case JoinTypeNotSupported = 'E11';
     case ValueFromFilter = 'E12';
     case ReturningNotSupported = 'E13';
+    case TypeUnknown = 'E14';
 
     public function hint(): string
     {
@@ -35,6 +36,7 @@ enum PlacementError: string
             self::JoinTypeNotSupported => 'No such join here: MySQL has no FULL JOIN; UPDATE/DELETE take only Inner (filter) and Correlate (value) sources.',
             self::ValueFromFilter => 'A subquery used in exists() only answers yes/no; put it into from() to take values from it.',
             self::ReturningNotSupported => 'RETURNING exists only in PostgreSQL.',
+            self::TypeUnknown => 'The type is needed here: write the column typed, e.g. {$t->getString(\'name\')}.',
         };
     }
 }

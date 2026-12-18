@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Type\AbstractType;
 /**
  * INSERT INTO $into: one row of values, or one row per row of $source
  * (a table, a Values array, a union or a query) — like SELECT … FROM $source.
+ * A query with its own select() and no set() is inserted as it is: its select aliases are the columns.
  */
 final class InsertQuery implements Statement
 {
