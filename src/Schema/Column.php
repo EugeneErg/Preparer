@@ -17,7 +17,8 @@ use InvalidArgumentException;
 
 /**
  * A column of a table schema. Immutable: every method returns a new column.
- * NULL is allowed unless notNull() or primaryKey(), as in SQL.
+ * NOT NULL unless nullable(). Strings are case- and accent-sensitive unless they say otherwise, in
+ * every dialect; ColumnTemplate gives other defaults.
  *
  *     'id' => Column::bigInt()->identity()->primaryKey(),
  *     'email' => Column::varchar(255)->notNull()->unique(),
@@ -54,11 +55,51 @@ final readonly class Column
         return new self(ColumnType::smallInt());
     }
 
-    /** @return self<NumericType> */
-    public static function integer(): self
+    /**
+     * A whole number of 1, 2, 3, 4 or 8 bytes, signed or not.
+     *
+     * @return self<NumericType>
+     */
+    public static function integer(int $bytes = 4, bool $unsigned = false): self
     {
         /** @var self<NumericType> */
-        return new self(ColumnType::integer());
+        return new self(ColumnType::integer($bytes, $unsigned));
+    }
+
+    /** @return self<NumericType> 4 or 8 bytes */
+    public static function float(int $bytes = 8): self
+    {
+        /** @var self<NumericType> */
+        return new self(ColumnType::float($bytes));
+    }
+
+    /**
+     * Text of at most $length characters (any without it); $fixed — always $length.
+     *
+     * @return self<StringType>
+     */
+    public static function string(?int $length = null, bool $fixed = false): self
+    {
+        /** @var self<StringType> */
+        return new self(ColumnType::string($length, $fixed));
+    }
+
+    /**
+     * Date and time; $timeZone — a moment in time; $fraction — digits of a second (6 by default).
+     *
+     * @return self<DateTimeType>
+     */
+    public static function dateTime(bool $timeZone = false, int $fraction = 6): self
+    {
+        /** @var self<DateTimeType> */
+        return new self(ColumnType::dateTime($timeZone, $fraction));
+    }
+
+    /** @return self<StringType> at most $length bytes, or exactly when $fixed */
+    public static function bytes(?int $length = null, bool $fixed = false): self
+    {
+        /** @var self<StringType> */
+        return new self(ColumnType::bytes($length, $fixed));
     }
 
     /** @return self<NumericType> */
@@ -174,6 +215,26 @@ final readonly class Column
     public function withType(ColumnType $type): self
     {
         return $this->with(type: $type);
+    }
+
+    /**
+     * 'a' = 'A' in comparisons, sorting and keys, in every dialect.
+     *
+     * @return self<T>
+     */
+    public function caseInsensitive(bool $insensitive = true): self
+    {
+        return $this->with(type: $this->type->caseInsensitive($insensitive));
+    }
+
+    /**
+     * 'e' = 'é' in comparisons, sorting and keys (MySQL; PostgreSQL has no such type).
+     *
+     * @return self<T>
+     */
+    public function accentInsensitive(bool $insensitive = true): self
+    {
+        return $this->with(type: $this->type->accentInsensitive($insensitive));
     }
 
     /** @return self<T> */

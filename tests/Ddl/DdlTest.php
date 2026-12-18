@@ -76,9 +76,9 @@ final class DdlTest extends TestCase
                 . '"name" text, "balance" numeric(12, 2) NOT NULL DEFAULT 0, "active" boolean NOT NULL DEFAULT TRUE, '
                 . '"created_at" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "users_pkey" PRIMARY KEY ("id"), '
                 . 'CONSTRAINT "users_email_key" UNIQUE ("email"), CONSTRAINT "users_balance_check" CHECK ("balance" >= 0))',
-            'CREATE TABLE `users` (`id` BIGINT NOT NULL AUTO_INCREMENT, `email` VARCHAR(255) NOT NULL, '
-                . '`name` LONGTEXT, `balance` DECIMAL(12, 2) NOT NULL DEFAULT 0, `active` BOOLEAN NOT NULL DEFAULT TRUE, '
-                . '`created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT `users_pkey` PRIMARY KEY (`id`), '
+            'CREATE TABLE `users` (`id` BIGINT NOT NULL AUTO_INCREMENT, `email` VARCHAR(255) COLLATE utf8mb4_0900_as_cs NOT NULL, '
+                . '`name` LONGTEXT COLLATE utf8mb4_0900_as_cs, `balance` DECIMAL(12, 2) NOT NULL DEFAULT 0, `active` BOOLEAN NOT NULL DEFAULT TRUE, '
+                . '`created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), CONSTRAINT `users_pkey` PRIMARY KEY (`id`), '
                 . 'CONSTRAINT `users_email_key` UNIQUE (`email`), CONSTRAINT `users_balance_check` CHECK (`balance` >= 0))',
             new CreateTable(self::users()),
         );
@@ -105,7 +105,7 @@ final class DdlTest extends TestCase
                 . '"file" bytea, CONSTRAINT "orders_pkey" PRIMARY KEY ("id"), '
                 . 'CONSTRAINT "orders_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE)',
             'CREATE TABLE IF NOT EXISTS `shop`.`orders` (`id` BIGINT NOT NULL AUTO_INCREMENT, `user_id` BIGINT NOT NULL, '
-                . '`code` CHAR(36), `note` VARCHAR(50) DEFAULT \'O\'\'Hara \\\\ path\', `data` JSON, `paid_at` TIMESTAMP, `rate` DOUBLE, '
+                . '`code` CHAR(36) COLLATE utf8mb4_0900_as_ci, `note` VARCHAR(50) COLLATE utf8mb4_0900_as_cs DEFAULT \'O\'\'Hara \\\\ path\', `data` JSON, `paid_at` TIMESTAMP(6), `rate` DOUBLE, '
                 . '`file` LONGBLOB, CONSTRAINT `orders_pkey` PRIMARY KEY (`id`), '
                 . 'CONSTRAINT `orders_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE)',
             new CreateTable($orders, ifNotExists: true),
@@ -130,7 +130,7 @@ final class DdlTest extends TestCase
                 . 'ALTER TABLE "users" ALTER COLUMN "balance" TYPE numeric(14, 2), '
                 . 'ALTER COLUMN "balance" DROP NOT NULL, ALTER COLUMN "balance" DROP DEFAULT, DROP COLUMN "active", '
                 . 'ADD CONSTRAINT "users_balance_max" CHECK ("balance" < 1000000), DROP CONSTRAINT "users_email_key"',
-            'ALTER TABLE `users` ADD COLUMN `phone` VARCHAR(20), ADD CONSTRAINT `users_phone_key` UNIQUE (`phone`), '
+            'ALTER TABLE `users` ADD COLUMN `phone` VARCHAR(20) COLLATE utf8mb4_0900_as_cs, ADD CONSTRAINT `users_phone_key` UNIQUE (`phone`), '
                 . 'RENAME COLUMN `name` TO `full_name`, MODIFY COLUMN `balance` DECIMAL(14, 2), DROP COLUMN `active`, '
                 . 'ADD CONSTRAINT `users_balance_max` CHECK (`balance` < 1000000), DROP INDEX `users_email_key`',
             $alter,

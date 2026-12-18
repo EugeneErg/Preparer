@@ -1,0 +1,201 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\Constraint;
+use EugeneErg\Preparer\Schema\ReferenceAction;
+use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Sql;
+use PDO;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+
+/** The schema read back from a real database (docs/schema.md): a table created from objects reads as the same table. */
+abstract class SchemaResultsTestCase extends TestCase
+{
+    protected ?Connection $db = null;
+
+    protected ?PDO $pdo = null;
+
+    abstract protected static function connect(): ?PDO;
+
+    abstract protected static function prepare(PDO $pdo): void;
+
+    protected function setUp(): void
+    {
+        $pdo = static::connect();
+
+        if ($pdo === null) {
+            self::markTestSkipped('No database configured for ' . static::class . '.');
+        }
+
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        static::prepare($pdo);
+        $this->pdo = $pdo;
+        $this->db = new Connection($pdo);
+
+        foreach (['s_lines', 's_orders', 's_users', 's_hand'] as $name) {
+            $this->db->execute(new DropTable([new Table($name)], ifExists: true));
+        }
+    }
+
+    /** @return array{Table, Table, Table} users, orders, order lines: every option and constraint we write */
+    private static function tables(): array
+    {
+        $users = new Table('s_users', columns: [
+            'id' => Column::bigInt()->identity()->primaryKey(),
+            'email' => Column::string(255)->unique(),
+            'name' => Column::string()->nullable(),
+            'nick' => Column::string(20)->caseInsensitive()->nullable(),
+            'code' => Column::string(5, true)->default("O'k"),
+            'status' => Column::string(10)->default('new'),
+            'age' => Column::integer(1, true)->default(0),
+            'big' => Column::integer(8, true)->nullable(),
+            'mid' => Column::integer(3)->nullable(),
+            'small' => Column::integer(2)->default(-5),
+            'balance' => Column::decimal(12, 2)->default(12.5),
+            'rate' => Column::float(4)->nullable(),
+            'ratio' => Column::float()->nullable(),
+            'active' => Column::boolean()->default(true),
+            'created' => Column::dateTime()->default(Sql::now()),
+            'moment' => Column::dateTime(true, 3)->nullable(),
+            'born' => Column::date()->nullable(),
+            'alarm' => Column::of(ColumnType::time(2))->nullable(),
+            'data' => Column::json()->nullable(),
+            'token' => Column::uuid()->nullable(),
+            'file' => Column::bytes(16, true)->nullable(),
+            'blob' => Column::bytes(100)->nullable(),
+        ]);
+        $users->check($users->balance->greaterOrEquals(0));
+        $users->check($users->status->in('new', 'paid', 'gone'));
+        $users->addConstraint(Constraint::check($users->email->lower()->notEquals('root'), 's_users_not_root'));
+        $orders = new Table('s_orders', columns: [
+            'id' => Column::integer()->identity(),
+            'shop' => Column::integer(),
+            'user_id' => Column::bigInt()->references($users->id, onDelete: ReferenceAction::Cascade),
+            'number' => Column::integer(),
+        ]);
+        $orders->addConstraint(Constraint::primaryKey(['id', 'shop']));
+        $orders->addConstraint(Constraint::unique(['user_id', 'number'], 's_orders_one_number'));
+        $lines = new Table('s_lines', columns: [
+            'order_id' => Column::integer(),
+            'shop' => Column::integer(),
+            'qty' => Column::integer(2, true),
+        ]);
+        $lines->addConstraint(Constraint::foreignKey(['order_id', 'shop'], [$orders->id, $orders->shop], onUpdate: ReferenceAction::Restrict, name: 's_lines_order'));
+
+        return [$users, $orders, $lines];
+    }
+
+    #[TestDox('Created from objects, read back: the same CREATE TABLE in this database')]
+    public function testRoundTrip(): void
+    {
+        $db = $this->db();
+
+        foreach (self::tables() as $table) {
+            $db->execute(new CreateTable($table));
+            $read = $db->schema()->table($table->getName());
+            self::assertNotNull($read, $table->getName());
+            self::assertSame(self::normal($db->compile(new CreateTable($table))->sql), self::normal($db->compile(new CreateTable($read))->sql), $table->getName());
+        }
+    }
+
+    #[TestDox('The read table types queries: a column is the type it has in the database')]
+    public function testReadTableTypesQueries(): void
+    {
+        $db = $this->db();
+        [$users] = self::tables();
+        $db->execute(new CreateTable($users));
+        $read = $db->schema()->table('s_users');
+        self::assertNotNull($read);
+
+        self::assertSame(SqlType::String, $read->email->expression->sqlType());
+        self::assertSame(SqlType::Numeric, $read->balance->expression->sqlType());
+        self::assertSame(SqlType::Boolean, $read->active->expression->sqlType());
+        self::assertSame(SqlType::DateTime, $read->created->expression->sqlType());
+        self::assertTrue($read->getColumns()['nick']->type->caseInsensitive);
+        self::assertSame([1, true], [$read->getColumns()['age']->type->bytes, $read->getColumns()['age']->type->unsigned]);
+    }
+
+    #[TestDox('Tables of a schema, schemas, and null for a table that is not there')]
+    public function testLists(): void
+    {
+        $db = $this->db();
+
+        foreach (array_slice(self::tables(), 0, 2) as $table) {
+            $db->execute(new CreateTable($table));
+        }
+
+        $names = $db->schema()->tables();
+        self::assertContains('s_users', $names);
+        self::assertContains('s_orders', $names);
+        self::assertNotContains('s_lines', $names);
+        self::assertNull($db->schema()->table('s_lines'));
+        self::assertNotEmpty($db->schema()->schemas());
+    }
+
+    #[TestDox('Strings compare by their options in both databases: case-sensitive by default')]
+    public function testCaseOptionsInQueries(): void
+    {
+        $db = $this->db();
+        [$users] = self::tables();
+        $db->execute(new CreateTable($users));
+        $db->execute(Sql::insert("INSERT INTO s_users (email, nick) VALUES ('Ann@x', 'Ann')"));
+
+        self::assertSame(0, $db->fetchValue(Sql::select("SELECT count(*) AS n FROM s_users WHERE email = 'ann@x'")));
+        self::assertSame(1, $db->fetchValue(Sql::select("SELECT count(*) AS n FROM s_users WHERE nick = 'ANN'")));
+    }
+
+    /** A table made by hand, in this database's own words. */
+    abstract protected function handMade(): string;
+
+    /** @param Table $table the handMade() table read back */
+    abstract protected function checkHandMade(Table $table): void;
+
+    #[TestDox('A table made by hand reads into types and constraints')]
+    public function testHandMade(): void
+    {
+        $this->pdo()->exec($this->handMade());
+        $table = $this->db()->schema()->table('s_hand');
+        self::assertNotNull($table);
+        $this->checkHandMade($table);
+    }
+
+    /** The constraints in name order: a key written on a column or on the table is the same key. */
+    private static function normal(string $sql): string
+    {
+        $parts = explode(', CONSTRAINT ', $sql);
+        $first = array_shift($parts);
+        sort($parts);
+
+        return implode(', CONSTRAINT ', [$first, ...$parts]);
+    }
+
+    protected function db(): Connection
+    {
+        self::assertNotNull($this->db);
+
+        return $this->db;
+    }
+
+    protected function pdo(): PDO
+    {
+        self::assertNotNull($this->pdo);
+
+        return $this->pdo;
+    }
+
+    protected static function assertKind(TypeKind $kind, Table $table, string $column): void
+    {
+        self::assertSame($kind, $table->getColumns()[$column]->type->kind, $column);
+    }
+}

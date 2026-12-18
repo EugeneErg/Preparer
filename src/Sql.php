@@ -163,6 +163,26 @@ final class Sql
         return (new Builder($sql, $bindings))->fragment(self::parse($sql, SqlGrammar::expression()));
     }
 
+    /**
+     * An expression over the columns of $table, written bare: how a dialect reads a CHECK or DEFAULT back.
+     *
+     * @internal
+     */
+    public static function exprOver(string $sql, \EugeneErg\Preparer\Source\Table $table): AbstractType
+    {
+        return (new Builder($sql, []))->fragment(self::parse($sql, SqlGrammar::expression()), $table);
+    }
+
+    /**
+     * How values of a type named in SQL behave, in either database's spelling.
+     *
+     * @internal
+     */
+    public static function typeOf(string $name): SqlType
+    {
+        return Builder::typeOfName($name);
+    }
+
     private static function parse(string $sql, \EugeneErg\PegParser\Grammar $grammar): \EugeneErg\PegParser\Nodes\Node
     {
         try {

@@ -5,37 +5,61 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Schema;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use InvalidArgumentException;
 
 /**
- * A column type with the same meaning in every dialect; each dialect spells it (docs/ddl.md).
- * Where a dialect has no such type, the closest that keeps the meaning is used (uuid → CHAR(36) in MySQL);
- * raw() is a type of one dialect, written as given.
+ * A column type: a kind and its options, with the same meaning in every dialect (docs/ddl.md).
+ *
+ *     ColumnType::integer(bytes: 1, unsigned: true)   // 0…255: TINYINT UNSIGNED, or smallint + CHECK
+ *     ColumnType::string(255)->caseInsensitive()      // varchar(255) …_ci, or citext + CHECK length
+ *     ColumnType::dateTime(timeZone: true)            // timestamptz / TIMESTAMP(6)
+ *
+ * Options that change behaviour (case, accents, sign, time zone) are made alike in every dialect, or
+ * refused (E15). Options that only limit (bytes, length, fractions) take the nearest type of a dialect
+ * and, where it is wider, a CHECK named <table>_<column>_range.
  */
 final readonly class ColumnType
 {
     private function __construct(
         public TypeKind $kind,
+        /** Integer: 1, 2, 3, 4 or 8; Float: 4 or 8. */
+        public ?int $bytes = null,
+        public bool $unsigned = false,
+        /** String, Bytes: the most characters or bytes; null — no limit. */
         public ?int $length = null,
+        /** String, Bytes: always $length (char(n), binary(n)). */
+        public bool $fixed = false,
         public ?int $precision = null,
         public ?int $scale = null,
+        public bool $caseInsensitive = false,
+        public bool $accentInsensitive = false,
+        /** DateTime, Time: a moment in time, shown in the session's zone. */
+        public bool $timeZone = false,
+        /** DateTime, Time: digits of a second kept, 0…6. */
+        public ?int $fraction = null,
         public ?string $raw = null,
         public SqlType $rawSqlType = SqlType::Unknown,
     ) {
     }
 
-    public static function smallInt(): self
+    /** A whole number of 1, 2, 3, 4 or 8 bytes; unsigned doubles the top and forbids below zero. */
+    public static function integer(int $bytes = 4, bool $unsigned = false): self
     {
-        return new self(TypeKind::SmallInt);
+        if (!in_array($bytes, [1, 2, 3, 4, 8], true)) {
+            throw new InvalidArgumentException('An integer has 1, 2, 3, 4 or 8 bytes.');
+        }
+
+        return new self(TypeKind::Integer, bytes: $bytes, unsigned: $unsigned);
     }
 
-    public static function integer(): self
+    public static function smallInt(): self
     {
-        return new self(TypeKind::Integer);
+        return self::integer(2);
     }
 
     public static function bigInt(): self
     {
-        return new self(TypeKind::BigInt);
+        return self::integer(8);
     }
 
     public static function decimal(int $precision, int $scale = 0): self
@@ -43,32 +67,49 @@ final readonly class ColumnType
         return new self(TypeKind::Decimal, precision: $precision, scale: $scale);
     }
 
-    /** 4-byte floating point. */
-    public static function real(): self
+    /** Floating point of 4 or 8 bytes. */
+    public static function float(int $bytes = 8): self
     {
-        return new self(TypeKind::Real);
+        if (!in_array($bytes, [4, 8], true)) {
+            throw new InvalidArgumentException('A float has 4 or 8 bytes.');
+        }
+
+        return new self(TypeKind::Float, bytes: $bytes);
     }
 
-    /** 8-byte floating point. */
+    public static function real(): self
+    {
+        return self::float(4);
+    }
+
     public static function double(): self
     {
-        return new self(TypeKind::Double);
+        return self::float(8);
+    }
+
+    /** Text of at most $length characters, any length without it; $fixed: always $length (char). */
+    public static function string(?int $length = null, bool $fixed = false): self
+    {
+        if ($fixed && $length === null) {
+            throw new InvalidArgumentException('A fixed string has a length.');
+        }
+
+        return new self(TypeKind::String, length: $length, fixed: $fixed);
     }
 
     public static function varchar(int $length): self
     {
-        return new self(TypeKind::Varchar, length: $length);
+        return self::string($length);
     }
 
     public static function char(int $length): self
     {
-        return new self(TypeKind::Char, length: $length);
+        return self::string($length, true);
     }
 
-    /** Text of any length (MySQL: LONGTEXT — its TEXT stops at 64 KB). */
     public static function text(): self
     {
-        return new self(TypeKind::Text);
+        return self::string();
     }
 
     public static function boolean(): self
@@ -81,21 +122,44 @@ final readonly class ColumnType
         return new self(TypeKind::Date);
     }
 
-    public static function time(): self
+    /** A time of day; $timeZone — with an offset (PostgreSQL only). */
+    public static function time(int $fraction = 0, bool $timeZone = false): self
     {
-        return new self(TypeKind::Time);
+        return new self(TypeKind::Time, timeZone: $timeZone, fraction: self::fraction($fraction));
     }
 
-    /** Date and time without a time zone. */
+    /**
+     * Date and time; $timeZone: a moment in time. Microseconds by default, as PHP's DateTime has them
+     * (MySQL's DATETIME alone would drop them).
+     */
+    public static function dateTime(bool $timeZone = false, int $fraction = 6): self
+    {
+        return new self(TypeKind::DateTime, timeZone: $timeZone, fraction: self::fraction($fraction));
+    }
+
     public static function timestamp(): self
     {
-        return new self(TypeKind::Timestamp);
+        return self::dateTime();
     }
 
-    /** A moment in time (PostgreSQL timestamptz; MySQL TIMESTAMP, kept in UTC). */
     public static function timestampTz(): self
     {
-        return new self(TypeKind::TimestampTz);
+        return self::dateTime(true);
+    }
+
+    /** Bytes, at most $length of them, or exactly $length when $fixed. */
+    public static function bytes(?int $length = null, bool $fixed = false): self
+    {
+        if ($fixed && $length === null) {
+            throw new InvalidArgumentException('Fixed bytes have a length.');
+        }
+
+        return new self(TypeKind::Bytes, length: $length, fixed: $fixed);
+    }
+
+    public static function binary(): self
+    {
+        return self::bytes();
     }
 
     public static function json(): self
@@ -108,28 +172,80 @@ final readonly class ColumnType
         return new self(TypeKind::Uuid);
     }
 
-    public static function binary(): self
-    {
-        return new self(TypeKind::Binary);
-    }
-
-    /** A type of one dialect, written as given: 'tsvector', 'MEDIUMTEXT'. */
+    /** A type the user made in the database (CREATE TYPE, a domain, an extension's), by its name. */
     public static function raw(string $type, SqlType $sqlType = SqlType::Unknown): self
     {
         return new self(TypeKind::Raw, raw: $type, rawSqlType: $sqlType);
+    }
+
+    /** The same type with its limits changed — how a dialect folds a range CHECK back into the type. */
+    public function limited(?int $bytes = null, ?bool $unsigned = null, ?int $length = null, ?bool $fixed = null): self
+    {
+        return $this->with(
+            bytes: $bytes ?? $this->bytes,
+            unsigned: $unsigned ?? $this->unsigned,
+            length: $length ?? $this->length,
+            fixed: $fixed ?? $this->fixed,
+        );
+    }
+
+    /** 'a' = 'A' in comparisons, sorting and keys, in every dialect. */
+    public function caseInsensitive(bool $insensitive = true): self
+    {
+        return $this->with(caseInsensitive: $this->strings($insensitive));
+    }
+
+    /** 'e' = 'é' in comparisons, sorting and keys. */
+    public function accentInsensitive(bool $insensitive = true): self
+    {
+        return $this->with(accentInsensitive: $this->strings($insensitive));
     }
 
     /** How values of this column behave in queries and come back to PHP. */
     public function sqlType(): SqlType
     {
         return match ($this->kind) {
-            TypeKind::SmallInt, TypeKind::Integer, TypeKind::BigInt => SqlType::Integer,
+            // 8 bytes unsigned is past PHP's int: a numeric string
+            TypeKind::Integer => $this->bytes === 8 && $this->unsigned ? SqlType::Numeric : SqlType::Integer,
             TypeKind::Decimal => SqlType::Numeric,
-            TypeKind::Real, TypeKind::Double => SqlType::Float,
-            TypeKind::Varchar, TypeKind::Char, TypeKind::Text, TypeKind::Json, TypeKind::Uuid, TypeKind::Binary, TypeKind::Time => SqlType::String,
+            TypeKind::Float => SqlType::Float,
+            TypeKind::String, TypeKind::Json, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time => SqlType::String,
             TypeKind::Boolean => SqlType::Boolean,
-            TypeKind::Date, TypeKind::Timestamp, TypeKind::TimestampTz => SqlType::DateTime,
+            TypeKind::Date, TypeKind::DateTime => SqlType::DateTime,
             TypeKind::Raw => $this->rawSqlType,
         };
+    }
+
+    /** @return array{int|string, int|string} the least and the most an integer holds */
+    public function range(): array
+    {
+        $bits = 8 * (int) $this->bytes;
+
+        if ($this->unsigned) {
+            return [0, $bits === 64 ? '18446744073709551615' : (1 << $bits) - 1];
+        }
+
+        return $bits === 64 ? [PHP_INT_MIN, PHP_INT_MAX] : [-(1 << ($bits - 1)), (1 << ($bits - 1)) - 1];
+    }
+
+    private function strings(bool $value): bool
+    {
+        return $this->kind === TypeKind::String ? $value : throw new InvalidArgumentException('Case and accents are options of strings.');
+    }
+
+    private static function fraction(int $digits): int
+    {
+        return $digits >= 0 && $digits <= 6 ? $digits : throw new InvalidArgumentException('From 0 to 6 digits of a second.');
+    }
+
+    private function with(mixed ...$changes): self
+    {
+        $values = get_object_vars($this);
+
+        foreach ($changes as $name => $value) {
+            $values[$name] = $value;
+        }
+
+        return new self(...$values);
     }
 }

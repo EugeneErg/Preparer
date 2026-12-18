@@ -4,24 +4,24 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Schema;
 
+/**
+ * What a value is, by how it behaves in queries. The rest — size, length, case, time zone — are options
+ * of the type (ColumnType): an option that changes behaviour is kept alike in every dialect, an option
+ * that only limits is met by the nearest type and a CHECK where a dialect lacks it.
+ */
 enum TypeKind
 {
-    case SmallInt;
     case Integer;
-    case BigInt;
     case Decimal;
-    case Real;
-    case Double;
-    case Varchar;
-    case Char;
-    case Text;
+    case Float;
+    case String;
     case Boolean;
     case Date;
     case Time;
-    case Timestamp;
-    case TimestampTz;
+    case DateTime;
+    case Bytes;
     case Json;
     case Uuid;
-    case Binary;
+    /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }

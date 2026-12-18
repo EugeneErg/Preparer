@@ -18,13 +18,16 @@ final readonly class Literal implements Expression
     /** From a Secret: bound as usual, printed as '***'. */
     public bool $secret;
 
-    /** A date is passed as 'Y-m-d H:i:s' text, which both PostgreSQL and MySQL read as a timestamp. */
+    /** A date is passed as 'Y-m-d H:i:s[.u]' text, which both PostgreSQL and MySQL read as a timestamp. */
     public function __construct(int|float|string|bool|\DateTimeInterface|Secret|null $value, ?SqlType $type = null)
     {
         $this->secret = $value instanceof Secret;
         $value = $value instanceof Secret ? $value->reveal() : $value;
         $this->type = $type ?? ($value === null ? SqlType::String : SqlType::ofValue($value));
-        $this->value = $value instanceof \DateTimeInterface ? $value->format('Y-m-d H:i:s') : $value;
+        // microseconds kept when there are any: date-time columns keep 6 digits by default
+        $this->value = $value instanceof \DateTimeInterface
+            ? $value->format($value->format('u') === '000000' ? 'Y-m-d H:i:s' : 'Y-m-d H:i:s.u')
+            : $value;
     }
 
     public function sqlType(): SqlType
