@@ -7,7 +7,16 @@ namespace EugeneErg\Preparer\Query;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
+use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
+use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
+use EugeneErg\Preparer\Expression\Aggregate\StdDev;
+use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
+use EugeneErg\Preparer\Expression\Aggregate\Variance;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
@@ -26,6 +35,7 @@ use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\StringType;
 
 /**
  * A SELECT being described. Also a source: put it into another query's from().
@@ -53,6 +63,9 @@ final class SelectQuery implements Source, Statement
 
     /** @var list<AbstractType> */
     private array $groupBy = [];
+
+    /** @var array{string, list<list<AbstractType>>}|null ROLLUP / CUBE / GROUPING SETS and their lists */
+    private ?array $grouping = null;
 
     /** @var list<Order> */
     private array $orderBy = [];
@@ -202,6 +215,43 @@ final class SelectQuery implements Source, Statement
         return $this;
     }
 
+    /**
+     * GROUP BY ROLLUP (a, b): the groups by a and b, subtotals by a, and the grand total — the rolled-up
+     * columns are NULL in the subtotal rows (grouping($a) tells such a NULL from a NULL value).
+     */
+    public function groupByRollup(AbstractType ...$values): self
+    {
+        return $this->grouped('ROLLUP', [array_values($values)]);
+    }
+
+    /** GROUP BY CUBE (a, b): every combination of the columns. PostgreSQL only (E15 in MySQL). */
+    public function groupByCube(AbstractType ...$values): self
+    {
+        return $this->grouped('CUBE', [array_values($values)]);
+    }
+
+    /**
+     * GROUP BY GROUPING SETS ((a, b), (a), ()): exactly these groupings, one after another. PostgreSQL only.
+     *
+     * @param list<AbstractType> ...$sets
+     */
+    public function groupingSets(array ...$sets): self
+    {
+        return $this->grouped('GROUPING SETS', array_values(array_map('array_values', $sets)));
+    }
+
+    /** @return array{string, list<list<AbstractType>>}|null */
+    public function getGrouping(): ?array
+    {
+        return $this->origin?->getGrouping() ?? $this->grouping;
+    }
+
+    /** 1 in the rows where $value is rolled up (a subtotal), 0 elsewhere. */
+    public function grouping(AbstractType $value): NumericType
+    {
+        return new NumericType(new Call(Func::Grouping, SqlType::Integer, null, $value->expression));
+    }
+
     public function orderBy(AbstractType $value, bool $desc = false): self
     {
         $this->assertOwn();
@@ -225,22 +275,40 @@ final class SelectQuery implements Source, Statement
         return new BooleanType(new Exists($this));
     }
 
+    /**
+     * TRUE when the condition holds for every row of this query (also when there are none), FALSE
+     * otherwise — never NULL: a row where it is unknown (a NULL in it) fails, as in Assert's each().
+     * The condition reads this query's sources and the outer ones: $books->every($t->price->less($b->price)).
+     */
+    public function every(BooleanType $condition): BooleanType
+    {
+        $rows = (new self())->from($this)->where(new BooleanType(new Call(Func::IsNotTrue, SqlType::Boolean, null, $condition->expression)));
+
+        return new BooleanType(new Not(new Exists($rows)));
+    }
+
+    /** TRUE when the condition holds for some row of this query, FALSE otherwise (no rows, or unknown everywhere). */
+    public function some(BooleanType $condition): BooleanType
+    {
+        return new BooleanType(new Exists((new self())->from($this)->where($condition)));
+    }
+
     /** COUNT over the rows of this query, wherever it is used (Р1). 0 over no rows. */
-    public function count(?AbstractType $value = null, bool $distinct = false): NumericType
+    public function count(?AbstractType $value = null, bool $distinct = false, ?BooleanType $filter = null): NumericType
     {
-        return new NumericType(new Count($this, $value?->expression, $distinct));
+        return new NumericType(new Count($this, $value?->expression, $distinct, $filter?->expression));
     }
 
     /** NULL over no rows, as in SQL. */
-    public function sum(NumericType $value, bool $distinct = false): NumericType
+    public function sum(NumericType $value, bool $distinct = false, ?BooleanType $filter = null): NumericType
     {
-        return new NumericType(new Sum($this, $value->expression, $distinct));
+        return new NumericType(new Sum($this, $value->expression, $distinct, $filter?->expression));
     }
 
     /** NULL over no rows, as in SQL. */
-    public function avg(NumericType $value, bool $distinct = false): NumericType
+    public function avg(NumericType $value, bool $distinct = false, ?BooleanType $filter = null): NumericType
     {
-        return new NumericType(new Avg($this, $value->expression, $distinct));
+        return new NumericType(new Avg($this, $value->expression, $distinct, $filter?->expression));
     }
 
     /**
@@ -248,9 +316,9 @@ final class SelectQuery implements Source, Statement
      * @param T $value
      * @return T
      */
-    public function min(AbstractType $value): AbstractType
+    public function min(AbstractType $value, ?BooleanType $filter = null): AbstractType
     {
-        return new ($value::class)(new Min($this, $value->expression));
+        return new ($value::class)(new Min($this, $value->expression, false, $filter?->expression));
     }
 
     /**
@@ -258,9 +326,49 @@ final class SelectQuery implements Source, Statement
      * @param T $value
      * @return T
      */
-    public function max(AbstractType $value): AbstractType
+    public function max(AbstractType $value, ?BooleanType $filter = null): AbstractType
     {
-        return new ($value::class)(new Max($this, $value->expression));
+        return new ($value::class)(new Max($this, $value->expression, false, $filter?->expression));
+    }
+
+    /**
+     * The values joined by $separator, in the order given by $orderBy (values, or [value, true] for
+     * descending); NULLs skipped, NULL over no rows. MySQL's 1024-byte limit is lifted for the statement.
+     *
+     * @param list<AbstractType|array{AbstractType, bool}> $orderBy
+     */
+    public function stringAgg(StringType $value, string $separator = ',', array $orderBy = [], bool $distinct = false, ?BooleanType $filter = null): StringType
+    {
+        $order = array_map(
+            static fn (AbstractType|array $o): Order => is_array($o) ? new Order($o[0]->expression, $o[1]) : new Order($o->expression),
+            $orderBy,
+        );
+
+        return new StringType(new StringAgg($this, $value->expression, $separator, $order, $distinct, $filter?->expression));
+    }
+
+    /** TRUE when the condition holds in every row; NULL over no rows. */
+    public function boolAnd(BooleanType $value, ?BooleanType $filter = null): BooleanType
+    {
+        return new BooleanType(new BoolAnd($this, $value->expression, false, $filter?->expression));
+    }
+
+    /** TRUE when the condition holds in some row; NULL over no rows. */
+    public function boolOr(BooleanType $value, ?BooleanType $filter = null): BooleanType
+    {
+        return new BooleanType(new BoolOr($this, $value->expression, false, $filter?->expression));
+    }
+
+    /** Sample standard deviation. */
+    public function stdDev(NumericType $value, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new StdDev($this, $value->expression, false, $filter?->expression));
+    }
+
+    /** Sample variance. */
+    public function variance(NumericType $value, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new Variance($this, $value->expression, false, $filter?->expression));
     }
 
     /**
@@ -321,6 +429,29 @@ final class SelectQuery implements Source, Statement
     public function getSelect(): array
     {
         return $this->origin?->getSelect() ?? $this->select;
+    }
+
+    /** @param list<list<AbstractType>> $sets */
+    private function grouped(string $mode, array $sets): self
+    {
+        $this->assertOwn();
+
+        if ($this->grouping !== null || $this->groupBy !== []) {
+            throw new LogicException('A query is grouped once: plain, ROLLUP, CUBE or GROUPING SETS.');
+        }
+
+        $this->grouping = [$mode, $sets];
+        $all = [];
+
+        foreach ($sets as $set) {
+            foreach ($set as $value) {
+                $all[(string) $value->expression->identity()] = $value;
+            }
+        }
+
+        $this->groupBy = array_values($all); // every grouped value: what may stand next to aggregates
+
+        return $this;
     }
 
     private function occurrence(string $role): self

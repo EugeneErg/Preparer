@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -302,5 +303,91 @@ final class MySqlDialect implements Dialect
     public function random(): string
     {
         return 'RAND()';
+    }
+
+    public function call(Func $fn, ?string $option, array $args, array $types): string
+    {
+        $a = $args[0] ?? '';
+        $b = $args[1] ?? '';
+
+        return match ($fn) {
+            // MySQL's LIKE follows the column's collation; lower case on both sides is case-insensitive in any
+            Func::IsNotTrue => "($a) IS NOT TRUE",
+            Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
+            Func::Ilike => "(LOWER($a) LIKE LOWER($b))",
+            // match type 'c' as well: without it the collation decides the case
+            Func::RegexMatch => "REGEXP_LIKE($a, $b, '" . ($option === 'i' ? 'i' : 'c') . "')",
+            Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(substr((string) $option, 1)) . ", 1, 0, '" . (str_starts_with((string) $option, 'i') ? 'i' : 'c') . "')",
+            Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
+            // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value
+            // stands in for itself or, when NULL, for the others
+            Func::Greatest, Func::Least => strtoupper($fn->value) . '(' . implode(', ', array_map(
+                static fn (int $i): string => count($args) === 1 ? $args[0] : 'COALESCE(' . implode(', ', [$args[$i], ...array_values(array_diff_key($args, [$i => true]))]) . ')',
+                array_keys($args),
+            )) . ')',
+            Func::Cast => ($types[0] ?? null) === SqlType::Boolean && $option === SqlType::String->value
+                ? "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END" // PostgreSQL's text of a boolean
+                : 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
+            Func::CurrentDate => 'CURRENT_DATE',
+            Func::Position => "POSITION($a IN $b)",
+            Func::DateTrunc => match ($option) {
+                'week' => "CAST(DATE($a) - INTERVAL WEEKDAY($a) DAY AS DATETIME)",
+                'quarter' => "CAST(MAKEDATE(YEAR($a), 1) + INTERVAL (QUARTER($a) - 1) QUARTER AS DATETIME)",
+                default => "CAST(DATE_FORMAT($a, '" . [
+                    'second' => '%Y-%m-%d %H:%i:%s',
+                    'minute' => '%Y-%m-%d %H:%i:00',
+                    'hour' => '%Y-%m-%d %H:00:00',
+                    'day' => '%Y-%m-%d 00:00:00',
+                    'month' => '%Y-%m-01 00:00:00',
+                    'year' => '%Y-01-01 00:00:00',
+                ][$option ?? 'day'] . "') AS DATETIME)",
+            },
+            Func::AddInterval => '(' . $a . ' + INTERVAL ' . $b . ' ' . strtoupper((string) $option) . ')',
+            Func::Diff => match ($option) {
+                'month', 'quarter', 'year' => WholeMonths::sql(
+                    "((YEAR($a) * 12 + MONTH($a)) - (YEAR($b) * 12 + MONTH($b)))",
+                    $a,
+                    $b,
+                    static fn (string $from, string $months): string => "($from + INTERVAL $months MONTH)",
+                    (string) $option,
+                    'DIV',
+                ),
+                default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed
+            },
+            Func::DayOfWeek => "(WEEKDAY($a) + 1)",
+            default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
+        };
+    }
+
+    public function supportsAggregateFilter(): bool
+    {
+        return false;
+    }
+
+    public function stringAgg(string $value, string $separator, array $order): string
+    {
+        return 'GROUP_CONCAT(' . $value . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ' SEPARATOR ' . $separator . ')';
+    }
+
+    /** A boolean is 0 or 1 here: all true is the least of them, any true the greatest. */
+    public function boolAggregate(bool $and): string
+    {
+        return $and ? 'MIN' : 'MAX';
+    }
+
+    /** GROUP_CONCAT stops at group_concat_max_len (1024 by default): lifted for this statement only. */
+    public function longConcatHint(): string
+    {
+        return '/*+ SET_VAR(group_concat_max_len = 4294967295) */';
+    }
+
+    public function supportsGroupingSets(): bool
+    {
+        return false;
+    }
+
+    public function typedValue(string $sql, SqlType $type): string
+    {
+        return $sql;
     }
 }

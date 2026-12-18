@@ -1,0 +1,284 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use DateTimeImmutable;
+use DateTimeInterface;
+use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\TimeUnit;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Sql;
+use PDO;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Functions and aggregates give the same answers in both databases (docs/functions.md): each value is
+ * checked against what it must be, so a dialect that renders a function its own way is caught.
+ */
+abstract class FunctionsResultsTestCase extends TestCase
+{
+    private ?Connection $db = null;
+
+    abstract protected static function connect(): ?PDO;
+
+    abstract protected static function prepare(PDO $pdo): void;
+
+    protected function setUp(): void
+    {
+        $pdo = static::connect();
+
+        if ($pdo === null) {
+            self::markTestSkipped('No database configured for ' . static::class . '.');
+        }
+
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        static::prepare($pdo);
+        $this->db = new Connection($pdo);
+        $t = self::table();
+        $this->db->execute(new DropTable([$t], ifExists: true));
+        $this->db->execute(new CreateTable($t));
+        $pdo->exec("INSERT INTO f_rows (id, n, s, d, b, g) VALUES
+            (1, 2.5, '  Hello World ', '2026-01-31 13:45:10', true, 'a'),
+            (2, -2.5, 'abcabc', '2026-03-04 00:00:00', false, 'a'),
+            (3, NULL, NULL, NULL, NULL, 'b')");
+    }
+
+    /**
+     * @return Table<array{id: Column<\EugeneErg\Preparer\Type\NumericType>, n: Column<\EugeneErg\Preparer\Type\NumericType>,
+     *     s: Column<\EugeneErg\Preparer\Type\StringType>, d: Column<\EugeneErg\Preparer\Type\DateTimeType>,
+     *     b: Column<\EugeneErg\Preparer\Type\BooleanType>, g: Column<\EugeneErg\Preparer\Type\StringType>}>
+     */
+    private static function table(): Table
+    {
+        return new Table('f_rows', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'n' => Column::decimal(10, 2)->nullable(),
+            's' => Column::varchar(50)->nullable(),
+            'd' => Column::timestamp()->nullable(),
+            'b' => Column::boolean()->nullable(),
+            'g' => Column::varchar(5),
+        ]);
+    }
+
+    #[TestDox('Numbers: ROUND halves away from zero, MOD keeps the sign, a cast to integer rounds')]
+    public function testNumbers(): void
+    {
+        $t = self::table();
+        $q = (new SelectQuery())->from($t)->where($t->id->less(3))->orderBy($t->id)->select([
+            'round' => $t->n->round(), 'round1' => $t->n->round(1), 'abs' => $t->n->abs(), 'floor' => $t->n->floor(),
+            'ceil' => $t->n->ceil(), 'mod' => $t->id->mod(2), 'pow' => $t->id->power(2), 'sign' => $t->n->sign(),
+            'int' => $t->n->toInteger(), 'text' => $t->id->toString()->padLeft(3, '0'),
+        ]);
+
+        self::assertSame([
+            ['round' => 3.0, 'round1' => 2.5, 'abs' => 2.5, 'floor' => 2.0, 'ceil' => 3.0, 'mod' => 1.0, 'pow' => 1.0, 'sign' => 1.0, 'int' => 3.0, 'text' => '001'],
+            ['round' => -3.0, 'round1' => -2.5, 'abs' => 2.5, 'floor' => -3.0, 'ceil' => -2.0, 'mod' => 0.0, 'pow' => 4.0, 'sign' => -1.0, 'int' => -3.0, 'text' => '002'],
+        ], $this->rows($q));
+    }
+
+    #[TestDox('Strings: SUBSTRING, TRIM, REPLACE, POSITION, LEFT, REVERSE; ILIKE ignores case in both')]
+    public function testStrings(): void
+    {
+        $t = self::table();
+        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'sub' => $t->s->substring(3, 4), 'trim' => $t->s->trim(), 'rep' => $t->s->replace('b', 'X'),
+            'pos' => $t->s->position('c'), 'left' => $t->s->left(3), 'rev' => $t->s->reverse(), 'il' => $t->s->ilike('%WORLD%'),
+            'nullif' => $t->g->nullIf('a'),
+        ]);
+
+        self::assertSame([
+            ['sub' => 'Hell', 'trim' => 'Hello World', 'rep' => '  Hello World ', 'pos' => 0.0, 'left' => '  H', 'rev' => ' dlroW olleH  ', 'il' => true, 'nullif' => null],
+            ['sub' => 'cabc', 'trim' => 'abcabc', 'rep' => 'aXcaXc', 'pos' => 3.0, 'left' => 'abc', 'rev' => 'cbacba', 'il' => false, 'nullif' => null],
+            ['sub' => null, 'trim' => null, 'rep' => null, 'pos' => null, 'left' => null, 'rev' => null, 'il' => null, 'nullif' => 'b'],
+        ], $this->rows($q));
+    }
+
+    #[TestDox('GREATEST / LEAST skip NULLs in both; booleans turn into true / false')]
+    public function testGreatestAndCasts(): void
+    {
+        $t = self::table();
+        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'greatest' => Sql::greatest($t->n, $t->id), 'least' => Sql::least($t->n, $t->id), 'b' => $t->b->toString(),
+        ]);
+
+        self::assertSame([
+            ['greatest' => 2.5, 'least' => 1.0, 'b' => 'true'],
+            ['greatest' => 2.0, 'least' => -2.5, 'b' => 'false'],
+            ['greatest' => 3.0, 'least' => 3.0, 'b' => null],
+        ], $this->rows($q));
+    }
+
+    #[TestDox('Dates: truncation (weeks from Monday), months added to the 31st, whole-unit differences, ISO day of week')]
+    public function testDates(): void
+    {
+        $t = self::table();
+        $from = new DateTimeImmutable('2026-01-01 23:00:00');
+        $q = (new SelectQuery())->from($t)->where($t->id->less(3))->orderBy($t->id)->select([
+            'month' => $t->d->truncate(TimeUnit::Month), 'week' => $t->d->truncate(TimeUnit::Week),
+            'quarter' => $t->d->truncate(TimeUnit::Quarter), 'plus' => $t->d->plus(1, TimeUnit::Month),
+            'minus' => $t->d->minus(2, TimeUnit::Day), 'dow' => $t->d->dayOfWeek(),
+            'days' => $t->d->diff($from, TimeUnit::Day), 'calendarDays' => $t->d->calendarDiff($from, TimeUnit::Day), 'hours' => $t->d->diff($from, TimeUnit::Hour), 'text' => $t->d->toString(),
+        ]);
+
+        self::assertSame([
+            ['month' => '2026-01-01 00:00:00', 'week' => '2026-01-26 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-02-28 13:45:10',
+                'minus' => '2026-01-29 13:45:10', 'dow' => 6.0, 'days' => 29.0, 'calendarDays' => 30.0, 'hours' => 710.0, 'text' => '2026-01-31 13:45:10'],
+            ['month' => '2026-03-01 00:00:00', 'week' => '2026-03-02 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-04-04 00:00:00',
+                'minus' => '2026-03-02 00:00:00', 'dow' => 3.0, 'days' => 61.0, 'calendarDays' => 62.0, 'hours' => 1465.0, 'text' => '2026-03-04 00:00:00'],
+        ], $this->rows($q));
+    }
+
+    #[TestDox('Aggregates: STRING_AGG in order, BOOL_AND / BOOL_OR, FILTER; over no rows NULL (COUNT 0)')]
+    public function testAggregates(): void
+    {
+        $t = self::table();
+        $q = (new SelectQuery())->from($t);
+        $q->groupBy($t->g)->orderBy($t->g)->select([
+            'g' => $t->g, 'agg' => $q->stringAgg($t->s, '|', [[$t->id, true]]), 'all' => $q->boolAnd($t->b), 'any' => $q->boolOr($t->b),
+            'pos' => $q->count(filter: $t->n->greater(0)), 'neg' => $q->sum($t->n, filter: $t->n->less(0)),
+        ]);
+
+        self::assertSame([
+            ['g' => 'a', 'agg' => 'abcabc|  Hello World ', 'all' => false, 'any' => true, 'pos' => 1.0, 'neg' => -2.5],
+            ['g' => 'b', 'agg' => null, 'all' => null, 'any' => null, 'pos' => 0.0, 'neg' => null],
+        ], $this->rows($q));
+
+        $string = Sql::select("SELECT g, string_agg(s, '|' ORDER BY id DESC) AS agg, bool_and(b) AS all_, bool_or(b) AS any_,
+            count(*) FILTER (WHERE n > 0) AS pos, sum(n) FILTER (WHERE n < 0) AS neg FROM f_rows GROUP BY g ORDER BY g");
+        self::assertSame(array_map('array_values', $this->rows($q)), array_map('array_values', $this->rows($string)));
+    }
+
+    #[TestDox('GROUP BY ROLLUP: subtotal rows, told apart by grouping()')]
+    public function testRollup(): void
+    {
+        $t = self::table();
+        $q = (new SelectQuery())->from($t);
+        $q->groupByRollup($t->g)->orderBy($q->grouping($t->g))->orderBy($t->g)
+            ->select(['g' => $t->g, 'total' => $q->grouping($t->g), 'n' => $q->count()]);
+
+        self::assertSame([
+            ['g' => 'a', 'total' => 0.0, 'n' => 2.0],
+            ['g' => 'b', 'total' => 0.0, 'n' => 1.0],
+            ['g' => null, 'total' => 1.0, 'n' => 3.0],
+        ], $this->rows($q));
+    }
+
+    #[TestDox('Months as PHP counts them: January 31 → February 28 is 1, by the same addition as plus()')]
+    public function testMonths(): void
+    {
+        $cases = [
+            ['2026-02-28 00:00:00', '2026-01-31 00:00:00', 1, 0, 1],
+            ['2026-02-27 00:00:00', '2026-01-31 00:00:00', 0, 0, 1],
+            ['2026-02-28 10:00:00', '2026-01-28 12:00:00', 0, 0, 1],
+            ['2025-02-28 00:00:00', '2024-02-29 00:00:00', 12, 1, 12],
+            ['2026-01-31 00:00:00', '2026-02-28 00:00:00', -1, 0, -1],
+            ['2026-02-01 00:00:00', '2026-01-31 23:59:00', 0, 0, 1],
+        ];
+
+        foreach ($cases as [$a, $b, $months, $years, $calendar]) {
+            $value = Sql::value(new DateTimeImmutable($a));
+            $other = new DateTimeImmutable($b);
+            $q = (new SelectQuery())->select([
+                'months' => $value->diff($other, TimeUnit::Month),
+                'years' => $value->diff($other, TimeUnit::Year),
+                'calendar' => $value->calendarDiff($other, TimeUnit::Month),
+            ]);
+            self::assertSame([['months' => (float) $months, 'years' => (float) $years, 'calendar' => (float) $calendar]], $this->rows($q), "$a − $b");
+        }
+    }
+
+    #[TestDox('every() / some(): never unknown — a NULL fails every() and is no match for some(); an empty query is every()')]
+    public function testEverySome(): void
+    {
+        $t = self::table();
+        // each query reads its own f_rows: one source object is in one place of a statement
+        $rows = static function (string $g): array {
+            $x = self::table();
+
+            return [(new SelectQuery())->from($x)->where($x->g->equals($g)), $x];
+        };
+        [$b, $xb] = $rows('b');
+        [$a, $xa] = $rows('a');
+        [$z, $xz] = $rows('z');
+        [$a2, $xa2] = $rows('a');
+        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'id' => $t->id,
+            'below_b' => $b->every($t->id->less($xb->id)),
+            'below_a_n' => $a->every($t->n->less($xa->n)), // NULLs on either side: unknown, so not every
+            'none' => $z->every($t->id->less($xz->id)),
+            'any_a' => $a2->some($t->id->equals($xa2->id)),
+            'same_n' => $t->n->same(null),
+        ]);
+
+        self::assertSame([
+            ['id' => 1.0, 'below_b' => true, 'below_a_n' => false, 'none' => true, 'any_a' => true, 'same_n' => false],
+            ['id' => 2.0, 'below_b' => true, 'below_a_n' => false, 'none' => true, 'any_a' => true, 'same_n' => false],
+            ['id' => 3.0, 'below_b' => false, 'below_a_n' => false, 'none' => true, 'any_a' => false, 'same_n' => true],
+        ], $this->rows($q));
+
+        $rows = $this->rows(Sql::select("SELECT id FROM f_rows WHERE (SELECT FROM f_rows AS x WHERE x.g = 'b').every(id < x.id)
+            AND (SELECT FROM f_rows AS y WHERE y.s ILIKE '%C%').some(id = y.id) ORDER BY id"));
+        self::assertSame([['id' => 2.0]], $rows);
+    }
+
+    #[TestDox('CUBE and GROUPING SETS: the same rows in MySQL, read once per set')]
+    public function testCube(): void
+    {
+        $t = self::table();
+        $q = (new SelectQuery())->from($t);
+        $q->groupByCube($t->g, $t->b)->orderBy($q->grouping($t->g))->orderBy($q->grouping($t->b))->orderBy($q->count(), true)
+            ->select(['g' => $t->g, 'b' => $t->b, 'n' => $q->count(), 'total_g' => $q->grouping($t->g)]);
+        $rows = $this->rows($q);
+        self::assertCount(9, $rows); // 3 pairs, 2 by g, 3 by b (true, false, NULL), the total
+        self::assertSame(['g' => null, 'b' => null, 'n' => 3.0, 'total_g' => 1.0], $rows[8]);
+
+        $sets = (new SelectQuery())->from($t);
+        $sets->groupingSets([$t->g], [])->orderBy($sets->grouping($t->g))->orderBy($t->g)
+            ->select(['g' => $t->g, 'n' => $sets->count()]);
+        self::assertSame([['g' => 'a', 'n' => 2.0], ['g' => 'b', 'n' => 1.0], ['g' => null, 'n' => 3.0]], $this->rows($sets));
+    }
+
+    #[TestDox('Regular expressions: case by the flag, every match replaced with $1, the whole first match')]
+    public function testRegex(): void
+    {
+        $s = Sql::value('Order-12, order-345 and ORDER-6');
+        $q = (new SelectQuery())->select([
+            'm' => $s->matches('order-\\d+'), 'case' => $s->matches('^order'), 'nocase' => $s->matches('^order', true),
+            'r' => $s->replaceMatches('order-(\\d+)', '#$1'), 'all' => $s->replaceMatches('order-\\d+', '[$0]', true),
+            'f' => $s->firstMatch('o(r)der-\\d+'), 'none' => $s->firstMatch('xyz'),
+        ]);
+
+        self::assertSame([[
+            'm' => true, 'case' => false, 'nocase' => true, 'r' => 'Order-12, #345 and ORDER-6',
+            'all' => '[Order-12], [order-345] and [ORDER-6]', 'f' => 'order-345', 'none' => null,
+        ]], $this->rows($q));
+    }
+
+    #[TestDox('INTERVAL and date functions in the string syntax')]
+    public function testDateStringSyntax(): void
+    {
+        $rows = $this->rows(Sql::select("SELECT d + INTERVAL 1 MONTH AS plus, d - INTERVAL '2 days' AS minus, date_trunc('week', d) AS week,
+            extract(isodow from d) AS dow, timestampdiff(hour, CAST('2026-01-01 23:00:00' AS timestamp), d) AS hours FROM f_rows WHERE id = 1"));
+        self::assertSame([['plus' => '2026-02-28 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);
+    }
+
+    /** @return list<array<string, mixed>> numbers as floats and dates as text, so both databases compare alike */
+    private function rows(SelectQuery $q): array
+    {
+        self::assertNotNull($this->db);
+
+        return array_map(static fn (array $row): array => array_map(static fn (mixed $v): mixed => match (true) {
+            $v instanceof DateTimeInterface => $v->format('Y-m-d H:i:s'),
+            is_int($v), is_float($v) => (float) $v,
+            is_string($v) && is_numeric($v) && !str_starts_with($v, '0') || $v === '0' => (float) $v,
+            default => $v,
+        }, $row), $this->db->fetchAll($q));
+    }
+}

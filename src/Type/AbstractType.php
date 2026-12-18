@@ -6,7 +6,9 @@ namespace EugeneErg\Preparer\Type;
 
 use DateTimeInterface;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Between;
 use EugeneErg\Preparer\Expression\Function\Coalesce;
 use EugeneErg\Preparer\Expression\Function\Equals;
@@ -78,6 +80,21 @@ abstract readonly class AbstractType
     public function coalesce(self|int|float|string|bool|DateTimeInterface ...$others): static
     {
         return new static(new Coalesce($this->expression, ...array_map($this->operand(...), array_values($others))));
+    }
+
+    /**
+     * Equal, with NULL as a value: NULL is the same as NULL and not the same as 1 — never unknown.
+     * IS NOT DISTINCT FROM / <=>; in PostgreSQL it does not use a plain index, so equals() stays the default.
+     */
+    public function same(self|int|float|string|bool|DateTimeInterface|null $value): BooleanType
+    {
+        return new BooleanType(new Call(Func::Same, SqlType::Boolean, null, $this->expression, $value === null ? new Literal(null, $this->expression->sqlType()) : $this->operand($value)));
+    }
+
+    /** NULL when equal to $value, otherwise this value. */
+    public function nullIf(self|int|float|string|bool|DateTimeInterface $value): static
+    {
+        return new static(new Call(Func::Nullif, $this->expression->sqlType(), null, $this->expression, $this->operand($value)));
     }
 
     protected function operand(self|int|float|string|bool|DateTimeInterface $value): Expression
