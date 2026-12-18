@@ -4,17 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Compiler\Postgres\Compilation;
 use EugeneErg\Preparer\Query\SelectQuery;
-use LogicException;
 
-/**
- * PostgreSQL. Not written yet: the placement algorithm comes first,
- * test by test, from the cases of docs/placement.md.
- */
+/** PostgreSQL. The rules it follows are in docs/placement.md; tests/Placement is its specification. */
 final class PostgresCompiler implements Compiler
 {
     public function compile(SelectQuery $query): CompiledQuery
     {
-        throw new LogicException('Not implemented yet: see docs/placement.md.');
+        return (new Compilation())->compile($query);
     }
 }

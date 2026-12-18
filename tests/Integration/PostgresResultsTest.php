@@ -1,0 +1,234 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Union;
+use EugeneErg\Preparer\Source\Values;
+use PDO;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Runs the compiled SQL of the placement cases on a real PostgreSQL and checks the rows, not the text.
+ *
+ * Skipped unless PREPARER_PG_DSN is set, e.g.
+ * PREPARER_PG_DSN="pgsql:host=/tmp/pgsock;dbname=postgres;user=postgres" vendor/bin/phpunit
+ */
+final class PostgresResultsTest extends TestCase
+{
+    private static ?PDO $pdo = null;
+
+    public static function setUpBeforeClass(): void
+    {
+        $dsn = getenv('PREPARER_PG_DSN');
+
+        if ($dsn === false || $dsn === '') {
+            return;
+        }
+
+        self::$pdo = new PDO($dsn, options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        self::$pdo->exec(<<<'SQL'
+            DROP SCHEMA IF EXISTS preparer_test CASCADE;
+            CREATE SCHEMA preparer_test;
+            SET search_path TO preparer_test;
+            CREATE TABLE users (id integer, name text);
+            CREATE TABLE orders (id integer, user_id integer, total numeric, status text, created_at text);
+            CREATE TABLE payments (id integer, user_id integer);
+            CREATE TABLE order_items (order_id integer, product_id integer);
+            CREATE TABLE employees (id integer, name text, boss_id integer);
+            CREATE TABLE clients (name text, email text);
+            CREATE TABLE partners (name text, inn text);
+            INSERT INTO users VALUES (1, 'Ann'), (2, 'Bob'), (3, 'Cid');
+            INSERT INTO orders VALUES
+                (10, 1, 5, 'paid', '2026-01-01'), (11, 1, 7, 'new', '2026-02-01'),
+                (12, 1, 9, 'paid', '2026-03-01'), (20, 2, 4, 'paid', '2026-01-15');
+            INSERT INTO payments VALUES (100, 1), (101, 1);
+            INSERT INTO order_items VALUES (12, 501), (12, 502), (20, 601);
+            INSERT INTO employees VALUES (1, 'Boss', NULL), (2, 'Dev', 1);
+            INSERT INTO clients VALUES ('Acme', 'a@acme.test');
+            INSERT INTO partners VALUES ('Bolt', '7701');
+            SQL);
+    }
+
+    protected function setUp(): void
+    {
+        if (self::$pdo === null) {
+            self::markTestSkipped('Set PREPARER_PG_DSN to run against PostgreSQL.');
+        }
+    }
+
+    #[TestDox('C1. Paid orders')]
+    public function testC1(): void
+    {
+        $orders = new Table('orders');
+        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
+        $q = (new SelectQuery())->from($paid)->select(['id' => $orders->getInteger('id')]);
+
+        self::assertSame([[10], [12], [20]], $this->rows($q));
+    }
+
+    #[TestDox('C3. Users joined with their orders (decorrelated)')]
+    public function testC3(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $q = (new SelectQuery())->from($users)->from($ordersQ)
+            ->select(['name' => $users->getString('name'), 'total' => $orders->getNumeric('total')]);
+
+        self::assertSame([['Ann', '5'], ['Ann', '7'], ['Ann', '9'], ['Bob', '4']], $this->rows($q));
+    }
+
+    #[TestDox('C4. The last order of each user (LATERAL)')]
+    public function testC4(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $last = (new SelectQuery(limit: 1))
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->orderBy($orders->getString('created_at'), desc: true);
+        $q = (new SelectQuery())->from($users)->from($last)
+            ->select(['name' => $users->getString('name'), 'last' => $orders->getInteger('id')]);
+
+        self::assertSame([['Ann', 12], ['Bob', 20]], $this->rows($q));
+    }
+
+    #[TestDox('C5. Items of the last order of each user (sibling reference)')]
+    public function testC5(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $oi = new Table('order_items');
+        $last = (new SelectQuery(limit: 1))
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->orderBy($orders->getString('created_at'), desc: true);
+        $items = (new SelectQuery())
+            ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
+        $q = (new SelectQuery())->from($users)->from($items)->from($last)
+            ->select(['name' => $users->getString('name'), 'product' => $oi->getInteger('product_id')]);
+
+        self::assertSame([['Ann', 501], ['Ann', 502], ['Bob', 601]], $this->rows($q));
+    }
+
+    #[TestDox('C7. Users with more than one order (HAVING)')]
+    public function testC7(): void
+    {
+        $orders = new Table('orders');
+        $q = (new SelectQuery())->from($orders)->groupBy($orders->getInteger('user_id'));
+        $q->where($q->count()->greater(1))
+            ->select(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()]);
+
+        self::assertSame([[1, 3]], $this->rows($q));
+    }
+
+    #[TestDox('C8. Orders and payments per user: 3 and 2, not 6 and 6; users without either stay')]
+    public function testC8(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $payments = new Table('payments');
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $paymentsQ = (new SelectQuery())
+            ->from($payments, $payments->getInteger('user_id')->equals($users->getInteger('id')));
+        $q = (new SelectQuery())->from($users)
+            ->from($ordersQ, joinType: JoinType::Correlate)
+            ->from($paymentsQ, joinType: JoinType::Correlate)
+            ->select([
+                'name' => $users->getString('name'),
+                'orders' => $ordersQ->count(),
+                'payments' => $paymentsQ->count(),
+            ]);
+
+        self::assertSame([['Ann', 3, 2], ['Bob', 1, 0], ['Cid', 0, 0]], $this->rows($q));
+    }
+
+    #[TestDox('C9. A row per order, with the number of orders of its user')]
+    public function testC9(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $q = (new SelectQuery())->from($users)->from($ordersQ)
+            ->select([
+                'name' => $users->getString('name'),
+                'total' => $orders->getNumeric('total'),
+                'cnt' => $ordersQ->count(),
+            ]);
+
+        self::assertSame([['Ann', '5', 3], ['Ann', '7', 3], ['Ann', '9', 3], ['Bob', '4', 1]], $this->rows($q));
+    }
+
+    #[TestDox('C12. Values as a source')]
+    public function testC12(): void
+    {
+        $v = new Values(['id' => 1, 'is_new' => false], ['id' => 2, 'is_new' => true]);
+        $q = (new SelectQuery())->from($v)->where($v->getBoolean('is_new'))->select(['id' => $v->getInteger('id')]);
+
+        self::assertSame([[2]], $this->rows($q));
+    }
+
+    #[TestDox('C13–C14. Union: NULL fill and a part column')]
+    public function testUnion(): void
+    {
+        $clients = new Table('clients');
+        $partners = new Table('partners');
+        $cq = (new SelectQuery())->from($clients)
+            ->select(['name' => $clients->getString('name'), 'email' => $clients->getString('email')]);
+        $pq = (new SelectQuery())->from($partners)
+            ->select(['name' => $partners->getString('name'), 'inn' => $partners->getString('inn')]);
+        $u = new Union(false, $cq, $pq);
+        $q = (new SelectQuery())->from($u)->select([
+            'name' => $u->getString('name'),
+            'email' => $u->getString('email'),
+            'inn' => $u->part(2)->getString('inn'),
+        ]);
+
+        self::assertSame([['Acme', 'a@acme.test', null], ['Bolt', null, '7701']], $this->rows($q));
+    }
+
+    #[TestDox('C15. Self-join')]
+    public function testC15(): void
+    {
+        $emp = new Table('employees');
+        $boss = $emp->copy();
+        $q = (new SelectQuery())->from($emp)
+            ->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')))
+            ->select(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')]);
+
+        self::assertSame([['Dev', 'Boss']], $this->rows($q));
+    }
+
+    /** @return list<list<mixed>> rows sorted, so the check does not depend on the plan's order */
+    private function rows(SelectQuery $query): array
+    {
+        $compiled = (new PostgresCompiler())->compile($query);
+        $pdo = self::$pdo ?? throw new \LogicException('No connection.');
+        // PDO only knows "?" placeholders; ours are $1, $2… in text order, each used once.
+        $statement = $pdo->prepare((string) preg_replace('/\$\d+/', '?', $compiled->sql));
+
+        foreach ($compiled->params as $i => $value) {
+            $statement->bindValue($i + 1, $value, match (true) {
+                is_int($value) => PDO::PARAM_INT,
+                is_bool($value) => PDO::PARAM_BOOL,
+                $value === null => PDO::PARAM_NULL,
+                default => PDO::PARAM_STR,
+            });
+        }
+
+        $statement->execute();
+        /** @var list<list<mixed>> $rows */
+        $rows = $statement->fetchAll(PDO::FETCH_NUM);
+        usort($rows, static fn (array $a, array $b): int => strcmp(serialize($a), serialize($b)));
+
+        return $rows;
+    }
+}
