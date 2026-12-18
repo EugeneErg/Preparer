@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -131,4 +132,31 @@ interface Dialect
 
     /** A random number from 0 to 1, new per row. */
     public function random(): string;
+
+    /**
+     * A function of the common set, written so that it means the same in this dialect (docs/functions.md).
+     *
+     * @param list<string> $args the arguments, written
+     * @param list<SqlType> $types their types
+     */
+    public function call(Func $fn, ?string $option, array $args, array $types): string;
+
+    /** AGG(…) FILTER (WHERE …) (PostgreSQL); otherwise a CASE inside the aggregate. */
+    public function supportsAggregateFilter(): bool;
+
+    /**
+     * The values joined by a separator, in order.
+     *
+     * @param list<string> $order
+     */
+    public function stringAgg(string $value, string $separator, array $order): string;
+
+    /** BOOL_AND / BOOL_OR, or what gives the same. */
+    public function boolAggregate(bool $and): string;
+
+    /** A hint for a statement that joins strings (MySQL: no 1024-byte limit for it); '' when none is needed. */
+    public function longConcatHint(): string;
+
+    /** GROUP BY ROLLUP (…) / CUBE / GROUPING SETS; otherwise only … WITH ROLLUP. */
+    public function supportsGroupingSets(): bool;
 }

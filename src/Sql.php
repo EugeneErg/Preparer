@@ -21,9 +21,13 @@ use EugeneErg\Preparer\Type\StringType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Random;
+use EugeneErg\Preparer\Expression\Quantified;
 use EugeneErg\Preparer\Type\CaseBuilder;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\Quantifier;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\MixedType;
 
@@ -61,6 +65,48 @@ final class Sql
     public static function secret(Secret|string $value): StringType
     {
         return new StringType(new Literal($value instanceof Secret ? $value : Secret::of($value), SqlType::String));
+    }
+
+    /** x > Sql::all($q): greater than every value of the query's one column (also equals, less…). */
+    public static function all(SelectQuery $query): Quantifier
+    {
+        return new Quantifier(new Quantified($query, true));
+    }
+
+    /** x = Sql::any($q): equal to some value of the query's one column. */
+    public static function any(SelectQuery $query): Quantifier
+    {
+        return new Quantifier(new Quantified($query, false));
+    }
+
+    /**
+     * The greatest of the values, NULLs skipped (NULL only when all are), in both databases.
+     *
+     * @template T of AbstractType
+     * @param T $first
+     * @return T
+     */
+    public static function greatest(AbstractType $first, AbstractType ...$others): AbstractType
+    {
+        return new ($first::class)(new Call(Func::Greatest, $first->expression->sqlType(), null, $first->expression, ...array_map(static fn (AbstractType $v) => $v->expression, array_values($others))));
+    }
+
+    /**
+     * The least of the values, NULLs skipped.
+     *
+     * @template T of AbstractType
+     * @param T $first
+     * @return T
+     */
+    public static function least(AbstractType $first, AbstractType ...$others): AbstractType
+    {
+        return new ($first::class)(new Call(Func::Least, $first->expression->sqlType(), null, $first->expression, ...array_map(static fn (AbstractType $v) => $v->expression, array_values($others))));
+    }
+
+    /** Today's date (00:00:00). */
+    public static function currentDate(): DateTimeType
+    {
+        return new DateTimeType(new Call(Func::CurrentDate, SqlType::DateTime, null));
     }
 
     /** A random number from 0 to 1, new for each row: random() / RAND(). */

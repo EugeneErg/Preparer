@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over';
+        . '|with|for|over|ilike|interval|filter|separator';
 
     private static ?Grammar $statement = null;
 
@@ -389,7 +389,11 @@ final class SqlGrammar
                 Peg::optional(Peg::ref('items')),
                 Peg::optional(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
-                Peg::optional(Peg::node('group', self::kw('group'), self::kw('by'), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')))),
+                Peg::optional(Peg::node('group', self::kw('group'), self::kw('by'), Peg::choice(
+                    Peg::node('rollup', self::ws(Peg::token('mode', Peg::pattern('(?:rollup|cube)(?=\s*\()', 'i'))), self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
+                    Peg::node('sets', self::kw('grouping'), self::kw('sets'), self::sym('('), Peg::ref('groupingSet'), Peg::many(self::sym(','), Peg::ref('groupingSet')), self::sym(')')),
+                    Peg::seq(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), Peg::optional(Peg::token('withRollup', Peg::seq(self::kw('with'), self::kw('rollup'))))),
+                ))),
                 Peg::optional(Peg::node('having', self::kw('having'), Peg::ref('expr'))),
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
                 Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
@@ -408,6 +412,10 @@ final class SqlGrammar
             'items' => Peg::node('items', Peg::ref('item'), Peg::many(self::sym(','), Peg::ref('item'))),
             'item' => Peg::node('item', Peg::ref('expr'), Peg::optional(Peg::ref('alias'))),
             'alias' => Peg::seq(Peg::optional(self::kw('as')), Peg::ref('name')),
+            'groupingSet' => Peg::node('set', Peg::choice(
+                Peg::seq(self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
+                Peg::ref('expr'),
+            )),
             'orderItem' => Peg::node('orderItem', Peg::ref('expr'), Peg::optional(self::ws(Peg::token('direction', Peg::pattern('(?:asc|desc)\b', 'i'))))),
             'source' => Peg::node(
                 'source',
@@ -509,6 +517,7 @@ final class SqlGrammar
                                 Peg::seq(self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
                             )),
                             Peg::node('like', self::kw('like'), Peg::ref('sum')),
+                            Peg::node('ilike', self::kw('ilike'), Peg::ref('sum')),
                             Peg::node('between', self::kw('between'), Peg::ref('sum'), self::kw('and'), Peg::ref('sum')),
                         ),
                     ),
@@ -522,13 +531,69 @@ final class SqlGrammar
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')))),
                 Peg::node(
                     'call',
-                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max)(?=\s*\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|string_agg|group_concat|bool_and|bool_or|every|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::choice(
                         Peg::token('star', self::sym('*')),
-                        Peg::seq(Peg::optional(Peg::token('distinct', self::kw('distinct'))), Peg::ref('expr')),
+                        Peg::seq(
+                            Peg::optional(Peg::token('distinct', self::kw('distinct'))),
+                            Peg::ref('expr'),
+                            Peg::optional(self::sym(','), Peg::node('separator', Peg::ref('expr'))),
+                            Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
+                            Peg::optional(Peg::node('separator', self::kw('separator'), Peg::ref('expr'))),
+                        ),
                     ),
                     self::sym(')'),
+                    Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
+                ),
+                // CAST(x AS type)
+                Peg::node(
+                    'cast',
+                    self::ws(Peg::token('function', Peg::pattern('cast(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::ref('expr'),
+                    self::kw('as'),
+                    self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?)\\b', 'i'))),
+                    self::sym(')'),
+                ),
+                // POSITION(needle IN text), SUBSTRING(x FROM a [FOR b]) — the standard spellings
+                Peg::node('position', self::ws(Peg::token('function', Peg::pattern('position(?=\\s*\\()', 'i'))), self::sym('('), Peg::ref('sum'), self::kw('in'), Peg::ref('expr'), self::sym(')')),
+                Peg::node(
+                    'substringFrom',
+                    self::ws(Peg::token('function', Peg::pattern('substring(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::ref('expr'),
+                    self::kw('from'),
+                    Peg::ref('expr'),
+                    Peg::optional(self::kw('for'), Peg::ref('expr')),
+                    self::sym(')'),
+                ),
+                // TIMESTAMPDIFF(unit, from, to), DATE_TRUNC('unit', x)
+                Peg::node(
+                    'timestampdiff',
+                    self::ws(Peg::token('function', Peg::pattern('timestampdiff(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week)\\b', 'i'))),
+                    self::sym(','),
+                    Peg::ref('expr'),
+                    self::sym(','),
+                    Peg::ref('expr'),
+                    self::sym(')'),
+                ),
+                // INTERVAL n unit (MySQL) or INTERVAL 'n unit' (PostgreSQL): only next to + or -
+                Peg::node(
+                    'interval',
+                    self::kw('interval'),
+                    Peg::choice(
+                        self::ws(Peg::token('text', Peg::pattern("'\\s*(?<amount>-?\\d+)\\s+(?<unit>second|minute|hour|day|week|month|quarter|year)s?\\s*'", 'i'))),
+                        Peg::seq(Peg::ref('unary'), self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week|month|quarter|year)s?\\b', 'i')))),
+                    ),
+                ),
+                // x = ANY (query), x > ALL (query)
+                Peg::node(
+                    'quantified',
+                    self::ws(Peg::token('quantifier', Peg::pattern('(?:any|some|all)(?=\\s*[({])', 'i'))),
+                    Peg::choice(Peg::ref('object'), Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')'))),
                 ),
                 Peg::node(
                     'case',
@@ -542,19 +607,21 @@ final class SqlGrammar
                     'extract',
                     self::kw('extract'),
                     self::sym('('),
-                    self::ws(Peg::token('part', Peg::pattern('(?:year|month|day|hour|minute|second)\b', 'i'))),
+                    self::ws(Peg::token('part', Peg::pattern('(?:year|month|day|hour|minute|second|isodow)\b', 'i'))),
                     self::kw('from'),
                     Peg::ref('expr'),
                     self::sym(')'),
                 ),
                 Peg::node(
                     'function',
-                    self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand)(?=\s*\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign'
+                        . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|nullif|greatest|least|grouping'
+                        . '|date_trunc|datediff|current_date)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),
                 ),
-                Peg::node('function', self::ws(Peg::token('function', Peg::pattern('current_timestamp\b', 'i')))),
+                Peg::node('function', self::ws(Peg::token('function', Peg::pattern('(?:current_timestamp|current_date)\b', 'i')))),
                 Peg::node('reference', Peg::ref('object'), Peg::many(Peg::ref('member'))),
                 Peg::node('param', self::ws(Peg::token('param', Peg::pattern(':(?<name>[A-Za-z_]\w*)')))),
                 Peg::node('number', self::ws(Peg::token('number', Peg::pattern('\d+(?:\.\d+)?')))),

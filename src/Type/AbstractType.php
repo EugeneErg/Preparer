@@ -6,7 +6,9 @@ namespace EugeneErg\Preparer\Type;
 
 use DateTimeInterface;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Between;
 use EugeneErg\Preparer\Expression\Function\Coalesce;
 use EugeneErg\Preparer\Expression\Function\Equals;
@@ -31,12 +33,12 @@ abstract readonly class AbstractType
     {
     }
 
-    public function equals(self|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(self|int|float|string|bool|DateTimeInterface|Quantifier $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    public function notEquals(self|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function notEquals(self|int|float|string|bool|DateTimeInterface|Quantifier $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -80,9 +82,15 @@ abstract readonly class AbstractType
         return new static(new Coalesce($this->expression, ...array_map($this->operand(...), array_values($others))));
     }
 
-    protected function operand(self|int|float|string|bool|DateTimeInterface $value): Expression
+    /** NULL when equal to $value, otherwise this value. */
+    public function nullIf(self|int|float|string|bool|DateTimeInterface $value): static
     {
-        if ($value instanceof self) {
+        return new static(new Call(Func::Nullif, $this->expression->sqlType(), null, $this->expression, $this->operand($value)));
+    }
+
+    protected function operand(self|int|float|string|bool|DateTimeInterface|Quantifier $value): Expression
+    {
+        if ($value instanceof self || $value instanceof Quantifier) {
             return $value->expression;
         }
 

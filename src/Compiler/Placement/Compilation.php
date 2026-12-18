@@ -19,6 +19,11 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
+use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
+use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
+use EugeneErg\Preparer\Expression\Aggregate\StdDev;
+use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
+use EugeneErg\Preparer\Expression\Aggregate\Variance;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
@@ -54,8 +59,10 @@ use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Function\Operator;
 use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\InQuery;
+use EugeneErg\Preparer\Expression\Quantified;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Excluded;
+use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\OnConflict;
@@ -129,6 +136,9 @@ final class Compilation
 
     private bool $recursive = false;
 
+    /** A STRING_AGG / GROUP_CONCAT is in the statement: MySQL lifts its length limit for it. */
+    private bool $longConcat = false;
+
     /** @var array<int, true> indexes in $params of secret values */
     private array $secretParams = [];
 
@@ -194,7 +204,7 @@ final class Compilation
         $this->columns = self::resultColumns($statement);
 
         if ($statement instanceof InsertQuery) {
-            return $this->finish($this->renderInsert($statement)); // WITH goes where the dialect wants it
+            return $this->finish($this->hinted($this->renderInsert($statement))); // WITH goes where the dialect wants it
         }
 
         $sql = match (true) {
@@ -202,8 +212,17 @@ final class Compilation
             $statement instanceof ModifyingQuery => $this->renderModifying($statement),
             default => throw new LogicException('Unknown statement ' . $statement::class),
         };
+        $with = $this->withClause();
 
-        return $this->finish($this->withClause() . $sql);
+        return $this->finish($with . $this->hinted($sql));
+    }
+
+    /** The dialect's hint for the whole statement, after its first word (MySQL: SET_VAR). */
+    private function hinted(string $sql): string
+    {
+        $hint = $this->longConcat ? $this->dialect->longConcatHint() : '';
+
+        return $hint === '' ? $sql : (string) preg_replace('/^(\w+) /', '$1 ' . $hint . ' ', $sql, 1);
     }
 
     // ---------------------------------------------------------------- WITH
@@ -1105,6 +1124,9 @@ final class Compilation
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),
             $expression instanceof InQuery => $this->renderInQuery($q, $expression),
+            $expression instanceof Quantified => ($expression->all ? 'ALL' : 'ANY') . ' (' . $this->renderQuery(
+                $this->find($q, $expression->query) ?? throw new LogicException('ANY / ALL of an unknown query.'),
+            ) . ')',
             $expression instanceof Exists => 'EXISTS (' . $this->renderQuery(
                 $this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.'),
                 ['1'],
@@ -1298,22 +1320,47 @@ final class Compilation
         return '(' . $this->renderQuery($child, [$ownAggregate ? $this->renderAggregate($child, $value) : $this->ref($child, $value)]) . ')';
     }
 
+    /**
+     * FILTER (WHERE …) is PostgreSQL's; elsewhere the value is CASE WHEN … THEN value END inside the
+     * aggregate, which skips the same rows (docs/functions.md).
+     */
     private function renderAggregate(Node $q, Aggregate $aggregate): string
     {
-        $function = match (true) {
-            $aggregate instanceof Count => 'COUNT',
-            $aggregate instanceof Sum => 'SUM',
-            $aggregate instanceof Avg => 'AVG',
-            $aggregate instanceof Min => 'MIN',
-            $aggregate instanceof Max => 'MAX',
-            default => throw new LogicException('No PostgreSQL rendering for ' . $aggregate::class),
-        };
+        $filter = $aggregate->filter === null ? null : $this->ref($q, $aggregate->filter);
+        $native = $filter !== null && $this->dialect->supportsAggregateFilter();
+        $value = $aggregate->value === null ? null : $this->ref($q, $aggregate->value);
 
-        if ($aggregate->value === null) {
-            return $function . '(*)';
+        if ($filter !== null && !$native) {
+            $value = 'CASE WHEN ' . $filter . ' THEN ' . ($value ?? '1') . ' END';
         }
 
-        return $function . '(' . ($aggregate->distinct ? 'DISTINCT ' : '') . $this->ref($q, $aggregate->value) . ')';
+        $distinct = $aggregate->distinct ? 'DISTINCT ' : '';
+
+        if ($aggregate instanceof StringAgg) {
+            $root = $this->root ?? $this;
+            $root->longConcat = true;
+            $order = array_map(
+                fn (Order $o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+                $aggregate->order,
+            );
+            $sql = $this->dialect->stringAgg($distinct . (string) $value, $this->dialect->literal($aggregate->separator), $order);
+        } else {
+            $function = match (true) {
+                $aggregate instanceof Count => 'COUNT',
+                $aggregate instanceof Sum => 'SUM',
+                $aggregate instanceof Avg => 'AVG',
+                $aggregate instanceof Min => 'MIN',
+                $aggregate instanceof Max => 'MAX',
+                $aggregate instanceof StdDev => 'STDDEV_SAMP',
+                $aggregate instanceof Variance => 'VAR_SAMP',
+                $aggregate instanceof BoolAnd => $this->dialect->boolAggregate(true),
+                $aggregate instanceof BoolOr => $this->dialect->boolAggregate(false),
+                default => throw new LogicException('No rendering for ' . $aggregate::class),
+            };
+            $sql = $function . '(' . ($value === null ? '*' : $distinct . $value) . ')';
+        }
+
+        return $native ? $sql . ' FILTER (WHERE ' . $filter . ')' : $sql;
     }
 
     /** The alias under which $child exposes a value to its parent, lifting it if needed (П2). */
@@ -1848,12 +1895,20 @@ final class Compilation
         }
 
         // 4. group by
-        $groupBy = array_map(fn ($g): string => $this->ref($q, $g->expression), $query->getGroupBy());
+        $grouping = $query->getGrouping();
+        $groupBy = $grouping === null ? array_map(fn ($g): string => $this->ref($q, $g->expression), $query->getGroupBy()) : [];
+        $keys = [];
 
         if ($q->groupedForParent || ($q->joinType === JoinType::Correlate && $q->kind === PlacementKind::Decorrelated)) {
             foreach ($q->keys as [$inner]) {
-                $groupBy[] = $this->ref($q, $inner);
+                $keys[] = $this->ref($q, $inner);
             }
+        }
+
+        if ($grouping !== null) {
+            $groupBy = [$this->groupingClause($q, $grouping[0], $grouping[1], $keys)];
+        } else {
+            array_push($groupBy, ...$keys);
         }
 
         // 5. having, order by
@@ -1891,6 +1946,7 @@ final class Compilation
 
         $sql .= $where === [] ? '' : ' WHERE ' . implode(' AND ', $where);
         $sql .= $groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $groupBy);
+        $sql .= $grouping !== null && $grouping[0] === 'ROLLUP' && !$this->dialect->supportsGroupingSets() ? ' WITH ROLLUP' : '';
         $sql .= $having === [] ? '' : ' HAVING ' . implode(' AND ', $having);
         $sql .= $orderBy === [] ? '' : ' ORDER BY ' . implode(', ', $orderBy);
         $sql .= $this->dialect->limitOffset($query->limit, $query->offset);
@@ -1920,6 +1976,34 @@ final class Compilation
         return ' FOR ' . $mode->value
             . ($aliases === [] ? '' : ' OF ' . implode(', ', $aliases))
             . ($wait === LockWait::Wait ? '' : ' ' . $wait->value);
+    }
+
+    /**
+     * ROLLUP (…), CUBE (…), GROUPING SETS (…) in PostgreSQL; MySQL has only … WITH ROLLUP, which rolls up
+     * every column it groups by — so not with keys a parent joins on, and no CUBE or GROUPING SETS (E15).
+     *
+     * @param list<list<\EugeneErg\Preparer\Type\AbstractType>> $sets
+     * @param list<string> $keys
+     */
+    private function groupingClause(Node $q, string $mode, array $sets, array $keys): string
+    {
+        $list = fn (array $set): string => implode(', ', array_map(fn ($v): string => $this->ref($q, $v->expression), $set));
+
+        if ($this->dialect->supportsGroupingSets()) {
+            $clause = $mode === 'GROUPING SETS'
+                ? 'GROUPING SETS (' . implode(', ', array_map(static fn (array $set): string => '(' . $list($set) . ')', $sets)) . ')'
+                : $mode . ' (' . $list($sets[0]) . ')';
+
+            return implode(', ', [...$keys, $clause]);
+        }
+
+        if ($mode !== 'ROLLUP' || $keys !== []) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, $mode === 'ROLLUP'
+                ? 'ROLLUP in a subquery joined on keys: MySQL would roll the keys up too.'
+                : $mode . ': MySQL has only WITH ROLLUP.');
+        }
+
+        return $list($sets[0]); // … WITH ROLLUP is added after the list
     }
 
     /** @return list<string> */
@@ -2072,6 +2156,12 @@ final class Compilation
             $call instanceof Concat => $this->dialect->concat($args),
             $call instanceof Now => 'NOW()',
             $call instanceof Random => $this->dialect->random(),
+            $call instanceof Call => $this->dialect->call(
+                $call->fn,
+                $call->option,
+                $args,
+                array_map(static fn (Expression $e): SqlType => $e->sqlType(), $call->arguments->toArray()),
+            ),
             $call instanceof Extract => $this->dialect->extract($call->part, $raw[0]),
             default => throw new LogicException('No rendering for ' . $call::class),
         };
