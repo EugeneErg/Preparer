@@ -215,6 +215,12 @@ final class DdlBuilder
         $b = $this->builder;
         $column = Column::of($this->type($b->first($node, 'type')));
         $check = null;
+        $said = array_filter($node->children, static fn ($c): bool => $c instanceof Token && in_array($c->name, ['notNull', 'nullable', 'primaryKey', 'identity', 'always'], true));
+
+        if ($said === []) {
+            // SQL lets NULL in unless told otherwise, our columns are required unless told otherwise: say which.
+            throw $b->error($node, sprintf('Write NULL or NOT NULL for "%s".', $this->name($node)));
+        }
 
         foreach ($node->children as $option) {
             if ($option instanceof Token) {

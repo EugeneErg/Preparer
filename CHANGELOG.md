@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Columns are NOT NULL by default**; `->nullable()` lets NULL in. In the string syntax a column says `NULL` or `NOT NULL` (a key and identity need not).
 - String syntax: `WITH` (a name read twice is `reuse()`), `WITH RECURSIVE`, window functions with `OVER`, `FOR UPDATE / SHARE … [OF …] [NOWAIT | SKIP LOCKED]`, `ON CONFLICT … DO NOTHING / DO UPDATE` with `excluded.col`, `random()`; a select item `x.col` is named `col`; two sources of one name in a query are refused.
 - A column reached through a source and through its handle from `of()` is one column of a shared WITH body.
 - Fixed: the generated name of a CHECK constraint depended on object ids, so it changed from run to run and could not be found again to drop; it now depends on the condition only.
