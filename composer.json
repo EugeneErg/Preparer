@@ -3,6 +3,22 @@
     "description": "Typed SQL query builder: sources and functions as objects, aliases and subquery plumbing computed automatically",
     "license": "MIT",
     "type": "library",
+    "keywords": [
+        "sql",
+        "query builder",
+        "postgresql",
+        "mysql",
+        "subquery",
+        "typed",
+        "phpstan"
+    ],
+    "homepage": "https://github.com/EugeneErg/Preparer",
+    "authors": [
+        {
+            "name": "EugeneErg",
+            "homepage": "https://github.com/EugeneErg"
+        }
+    ],
     "require": {
         "php": "^8.2",
         "eugene-erg/peg-parser": "^1.0",
@@ -22,14 +38,14 @@
             "Tests\\": "tests/"
         }
     },
-    "config": {
-        "sort-packages": true
-    },
     "extra": {
         "phpstan": {
             "includes": [
                 "extension.neon"
             ]
         }
+    },
+    "config": {
+        "sort-packages": true
     }
 }
