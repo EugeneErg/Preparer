@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- A query read more than once: `copy()` (evaluated again) and `reuse()` (the same rows), both full queries with `of($source)` for their sources; the compiler writes them through WITH where that keeps the meaning (`NOT MATERIALIZED` / `MATERIALIZED`), in place otherwise; several copies in reach without `of()` — E18: docs/queries.md.
+- Recursive queries: `Recursive::of()` (WITH RECURSIVE), with `copy()` / `reuse()`.
+- `Sql::random()`.
+- INTERSECT and EXCEPT (DISTINCT and ALL): `Union::intersect()`, `Union::except()`, also in the string syntax; MySQL before 8.0.31 gets the DISTINCT forms as [NOT] EXISTS.
+- Window functions over a query: `$q->window()->partitionBy()->orderBy()->rows()` with row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, first/last/nth_value and the aggregates; lifted out of their query like columns; E17 in their own query's filters.
+- Upsert: `onConflictDoNothing()`, `onConflictUpdate()` with `excluded()` and a condition; MySQL ON DUPLICATE KEY UPDATE only where the schema shows the key is the only one a new row can break.
+- MySQL UPDATE and upsert assignments are reordered so that every value reads the old row, as in PostgreSQL (before, `SET a = 0, b = a` gave b = 0 on MySQL); columns reading each other are refused (E15).
+- Locking reads: `lock(LockMode, LockWait, …$of)`.
+- Fixed: an aggregate of a subquery joined with ON counted the whole table and was joined wrongly; the ON is now the key of its grouped copy (E4 for other conditions), and an outer join gives COUNT 0, not NULL.
+- Fixed: an aggregate of a subquery that groups by itself, used outside, was taken from a cross-joined copy; it is now that subquery's own column.
+- `Connection::transaction()` with nested savepoints, isolation level, read-only and retries on serialization failures and deadlocks; `begin()`, `commit()`, `rollBack()`.
+
+## 0.3.0 — 2026-12-18
+
 - DDL for PostgreSQL and MySQL 8.0: CREATE TABLE (types, identity, defaults, primary/unique/foreign keys, CHECK), CREATE TABLE … AS query, ALTER TABLE (add/drop/rename/alter column, add/drop constraint), RENAME, TRUNCATE, DROP; indexes on columns and expressions; views and materialized views as sources; schemas: docs/ddl.md.
 - One schema for DDL and queries: a table built with columns types `$table->column` (StringType, NumericType…), and an unknown column is an error.
 - PHPStan extension: `$table->column` typed from the columns array, unknown columns reported.

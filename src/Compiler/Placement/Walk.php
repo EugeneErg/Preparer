@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
+use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Union;
@@ -104,7 +105,36 @@ final class Walk
                 [],
                 ...array_map(self::sources(...), $expression->arguments->toArray()),
             ),
+            $expression instanceof WindowFunction => array_merge(
+                [$expression->window->context],
+                ...array_map(self::sources(...), self::windowParts($expression)),
+            ),
             default => [],
+        };
+    }
+
+    /** @return list<Expression> what a window function reads: its arguments, partition and order */
+    public static function windowParts(WindowFunction $function): array
+    {
+        return [
+            ...$function->arguments,
+            ...($function->default === null ? [] : [$function->default]),
+            ...$function->window->partition,
+            ...array_map(static fn ($o): Expression => $o->value, $function->window->order),
+        ];
+    }
+
+    /** A window function of $context somewhere in the expression. */
+    public static function windowsOf(Expression $expression, SelectQuery $context): bool
+    {
+        return match (true) {
+            $expression instanceof WindowFunction => $expression->window->context === $context
+                || array_filter(self::windowParts($expression), static fn (Expression $e): bool => self::windowsOf($e, $context)) !== [],
+            $expression instanceof FunctionCall => $expression->arguments->any(
+                static fn (Expression $a): bool => self::windowsOf($a, $context),
+            ),
+            $expression instanceof Aggregate => $expression->value !== null && self::windowsOf($expression->value, $context),
+            default => false,
         };
     }
 
@@ -119,6 +149,7 @@ final class Walk
                 [],
                 ...array_map(self::subqueries(...), $expression->arguments->toArray()),
             ),
+            $expression instanceof WindowFunction => array_merge([], ...array_map(self::subqueries(...), self::windowParts($expression))),
             default => [],
         };
     }
@@ -130,6 +161,10 @@ final class Walk
             $expression instanceof FunctionCall => $expression->arguments->any(
                 static fn (Expression $a): bool => self::countsOf($a, $context),
             ),
+            $expression instanceof WindowFunction => array_filter(
+                self::windowParts($expression),
+                static fn (Expression $e): bool => self::countsOf($e, $context),
+            ) !== [],
             default => false,
         };
     }
@@ -158,5 +193,55 @@ final class Walk
         }
 
         return false;
+    }
+
+    /**
+     * @return list<string> names of the columns of $source the expression reads, also from inside its
+     *     subqueries (a correlated one reads them too)
+     */
+    public static function columnsOf(Expression $expression, Source $source): array
+    {
+        $found = match (true) {
+            $expression instanceof Field => $expression->source === $source ? [$expression->name] : [],
+            $expression instanceof Aggregate => $expression->value === null ? [] : self::columnsOf($expression->value, $source),
+            $expression instanceof FunctionCall => array_merge([], ...array_map(
+                static fn (Expression $a): array => self::columnsOf($a, $source),
+                $expression->arguments->toArray(),
+            )),
+            $expression instanceof WindowFunction => array_merge([], ...array_map(
+                static fn (Expression $a): array => self::columnsOf($a, $source),
+                self::windowParts($expression),
+            )),
+            $expression instanceof InQuery => self::columnsOf($expression->value, $source),
+            default => [],
+        };
+
+        foreach (self::subqueries($expression) as $subquery) {
+            foreach (self::subtreeExpressions($subquery) as $inner) {
+                array_push($found, ...self::columnsOf($inner, $source));
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /** @return list<Source> every source inside the query: its from() tree and the subqueries of its expressions */
+    public static function allSources(SelectQuery $query): array
+    {
+        $result = [];
+
+        foreach (self::subtreeSources($query) as $source) {
+            $result[] = $source;
+
+            if ($source instanceof SelectQuery) {
+                foreach (self::ownExpressions($source) as $expression) {
+                    foreach (self::subqueries($expression) as $subquery) {
+                        array_push($result, ...self::allSources($subquery));
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($result, SORT_REGULAR));
     }
 }

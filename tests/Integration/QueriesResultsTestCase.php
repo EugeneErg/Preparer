@@ -1,0 +1,267 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use EugeneErg\Preparer\Compiler\Compiler;
+use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\IsolationLevel;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Source\Recursive;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Union;
+use EugeneErg\Preparer\Sql;
+use PDO;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+
+/** WITH, INTERSECT/EXCEPT, windows, upserts, locks and transactions on a real database: docs/queries.md. */
+abstract class QueriesResultsTestCase extends TestCase
+{
+    private ?Connection $db = null;
+
+    private ?PDO $pdo = null;
+
+    abstract protected static function connect(): ?PDO;
+
+    /** A clean place for the tables of this test. */
+    abstract protected static function prepare(PDO $pdo): void;
+
+    /** Another compiler for the same database, to run what it emulates (MySQL before 8.0.31). */
+    protected function older(): ?Compiler
+    {
+        return null;
+    }
+
+    protected function setUp(): void
+    {
+        $pdo = static::connect();
+
+        if ($pdo === null) {
+            self::markTestSkipped('No database configured for ' . static::class . '.');
+        }
+
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        static::prepare($pdo);
+        $this->pdo = $pdo;
+        $this->db = new Connection($pdo);
+        $staff = self::staff();
+        $this->db()->execute(new DropTable([$staff], ifExists: true));
+        $this->db()->execute(new CreateTable($staff));
+
+        foreach ([['Boss', null, 'a', 50], ['Dev', 1, 'a', 30], ['Jr', 2, 'a', 10], ['Ops', 1, 'b', 30], ['QA', 4, 'b', 20]] as [$name, $boss, $team, $salary]) {
+            $this->db()->execute((new InsertQuery($staff))->set(['name' => $name, 'boss_id' => $boss, 'team' => $team, 'salary' => $salary]));
+        }
+    }
+
+    /**
+     * @return Table<array{id: Column<\EugeneErg\Preparer\Type\NumericType>, name: Column<\EugeneErg\Preparer\Type\StringType>,
+     *     boss_id: Column<\EugeneErg\Preparer\Type\NumericType>, team: Column<\EugeneErg\Preparer\Type\StringType>,
+     *     salary: Column<\EugeneErg\Preparer\Type\NumericType>}>
+     */
+    private static function staff(): Table
+    {
+        return new Table('q_staff', columns: [
+            'id' => Column::integer()->identity()->primaryKey(), // ids 1…5 in the order of setUp()
+            'name' => Column::varchar(20)->notNull()->unique(),
+            'boss_id' => Column::integer(),
+            'team' => Column::varchar(5)->notNull(),
+            'salary' => Column::integer()->notNull(),
+        ]);
+    }
+
+    #[TestDox('A query read twice (copy) through one WITH; WITH RECURSIVE: the chain of bosses')]
+    public function testCte(): void
+    {
+        $staff = self::staff();
+        $teams = (new SelectQuery())->from($staff)->groupBy($staff->team);
+        $teams->select(['team' => $staff->team, 'people' => $teams->count()]);
+        $other = $teams->copy();
+        $otherStaff = $other->of($staff);
+        $query = (new SelectQuery())->from($teams)
+            ->from($other, $otherStaff->team->notEquals($staff->team))
+            ->select(['team' => $staff->team, 'other' => $otherStaff->team, 'diff' => $teams->count()->minus($other->count())])
+            ->orderBy($staff->team);
+        self::assertSame(
+            [['team' => 'a', 'other' => 'b', 'diff' => 1], ['team' => 'b', 'other' => 'a', 'diff' => -1]],
+            $this->db()->fetchAll($query),
+        );
+
+        $staff = self::staff();
+        $chain = Recursive::of(
+            (new SelectQuery())->from($staff)->where($staff->name->equals('Jr'))
+                ->select(['id' => $staff->id, 'boss_id' => $staff->boss_id, 'depth' => Sql::value(0)]),
+            static function (Recursive $chain): SelectQuery {
+                $boss = self::staff();
+
+                return (new SelectQuery())->from($boss)->from($chain, $boss->id->equals($chain->getInteger('boss_id')))
+                    ->select(['depth' => $chain->getInteger('depth')->plus(1), 'id' => $boss->id, 'boss_id' => $boss->boss_id]);
+            },
+        );
+        $query = (new SelectQuery())->from($chain)->select(['id' => $chain->getInteger('id'), 'depth' => $chain->getInteger('depth')])
+            ->orderBy($chain->getInteger('depth'));
+        self::assertSame([['id' => 3, 'depth' => 0], ['id' => 2, 'depth' => 1], ['id' => 1, 'depth' => 2]], $this->db()->fetchAll($query));
+    }
+
+    #[TestDox('A random draw: copy() draws again, reuse() reads the same draw')]
+    public function testCopyAndReuse(): void
+    {
+        $draws = static function (bool $same): SelectQuery {
+            $staff = self::staff();
+            $draw = (new SelectQuery(limit: 1))->from($staff)->orderBy(Sql::random())->select(['id' => $staff->id]);
+            $again = $same ? $draw->reuse() : $draw->copy();
+
+            return (new SelectQuery())->from($draw)->from($again)->select(['a' => $staff->id, 'b' => $again->of($staff)->id]);
+        };
+        $differ = 0;
+
+        for ($i = 0; $i < 40; ++$i) {
+            $row = $this->db()->fetchOne($draws(true)) ?? [];
+            self::assertSame($row['a'] ?? null, $row['b'] ?? false, 'reuse() read another draw');
+            $row = $this->db()->fetchOne($draws(false)) ?? [];
+            $differ += ($row['a'] ?? null) === ($row['b'] ?? null) ? 0 : 1;
+        }
+
+        self::assertGreaterThan(0, $differ, 'copy() never drew again in 40 tries of 1 out of 5');
+    }
+
+    #[TestDox('INTERSECT and EXCEPT, DISTINCT and ALL; MySQL before 8.0.31 by [NOT] EXISTS')]
+    public function testSetOperators(): void
+    {
+        $part = static function (string $team): SelectQuery {
+            $staff = self::staff();
+
+            return (new SelectQuery())->from($staff)->where($staff->team->equals($team))->select(['salary' => $staff->salary]);
+        };
+        $read = function (Union $union, ?Compiler $compiler = null): array {
+            $query = (new SelectQuery())->from($union)->select(['salary' => $union->getInteger('salary')])->orderBy($union->getInteger('salary'));
+
+            return array_column((new Connection($this->pdo ?? throw new \LogicException('No PDO.'), $compiler))->fetchAll($query), 'salary');
+        };
+
+        foreach (array_filter([$this->older()]) + [-1 => null] as $compiler) {
+            self::assertSame([30], $read(Union::intersect(true, $part('a'), $part('b')), $compiler));
+            self::assertSame([10, 50], $read(Union::except(true, $part('a'), $part('b')), $compiler));
+        }
+
+        self::assertSame([30], $read(Union::intersect(false, $part('a'), $part('b'))));
+        self::assertSame([20], $read(Union::except(false, $part('b'), $part('a'))));
+    }
+
+    #[TestDox('Windows: top earner per team, running total, previous value, share of the team')]
+    public function testWindows(): void
+    {
+        $staff = self::staff();
+        $ranked = (new SelectQuery())->from($staff)->select(['name' => $staff->name]);
+        $byTeam = $ranked->window()->partitionBy($staff->team)->orderBy($staff->salary, desc: true);
+        $rank = $byTeam->rowNumber();
+        $top = (new SelectQuery())->from($ranked)->where($rank->equals(1))->select(['name' => $staff->name])->orderBy($staff->name);
+        self::assertSame([['name' => 'Boss'], ['name' => 'Ops']], $this->db()->fetchAll($top));
+
+        $staff = self::staff();
+        $query = (new SelectQuery())->from($staff);
+        $w = $query->window()->partitionBy($staff->team)->orderBy($staff->id);
+        $query->select([
+            'id' => $staff->id,
+            'running' => $w->sum($staff->salary),
+            'previous' => $w->lag($staff->salary, 1, 0),
+            'last' => $w->rows(null, null)->lastValue($staff->name),
+            'rank' => $query->window()->orderBy($staff->salary, desc: true)->denseRank(),
+        ])->orderBy($staff->id);
+
+        self::assertSame([
+            ['id' => 1, 'running' => '50', 'previous' => 0, 'last' => 'Jr', 'rank' => 1],
+            ['id' => 2, 'running' => '80', 'previous' => 50, 'last' => 'Jr', 'rank' => 2],
+            ['id' => 3, 'running' => '90', 'previous' => 30, 'last' => 'Jr', 'rank' => 4],
+            ['id' => 4, 'running' => '30', 'previous' => 0, 'last' => 'QA', 'rank' => 2],
+            ['id' => 5, 'running' => '50', 'previous' => 30, 'last' => 'QA', 'rank' => 3],
+        ], $this->db()->fetchAll($query));
+    }
+
+    #[TestDox('Upsert: insert or update by the name key, with a condition; do nothing; UPDATE reads the old row')]
+    public function testUpsert(): void
+    {
+        $staff = self::staff();
+        // id is generated, so the name is the only key a new row can break: MySQL may name it too
+        $hire = static fn (string $name, int $salary): InsertQuery => (new InsertQuery($staff))->set(['name' => $name, 'team' => 'c', 'salary' => $salary]);
+        $raise = $hire('Dev', 35);
+        $this->db()->execute($raise->onConflictUpdate(
+            ['name'],
+            ['salary' => $raise->excluded($staff->salary), 'team' => $staff->team->concat('+')],
+            $staff->salary->less($raise->excluded($staff->salary)),
+        ));
+        $lower = $hire('Ops', 1);
+        $this->db()->execute($lower->onConflictUpdate(['name'], ['salary' => $lower->excluded($staff->salary)], $staff->salary->less($lower->excluded($staff->salary))));
+        $this->db()->execute($hire('New', 5)->onConflictUpdate(['name'], ['salary' => 0]));
+        $this->db()->execute($hire('QA', 99)->onConflictDoNothing('name'));
+        $this->db()->execute($hire('Jr', 99)->onConflictDoNothing());
+
+        $staff = self::staff();
+        // salary is written first, yet boss_id gets the old salary (MySQL: the assignments are reordered)
+        $this->db()->execute((new UpdateQuery($staff))->set(['salary' => $staff->id, 'boss_id' => $staff->salary])->where($staff->id->in(1, 2)));
+
+        $staff = self::staff();
+        self::assertSame([
+            ['name' => 'Boss', 'team' => 'a', 'salary' => 1, 'boss_id' => 50],
+            ['name' => 'Dev', 'team' => 'a+', 'salary' => 2, 'boss_id' => 35],
+            ['name' => 'Jr', 'team' => 'a', 'salary' => 10, 'boss_id' => 2],
+            ['name' => 'New', 'team' => 'c', 'salary' => 5, 'boss_id' => null],
+            ['name' => 'Ops', 'team' => 'b', 'salary' => 30, 'boss_id' => 1],
+            ['name' => 'QA', 'team' => 'b', 'salary' => 20, 'boss_id' => 4],
+        ], $this->db()->fetchAll((new SelectQuery())->from($staff)->select([
+            'name' => $staff->name, 'team' => $staff->team, 'salary' => $staff->salary, 'boss_id' => $staff->boss_id,
+        ])->orderBy($staff->name)));
+    }
+
+    #[TestDox('Transactions: a failed inner one rolls back only itself; FOR UPDATE SKIP LOCKED')]
+    public function testTransactions(): void
+    {
+        $staff = self::staff();
+        $hire = static fn (int $id): InsertQuery => (new InsertQuery($staff))->set(['id' => $id, 'name' => 'n' . $id, 'team' => 't', 'salary' => 1]);
+
+        $this->db()->transaction(function (Connection $db) use ($hire): void {
+            $db->execute($hire(20));
+
+            try {
+                $db->transaction(static function (Connection $db) use ($hire): void {
+                    $db->execute($hire(21));
+
+                    throw new RuntimeException('inner');
+                });
+            } catch (RuntimeException) {
+            }
+
+            $db->transaction(static fn (Connection $db): int => $db->execute($hire(22)));
+        }, IsolationLevel::RepeatableRead);
+
+        try {
+            $this->db()->transaction(static function (Connection $db) use ($hire): void {
+                $db->execute($hire(23));
+
+                throw new RuntimeException('outer');
+            });
+        } catch (RuntimeException) {
+        }
+
+        $staff = self::staff();
+        $queue = (new SelectQuery())->from($staff)->where($staff->team->equals('t'))->select(['id' => $staff->id])
+            ->orderBy($staff->id)->lock(LockMode::Update, LockWait::SkipLocked, $staff);
+
+        self::assertSame([['id' => 20], ['id' => 22]], $this->db()->transaction(static fn (Connection $db): array => $db->fetchAll($queue)));
+        self::assertFalse($this->db()->inTransaction());
+    }
+
+    private function db(): Connection
+    {
+        return $this->db ?? throw new \LogicException('No connection.');
+    }
+}

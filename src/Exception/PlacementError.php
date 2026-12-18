@@ -22,6 +22,8 @@ enum PlacementError: string
     case TypeUnknown = 'E14';
     case FeatureNotSupported = 'E15';
     case ParamInDdl = 'E16';
+    case WindowInFilter = 'E17';
+    case AmbiguousCopy = 'E18';
 
     public function hint(): string
     {
@@ -40,6 +42,8 @@ enum PlacementError: string
             self::ReturningNotSupported => 'RETURNING exists only in PostgreSQL.',
             self::FeatureNotSupported => 'The dialect cannot do this, and it cannot be emulated without changing what it means.',
             self::ParamInDdl => 'DDL takes no parameters: give the value itself, not a :name to bind later.',
+            self::WindowInFilter => 'A window function exists only after its query filters and groups: put the query into from() of another and filter there on the value.',
+            self::AmbiguousCopy => 'Several copies of the query are in reach and the query itself is not: take the source through one of them, $copy->of($source).',
             self::TypeUnknown => 'The type is needed here: write the column typed, e.g. {$t->getString(\'name\')}.',
         };
     }
