@@ -6,7 +6,7 @@ Status: the object API is in place; the PostgreSQL compiler is being written tes
 
 - Rules and cases: [docs/placement.md](docs/placement.md)
 - Executable specification: `tests/Placement`
-- Previous code: branch `legacy-2023`
+- Previous code: tag `legacy-2023`
 
 ```bash
 composer install
