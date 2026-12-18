@@ -8,6 +8,12 @@ use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Expression\Function\Random;
+use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Query\Window;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
@@ -72,6 +78,16 @@ final class Builder
     /** @var array<string, true> */
     private array $usedBindings = [];
 
+    /**
+     * WITH names in reach, innermost last: lower-case name => what it is and how often it was read.
+     *
+     * @var list<array<string, CteEntry>>
+     */
+    private array $ctes = [];
+
+    /** While ON CONFLICT … DO UPDATE is built: the insert whose excluded.col is meant. */
+    private ?InsertQuery $conflicting = null;
+
     /** @param array<string, int|float|string|bool|null> $bindings */
     public function __construct(
         private readonly string $subject,
@@ -81,13 +97,17 @@ final class Builder
 
     public function statement(Node $root): Statement
     {
-        $node = $this->nodes($root)[0] ?? throw $this->error($root, 'Empty statement.');
+        $nodes = $this->nodes($root);
+        $with = ($nodes[0] ?? null)?->name === 'with' ? array_shift($nodes) : null;
+        $node = $nodes[0] ?? throw $this->error($root, 'Empty statement.');
+        $pushed = $this->pushWith($with);
         $result = match ($node->name) {
             'query' => $this->topQuery($node),
             'insert' => $this->insert($node),
             'update', 'delete' => $this->modifying($node),
             default => throw $this->error($node, 'Unexpected ' . $node->name . '.'),
         };
+        $this->popWith($pushed);
         $this->checkBindings($root);
 
         return $result;
@@ -116,6 +136,17 @@ final class Builder
     }
 
     private function query(Node $node, ?Scope $outer): SelectQuery|Union
+    {
+        $pushed = $this->pushWith($this->first($node, 'with', false));
+
+        try {
+            return $this->setOf($node, $outer);
+        } finally {
+            $this->popWith($pushed);
+        }
+    }
+
+    private function setOf(Node $node, ?Scope $outer): SelectQuery|Union
     {
         $selects = [$this->first($node, 'select')];
         $distinct = null;
@@ -180,9 +211,10 @@ final class Builder
         } else {
             $select = [];
 
-            foreach ($list as [$value, $alias]) {
+            foreach ($list as $i => [$value, $alias]) {
                 $alias ??= $value->expression instanceof Field ? $value->expression->name
-                    : throw $this->error($node, 'A computed column needs a name: write … AS name.');
+                    : ($this->writtenName($this->all($this->first($node, 'items'), 'item')[$i])
+                        ?? throw $this->error($node, 'A computed column needs a name: write … AS name.'));
                 $select[$alias] = $value;
             }
 
@@ -209,7 +241,202 @@ final class Builder
             );
         }
 
+        if (($lock = $this->first($node, 'lock', false)) !== null) {
+            $this->lock($lock, $query, $scope);
+        }
+
         return $query;
+    }
+
+    private function lock(Node $node, SelectQuery $query, Scope $scope): void
+    {
+        $mode = (string) preg_replace('/\s+/', ' ', strtoupper($this->token($node, 'mode')->value));
+        $wait = $node->get('wait');
+        $of = [];
+
+        foreach (($list = $this->first($node, 'of', false)) === null ? [] : $list->children as $target) {
+            if (!$target instanceof Token) {
+                continue;
+            }
+
+            if ($target->name === 'object') {
+                $source = $this->object($target);
+                $of[] = $source instanceof Source ? $source : throw $this->error($target, 'FOR … OF takes sources.');
+                continue;
+            }
+
+            $found = $scope->find($this->unquote($target->value));
+            $of[] = count($found) === 1 ? $found[0] : throw $this->error($target, sprintf('No source named "%s".', $target->value));
+        }
+
+        $query->lock(
+            LockMode::from(trim($mode)),
+            $wait instanceof Token ? LockWait::from((string) preg_replace('/\s+/', ' ', strtoupper(trim($wait->value)))) : LockWait::Wait,
+            ...$of,
+        );
+    }
+
+    // ------------------------------------------------------------ WITH
+
+    private function pushWith(?Node $with): bool
+    {
+        if ($with === null) {
+            return false;
+        }
+
+        $frame = [];
+
+        foreach ($this->all($with, 'cte') as $cte) {
+            $name = strtolower($this->unquote($this->tokens($cte, 'name')[0]->value));
+
+            if (isset($frame[$name])) {
+                throw $this->error($cte, sprintf('WITH names "%s" twice.', $name));
+            }
+
+            $frame[$name] = new CteEntry($cte, $with->get('recursive') !== null);
+        }
+
+        $this->ctes[] = $frame;
+
+        return true;
+    }
+
+    private function popWith(bool $pushed): void
+    {
+        if ($pushed) {
+            array_pop($this->ctes);
+        }
+    }
+
+    /**
+     * A WITH name read in FROM: the query the first time, its reuse() after — the same rows, as the
+     * databases compute a WITH entry read twice (docs/syntax.md). Null when no WITH has the name.
+     */
+    private function cte(string $name, Node $at): SelectQuery|Recursive|null
+    {
+        $key = strtolower($name);
+
+        for ($i = count($this->ctes) - 1; $i >= 0; --$i) {
+            if (!isset($this->ctes[$i][$key])) {
+                continue;
+            }
+
+            $entry = $this->ctes[$i][$key];
+
+            if ($entry->self !== null) {
+                return $entry->selfUses++ === 0 ? $entry->self : $entry->self->reuse();
+            }
+
+            if ($entry->building) {
+                throw $this->error($at, sprintf('"%s" reads itself: write WITH RECURSIVE.', $name));
+            }
+
+            if ($entry->built === null) {
+                $entry->building = true;
+                $entry->built = $this->buildCte($entry, $key);
+                $entry->building = false;
+            }
+
+            return $entry->uses++ === 0 ? $entry->built : $entry->built->reuse();
+        }
+
+        return null;
+    }
+
+    private function buildCte(CteEntry $entry, string $key): SelectQuery|Recursive
+    {
+        $cte = $entry->node;
+        $columns = ($list = $this->first($cte, 'columns', false)) === null
+            ? null
+            : array_map(fn (Token $t): string => $this->unquote($t->value), $this->tokens($list, 'name'));
+        $body = $this->first($cte, 'query');
+        $parts = [$this->first($body, 'select'), ...array_map(fn (Node $u): Node => $this->first($u, 'select'), $this->all($body, 'union'))];
+
+        if ($entry->recursive && count($parts) === 2 && $this->mentions($parts[1], $key)) {
+            $union = $this->all($body, 'union')[0];
+            $op = ($token = $union->get('op')) instanceof Token ? strtoupper(trim($token->value)) : 'UNION';
+
+            if ($op !== 'UNION') {
+                throw $this->error($union, 'A recursive query is anchor UNION [ALL] step.');
+            }
+
+            $anchor = $this->named($parts[0], $columns);
+            $names = array_map('strval', array_keys($anchor->getSelect()));
+            $step = $parts[1];
+
+            return Recursive::of(
+                $anchor,
+                function (Recursive $self) use ($entry, $step, $names): SelectQuery {
+                    $entry->self = $self;
+
+                    try {
+                        return $this->named($step, $names);
+                    } finally {
+                        $entry->self = null;
+                    }
+                },
+                $union->get('all') === null,
+            );
+        }
+
+        if (count($parts) === 1) {
+            return $this->named($parts[0], $columns);
+        }
+
+        // A union in WITH: read through a query over it, so that it can be read again.
+        $union = $this->setOf($body, null);
+        $names = [];
+
+        foreach ($union instanceof Union ? $union->parts : [$union] as $part) {
+            foreach (array_keys($part->getSelect()) as $name) {
+                $names[(string) $name] = true;
+            }
+        }
+
+        $names = array_keys($names);
+
+        if ($columns !== null && count($columns) !== count($names)) {
+            throw $this->error($cte, sprintf('%d column names for %d columns.', count($columns), count($names)));
+        }
+
+        $select = [];
+
+        foreach ($names as $i => $name) {
+            $select[$columns[$i] ?? $name] = AbstractType::of(new Field($union, $name, SqlType::Unknown));
+        }
+
+        return (new SelectQuery())->from($union)->select($select);
+    }
+
+    /** @param list<string>|null $names the columns, in the order of the select list; null — as written */
+    private function named(Node $select, ?array $names): SelectQuery
+    {
+        if ($names === null) {
+            return $this->select($select, null);
+        }
+
+        $items = [];
+        $query = $this->select($select, null, $items);
+
+        if (count($items ?? []) !== count($names)) {
+            throw $this->error($select, sprintf('%d column names for %d columns.', count($names), count($items ?? [])));
+        }
+
+        $query->select(array_combine($names, array_map(static fn (array $item): AbstractType => $item[0], $items ?? [])));
+
+        return $query;
+    }
+
+    /** The name is read somewhere in the node (a recursive step reads its own query). */
+    private function mentions(Node $node, string $key): bool
+    {
+        foreach ($node->children as $child) {
+            if ($child instanceof Token ? $child->name === 'name' && strtolower($this->unquote($child->value)) === $key : $this->mentions($child, $key)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function insert(Node $node): InsertQuery
@@ -248,10 +475,53 @@ final class Builder
             $insert->set(array_combine($columns, $expressions));
         }
         $scope = new Scope();
-        $scope->add($table, $table->getName());
+        $scope->add($table, $this->aliasOf($this->first($node, 'target')) ?? $table->getName());
+        $this->conflict($node, $insert, $scope);
         $this->returning($node, $scope, $insert->returning(...));
 
         return $insert;
+    }
+
+    /** ON CONFLICT [(key)] DO NOTHING | DO UPDATE SET … [WHERE …]; excluded.col is the row not inserted. */
+    private function conflict(Node $node, InsertQuery $insert, Scope $scope): void
+    {
+        $conflict = $this->first($node, 'conflict', false);
+
+        if ($conflict === null) {
+            return;
+        }
+
+        $key = ($list = $this->first($conflict, 'key', false)) === null
+            ? []
+            : array_map(fn (Token $t): string => $this->unquote($t->value), $this->tokens($list, 'name'));
+        $update = $this->first($conflict, 'doUpdate', false);
+
+        if ($update === null) {
+            $insert->onConflictDoNothing(...$key);
+
+            return;
+        }
+
+        if ($key === []) {
+            throw $this->error($conflict, 'DO UPDATE needs the key: ON CONFLICT (column, …).');
+        }
+
+        $this->conflicting = $insert;
+
+        try {
+            $set = [];
+
+            foreach ($this->all($update, 'assign') as $assign) {
+                [$column, $value] = $this->nodes($assign);
+                $names = $this->tokens($column, 'name');
+                $set[$this->unquote($names[count($names) - 1]->value)] = AbstractType::of($this->expr($value, $scope));
+            }
+
+            $where = $this->first($update, 'where', false);
+            $insert->onConflictUpdate($key, $set, $where === null ? null : $this->condition($where, $scope));
+        } finally {
+            $this->conflicting = null;
+        }
     }
 
     private function modifying(Node $node): ModifyingQuery
@@ -377,11 +647,14 @@ final class Builder
                 throw $this->error($node, 'This object is not a source: a table, a query, a union or Values.');
             }
         } else {
-            $source = new Table($this->unquote($first->value));
-            $alias ??= $source->getName();
+            $name = $this->unquote($first->value);
+            $source = $this->cte($name, $node) ?? new Table($name);
+            $alias ??= $name;
         }
 
-        $scope->add($source, $alias);
+        if (!$scope->add($source, $alias)) {
+            throw $this->error($node, sprintf('Two sources named "%s" in one query: give one of them another name with AS.', $alias));
+        }
 
         return $source;
     }
@@ -408,6 +681,7 @@ final class Builder
                 : $this->expr($parts[0], $scope),
             'paren' => $this->expr($parts[0], $scope),
             'exists' => $this->exists($node, $scope),
+            'window' => $this->window($node, $scope),
             'call' => $this->call($node, $scope),
             'case' => $this->caseWhen($node, $scope),
             'function' => $this->function($node, $scope),
@@ -536,7 +810,7 @@ final class Builder
     {
         $name = strtolower($this->token($node, 'function')->value);
         $arguments = $this->each($this->nodes($node), $scope);
-        $count = ['coalesce' => null, 'concat' => null, 'lower' => 1, 'upper' => 1, 'length' => 1, 'char_length' => 1, 'now' => 0, 'current_timestamp' => 0][$name] ?? null;
+        $count = ['coalesce' => null, 'concat' => null, 'lower' => 1, 'upper' => 1, 'length' => 1, 'char_length' => 1, 'now' => 0, 'current_timestamp' => 0, 'random' => 0, 'rand' => 0][$name] ?? null;
 
         if ($count !== null && count($arguments) !== $count) {
             throw $this->error($node, sprintf('%s takes %d argument(s).', strtoupper($name), $count));
@@ -552,6 +826,7 @@ final class Builder
             'lower' => new Lower(...$arguments),
             'upper' => new Upper(...$arguments),
             'length', 'char_length' => new Length(...$arguments),
+            'random', 'rand' => new Random(),
             default => new Now(),
         };
     }
@@ -578,6 +853,87 @@ final class Builder
         }
 
         return $result ?? throw $this->error($node, 'Empty expression.');
+    }
+
+    /** name(…) OVER (…): a window of the query being written (docs/queries.md, §3). */
+    private function window(Node $node, Scope $scope): Expression
+    {
+        $query = $scope->query ?? throw $this->error($node, 'A window function needs a query to run over.');
+        $name = strtoupper($this->token($node, 'function')->value);
+        $parts = $this->nodes($node);
+        $arguments = [];
+        $partition = [];
+        $order = [];
+        $frame = null;
+
+        foreach ($parts as $part) {
+            match ($part->name) {
+                'partition' => $partition = $this->each($this->nodes($part), $scope),
+                'order' => $order = array_map(function (Node $item) use ($scope): Order {
+                    $direction = $item->get('direction');
+
+                    return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc');
+                }, $this->all($part, 'orderItem')),
+                'frame' => $frame = $this->frame($part),
+                default => $arguments[] = $part,
+            };
+        }
+
+        $window = new Window($query, $partition, $order, $frame);
+        $values = $this->each($arguments, $scope);
+        $integer = function (int $i, int $default) use ($arguments, $values, $name): int {
+            if (!isset($values[$i])) {
+                return $default;
+            }
+
+            return $values[$i] instanceof Literal && is_int($values[$i]->value)
+                ? $values[$i]->value
+                : throw $this->error($arguments[$i], sprintf('%s takes a whole number here.', $name));
+        };
+        $arity = ['ROW_NUMBER' => [0, 0], 'RANK' => [0, 0], 'DENSE_RANK' => [0, 0], 'PERCENT_RANK' => [0, 0], 'CUME_DIST' => [0, 0],
+            'NTILE' => [1, 1], 'LAG' => [1, 3], 'LEAD' => [1, 3], 'FIRST_VALUE' => [1, 1], 'LAST_VALUE' => [1, 1], 'NTH_VALUE' => [2, 2],
+            'COUNT' => [0, 1], 'SUM' => [1, 1], 'AVG' => [1, 1], 'MIN' => [1, 1], 'MAX' => [1, 1]][$name] ?? [0, 0];
+
+        if (count($values) < $arity[0] || count($values) > $arity[1] || ($node->get('star') !== null && $name !== 'COUNT')) {
+            throw $this->error($node, sprintf('%s takes %s argument(s).', $name, $arity[0] === $arity[1] ? $arity[0] : $arity[0] . '–' . $arity[1]));
+        }
+
+        $type = $values[0] ?? null;
+
+        return match ($name) {
+            'ROW_NUMBER', 'RANK', 'DENSE_RANK' => new WindowFunction($name, $window, SqlType::Integer),
+            'PERCENT_RANK', 'CUME_DIST' => new WindowFunction($name, $window, SqlType::Float),
+            'NTILE' => new WindowFunction($name, $window, SqlType::Integer, [], [max(1, $integer(0, 1))]),
+            'LAG', 'LEAD' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [$integer(1, 1)], $values[2] ?? null),
+            'NTH_VALUE' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [max(1, $integer(1, 1))]),
+            'COUNT' => new WindowFunction($name, $window, SqlType::Integer, $type === null ? [] : [$type]),
+            'SUM', 'AVG' => new WindowFunction($name, $window, SqlType::Numeric, [$values[0]]),
+            default => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]]),
+        };
+    }
+
+    /** @return array{string, int|null, int|null} */
+    private function frame(Node $node): array
+    {
+        $bounds = array_map(function (Node $bound): array {
+            $text = strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($bound, 'bound')->value)));
+
+            return match (true) {
+                $text === 'unbounded preceding' => [null, 'start'],
+                $text === 'unbounded following' => [null, 'end'],
+                $text === 'current row' => [0, null],
+                str_ends_with($text, 'preceding') => [-(int) $text, null],
+                default => [(int) $text, null],
+            };
+        }, $this->all($node, 'bound'));
+        $start = $bounds[0];
+        $end = $bounds[1] ?? [0, null]; // ROWS n PRECEDING: up to the current row
+
+        if ($start[1] === 'end' || $end[1] === 'start') {
+            throw $this->error($node, 'A frame starts before it ends: UNBOUNDED PRECEDING first, UNBOUNDED FOLLOWING last.');
+        }
+
+        return [strtoupper($this->token($node, 'unit')->value), $start[0], $end[0]];
     }
 
     private function exists(Node $node, Scope $scope): Exists
@@ -667,6 +1023,12 @@ final class Builder
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
             $object instanceof Values, $object instanceof Union => new Field($object, $name, SqlType::Unknown),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
+            // A second reading of a query (WITH read twice): its own column, not the first reading's sources.
+            $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() => new Field(
+                $object,
+                $name,
+                ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression->sqlType(),
+            ),
             $object instanceof SelectQuery => ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression,
             default => throw $this->error($node, 'This object has no columns.'),
         };
@@ -676,6 +1038,10 @@ final class Builder
     private function column(Node $node, Scope $scope): Expression
     {
         $names = array_map(fn (Token $t): string => $this->unquote($t->value), $this->tokens($node, 'name'));
+
+        if (count($names) === 2 && $this->conflicting !== null && strtolower($names[0]) === 'excluded') {
+            return $this->conflicting->excluded(AbstractType::of($this->property($this->conflicting->into, $names[1], $node)))->expression;
+        }
 
         if (count($names) === 2) {
             $sources = $scope->find($names[0]);
@@ -765,6 +1131,30 @@ final class Builder
             $node->children,
             static fn ($c): bool => $c instanceof Node && $c->name === $name,
         ));
+    }
+
+    /** x.name or name as a whole select item: its column is called name, as in SQL. */
+    private function writtenName(Node $item): ?string
+    {
+        $node = $this->nodes($item)[0] ?? null;
+
+        while ($node !== null && !in_array($node->name, ['column', 'reference'], true)) {
+            $children = $this->nodes($node);
+
+            if (count($children) !== 1 || $node->children !== $children && array_filter($node->children, static fn ($c): bool => $c instanceof Token) !== []) {
+                return null; // an operator or a function: no name of its own
+            }
+
+            $node = $children[0];
+        }
+
+        if ($node === null) {
+            return null;
+        }
+
+        $names = $node->name === 'column' ? $this->tokens($node, 'name') : $this->tokens($this->nodes($node)[0] ?? $node, 'name');
+
+        return $names === [] ? null : $this->unquote($names[count($names) - 1]->value);
     }
 
     /** The name given with AS (or without it) to a select item. */
