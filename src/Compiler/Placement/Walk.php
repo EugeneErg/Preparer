@@ -7,7 +7,6 @@ namespace EugeneErg\Preparer\Compiler\Placement;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Expression\InQuery;
-use EugeneErg\Preparer\Expression\Quantified;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
@@ -100,7 +99,7 @@ final class Walk
                 [$expression->context],
                 ...array_map(self::sources(...), $expression->parts()),
             ),
-            $expression instanceof Exists, $expression instanceof Quantified => [$expression->query],
+            $expression instanceof Exists => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::sources($expression->value)],
             $expression instanceof FunctionCall => array_merge(
                 [],
@@ -143,7 +142,7 @@ final class Walk
     public static function subqueries(Expression $expression): array
     {
         return match (true) {
-            $expression instanceof Exists, $expression instanceof Quantified => [$expression->query],
+            $expression instanceof Exists => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::subqueries($expression->value)],
             $expression instanceof Aggregate => array_merge([], ...array_map(self::subqueries(...), $expression->parts())),
             $expression instanceof FunctionCall => array_merge(

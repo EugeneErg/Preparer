@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Expression\Aggregate\StdDev;
 use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Variance;
 use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
@@ -272,6 +273,24 @@ final class SelectQuery implements Source, Statement
     public function exists(): BooleanType
     {
         return new BooleanType(new Exists($this));
+    }
+
+    /**
+     * TRUE when the condition holds for every row of this query (also when there are none), FALSE
+     * otherwise — never NULL: a row where it is unknown (a NULL in it) fails, as in Assert's each().
+     * The condition reads this query's sources and the outer ones: $books->every($t->price->less($b->price)).
+     */
+    public function every(BooleanType $condition): BooleanType
+    {
+        $rows = (new self())->from($this)->where(new BooleanType(new Call(Func::IsNotTrue, SqlType::Boolean, null, $condition->expression)));
+
+        return new BooleanType(new Not(new Exists($rows)));
+    }
+
+    /** TRUE when the condition holds for some row of this query, FALSE otherwise (no rows, or unknown everywhere). */
+    public function some(BooleanType $condition): BooleanType
+    {
+        return new BooleanType(new Exists((new self())->from($this)->where($condition)));
     }
 
     /** COUNT over the rows of this query, wherever it is used (Р1). 0 over no rows. */

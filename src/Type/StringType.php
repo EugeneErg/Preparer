@@ -53,6 +53,31 @@ final readonly class StringType extends AbstractType
         return new BooleanType(new Call(Func::Ilike, SqlType::Boolean, null, $this->expression, $this->operand($pattern)));
     }
 
+    /**
+     * Matches the regular expression somewhere in the text. The common part of both engines is safe:
+     * classes [a-z], \d \w \s, anchors, groups, alternation, quantifiers. PostgreSQL has its own engine,
+     * MySQL 8 ICU: look-behind, possessive quantifiers and Unicode properties differ.
+     */
+    public function matches(self|string $pattern, bool $ignoreCase = false): BooleanType
+    {
+        return new BooleanType(new Call(Func::RegexMatch, SqlType::Boolean, $ignoreCase ? 'i' : 'c', $this->expression, $this->operand($pattern)));
+    }
+
+    /**
+     * Every match replaced (PostgreSQL alone would replace the first). In $replacement $1 is a group,
+     * $0 the whole match, \$ a dollar and \\ a backslash, in both databases.
+     */
+    public function replaceMatches(self|string $pattern, string $replacement, bool $ignoreCase = false): self
+    {
+        return new self(new Call(Func::RegexReplace, SqlType::String, ($ignoreCase ? 'i' : 'c') . $replacement, $this->expression, $this->operand($pattern)));
+    }
+
+    /** The first match, whole (not its first group, as PostgreSQL's SUBSTRING … FROM would give); NULL when none. */
+    public function firstMatch(self|string $pattern, bool $ignoreCase = false): self
+    {
+        return new self(new Call(Func::RegexSubstr, SqlType::String, $ignoreCase ? 'i' : 'c', $this->expression, $this->operand($pattern)));
+    }
+
     /** From the $from-th character (1-based), $length of them or to the end. */
     public function substring(NumericType|int $from, NumericType|int|null $length = null): self
     {

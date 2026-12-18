@@ -55,22 +55,22 @@ final readonly class DateTimeType extends AbstractType
         return new NumericType(new Extract($part, $this->expression));
     }
 
-    public function greater(self|DateTimeInterface|Quantifier $value): BooleanType
+    public function greater(self|DateTimeInterface $value): BooleanType
     {
         return new BooleanType(new Greater($this->expression, $this->operand($value)));
     }
 
-    public function greaterOrEquals(self|DateTimeInterface|Quantifier $value): BooleanType
+    public function greaterOrEquals(self|DateTimeInterface $value): BooleanType
     {
         return new BooleanType(new GreaterOrEquals($this->expression, $this->operand($value)));
     }
 
-    public function less(self|DateTimeInterface|Quantifier $value): BooleanType
+    public function less(self|DateTimeInterface $value): BooleanType
     {
         return new BooleanType(new Less($this->expression, $this->operand($value)));
     }
 
-    public function lessOrEquals(self|DateTimeInterface|Quantifier $value): BooleanType
+    public function lessOrEquals(self|DateTimeInterface $value): BooleanType
     {
         return new BooleanType(new LessOrEquals($this->expression, $this->operand($value)));
     }
@@ -93,16 +93,24 @@ final readonly class DateTimeType extends AbstractType
     }
 
     /**
-     * This minus $other, in whole $units: Day counts calendar days (dates only); Second, Minute, Hour and
-     * Week count elapsed time, cut toward zero. Months and years are not counted alike by the databases.
+     * This minus $other in whole units, as PHP's DateTime::diff counts: the most n with
+     * $other->plus(n, $unit) ≤ this (negative when this is earlier). January 31 → February 28 is 1 month,
+     * because plus() gives February 28; 13:00 → 12:00 the next day is 0 days.
      */
     public function diff(self|DateTimeInterface $other, TimeUnit $unit): NumericType
     {
-        if (!in_array($unit, [TimeUnit::Second, TimeUnit::Minute, TimeUnit::Hour, TimeUnit::Day, TimeUnit::Week], true)) {
-            throw new \InvalidArgumentException('diff() counts seconds, minutes, hours, days or weeks.');
-        }
-
         return new NumericType(new Call(Func::Diff, SqlType::Integer, $unit->value, $this->expression, $this->operand($other)));
+    }
+
+    /**
+     * Unit boundaries crossed from $other to this: January 31 → February 1 is 1 month, 23:59 → 00:01 is
+     * 1 day. For reports by period; diff() is for time passed.
+     */
+    public function calendarDiff(self|DateTimeInterface $other, TimeUnit $unit): NumericType
+    {
+        $other = $other instanceof self ? $other : new self($this->operand($other));
+
+        return $this->truncate($unit)->diff($other->truncate($unit), $unit);
     }
 
     /** 1 for Monday … 7 for Sunday (ISO). */
