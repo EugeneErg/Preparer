@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Postgres;
 
-use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
@@ -69,7 +69,7 @@ final class Walk
     {
         return match (true) {
             $expression instanceof Field => [$expression->source],
-            $expression instanceof Count => array_merge(
+            $expression instanceof Aggregate => array_merge(
                 [$expression->context],
                 $expression->value === null ? [] : self::sources($expression->value),
             ),
@@ -84,7 +84,7 @@ final class Walk
     public static function countsOf(Expression $expression, SelectQuery $context): bool
     {
         return match (true) {
-            $expression instanceof Count => $expression->context === $context,
+            $expression instanceof Aggregate => $expression->context === $context,
             $expression instanceof FunctionCall => $expression->arguments->any(
                 static fn (Expression $a): bool => self::countsOf($a, $context),
             ),
