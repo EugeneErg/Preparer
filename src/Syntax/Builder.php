@@ -52,6 +52,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Cte;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\UnionPart;
@@ -118,15 +119,24 @@ final class Builder
     {
         $selects = [$this->first($node, 'select')];
         $distinct = null;
+        $operator = null;
 
         foreach ($this->all($node, 'union') as $union) {
             $selects[] = $this->first($union, 'select');
             $all = $union->get('all') !== null;
+            $op = ($token = $union->get('op')) instanceof Token ? strtoupper(trim($token->value)) : 'UNION';
+            $written = $op . ($all ? ' ALL' : '');
 
-            if ($distinct !== null && $distinct === $all) {
-                throw $this->error($union, 'UNION and UNION ALL are mixed; write one of them.');
+            if ($operator !== null && $operator !== $op) {
+                // INTERSECT binds tighter than the others in SQL; we do not make the reader remember it.
+                throw $this->error($union, sprintf('%s and %s are mixed; put one of them into FROM (…).', $operator, $op));
             }
 
+            if ($distinct !== null && $distinct === $all) {
+                throw $this->error($union, sprintf('%s and %s are mixed; write one of them.', $op, $written === $op ? $op . ' ALL' : $op));
+            }
+
+            $operator = $op;
             $distinct = !$all;
         }
 
@@ -134,7 +144,15 @@ final class Builder
             return $this->select($selects[0], $outer);
         }
 
-        return new Union($distinct ?? false, ...array_map(fn (Node $s): SelectQuery => $this->select($s, $outer), $selects));
+        $parts = array_map(fn (Node $s): SelectQuery => $this->select($s, $outer), $selects);
+
+        $distinct = (bool) $distinct;
+
+        return match ($operator) {
+            'INTERSECT' => Union::intersect($distinct, ...$parts),
+            'EXCEPT' => Union::except($distinct, ...$parts),
+            default => new Union($distinct, ...$parts),
+        };
     }
 
     /**
@@ -646,7 +664,7 @@ final class Builder
     private function property(object $object, string $name, Node $node): Expression
     {
         return match (true) {
-            $object instanceof Table, $object instanceof View => $object->__get($name)->expression,
+            $object instanceof Table, $object instanceof View, $object instanceof Cte => $object->__get($name)->expression,
             $object instanceof Values, $object instanceof Union => new Field($object, $name, SqlType::Unknown),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
             $object instanceof SelectQuery => ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression,

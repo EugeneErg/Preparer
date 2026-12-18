@@ -6,6 +6,9 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -176,5 +179,40 @@ final class PostgresDialect implements Dialect
     public function renameTo(string $name, ?string $schema): string
     {
         return $this->quote($name);
+    }
+
+    public function withInsideInsert(): bool
+    {
+        return false;
+    }
+
+    public function supportsSetOperator(SetOperator $operator): bool
+    {
+        return true;
+    }
+
+    public function nullSafeEquals(string $left, string $right): string
+    {
+        return "$left IS NOT DISTINCT FROM $right";
+    }
+
+    public function supportsOnConflict(): bool
+    {
+        return true;
+    }
+
+    public function supportsRowAlias(): bool
+    {
+        return true;
+    }
+
+    public function assignsInOrder(): bool
+    {
+        return false;
+    }
+
+    public function supportsLock(LockMode $mode, LockWait $wait): bool
+    {
+        return true;
     }
 }

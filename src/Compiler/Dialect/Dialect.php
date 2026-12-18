@@ -6,6 +6,9 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\Preparer\Enum\SqlType;
 
 /**
@@ -91,4 +94,24 @@ interface Dialect
      * @return array{string, string} [body, text after the alias: a column list or ""]
      */
     public function values(array $rows, array $columns): array;
+
+    /** INSERT INTO t (…) WITH … SELECT (MySQL) rather than WITH … INSERT INTO t (…) SELECT. */
+    public function withInsideInsert(): bool;
+
+    /** INTERSECT / EXCEPT exist (MySQL from 8.0.31). */
+    public function supportsSetOperator(SetOperator $operator): bool;
+
+    /** Equal, NULL counting as equal to NULL. */
+    public function nullSafeEquals(string $left, string $right): string;
+
+    /** INSERT … ON CONFLICT (PostgreSQL); otherwise ON DUPLICATE KEY UPDATE. */
+    public function supportsOnConflict(): bool;
+
+    /** INSERT … VALUES (…) AS alias, to name the new row (MySQL 8.0.19). */
+    public function supportsRowAlias(): bool;
+
+    /** SET a = …, b = …: each value sees the columns assigned before it (MySQL), not the old row. */
+    public function assignsInOrder(): bool;
+
+    public function supportsLock(LockMode $mode, LockWait $wait): bool;
 }

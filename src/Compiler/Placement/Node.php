@@ -48,6 +48,9 @@ final class Node
 
     public bool $unionKey = false;
 
+    /** Columns are written with this instead of the alias (the table name of an upsert's target). */
+    public ?string $qualifier = null;
+
     /** For a compiler-made copy: the node it copies. */
     public ?Node $originalOf = null;
 

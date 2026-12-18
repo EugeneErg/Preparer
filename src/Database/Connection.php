@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Enum\IsolationLevel;
 use EugeneErg\Preparer\Query\Statement;
 use LogicException;
 use PDO;
@@ -27,6 +28,9 @@ use PDOStatement;
 final class Connection
 {
     private readonly Compiler $compiler;
+
+    /** @var list<string|null> what begin() opened, innermost last: null — the transaction, else a savepoint */
+    private array $levels = [];
 
     public function __construct(
         private readonly PDO $pdo,
@@ -125,6 +129,135 @@ final class Connection
         }
 
         return 0;
+    }
+
+    /**
+     * Runs $work in a transaction: committed when it returns, rolled back when it throws.
+     * Inside another transaction it is a savepoint: its own failure rolls back only its own changes.
+     *
+     * $attempts: the whole transaction is run again (up to that many times in all) when the database
+     * aborts it to resolve a conflict — a serialization failure or a deadlock (SQLSTATE 40001, 40P01).
+     * Only for the outermost one: a savepoint cannot be retried alone, the outer transaction is gone.
+     *
+     * @template T
+     * @param callable(self): T $work
+     * @return T
+     */
+    public function transaction(
+        callable $work,
+        ?IsolationLevel $isolation = null,
+        bool $readOnly = false,
+        int $attempts = 1,
+    ): mixed {
+        if ($this->pdo->inTransaction() && ($isolation !== null || $readOnly || $attempts > 1)) {
+            throw new LogicException('Isolation, read-only and retries are set on the outermost transaction only.');
+        }
+
+        for ($attempt = 1; ; ++$attempt) {
+            $this->begin($isolation, $readOnly);
+
+            try {
+                $result = $work($this);
+                $this->commit();
+
+                return $result;
+            } catch (\Throwable $e) {
+                $this->rollBack();
+
+                if ($attempt >= $attempts || !self::isConflict($e)) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    /** Opens a transaction, or a savepoint inside the one already open. Prefer transaction(). */
+    public function begin(?IsolationLevel $isolation = null, bool $readOnly = false): void
+    {
+        $characteristics = array_filter([
+            $isolation === null ? null : 'ISOLATION LEVEL ' . $isolation->value,
+            $readOnly ? 'READ ONLY' : null,
+        ]);
+
+        if ($this->pdo->inTransaction()) {
+            if ($characteristics !== []) {
+                throw new LogicException('A transaction is already open: its isolation cannot change.');
+            }
+
+            $this->levels[] = $savepoint = 'preparer_' . count($this->levels);
+            $this->statement('SAVEPOINT ' . $savepoint);
+
+            return;
+        }
+
+        $postgres = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql';
+        $set = 'SET TRANSACTION ' . implode(', ', $characteristics);
+
+        if (!$postgres && $characteristics !== []) {
+            $this->statement($set); // MySQL: for the next transaction
+        }
+
+        $this->pdo->beginTransaction();
+        $this->levels = [null];
+
+        if ($postgres && $characteristics !== []) {
+            $this->statement(str_replace(', ', ' ', $set)); // PostgreSQL: first thing inside it
+        }
+    }
+
+    public function commit(): void
+    {
+        $savepoint = array_pop($this->levels);
+
+        if ($savepoint !== null) {
+            $this->statement('RELEASE SAVEPOINT ' . $savepoint);
+
+            return;
+        }
+
+        $this->levels = [];
+        $this->pdo->commit();
+    }
+
+    public function rollBack(): void
+    {
+        $savepoint = array_pop($this->levels);
+
+        if ($savepoint !== null) {
+            $this->statement('ROLLBACK TO SAVEPOINT ' . $savepoint);
+            $this->statement('RELEASE SAVEPOINT ' . $savepoint);
+
+            return;
+        }
+
+        $this->levels = [];
+
+        if ($this->pdo->inTransaction()) {
+            $this->pdo->rollBack();
+        }
+    }
+
+    public function inTransaction(): bool
+    {
+        return $this->pdo->inTransaction();
+    }
+
+    private function statement(string $sql): void
+    {
+        $this->run(new CompiledQuery($sql));
+    }
+
+    private static function isConflict(\Throwable $e): bool
+    {
+        for (; $e !== null; $e = $e->getPrevious()) {
+            $state = $e instanceof QueryException ? $e->sqlState() : ($e instanceof PDOException ? (string) ($e->errorInfo[0] ?? $e->getCode()) : null);
+
+            if (in_array($state, ['40001', '40P01'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param array<string, int|float|string|bool|null> $bind */
