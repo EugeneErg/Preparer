@@ -24,6 +24,16 @@ final class MySqlDialect implements Dialect
     {
     }
 
+    public function family(): string
+    {
+        return 'mysql';
+    }
+
+    public function atLeast(string $version): bool
+    {
+        return version_compare($this->version, $version, '>=');
+    }
+
     public function quote(string $identifier): string
     {
         return '`' . str_replace('`', '``', $identifier) . '`';
