@@ -11,9 +11,9 @@ use EugeneErg\Preparer\Query\SelectQuery;
 /** Of the same type as the value; NULL over an empty set. */
 final readonly class Max extends Aggregate
 {
-    public function __construct(SelectQuery $context, Expression $value)
+    public function __construct(SelectQuery $context, Expression $value, bool $distinct = false, ?Expression $filter = null)
     {
-        parent::__construct($context, $value);
+        parent::__construct($context, $value, $distinct, $filter);
     }
 
     public function sqlType(): SqlType

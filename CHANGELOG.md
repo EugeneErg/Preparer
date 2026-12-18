@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Functions with one meaning in both databases: numbers (`round` halves away from zero, `mod`, `power`, casts), strings (`ilike`, `substring`, `trim`, `replace`, `position`, padding…), `nullIf`, `Sql::greatest/least` (NULLs skipped), dates (`truncate`, `plus/minus` by `TimeUnit`, `diff` in whole units, `dayOfWeek`, `Sql::currentDate()`); `Sql::all()` / `Sql::any()` of a subquery: docs/functions.md.
+- Aggregates: `filter:` on every one (FILTER, or CASE in MySQL), `stringAgg` with order and separator (MySQL's GROUP_CONCAT limit lifted for the statement), `boolAnd`, `boolOr`, `stdDev`, `variance`.
+- GROUP BY `ROLLUP` (also MySQL), `CUBE` and `GROUPING SETS` (PostgreSQL), `grouping()`.
+- All of it in the string syntax: the function names, `CAST(x AS type)`, `ILIKE`, `INTERVAL`, `datediff` / `timestampdiff`, `extract(isodow …)`, `string_agg` / `group_concat`, `FILTER (WHERE …)`, `ANY / ALL (…)`, the grouping forms.
 - **Columns are NOT NULL by default**; `->nullable()` lets NULL in. In the string syntax a column says `NULL` or `NOT NULL` (a key and identity need not).
 - String syntax: `WITH` (a name read twice is `reuse()`), `WITH RECURSIVE`, window functions with `OVER`, `FOR UPDATE / SHARE … [OF …] [NOWAIT | SKIP LOCKED]`, `ON CONFLICT … DO NOTHING / DO UPDATE` with `excluded.col`, `random()`; a select item `x.col` is named `col`; two sources of one name in a query are refused.
 - A column reached through a source and through its handle from `of()` is one column of a shared WITH body.

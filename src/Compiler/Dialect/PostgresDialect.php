@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -242,5 +243,58 @@ final class PostgresDialect implements Dialect
     public function random(): string
     {
         return 'random()';
+    }
+
+    public function call(Func $fn, ?string $option, array $args, array $types): string
+    {
+        $a = $args[0] ?? '';
+        $b = $args[1] ?? '';
+
+        return match ($fn) {
+            // round(double, n) does not exist: by numeric, which rounds halves away from zero as MySQL's DECIMAL does
+            Func::Round => count($args) === 1 ? "ROUND($a)" : "ROUND(CAST($a AS numeric), $b)",
+            Func::Ilike => "($a ILIKE $b)",
+            Func::Cast => 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
+            Func::CurrentDate => 'CURRENT_DATE',
+            Func::Position => "POSITION($a IN $b)",
+            // SUBSTRING(text, ?, ?) with untyped parameters is the regular-expression form: FROM … FOR … is not
+            Func::Substring => "SUBSTRING($a FROM CAST($b AS integer)" . (isset($args[2]) ? ' FOR CAST(' . $args[2] . ' AS integer)' : '') . ')',
+            Func::DateTrunc => "DATE_TRUNC('" . $option . "', $a)",
+            Func::AddInterval => '(' . $a . ' + ' . $b . " * INTERVAL '" . match ($option) {
+                'quarter' => '3 month',
+                default => '1 ' . $option,
+            } . "')",
+            Func::Diff => match ($option) {
+                'day' => "(CAST($a AS date) - CAST($b AS date))",
+                default => "CAST(TRUNC(EXTRACT(EPOCH FROM ($a - $b)) / " . ['second' => 1, 'minute' => 60, 'hour' => 3600, 'week' => 604800][$option ?? 'second'] . ') AS bigint)',
+            },
+            Func::DayOfWeek => "CAST(EXTRACT(ISODOW FROM $a) AS integer)",
+            default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
+        };
+    }
+
+    public function supportsAggregateFilter(): bool
+    {
+        return true;
+    }
+
+    public function stringAgg(string $value, string $separator, array $order): string
+    {
+        return 'STRING_AGG(CAST(' . $value . ' AS text), ' . $separator . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ')';
+    }
+
+    public function boolAggregate(bool $and): string
+    {
+        return $and ? 'BOOL_AND' : 'BOOL_OR';
+    }
+
+    public function longConcatHint(): string
+    {
+        return '';
+    }
+
+    public function supportsGroupingSets(): bool
+    {
+        return true;
     }
 }

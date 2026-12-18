@@ -17,12 +17,21 @@ abstract readonly class Aggregate implements Expression
         public SelectQuery $context,
         public ?Expression $value = null,
         public bool $distinct = false,
+        /** Only the rows where it holds: FILTER (WHERE …), or CASE inside the aggregate where there is none. */
+        public ?Expression $filter = null,
     ) {
+    }
+
+    /** @return list<Expression> what it reads besides its query: the value, the filter, the order */
+    public function parts(): array
+    {
+        return array_values(array_filter([$this->value, $this->filter]));
     }
 
     public function identity(): string
     {
         return static::class . '#' . spl_object_id($this->context)
-            . '(' . ($this->distinct ? 'distinct ' : '') . ($this->value?->identity() ?? '*') . ')';
+            . '(' . ($this->distinct ? 'distinct ' : '') . ($this->value?->identity() ?? '*') . ')'
+            . ($this->filter === null ? '' : ' filter ' . $this->filter->identity());
     }
 }

@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Compiler\Placement;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Expression\InQuery;
+use EugeneErg\Preparer\Expression\Quantified;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
@@ -97,9 +98,9 @@ final class Walk
             $expression instanceof Field => [$expression->source],
             $expression instanceof Aggregate => array_merge(
                 [$expression->context],
-                $expression->value === null ? [] : self::sources($expression->value),
+                ...array_map(self::sources(...), $expression->parts()),
             ),
-            $expression instanceof Exists => [$expression->query],
+            $expression instanceof Exists, $expression instanceof Quantified => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::sources($expression->value)],
             $expression instanceof FunctionCall => array_merge(
                 [],
@@ -133,7 +134,7 @@ final class Walk
             $expression instanceof FunctionCall => $expression->arguments->any(
                 static fn (Expression $a): bool => self::windowsOf($a, $context),
             ),
-            $expression instanceof Aggregate => $expression->value !== null && self::windowsOf($expression->value, $context),
+            $expression instanceof Aggregate => array_filter($expression->parts(), static fn (Expression $e): bool => self::windowsOf($e, $context)) !== [],
             default => false,
         };
     }
@@ -142,9 +143,9 @@ final class Walk
     public static function subqueries(Expression $expression): array
     {
         return match (true) {
-            $expression instanceof Exists => [$expression->query],
+            $expression instanceof Exists, $expression instanceof Quantified => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::subqueries($expression->value)],
-            $expression instanceof Aggregate && $expression->value !== null => self::subqueries($expression->value),
+            $expression instanceof Aggregate => array_merge([], ...array_map(self::subqueries(...), $expression->parts())),
             $expression instanceof FunctionCall => array_merge(
                 [],
                 ...array_map(self::subqueries(...), $expression->arguments->toArray()),
@@ -203,7 +204,7 @@ final class Walk
     {
         $found = match (true) {
             $expression instanceof Field => $expression->source === $source ? [$expression->name] : [],
-            $expression instanceof Aggregate => $expression->value === null ? [] : self::columnsOf($expression->value, $source),
+            $expression instanceof Aggregate => array_merge([], ...array_map(static fn (Expression $e): array => self::columnsOf($e, $source), $expression->parts())),
             $expression instanceof FunctionCall => array_merge([], ...array_map(
                 static fn (Expression $a): array => self::columnsOf($a, $source),
                 $expression->arguments->toArray(),

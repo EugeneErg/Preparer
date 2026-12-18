@@ -7,6 +7,15 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\TimeUnit;
+use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
+use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
+use EugeneErg\Preparer\Expression\Aggregate\StdDev;
+use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
+use EugeneErg\Preparer\Expression\Aggregate\Variance;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Quantified;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -229,7 +238,16 @@ final class Builder
         }
 
         if (($group = $this->first($node, 'group', false)) !== null) {
-            $query->groupBy(...array_map(fn (Node $e): AbstractType => AbstractType::of($this->expr($e, $scope)), $this->nodes($group)));
+            $values = fn (Node $n): array => array_map(fn (Node $e): AbstractType => AbstractType::of($this->expr($e, $scope)), $this->nodes($n));
+            $mode = $this->nodes($group)[0];
+
+            match (true) {
+                $mode->name === 'rollup' && strtolower($this->token($mode, 'mode')->value) === 'cube' => $query->groupByCube(...$values($mode)),
+                $mode->name === 'rollup' => $query->groupByRollup(...$values($mode)),
+                $mode->name === 'sets' => $query->groupingSets(...array_map($values, $this->nodes($mode))),
+                $group->get('withRollup') !== null => $query->groupByRollup(...$values($group)),
+                default => $query->groupBy(...$values($group)),
+            };
         }
 
         if (($having = $this->first($node, 'having', false)) !== null) {
@@ -686,12 +704,17 @@ final class Builder
             'exists' => $this->exists($node, $scope),
             'window' => $this->window($node, $scope),
             'call' => $this->call($node, $scope),
+            'cast' => new Call(Func::Cast, $this->castType($node), $this->castType($node)->value, $this->expr($parts[0], $scope)),
+            'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->each($parts, $scope)),
+            'substringFrom' => new Call(Func::Substring, SqlType::String, null, ...$this->each($parts, $scope)),
+            'timestampdiff' => $this->diff($node, strtolower($this->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope)),
+            'quantified' => $this->quantified($node, $scope),
+            'interval' => throw $this->error($node, 'An INTERVAL is added to or taken from a date: x + INTERVAL 1 DAY.'),
             'case' => $this->caseWhen($node, $scope),
             'function' => $this->function($node, $scope),
-            'extract' => new Extract(
-                DatePart::from(strtoupper($this->token($node, 'part')->value)),
-                $this->expr($this->nodes($node)[0], $scope),
-            ),
+            'extract' => strtolower($this->token($node, 'part')->value) === 'isodow'
+                ? new Call(Func::DayOfWeek, SqlType::Integer, null, $this->expr($parts[0], $scope))
+                : new Extract(DatePart::from(strtoupper($this->token($node, 'part')->value)), $this->expr($parts[0], $scope)),
             'reference' => $this->reference($node, $scope),
             'column' => $this->column($node, $scope),
             'param' => $this->param($node),
@@ -724,7 +747,7 @@ final class Builder
             return $node->get('isNot') !== null ? new Not(new IsNull($left)) : new IsNull($left);
         }
 
-        foreach (['in', 'like', 'between'] as $name) {
+        foreach (['in', 'like', 'ilike', 'between'] as $name) {
             $predicate = $this->first($node, $name, false);
 
             if ($predicate !== null) {
@@ -758,6 +781,7 @@ final class Builder
 
         return match ($node->name) {
             'like' => new Like($left, $this->expr($operands[0], $scope)),
+            'ilike' => new Call(Func::Ilike, SqlType::Boolean, null, $left, $this->expr($operands[0], $scope)),
             'between' => new Between($left, $this->expr($operands[0], $scope), $this->expr($operands[1], $scope)),
             default => $this->in($node, $left, $scope),
         };
@@ -812,16 +836,27 @@ final class Builder
     private function function(Node $node, Scope $scope): Expression
     {
         $name = strtolower($this->token($node, 'function')->value);
+        $name = ['ceiling' => 'ceil', 'pow' => 'power', 'substr' => 'substring'][$name] ?? $name;
         $arguments = $this->each($this->nodes($node), $scope);
-        $count = ['coalesce' => null, 'concat' => null, 'lower' => 1, 'upper' => 1, 'length' => 1, 'char_length' => 1, 'now' => 0, 'current_timestamp' => 0, 'random' => 0, 'rand' => 0][$name] ?? null;
+        $arity = [
+            'coalesce' => [1, null], 'concat' => [1, null], 'greatest' => [1, null], 'least' => [1, null],
+            'lower' => [1, 1], 'upper' => [1, 1], 'length' => [1, 1], 'char_length' => [1, 1], 'now' => [0, 0], 'current_timestamp' => [0, 0],
+            'current_date' => [0, 0], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 1], 'ceil' => [1, 1],
+            'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
+            'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
+            'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
+        ][$name];
 
-        if ($count !== null && count($arguments) !== $count) {
-            throw $this->error($node, sprintf('%s takes %d argument(s).', strtoupper($name), $count));
+        if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
+            throw $this->error($node, sprintf(
+                '%s takes %s argument(s).',
+                strtoupper($name),
+                $arity[1] === null ? 'at least ' . $arity[0] : ($arity[0] === $arity[1] ? $arity[0] : $arity[0] . '–' . $arity[1]),
+            ));
         }
 
-        if (in_array($name, ['coalesce', 'concat'], true) && $arguments === []) {
-            throw $this->error($node, strtoupper($name) . ' needs arguments.');
-        }
+        $first = $arguments[0] ?? new Literal(null);
+        $call = static fn (Func $fn, SqlType $type, Expression ...$args): Call => new Call($fn, $type, null, ...$args);
 
         return match ($name) {
             'coalesce' => new Coalesce(...$arguments),
@@ -830,8 +865,81 @@ final class Builder
             'upper' => new Upper(...$arguments),
             'length', 'char_length' => new Length(...$arguments),
             'random', 'rand' => new Random(),
-            default => new Now(),
+            'now', 'current_timestamp' => new Now(),
+            'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
+            'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
+            'abs', 'greatest', 'least', 'nullif' => $call(Func::from($name), $first->sqlType(), ...$arguments),
+            'floor', 'ceil', 'mod' => $call(Func::from($name), SqlType::Numeric, ...$arguments),
+            'power', 'sqrt' => $call(Func::from($name), SqlType::Float, ...$arguments),
+            'sign', 'grouping' => $call(Func::from($name), SqlType::Integer, ...$arguments),
+            'date_trunc' => new Call(Func::DateTrunc, SqlType::DateTime, $this->unit($node, $first)->value, $arguments[1]),
+            'datediff' => $this->diff($node, 'day', ...$arguments),
+            default => $call(Func::from($name), SqlType::String, ...$arguments),
         };
+    }
+
+    /** The whole-unit difference a − b (docs/functions.md): DATEDIFF counts days, TIMESTAMPDIFF(unit, b, a) the rest. */
+    private function diff(Node $node, string $unit, Expression $a, Expression $b): Expression
+    {
+        return new Call(Func::Diff, SqlType::Integer, $unit, $a, $b);
+    }
+
+    private function unit(Node $node, Expression $text): TimeUnit
+    {
+        $unit = $text instanceof Literal && is_string($text->value) ? TimeUnit::tryFrom(strtolower($text->value)) : null;
+
+        return $unit ?? throw $this->error($node, "The unit is written as text: 'second', 'minute', 'hour', 'day', 'week', 'month', 'quarter' or 'year'.");
+    }
+
+    private function castType(Node $node): SqlType
+    {
+        $type = strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($node, 'type')->value)));
+
+        return match ($type) {
+            'integer', 'int', 'bigint', 'smallint' => SqlType::Integer,
+            'numeric', 'decimal' => SqlType::Numeric,
+            'float', 'real', 'double', 'double precision' => SqlType::Float,
+            'boolean', 'bool' => SqlType::Boolean,
+            'timestamp', 'datetime', 'date' => SqlType::DateTime,
+            default => SqlType::String,
+        };
+    }
+
+    private function quantified(Node $node, Scope $scope): Expression
+    {
+        $object = $node->get('object');
+        $query = $object instanceof Token ? $this->object($object) : $this->query($this->first($node, 'query'), $scope);
+
+        return $query instanceof SelectQuery
+            ? new Quantified($query, strtolower($this->token($node, 'quantifier')->value) === 'all')
+            : throw $this->error($node, 'ANY and ALL take a query.');
+    }
+
+    /** The INTERVAL under a term of + or -, when the term is just one. */
+    private function intervalOf(Node $node): ?Node
+    {
+        while (in_array($node->name, ['product', 'unary'], true) && count($this->nodes($node)) === 1 && $node->get('minus') === null) {
+            $node = $this->nodes($node)[0];
+        }
+
+        return $node->name === 'interval' ? $node : null;
+    }
+
+    /** @return array{Expression, TimeUnit} */
+    private function interval(Node $node, Scope $scope, bool $negative): array
+    {
+        $text = $node->get('text');
+
+        if ($text instanceof Token) {
+            $amount = new Literal(($negative ? -1 : 1) * (int) $text->groups['amount']);
+            $unit = $text->groups['unit'];
+        } else {
+            $amount = $this->expr($this->nodes($node)[0], $scope);
+            $amount = $negative ? new Minus(new Literal(0), $amount) : $amount;
+            $unit = $this->token($node, 'unit')->value;
+        }
+
+        return [$amount, TimeUnit::from(rtrim(strtolower($unit), 's'))];
     }
 
     private function arithmetic(Node $node, Scope $scope): Expression
@@ -842,6 +950,18 @@ final class Builder
         foreach ($node->children as $child) {
             if ($child instanceof Token) {
                 $op = $child->value;
+                continue;
+            }
+
+            $interval = $this->intervalOf($child);
+
+            if ($interval !== null) {
+                if ($result === null || !in_array($op, ['+', '-'], true)) {
+                    throw $this->error($child, 'An INTERVAL is added to or taken from a date: x + INTERVAL 1 DAY.');
+                }
+
+                [$amount, $unit] = $this->interval($interval, $scope, $op === '-');
+                $result = new Call(Func::AddInterval, SqlType::DateTime, $unit->value, $result, $amount);
                 continue;
             }
 
@@ -958,29 +1078,58 @@ final class Builder
     private function call(Node $node, Scope $scope): Expression
     {
         $query = $scope->query ?? throw $this->error($node, 'An aggregate without a query here: write {$query}.count(), {$query}.sum(…).');
-        $argument = $this->nodes($node)[0] ?? null;
+        $function = strtolower($this->token($node, 'function')->value);
+        $argument = array_values(array_filter($this->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['separator', 'order', 'filter'], true)))[0] ?? null;
+        $filter = $this->first($node, 'filter', false);
+        $filter = $filter === null ? null : $this->expr($this->nodes($filter)[0], $scope);
+        $value = $argument === null ? null : $this->expr($argument, $scope);
+        $distinct = $node->get('distinct') !== null;
 
-        return $this->aggregate(
-            strtolower($this->token($node, 'function')->value),
-            $query,
-            $argument === null ? null : $this->expr($argument, $scope),
-            $node->get('distinct') !== null,
-            $node,
-        );
+        if (in_array($function, ['string_agg', 'group_concat'], true)) {
+            $separator = $this->first($node, 'separator', false);
+            $text = $separator === null ? ($function === 'group_concat' ? new Literal(',') : null) : $this->expr($this->nodes($separator)[0], $scope);
+
+            if (!$text instanceof Literal || !is_string($text->value)) {
+                throw $this->error($node, 'STRING_AGG takes its separator as text: string_agg(x, \', \' ORDER BY …).');
+            }
+
+            $order = array_map(function (Node $item) use ($scope): Order {
+                $direction = $item->get('direction');
+
+                return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc');
+            }, $this->all($this->first($node, 'order', false), 'orderItem'));
+
+            return new StringAgg($query, $value ?? throw $this->error($node, 'STRING_AGG needs a value.'), $text->value, $order, $distinct, $filter);
+        }
+
+        if ($this->first($node, 'separator', false) !== null || $this->first($node, 'order', false) !== null) {
+            throw $this->error($node, strtoupper($function) . ' takes one value: a separator and ORDER BY are for STRING_AGG.');
+        }
+
+        return $this->aggregate($function, $query, $value, $distinct, $node, $filter);
     }
 
-    private function aggregate(string $function, SelectQuery $query, ?Expression $value, bool $distinct, Node $node): Expression
+    private function aggregate(string $function, SelectQuery $query, ?Expression $value, bool $distinct, Node $node, ?Expression $filter = null): Expression
     {
         if ($function !== 'count' && $value === null) {
             throw $this->error($node, strtoupper($function) . ' needs a value.');
         }
 
+        if ($function === 'count') {
+            return new Count($query, $value, $distinct, $filter);
+        }
+
+        $value ??= new Literal(0);
+
         return match ($function) {
-            'count' => new Count($query, $value, $distinct),
-            'sum' => new Sum($query, $value ?? new Literal(0), $distinct),
-            'avg' => new Avg($query, $value ?? new Literal(0), $distinct),
-            'min' => new Min($query, $value ?? new Literal(0)),
-            'max' => new Max($query, $value ?? new Literal(0)),
+            'sum' => new Sum($query, $value, $distinct, $filter),
+            'avg' => new Avg($query, $value, $distinct, $filter),
+            'min' => new Min($query, $value, false, $filter),
+            'max' => new Max($query, $value, false, $filter),
+            'bool_and', 'every' => new BoolAnd($query, $value, false, $filter),
+            'bool_or' => new BoolOr($query, $value, false, $filter),
+            'stddev', 'stddev_samp' => new StdDev($query, $value, false, $filter),
+            'variance', 'var_samp' => new Variance($query, $value, false, $filter),
             default => throw $this->error($node, 'Unknown aggregate ' . $function . '.'),
         };
     }
