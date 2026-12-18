@@ -166,6 +166,22 @@ final readonly class Column
         return new self(ColumnType::binary());
     }
 
+    /**
+     * The same column with another type: ALTER COLUMN … TYPE keeps NOT NULL and DEFAULT.
+     *
+     * @return self<AbstractType>
+     */
+    public function withType(ColumnType $type): self
+    {
+        return $this->with(type: $type);
+    }
+
+    /** @return self<T> */
+    public function withoutDefault(): self
+    {
+        return $this->with(default: null);
+    }
+
     /** @return self<T> */
     public function notNull(): self
     {

@@ -190,6 +190,18 @@ final class Table implements Source
         return $this;
     }
 
+    /**
+     * A constraint built apart (Constraint::…), as the string syntax does.
+     *
+     * @return $this
+     */
+    public function addConstraint(Constraint $constraint): self
+    {
+        $this->tableConstraints[] = $constraint;
+
+        return $this;
+    }
+
     protected function field(string $name, SqlType $type): Field
     {
         if ($this->tableColumns !== [] && !isset($this->tableColumns[$name])) {

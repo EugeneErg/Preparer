@@ -105,6 +105,8 @@ final class Builder
             'query' => $this->topQuery($node),
             'insert' => $this->insert($node),
             'update', 'delete' => $this->modifying($node),
+            'createTable', 'alterTable', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
+            'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema' => (new DdlBuilder($this))->statement($node),
             default => throw $this->error($node, 'Unexpected ' . $node->name . '.'),
         };
         $this->popWith($pushed);
@@ -135,7 +137,7 @@ final class Builder
         return $query;
     }
 
-    private function query(Node $node, ?Scope $outer): SelectQuery|Union
+    public function query(Node $node, ?Scope $outer): SelectQuery|Union
     {
         $pushed = $this->pushWith($this->first($node, 'with', false));
 
@@ -661,12 +663,12 @@ final class Builder
 
     // ------------------------------------------------------------ expressions
 
-    private function condition(Node $node, Scope $scope): BooleanType
+    public function condition(Node $node, Scope $scope): BooleanType
     {
         return new BooleanType($this->expr($this->nodes($node)[0], $scope));
     }
 
-    private function expr(Node $node, Scope $scope): Expression
+    public function expr(Node $node, Scope $scope): Expression
     {
         $parts = $this->nodes($node);
 
@@ -1082,7 +1084,7 @@ final class Builder
 
     // ------------------------------------------------------------ tree helpers
 
-    private function object(Token $token): object
+    public function object(Token $token): object
     {
         if (preg_match('/' . Registry::PATTERN . '/u', $token->value, $m) !== 1) {
             throw $this->error($token, 'Not an object token.');
@@ -1092,24 +1094,24 @@ final class Builder
     }
 
     /** @return list<Node> */
-    private function nodes(Node $node): array
+    public function nodes(Node $node): array
     {
         return array_values(array_filter($node->children, static fn ($c): bool => $c instanceof Node));
     }
 
     /** @return list<Token> */
-    private function tokens(Node $node, string $name): array
+    public function tokens(Node $node, string $name): array
     {
         return array_values(array_filter($node->children, static fn ($c): bool => $c instanceof Token && $c->name === $name));
     }
 
-    private function token(Node $node, string $name): Token
+    public function token(Node $node, string $name): Token
     {
         return $this->tokens($node, $name)[0] ?? throw $this->error($node, 'Expected ' . $name . '.');
     }
 
     /** @return ($required is true ? Node : Node|null) */
-    private function first(?Node $node, string $name, bool $required = true): ?Node
+    public function first(?Node $node, string $name, bool $required = true): ?Node
     {
         foreach ($node === null ? [] : $node->children as $child) {
             if ($child instanceof Node && $child->name === $name) {
@@ -1125,7 +1127,7 @@ final class Builder
     }
 
     /** @return list<Node> */
-    private function all(?Node $node, string $name): array
+    public function all(?Node $node, string $name): array
     {
         return $node === null ? [] : array_values(array_filter(
             $node->children,
@@ -1175,7 +1177,7 @@ final class Builder
         return $alias === null ? null : $this->unquote($alias->value);
     }
 
-    private function unquote(string $name): string
+    public function unquote(string $name): string
     {
         $first = $name[0] ?? '';
 
@@ -1193,7 +1195,7 @@ final class Builder
         }
     }
 
-    private function error(Node|Token|null $at, string $message): SyntaxException
+    public function error(Node|Token|null $at, string $message): SyntaxException
     {
         return SyntaxException::at($this->subject, $at->offset ?? 0, $message);
     }

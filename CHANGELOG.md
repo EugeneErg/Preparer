@@ -4,6 +4,8 @@
 
 - String syntax: `WITH` (a name read twice is `reuse()`), `WITH RECURSIVE`, window functions with `OVER`, `FOR UPDATE / SHARE … [OF …] [NOWAIT | SKIP LOCKED]`, `ON CONFLICT … DO NOTHING / DO UPDATE` with `excluded.col`, `random()`; a select item `x.col` is named `col`; two sources of one name in a query are refused.
 - A column reached through a source and through its handle from `of()` is one column of a shared WITH body.
+- Fixed: the generated name of a CHECK constraint depended on object ids, so it changed from run to run and could not be found again to drop; it now depends on the condition only.
+- DDL in the string syntax: `CREATE TABLE` (common type names of both databases, an unknown one kept as written), `… AS SELECT`, `ALTER TABLE` (`MODIFY COLUMN` replaces the column; `ALTER COLUMN … TYPE / SET / DROP` changes one thing, the rest taken from the table object's schema), `DROP`, `TRUNCATE` (restarts identity; `CONTINUE IDENTITY` keeps it), indexes, views, schemas.
 
 ## 0.5.0 — 2026-12-18
 

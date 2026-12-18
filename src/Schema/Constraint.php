@@ -86,7 +86,8 @@ final readonly class Constraint
             ConstraintKind::PrimaryKey => $table . '_pkey',
             ConstraintKind::Unique => $table . '_' . implode('_', $this->columns) . '_key',
             ConstraintKind::ForeignKey => $table . '_' . implode('_', $this->columns) . '_fkey',
-            ConstraintKind::Check => $table . '_' . substr(md5((string) $this->check?->identity()), 0, 8) . '_check',
+            // by the condition's structure without object ids: the same name in every run and dialect
+            ConstraintKind::Check => $table . '_' . substr(md5((string) preg_replace('/#\d+/', '', (string) $this->check?->identity())), 0, 8) . '_check',
         };
     }
 }
