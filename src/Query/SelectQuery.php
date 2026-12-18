@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Expression\Aggregate\Max;
+use EugeneErg\Preparer\Expression\Aggregate\Min;
+use EugeneErg\Preparer\Expression\Aggregate\Sum;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -89,10 +93,42 @@ final class SelectQuery implements Source
         return $this;
     }
 
-    /** COUNT over the rows of this query, wherever it is used (Р1). */
+    /** COUNT over the rows of this query, wherever it is used (Р1). 0 over no rows. */
     public function count(?AbstractType $value = null, bool $distinct = false): NumericType
     {
         return new NumericType(new Count($this, $value?->expression, $distinct));
+    }
+
+    /** NULL over no rows, as in SQL. */
+    public function sum(NumericType $value, bool $distinct = false): NumericType
+    {
+        return new NumericType(new Sum($this, $value->expression, $distinct));
+    }
+
+    /** NULL over no rows, as in SQL. */
+    public function avg(NumericType $value, bool $distinct = false): NumericType
+    {
+        return new NumericType(new Avg($this, $value->expression, $distinct));
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function min(AbstractType $value): AbstractType
+    {
+        return new ($value::class)(new Min($this, $value->expression));
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function max(AbstractType $value): AbstractType
+    {
+        return new ($value::class)(new Max($this, $value->expression));
     }
 
     /** @return list<Join> */

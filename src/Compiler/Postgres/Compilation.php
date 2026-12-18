@@ -9,7 +9,12 @@ use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
+use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Expression\Aggregate\Max;
+use EugeneErg\Preparer\Expression\Aggregate\Min;
+use EugeneErg\Preparer\Expression\Aggregate\Sum;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
@@ -158,7 +163,7 @@ final class Compilation
         return match (true) {
             $expression instanceof Literal => $this->param($expression->value),
             $expression instanceof Field => $this->refField($q, $expression),
-            $expression instanceof Count => $this->refCount($q, $expression),
+            $expression instanceof Aggregate => $this->refAggregate($q, $expression),
             $expression instanceof FunctionCall => $this->renderFunction($q, $expression),
             default => throw new LogicException('Unknown expression ' . $expression::class),
         };
@@ -191,57 +196,82 @@ final class Compilation
         return $this->column($branch, $this->lift($branch, $field));
     }
 
-    private function refCount(Node $q, Count $count): string
+    private function refAggregate(Node $q, Aggregate $aggregate): string
     {
-        $context = $this->find($q, $count->context)
+        $context = $this->find($q, $aggregate->context)
             ?? throw new PlacementException(PlacementError::SourceNotInQuery, 'An aggregate of a query that is not in the tree.');
 
         if ($context === $q || $context === $q->originalOf) {
-            if ($count->value === null) {
-                return 'COUNT(*)';
-            }
-
-            return 'COUNT(' . ($count->distinct ? 'DISTINCT ' : '') . $this->ref($q, $count->value) . ')';
+            return $this->renderAggregate($q, $aggregate);
         }
 
         if ($context->isAncestorOrSelfOf($q)) {
             throw new PlacementException(PlacementError::AggregateInsideOwnContext, 'An aggregate is used inside the query it counts.');
         }
 
-        if ($context->parent !== $q) {
-            throw new LogicException('Not supported yet: an aggregate of a query that is not a direct subquery.');
+        $parent = $context->parent ?? throw new LogicException('An aggregate of the root used outside it.');
+
+        if ($parent !== $q) {
+            if (!$q->isAncestorOrSelfOf($parent)) {
+                throw new LogicException('Not supported yet: an aggregate of a query from another branch.');
+            }
+
+            // One value per row of the context's parent, lifted from there like a field (C18).
+            $child = $this->childToward($q, $parent);
+
+            return $this->column($child, $this->lift($child, $aggregate));
         }
 
         if ($context->joinType === JoinType::Correlate) {
             $context->groupedForParent = true;
+            $column = $this->column($context, $this->registerColumn($context, $aggregate, $this->ref($context, $aggregate)));
 
-            return 'COALESCE(' . $this->column($context, $this->registerColumn($context, $count, $this->ref($context, $count))) . ', 0)';
+            return $aggregate instanceof Count ? 'COALESCE(' . $column . ', 0)' : $column;
         }
 
-        // Joined normally, it multiplies the rows: the count comes from a grouped copy of it (C9).
+        // Joined normally, it multiplies the rows: the value comes from a grouped copy of it (C9).
         $copy = $this->copyFor($q, $context);
 
-        return $this->column($copy, $this->registerColumn($copy, $count, $this->ref($copy, $count)));
+        return $this->column($copy, $this->registerColumn($copy, $aggregate, $this->ref($copy, $aggregate)));
     }
 
-    /** The alias under which $child exposes $field to its parent, lifting it if needed (П2). */
-    private function lift(Node $child, Field $field): string
+    private function renderAggregate(Node $q, Aggregate $aggregate): string
+    {
+        $function = match (true) {
+            $aggregate instanceof Count => 'COUNT',
+            $aggregate instanceof Sum => 'SUM',
+            $aggregate instanceof Avg => 'AVG',
+            $aggregate instanceof Min => 'MIN',
+            $aggregate instanceof Max => 'MAX',
+            default => throw new LogicException('No PostgreSQL rendering for ' . $aggregate::class),
+        };
+
+        if ($aggregate->value === null) {
+            return $function . '(*)';
+        }
+
+        return $function . '(' . ($aggregate->distinct ? 'DISTINCT ' : '') . $this->ref($q, $aggregate->value) . ')';
+    }
+
+    /** The alias under which $child exposes a value to its parent, lifting it if needed (П2). */
+    private function lift(Node $child, Field|Aggregate $value): string
     {
         $query = $child->query();
+        $what = $value instanceof Field ? sprintf('Field "%s"', $value->name) : 'An aggregate';
 
         if ($child->joinType === JoinType::Correlate && $query->limit !== 1) {
-            throw new PlacementException(PlacementError::CorrelateFieldWithoutLimitOne, sprintf('Field "%s" of a Correlate subquery.', $field->name));
+            throw new PlacementException(PlacementError::CorrelateFieldWithoutLimitOne, $what . ' of a Correlate subquery.');
         }
 
-        if ($query->distinct && $this->userAlias($query, $field) === null) {
-            throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, sprintf('Field "%s" is lifted through DISTINCT.', $field->name));
+        if ($query->distinct && $this->userAlias($query, $value) === null) {
+            throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, $what . ' is lifted through DISTINCT.');
         }
 
-        if (Walk::aggregates($query) && !$this->isGrouped($child, $field)) {
-            throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, sprintf('Field "%s" is lifted through GROUP BY.', $field->name));
+        if (Walk::aggregates($query) && !$this->isGrouped($child, $value)) {
+            throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, $what . ' is lifted through GROUP BY.');
         }
 
-        return $this->registerColumn($child, $field);
+        return $this->registerColumn($child, $value);
     }
 
     private function registerColumn(Node $child, Expression $expression, ?string $sql = null): string

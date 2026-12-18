@@ -287,4 +287,95 @@ final class CasesTest extends PlacementTestCase
             $q,
         );
     }
+
+    #[TestDox('C16. SUM / MAX of a Correlate subquery: NULL over no rows, no COALESCE')]
+    public function testC16OtherAggregates(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
+            ->select([
+                'name' => $users->getString('name'),
+                'total' => $ordersQ->sum($orders->getNumeric('total')),
+                'last' => $ordersQ->max($orders->getString('created_at')),
+            ]);
+
+        $this->assertCompiles(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "total", "t2"."c2" AS "last"
+             FROM "users" AS "t1"
+             LEFT JOIN (
+                 SELECT SUM("t3"."total") AS "c1", MAX("t3"."created_at") AS "c2", "t3"."user_id" AS "c3"
+                 FROM "orders" AS "t3" GROUP BY "t3"."user_id"
+             ) AS "t2" ON "t2"."c3" = "t1"."id"',
+            [],
+            $q,
+        );
+    }
+
+    #[TestDox('C17. Nested aggregates: a sum over orders of the item count of each order')]
+    public function testC17NestedAggregates(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $oi = new Table('order_items');
+        $itemsQ = (new SelectQuery())
+            ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->from($itemsQ, joinType: JoinType::Correlate);
+        $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
+            ->select(['name' => $users->getString('name'), 'items' => $ordersQ->sum($itemsQ->count())]);
+
+        $this->assertCompiles(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "items"
+             FROM "users" AS "t1"
+             LEFT JOIN (
+                 SELECT SUM(COALESCE("t4"."c1", 0)) AS "c1", "t3"."user_id" AS "c2"
+                 FROM "orders" AS "t3"
+                 LEFT JOIN (
+                     SELECT COUNT(*) AS "c1", "t5"."order_id" AS "c2"
+                     FROM "order_items" AS "t5" GROUP BY "t5"."order_id"
+                 ) AS "t4" ON "t4"."c2" = "t3"."id"
+                 GROUP BY "t3"."user_id"
+             ) AS "t2" ON "t2"."c2" = "t1"."id"',
+            [],
+            $q,
+        );
+    }
+
+    #[TestDox('C18. An aggregate of a deeper subquery is lifted per row of its parent')]
+    public function testC18DeeperAggregate(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $oi = new Table('order_items');
+        $itemsQ = (new SelectQuery())
+            ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->from($itemsQ, joinType: JoinType::Correlate);
+        $q = (new SelectQuery())->from($users)->from($ordersQ)
+            ->select([
+                'name' => $users->getString('name'),
+                'total' => $orders->getNumeric('total'),
+                'items' => $itemsQ->count(),
+            ]);
+
+        $this->assertCompiles(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "total", "t2"."c2" AS "items"
+             FROM "users" AS "t1"
+             INNER JOIN (
+                 SELECT "t3"."total" AS "c1", COALESCE("t4"."c1", 0) AS "c2", "t3"."user_id" AS "c3"
+                 FROM "orders" AS "t3"
+                 LEFT JOIN (
+                     SELECT COUNT(*) AS "c1", "t5"."order_id" AS "c2"
+                     FROM "order_items" AS "t5" GROUP BY "t5"."order_id"
+                 ) AS "t4" ON "t4"."c2" = "t3"."id"
+             ) AS "t2" ON "t2"."c3" = "t1"."id"',
+            [],
+            $q,
+        );
+    }
 }

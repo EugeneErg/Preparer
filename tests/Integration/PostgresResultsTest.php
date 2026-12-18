@@ -167,6 +167,61 @@ final class PostgresResultsTest extends TestCase
         self::assertSame([['Ann', '5', 3], ['Ann', '7', 3], ['Ann', '9', 3], ['Bob', '4', 1]], $this->rows($q));
     }
 
+    #[TestDox('C16. Sum and latest date of orders per user; NULL for a user without orders')]
+    public function testC16(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
+            ->select([
+                'name' => $users->getString('name'),
+                'total' => $ordersQ->sum($orders->getNumeric('total')),
+                'last' => $ordersQ->max($orders->getString('created_at')),
+            ]);
+
+        self::assertSame([['Ann', '21', '2026-03-01'], ['Bob', '4', '2026-01-15'], ['Cid', null, null]], $this->rows($q));
+    }
+
+    #[TestDox('C17. Items per user through their orders: 2, 1, NULL')]
+    public function testC17(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $oi = new Table('order_items');
+        $itemsQ = (new SelectQuery())
+            ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->from($itemsQ, joinType: JoinType::Correlate);
+        $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
+            ->select(['name' => $users->getString('name'), 'items' => $ordersQ->sum($itemsQ->count())]);
+
+        self::assertSame([['Ann', '2'], ['Bob', '1'], ['Cid', null]], $this->rows($q));
+    }
+
+    #[TestDox('C18. A row per order with its item count')]
+    public function testC18(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $oi = new Table('order_items');
+        $itemsQ = (new SelectQuery())
+            ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
+        $ordersQ = (new SelectQuery())
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->from($itemsQ, joinType: JoinType::Correlate);
+        $q = (new SelectQuery())->from($users)->from($ordersQ)
+            ->select([
+                'name' => $users->getString('name'),
+                'total' => $orders->getNumeric('total'),
+                'items' => $itemsQ->count(),
+            ]);
+
+        self::assertSame([['Ann', '5', 0], ['Ann', '7', 0], ['Ann', '9', 2], ['Bob', '4', 1]], $this->rows($q));
+    }
+
     #[TestDox('C12. Values as a source')]
     public function testC12(): void
     {
