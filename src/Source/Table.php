@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\Constraint;
+use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -90,6 +91,39 @@ final class Table implements Source
     public function __isset(string $column): bool
     {
         return $this->tableColumns === [] || isset($this->tableColumns[$column]);
+    }
+
+    /**
+     * The unique keys known from the schema: the primary key and every unique one, as column lists.
+     *
+     * @return list<list<string>>
+     */
+    public function getKeys(): array
+    {
+        $keys = [];
+        $primary = [];
+
+        foreach ($this->tableColumns as $name => $column) {
+            if ($column->primaryKey) {
+                $primary[] = (string) $name;
+            }
+
+            if ($column->unique) {
+                $keys[] = [(string) $name];
+            }
+        }
+
+        if ($primary !== []) {
+            $keys[] = $primary;
+        }
+
+        foreach ($this->tableConstraints as $constraint) {
+            if (in_array($constraint->kind, [ConstraintKind::PrimaryKey, ConstraintKind::Unique], true)) {
+                $keys[] = $constraint->columns;
+            }
+        }
+
+        return $keys;
     }
 
     /**
