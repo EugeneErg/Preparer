@@ -46,7 +46,17 @@ $q = Sql::select("
 | `users u`, `u.name` | обычные имена таблиц и альясы, как в SQL; альяс, объявленный во вложенном подзапросе, виден и снаружи (значение поднимется само); одно имя в двух подзапросах — ошибка | `new Table('users')` |
 | `name` без источника | можно, если в запросе один источник; иначе ошибка неоднозначности | — |
 
-Всё остальное — как в SQL: `SELECT [DISTINCT] … FROM … [INNER|LEFT|RIGHT|FULL] JOIN … ON … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT … OFFSET …`, `UNION [ALL]`, `INSERT INTO … (…) VALUES … | SELECT …`, `UPDATE … SET … [FROM …] WHERE …`, `DELETE FROM … WHERE …`, операторы, `AND/OR/NOT`, `IS NULL`, скобки, строки и числа.
+| `WITH x AS (…) … FROM x AS a JOIN x AS b` | имя, прочитанное дважды, — те же строки: первое чтение — сам запрос, следующие — `reuse()`; одна запись WITH (так же базы вычисляют WITH со ссылкой из двух мест); прочитанное один раз — обычный подзапрос. `b.col` — колонка этого чтения. Можно перед `INSERT/UPDATE/DELETE` и внутри подзапросов | `$q`, `$q->reuse()` |
+| `WITH RECURSIVE t (a, b) AS (якорь UNION [ALL] шаг)` | рекурсия; колонки по списку, по позиции | `Recursive::of()` |
+| `f(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS/RANGE …])` | окно над строками запроса, в котором стоит; `row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, first_value, last_value, nth_value, count, sum, avg, min, max`; рамка `BETWEEN … AND …` или одна граница (`ROWS 2 PRECEDING`) | `$q->window()` |
+| `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
+| `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
+| `random()` / `rand()` | случайное число | `Sql::random()` |
+| `x.col` как целый элемент списка | колонка называется `col`, как в SQL | — |
+
+Одно имя для двух источников одного запроса — ошибка: различайте их через `AS`.
+
+Всё остальное — как в SQL: `SELECT [DISTINCT] … FROM … [INNER|LEFT|RIGHT|FULL] JOIN … ON … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT … OFFSET …`, `UNION/INTERSECT/EXCEPT [ALL]`, `INSERT INTO … (…) VALUES … | SELECT …`, `UPDATE … SET … [FROM …] WHERE …`, `DELETE FROM … WHERE …`, операторы, `AND/OR/NOT`, `IS NULL`, скобки, строки и числа.
 
 ## 4. Примеры: строка → то же, что объекты → SQL
 

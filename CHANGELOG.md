@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- String syntax: `WITH` (a name read twice is `reuse()`), `WITH RECURSIVE`, window functions with `OVER`, `FOR UPDATE / SHARE … [OF …] [NOWAIT | SKIP LOCKED]`, `ON CONFLICT … DO NOTHING / DO UPDATE` with `excluded.col`, `random()`; a select item `x.col` is named `col`; two sources of one name in a query are refused.
+- A column reached through a source and through its handle from `of()` is one column of a shared WITH body.
+
+## 0.5.0 — 2026-12-18
+
 - Users, roles and rights for PostgreSQL and MySQL 8.0: `CreateUser`, `CreateRole`, `AlterUser`, `RenameUser`, `DropUser`; `Grant` / `Revoke` on tables, views, columns and every table of a schema (`TablesOf::existing()` / `always()`); `GrantRole` / `RevokeRole`; `ChangeOwner`: docs/access.md.
 - MySQL: a granted role works at once, as in PostgreSQL — it is added to the member's default roles by statements that build the list in the database; `inherit: false` for a role switched on by its member (PostgreSQL 16+).
 - MySQL user hosts: `new User('bob', 'localhost')`; no host is '%'. A host in PostgreSQL is refused (E15).
