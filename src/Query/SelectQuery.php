@@ -1,0 +1,133 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Query;
+
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\NumericType;
+
+/**
+ * A SELECT being described. Also a source: put it into another query's from().
+ *
+ * It is a builder compared by instance: fields and aggregates point at it, so it is changed in place
+ * rather than copied. Nothing here decides aliases or where values are computed — the compiler does,
+ * by the rules of docs/placement.md.
+ */
+final class SelectQuery implements Source
+{
+    /** @var list<Join> */
+    private array $joins = [];
+
+    /** @var list<BooleanType> */
+    private array $where = [];
+
+    /** @var list<BooleanType> */
+    private array $having = [];
+
+    /** @var list<AbstractType> */
+    private array $groupBy = [];
+
+    /** @var list<Order> */
+    private array $orderBy = [];
+
+    /** @var array<string, AbstractType> */
+    private array $select = [];
+
+    public function __construct(
+        public readonly bool $distinct = false,
+        public readonly ?int $limit = null,
+        public readonly int $offset = 0,
+    ) {
+    }
+
+    public function from(Source $source, ?BooleanType $on = null, JoinType $joinType = JoinType::Inner): self
+    {
+        $this->joins[] = new Join($source, $joinType, $on?->expression);
+
+        return $this;
+    }
+
+    /** A condition on an aggregate of this query goes to HAVING by itself (П5). */
+    public function where(BooleanType $condition): self
+    {
+        $this->where[] = $condition;
+
+        return $this;
+    }
+
+    public function having(BooleanType $condition): self
+    {
+        $this->having[] = $condition;
+
+        return $this;
+    }
+
+    public function groupBy(AbstractType ...$values): self
+    {
+        array_push($this->groupBy, ...array_values($values));
+
+        return $this;
+    }
+
+    public function orderBy(AbstractType $value, bool $desc = false): self
+    {
+        $this->orderBy[] = new Order($value->expression, $desc);
+
+        return $this;
+    }
+
+    /** @param array<string, AbstractType> $values alias => value */
+    public function select(array $values): self
+    {
+        $this->select = array_merge($this->select, $values);
+
+        return $this;
+    }
+
+    /** COUNT over the rows of this query, wherever it is used (Р1). */
+    public function count(?AbstractType $value = null, bool $distinct = false): NumericType
+    {
+        return new NumericType(new Count($this, $value?->expression, $distinct));
+    }
+
+    /** @return list<Join> */
+    public function getJoins(): array
+    {
+        return $this->joins;
+    }
+
+    /** @return list<BooleanType> */
+    public function getWhere(): array
+    {
+        return $this->where;
+    }
+
+    /** @return list<BooleanType> */
+    public function getHaving(): array
+    {
+        return $this->having;
+    }
+
+    /** @return list<AbstractType> */
+    public function getGroupBy(): array
+    {
+        return $this->groupBy;
+    }
+
+    /** @return list<Order> */
+    public function getOrderBy(): array
+    {
+        return $this->orderBy;
+    }
+
+    /** @return array<string, AbstractType> */
+    public function getSelect(): array
+    {
+        return $this->select;
+    }
+}
