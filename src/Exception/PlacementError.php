@@ -18,6 +18,8 @@ enum PlacementError: string
     case AutoColumnInDistinctUnion = 'E9';
     case CorrelateFieldWithoutLimitOne = 'E10';
     case JoinTypeNotSupported = 'E11';
+    case ValueFromFilter = 'E12';
+    case ReturningNotSupported = 'E13';
 
     public function hint(): string
     {
@@ -32,7 +34,9 @@ enum PlacementError: string
             self::NoSuchUnionColumn => 'No part of the union selects this column.',
             self::AutoColumnInDistinctUnion => 'Select the column in the union parts explicitly, or use UNION ALL.',
             self::CorrelateFieldWithoutLimitOne => 'Add limit: 1 to the subquery or aggregate the value.',
-            self::JoinTypeNotSupported => 'The dialect has no such join (MySQL has no FULL JOIN).',
+            self::JoinTypeNotSupported => 'No such join here: MySQL has no FULL JOIN; UPDATE/DELETE take only Inner (filter) and Correlate (value) sources.',
+            self::ValueFromFilter => 'A subquery used in exists() only answers yes/no; put it into from() to take values from it.',
+            self::ReturningNotSupported => 'RETURNING exists only in PostgreSQL.',
         };
     }
 }

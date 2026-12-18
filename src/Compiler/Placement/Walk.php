@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Placement;
 
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
+use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
@@ -61,6 +62,29 @@ final class Walk
             array_push($result, ...self::subtreeExpressions($join->source));
         }
 
+        foreach (self::ownExpressions($source) as $expression) {
+            foreach (self::subqueries($expression) as $subquery) {
+                array_push($result, ...self::subtreeExpressions($subquery));
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return list<Source> the source and every source below it */
+    public static function subtreeSources(Source $source): array
+    {
+        $result = [$source];
+        $children = match (true) {
+            $source instanceof Union => $source->parts,
+            $source instanceof SelectQuery => array_map(static fn ($j) => $j->source, $source->getJoins()),
+            default => [],
+        };
+
+        foreach ($children as $child) {
+            array_push($result, ...self::subtreeSources($child));
+        }
+
         return $result;
     }
 
@@ -73,9 +97,24 @@ final class Walk
                 [$expression->context],
                 $expression->value === null ? [] : self::sources($expression->value),
             ),
+            $expression instanceof Exists => [$expression->query],
             $expression instanceof FunctionCall => array_merge(
                 [],
                 ...array_map(self::sources(...), $expression->arguments->toArray()),
+            ),
+            default => [],
+        };
+    }
+
+    /** @return list<SelectQuery> subqueries that live inside the expression (EXISTS) */
+    public static function subqueries(Expression $expression): array
+    {
+        return match (true) {
+            $expression instanceof Exists => [$expression->query],
+            $expression instanceof Aggregate && $expression->value !== null => self::subqueries($expression->value),
+            $expression instanceof FunctionCall => array_merge(
+                [],
+                ...array_map(self::subqueries(...), $expression->arguments->toArray()),
             ),
             default => [],
         };
