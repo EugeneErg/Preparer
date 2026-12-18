@@ -18,7 +18,8 @@ final class SqlGrammar
 {
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
-        . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract';
+        . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
+        . '|with|for|over';
 
     private static ?Grammar $statement = null;
 
@@ -39,7 +40,28 @@ final class SqlGrammar
     {
         return [
             'statement' => Peg::seq(
-                Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('query')),
+                Peg::choice(
+                    Peg::ref('createTable'),
+                    Peg::ref('createIndex'),
+                    Peg::ref('createView'),
+                    Peg::ref('createSchema'),
+                    Peg::ref('alterTable'),
+                    Peg::ref('dropTable'),
+                    Peg::ref('dropIndex'),
+                    Peg::ref('dropView'),
+                    Peg::ref('dropSchema'),
+                    Peg::ref('truncate'),
+                    Peg::ref('refresh'),
+                    Peg::ref('createUser'),
+                    Peg::ref('alterUser'),
+                    Peg::ref('dropUser'),
+                    Peg::ref('renameUser'),
+                    Peg::ref('grant'),
+                    Peg::ref('revoke'),
+                    Peg::ref('changeOwner'),
+                    Peg::seq(Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'))),
+                    Peg::ref('query'),
+                ),
                 self::ws(),
                 Peg::optional(self::sym(';')),
                 self::ws(),
@@ -47,9 +69,290 @@ final class SqlGrammar
             ),
             'fragment' => Peg::seq(Peg::ref('expr'), self::ws(), Peg::end()),
 
-            // SELECT … [UNION|INTERSECT|EXCEPT [ALL] SELECT …]
+            // DDL (docs/ddl.md): the same objects as CreateTable, AlterTable…
+            'createTable' => Peg::node(
+                'createTable',
+                self::kw('create'),
+                self::kw('table'),
+                Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
+                Peg::ref('ddlTarget'),
+                Peg::optional(Peg::choice(
+                    Peg::node('definition', self::sym('('), Peg::ref('tableElement'), Peg::many(self::sym(','), Peg::ref('tableElement')), self::sym(')')),
+                    Peg::node('as', self::kw('as'), Peg::ref('query')),
+                )),
+            ),
+            'ddlTarget' => Peg::node('ddlTarget', Peg::choice(
+                Peg::ref('object'),
+                Peg::seq(Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'))),
+            )),
+            'tableElement' => Peg::choice(Peg::ref('tableConstraint'), Peg::ref('columnDef')),
+            'columnDef' => Peg::node('columnDef', Peg::ref('name'), Peg::ref('type'), Peg::many(Peg::ref('columnOption'))),
+            'type' => Peg::node(
+                'type',
+                self::ws(Peg::token('typeName', Peg::pattern(
+                    '(?:double\s+precision|character\s+varying|timestamp\s+with(?:out)?\s+time\s+zone|time\s+with(?:out)?\s+time\s+zone|[A-Za-z_]\w*)',
+                    'i',
+                ))),
+                Peg::optional(self::sym('('), self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+')))), self::sym(')')),
+            ),
+            'columnOption' => Peg::choice(
+                Peg::token('notNull', Peg::seq(self::kw('not'), self::kw('null'))),
+                Peg::token('nullable', self::kw('null')),
+                Peg::node('default', self::kw('default'), Peg::ref('sum')),
+                Peg::token('identity', Peg::choice(
+                    Peg::seq(self::kw('generated'), self::kw('by'), self::kw('default'), self::kw('as'), self::kw('identity')),
+                    self::kw('auto_increment'),
+                )),
+                Peg::token('always', Peg::seq(self::kw('generated'), self::kw('always'), self::kw('as'), self::kw('identity'))),
+                Peg::token('primaryKey', Peg::seq(self::kw('primary'), self::kw('key'))),
+                Peg::token('unique', self::kw('unique')),
+                Peg::node('references', self::kw('references'), Peg::ref('ddlTarget'), Peg::optional(self::sym('('), Peg::ref('name'), self::sym(')')), Peg::many(Peg::ref('refAction'))),
+                Peg::node('check', self::kw('check'), self::sym('('), Peg::ref('expr'), self::sym(')')),
+            ),
+            'refAction' => Peg::node(
+                'refAction',
+                self::kw('on'),
+                self::ws(Peg::token('event', Peg::pattern('(?:delete|update)\b', 'i'))),
+                self::ws(Peg::token('action', Peg::pattern('(?:no\s+action|restrict|cascade|set\s+null|set\s+default)\b', 'i'))),
+            ),
+            'tableConstraint' => Peg::node(
+                'tableConstraint',
+                Peg::optional(self::kw('constraint'), Peg::node('constraintName', Peg::ref('name'))),
+                Peg::choice(
+                    Peg::node('primaryKey', self::kw('primary'), self::kw('key'), Peg::ref('nameList')),
+                    Peg::node('unique', self::kw('unique'), Peg::ref('nameList')),
+                    Peg::node(
+                        'foreignKey',
+                        self::kw('foreign'),
+                        self::kw('key'),
+                        Peg::ref('nameList'),
+                        self::kw('references'),
+                        Peg::ref('ddlTarget'),
+                        Peg::ref('nameList'),
+                        Peg::many(Peg::ref('refAction')),
+                    ),
+                    Peg::node('check', self::kw('check'), self::sym('('), Peg::ref('expr'), self::sym(')')),
+                ),
+            ),
+            'nameList' => Peg::node('nameList', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
+            'alterTable' => Peg::node(
+                'alterTable',
+                self::kw('alter'),
+                self::kw('table'),
+                Peg::ref('ddlTarget'),
+                Peg::choice(
+                    Peg::node('renameTable', self::kw('rename'), self::kw('to'), Peg::ref('name')),
+                    Peg::seq(Peg::ref('alteration'), Peg::many(self::sym(','), Peg::ref('alteration'))),
+                ),
+            ),
+            'alteration' => Peg::choice(
+                Peg::node('addConstraint', self::kw('add'), Peg::ref('tableConstraint')),
+                Peg::node('addColumn', self::kw('add'), Peg::optional(self::kw('column')), Peg::ref('columnDef')),
+                Peg::node('dropConstraint', self::kw('drop'), self::kw('constraint'), Peg::ref('name')),
+                Peg::node('dropColumn', self::kw('drop'), Peg::optional(self::kw('column')), Peg::ref('name')),
+                Peg::node('renameColumn', self::kw('rename'), Peg::optional(self::kw('column')), Peg::ref('name'), self::kw('to'), Peg::ref('name')),
+                Peg::node('modifyColumn', self::kw('modify'), Peg::optional(self::kw('column')), Peg::ref('columnDef')),
+                Peg::node('alterColumn', self::kw('alter'), Peg::optional(self::kw('column')), Peg::ref('name'), Peg::choice(
+                    Peg::node('setType', Peg::optional(self::kw('set'), self::kw('data')), self::kw('type'), Peg::ref('type')),
+                    Peg::token('setNotNull', Peg::seq(self::kw('set'), self::kw('not'), self::kw('null'))),
+                    Peg::token('dropNotNull', Peg::seq(self::kw('drop'), self::kw('not'), self::kw('null'))),
+                    Peg::node('setDefault', self::kw('set'), self::kw('default'), Peg::ref('sum')),
+                    Peg::token('dropDefault', Peg::seq(self::kw('drop'), self::kw('default'))),
+                )),
+            ),
+            'dropTable' => Peg::node(
+                'dropTable',
+                self::kw('drop'),
+                self::kw('table'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('ddlTarget'),
+                Peg::many(self::sym(','), Peg::ref('ddlTarget')),
+                Peg::optional(Peg::token('cascade', self::kw('cascade'))),
+            ),
+            'truncate' => Peg::node(
+                'truncate',
+                self::kw('truncate'),
+                Peg::optional(self::kw('table')),
+                Peg::ref('ddlTarget'),
+                Peg::optional(self::ws(Peg::token('identity', Peg::pattern('(?:restart|continue)\s+identity\b', 'i')))),
+                Peg::optional(Peg::token('cascade', self::kw('cascade'))),
+            ),
+            'createIndex' => Peg::node(
+                'createIndex',
+                self::kw('create'),
+                Peg::optional(Peg::token('unique', self::kw('unique'))),
+                self::kw('index'),
+                Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
+                Peg::ref('name'),
+                self::kw('on'),
+                Peg::ref('ddlTarget'),
+                self::sym('('),
+                Peg::ref('expr'),
+                Peg::many(self::sym(','), Peg::ref('expr')),
+                self::sym(')'),
+            ),
+            'dropIndex' => Peg::node(
+                'dropIndex',
+                self::kw('drop'),
+                self::kw('index'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('name'),
+                self::kw('on'),
+                Peg::ref('ddlTarget'),
+            ),
+            'createView' => Peg::node(
+                'createView',
+                self::kw('create'),
+                Peg::optional(Peg::token('orReplace', Peg::seq(self::kw('or'), self::kw('replace')))),
+                Peg::optional(Peg::token('materialized', self::kw('materialized'))),
+                self::kw('view'),
+                Peg::ref('ddlTarget'),
+                self::kw('as'),
+                Peg::ref('query'),
+            ),
+            'dropView' => Peg::node(
+                'dropView',
+                self::kw('drop'),
+                Peg::optional(Peg::token('materialized', self::kw('materialized'))),
+                self::kw('view'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('ddlTarget'),
+                Peg::optional(Peg::token('cascade', self::kw('cascade'))),
+            ),
+            'refresh' => Peg::node('refresh', self::kw('refresh'), self::kw('materialized'), self::kw('view'), Peg::ref('ddlTarget')),
+            'createSchema' => Peg::node(
+                'createSchema',
+                self::kw('create'),
+                self::kw('schema'),
+                Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
+                Peg::ref('name'),
+            ),
+            'dropSchema' => Peg::node(
+                'dropSchema',
+                self::kw('drop'),
+                self::kw('schema'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('name'),
+                Peg::optional(Peg::token('cascade', self::kw('cascade'))),
+            ),
+
+            // Users, roles, rights (docs/access.md)
+            'createUser' => Peg::node(
+                'createUser',
+                self::kw('create'),
+                self::ws(Peg::token('kind', Peg::pattern('(?:user|role)\b', 'i'))),
+                Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
+                Peg::ref('account'),
+                Peg::optional(self::kw('with')),
+                Peg::many(Peg::ref('userOption')),
+            ),
+            'alterUser' => Peg::node(
+                'alterUser',
+                self::kw('alter'),
+                self::ws(Peg::token('kind', Peg::pattern('(?:user|role)\b', 'i'))),
+                Peg::ref('account'),
+                Peg::optional(self::kw('with')),
+                Peg::some(Peg::ref('userOption')),
+            ),
+            'userOption' => Peg::choice(
+                Peg::node('password', Peg::choice(self::kw('password'), Peg::seq(self::kw('identified'), self::kw('by'))), Peg::choice(Peg::ref('param'), Peg::ref('string'))),
+                Peg::node('limit', Peg::choice(Peg::seq(self::kw('connection'), self::kw('limit')), self::kw('max_user_connections')), self::ws(Peg::token('number', Peg::pattern('-?\d+')))),
+                Peg::node('validUntil', self::kw('valid'), self::kw('until'), Peg::ref('string')),
+                Peg::token('superuser', self::kw('superuser')),
+                Peg::token('login', self::kw('login')),
+                Peg::token('nologin', self::kw('nologin')),
+                Peg::token('lock', Peg::seq(self::kw('account'), self::kw('lock'))),
+                Peg::token('unlock', Peg::seq(self::kw('account'), self::kw('unlock'))),
+            ),
+            'param' => Peg::node('param', self::ws(Peg::token('param', Peg::pattern(':(?<name>[A-Za-z_]\w*)')))),
+            'string' => Peg::node('string', self::ws(Peg::token('string', Peg::pattern("'(?<value>(?:[^']|'')*+)'")))),
+            'dropUser' => Peg::node(
+                'dropUser',
+                self::kw('drop'),
+                self::ws(Peg::token('kind', Peg::pattern('(?:user|role)\b', 'i'))),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('account'),
+                Peg::many(self::sym(','), Peg::ref('account')),
+            ),
+            'renameUser' => Peg::node(
+                'renameUser',
+                Peg::choice(
+                    Peg::seq(self::kw('rename'), self::ws(Peg::token('kind', Peg::pattern('user\b', 'i'))), Peg::ref('account'), self::kw('to')),
+                    Peg::seq(self::kw('alter'), self::ws(Peg::token('kind', Peg::pattern('(?:user|role)\b', 'i'))), Peg::ref('account'), self::kw('rename'), self::kw('to')),
+                ),
+                Peg::ref('account'),
+            ),
+            // a user or role: name, 'name', name@host, 'name'@'host', an object, PUBLIC
+            'account' => Peg::node('account', Peg::choice(
+                Peg::ref('object'),
+                Peg::token('public', self::kw('public')),
+                Peg::seq(
+                    Peg::choice(Peg::ref('string'), Peg::ref('name')),
+                    Peg::optional(Peg::literal('@'), Peg::node('host', Peg::choice(Peg::ref('string'), Peg::ref('member name')))),
+                ),
+            )),
+            'grant' => Peg::node(
+                'grant',
+                self::kw('grant'),
+                Peg::choice(
+                    Peg::seq(Peg::ref('privileges'), self::kw('on'), Peg::ref('grantTarget')),
+                    Peg::node('roles', Peg::ref('account'), Peg::many(self::sym(','), Peg::ref('account'))),
+                ),
+                self::kw('to'),
+                Peg::node('grantees', Peg::ref('account'), Peg::many(self::sym(','), Peg::ref('account'))),
+                Peg::optional(self::kw('with'), Peg::node('withOptions', Peg::ref('grantWith'), Peg::many(self::sym(','), Peg::ref('grantWith')))),
+            ),
+            'grantWith' => Peg::choice(
+                Peg::token('grantOption', Peg::seq(self::kw('grant'), self::kw('option'))),
+                Peg::token('adminOption', Peg::seq(self::kw('admin'), Peg::choice(self::kw('option'), self::kw('true')))),
+                Peg::token('inheritFalse', Peg::seq(self::kw('inherit'), self::kw('false'))),
+                Peg::token('inheritTrue', Peg::seq(self::kw('inherit'), self::kw('true'))),
+            ),
+            'revoke' => Peg::node(
+                'revoke',
+                self::kw('revoke'),
+                Peg::optional(Peg::token('ifGranted', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::optional(Peg::token('optionOnly', Peg::seq(
+                    Peg::choice(Peg::seq(self::kw('grant'), self::kw('option')), Peg::seq(self::kw('admin'), self::kw('option'))),
+                    self::kw('for'),
+                ))),
+                Peg::choice(
+                    Peg::seq(Peg::ref('privileges'), self::kw('on'), Peg::ref('grantTarget')),
+                    Peg::node('roles', Peg::ref('account'), Peg::many(self::sym(','), Peg::ref('account'))),
+                ),
+                self::kw('from'),
+                Peg::node('grantees', Peg::ref('account'), Peg::many(self::sym(','), Peg::ref('account'))),
+                Peg::optional(Peg::token('cascade', self::kw('cascade'))),
+            ),
+            'privileges' => Peg::node('privileges', Peg::choice(
+                Peg::token('all', Peg::seq(self::kw('all'), Peg::optional(self::kw('privileges')))),
+                Peg::seq(Peg::ref('privilege'), Peg::many(self::sym(','), Peg::ref('privilege'))),
+            )),
+            'privilege' => Peg::node(
+                'privilege',
+                self::ws(Peg::token('right', Peg::pattern('(?:select|insert|update|delete|truncate|references|trigger)\b', 'i'))),
+                Peg::optional(Peg::ref('nameList')),
+            ),
+            // TABLE t, {$t}, ALL TABLES IN SCHEMA s (as they are now), s.* [FOR ROLE creators] (now and later)
+            'grantTarget' => Peg::choice(
+                Peg::node('existing', self::kw('all'), self::kw('tables'), self::kw('in'), self::kw('schema'), Peg::ref('name')),
+                Peg::node('always', Peg::ref('name'), self::sym('.'), self::sym('*'), Peg::optional(self::kw('for'), self::kw('role'), Peg::node('creators', Peg::ref('account'), Peg::many(self::sym(','), Peg::ref('account'))))),
+                Peg::seq(Peg::optional(self::kw('table')), Peg::ref('ddlTarget')),
+            ),
+            'changeOwner' => Peg::node(
+                'changeOwner',
+                self::kw('alter'),
+                self::ws(Peg::token('kind', Peg::pattern('(?:table|materialized\s+view|view|schema)\b', 'i'))),
+                Peg::ref('ddlTarget'),
+                self::kw('owner'),
+                self::kw('to'),
+                Peg::ref('account'),
+            ),
+
+            // [WITH …] SELECT … [UNION|INTERSECT|EXCEPT [ALL] SELECT …]
             'query' => Peg::node(
                 'query',
+                Peg::optional(Peg::ref('with')),
                 Peg::ref('select'),
                 Peg::many(Peg::node(
                     'union',
@@ -61,6 +364,23 @@ final class SqlGrammar
                     Peg::optional(Peg::token('all', self::kw('all'))),
                     Peg::ref('select'),
                 )),
+            ),
+            // WITH [RECURSIVE] name [(columns)] AS (query), …: a name read twice is the same rows (reuse())
+            'with' => Peg::node(
+                'with',
+                self::kw('with'),
+                Peg::optional(Peg::token('recursive', self::kw('recursive'))),
+                Peg::ref('cte'),
+                Peg::many(self::sym(','), Peg::ref('cte')),
+            ),
+            'cte' => Peg::node(
+                'cte',
+                Peg::ref('name'),
+                Peg::optional(Peg::node('columns', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')'))),
+                self::kw('as'),
+                self::sym('('),
+                Peg::ref('query'),
+                self::sym(')'),
             ),
             'select' => Peg::node(
                 'select',
@@ -74,7 +394,17 @@ final class SqlGrammar
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
                 Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
                 Peg::optional(self::kw('offset'), self::ws(Peg::token('offset', Peg::pattern('\d+')))),
+                Peg::optional(Peg::ref('lock')),
             ),
+            // FOR UPDATE | SHARE | NO KEY UPDATE | KEY SHARE [OF …] [NOWAIT | SKIP LOCKED]
+            'lock' => Peg::node(
+                'lock',
+                self::kw('for'),
+                self::ws(Peg::token('mode', Peg::pattern('(?:update|share|no\s+key\s+update|key\s+share)\b', 'i'))),
+                Peg::optional(self::kw('of'), Peg::node('of', Peg::ref('lockTarget'), Peg::many(self::sym(','), Peg::ref('lockTarget')))),
+                Peg::optional(self::ws(Peg::token('wait', Peg::pattern('(?:nowait|skip\s+locked)\b', 'i')))),
+            ),
+            'lockTarget' => Peg::choice(Peg::ref('object'), Peg::ref('name')),
             'items' => Peg::node('items', Peg::ref('item'), Peg::many(self::sym(','), Peg::ref('item'))),
             'item' => Peg::node('item', Peg::ref('expr'), Peg::optional(Peg::ref('alias'))),
             'alias' => Peg::seq(Peg::optional(self::kw('as')), Peg::ref('name')),
@@ -112,7 +442,27 @@ final class SqlGrammar
                     Peg::node('values', self::kw('values'), self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
                     Peg::ref('query'),
                 ),
+                Peg::optional(Peg::ref('conflict')),
                 Peg::optional(Peg::ref('returning')),
+            ),
+            // ON CONFLICT [(key)] DO NOTHING | ON CONFLICT (key) DO UPDATE SET … [WHERE …]; the new row is excluded.col
+            'conflict' => Peg::node(
+                'conflict',
+                self::kw('on'),
+                self::kw('conflict'),
+                Peg::optional(Peg::node('key', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')'))),
+                self::kw('do'),
+                Peg::choice(
+                    Peg::token('nothing', self::kw('nothing')),
+                    Peg::node(
+                        'doUpdate',
+                        self::kw('update'),
+                        self::kw('set'),
+                        Peg::ref('assign'),
+                        Peg::many(self::sym(','), Peg::ref('assign')),
+                        Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
+                    ),
+                ),
             ),
             'update' => Peg::node(
                 'update',
@@ -168,6 +518,7 @@ final class SqlGrammar
             'product' => Peg::node('product', Peg::ref('unary'), Peg::many(self::ws(Peg::token('op', Peg::pattern('[*\/]'))), Peg::ref('unary'))),
             'unary' => Peg::node('unary', Peg::optional(Peg::token('minus', self::sym('-'))), Peg::ref('primary')),
             'primary' => Peg::choice(
+                Peg::ref('window'),
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')))),
                 Peg::node(
                     'call',
@@ -198,7 +549,7 @@ final class SqlGrammar
                 ),
                 Peg::node(
                     'function',
-                    self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now)(?=\s*\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),
@@ -212,6 +563,32 @@ final class SqlGrammar
                 Peg::node('paren', self::sym('('), Peg::ref('expr'), self::sym(')')),
                 Peg::ref('column'),
             ),
+            // name(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS|RANGE …]): over the rows of the query it is in
+            'window' => Peg::node(
+                'window',
+                self::ws(Peg::token('function', Peg::pattern(
+                    '(?:row_number|rank|dense_rank|percent_rank|cume_dist|ntile|lag|lead|first_value|last_value|nth_value|count|sum|avg|min|max)(?=\s*\()',
+                    'i',
+                ))),
+                self::sym('('),
+                Peg::optional(Peg::choice(Peg::token('star', self::sym('*')), Peg::seq(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))))),
+                self::sym(')'),
+                self::kw('over'),
+                self::sym('('),
+                Peg::optional(Peg::node('partition', self::kw('partition'), self::kw('by'), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')))),
+                Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
+                Peg::optional(Peg::ref('frame')),
+                self::sym(')'),
+            ),
+            'frame' => Peg::node(
+                'frame',
+                self::ws(Peg::token('unit', Peg::pattern('(?:rows|range)\b', 'i'))),
+                Peg::choice(Peg::seq(self::kw('between'), Peg::ref('bound'), self::kw('and'), Peg::ref('bound')), Peg::ref('bound')),
+            ),
+            'bound' => Peg::node('bound', self::ws(Peg::token('bound', Peg::pattern(
+                '(?:unbounded\s+(?:preceding|following)|current\s+row|\d+\s+(?:preceding|following))\b',
+                'i',
+            )))),
             'member' => Peg::choice(
                 Peg::node('method', self::sym('.'), Peg::ref('member name'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::node('property', self::sym('.'), Peg::ref('member name')),

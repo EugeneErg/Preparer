@@ -73,7 +73,7 @@ abstract class QueriesResultsTestCase extends TestCase
         return new Table('q_staff', columns: [
             'id' => Column::integer()->identity()->primaryKey(), // ids 1…5 in the order of setUp()
             'name' => Column::varchar(20)->notNull()->unique(),
-            'boss_id' => Column::integer(),
+            'boss_id' => Column::integer()->nullable(),
             'team' => Column::varchar(5)->notNull(),
             'salary' => Column::integer()->notNull(),
         ]);

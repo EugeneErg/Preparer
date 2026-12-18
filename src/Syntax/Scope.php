@@ -32,13 +32,20 @@ final class Scope
         }
     }
 
-    public function add(Source $source, ?string $alias): void
+    /** @return bool false when the alias is taken in this query already */
+    public function add(Source $source, ?string $alias): bool
     {
+        if ($alias !== null && isset($this->aliases[strtolower($alias)]) && $this->aliases[strtolower($alias)] !== $source) {
+            return false;
+        }
+
         $this->sources[] = $source;
 
         if ($alias !== null) {
             $this->aliases[strtolower($alias)] = $source;
         }
+
+        return true;
     }
 
     /**

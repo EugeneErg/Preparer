@@ -29,7 +29,7 @@ final readonly class Column
 {
     private function __construct(
         public ColumnType $type,
-        public bool $nullable = true,
+        public bool $nullable = false,
         public ?Expression $default = null,
         public bool $identity = false,
         public bool $primaryKey = false,
@@ -166,12 +166,30 @@ final readonly class Column
         return new self(ColumnType::binary());
     }
 
+    /**
+     * The same column with another type: ALTER COLUMN … TYPE keeps NOT NULL and DEFAULT.
+     *
+     * @return self<AbstractType>
+     */
+    public function withType(ColumnType $type): self
+    {
+        return $this->with(type: $type);
+    }
+
+    /** @return self<T> */
+    public function withoutDefault(): self
+    {
+        return $this->with(default: null);
+    }
+
+    /** Columns are NOT NULL already; this only says it where it helps the reader. */
     /** @return self<T> */
     public function notNull(): self
     {
         return $this->with(nullable: false);
     }
 
+    /** NULL allowed: columns are required unless they say so. */
     /** @return self<T> */
     public function nullable(): self
     {

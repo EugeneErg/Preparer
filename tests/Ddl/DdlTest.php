@@ -47,7 +47,7 @@ final class DdlTest extends TestCase
         $users = new Table('users', columns: [
             'id' => Column::bigInt()->identity()->primaryKey(),
             'email' => Column::varchar(255)->notNull()->unique(),
-            'name' => Column::text(),
+            'name' => Column::text()->nullable(),
             'balance' => Column::decimal(12, 2)->notNull()->default(0),
             'active' => Column::boolean()->notNull()->default(true),
             'created_at' => Column::timestamp()->notNull()->default(Sql::now()),
@@ -91,12 +91,12 @@ final class DdlTest extends TestCase
         $orders = new Table('orders', 'shop', [
             'id' => Column::bigInt()->identity()->primaryKey(),
             'user_id' => Column::bigInt()->notNull()->references($users->id, onDelete: ReferenceAction::Cascade),
-            'code' => Column::uuid(),
-            'note' => Column::varchar(50)->default("O'Hara \\ path"),
-            'data' => Column::json(),
-            'paid_at' => Column::timestampTz(),
-            'rate' => Column::double(),
-            'file' => Column::binary(),
+            'code' => Column::uuid()->nullable(),
+            'note' => Column::varchar(50)->nullable()->default("O'Hara \\ path"),
+            'data' => Column::json()->nullable(),
+            'paid_at' => Column::timestampTz()->nullable(),
+            'rate' => Column::double()->nullable(),
+            'file' => Column::binary()->nullable(),
         ]);
 
         $this->assertBoth(
@@ -117,9 +117,9 @@ final class DdlTest extends TestCase
     {
         $users = self::users();
         $alter = (new AlterTable($users))
-            ->addColumn('phone', Column::varchar(20)->unique())
+            ->addColumn('phone', Column::varchar(20)->nullable()->unique())
             ->renameColumn('name', 'full_name')
-            ->alterColumn('balance', Column::decimal(14, 2))
+            ->alterColumn('balance', Column::decimal(14, 2)->nullable())
             ->dropColumn('active')
             ->addConstraint(Constraint::check($users->balance->less(1000000), 'users_balance_max'))
             ->dropConstraint(Constraint::unique(['email']));

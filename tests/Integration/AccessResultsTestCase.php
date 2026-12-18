@@ -90,8 +90,8 @@ abstract class AccessResultsTestCase extends TestCase
 
         $users = new Table('users', self::SCHEMA, [
             'id' => Column::integer()->primaryKey(),
-            'email' => Column::varchar(50),
-            'name' => Column::varchar(50),
+            'email' => Column::varchar(50)->nullable(),
+            'name' => Column::varchar(50)->nullable(),
         ]);
         $db->execute(new CreateTable($users));
         $table = self::SCHEMA . '.users';
