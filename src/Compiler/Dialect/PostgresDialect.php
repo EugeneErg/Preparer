@@ -1,0 +1,59 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Dialect;
+
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\SqlType;
+
+final class PostgresDialect implements Dialect
+{
+    public function quote(string $identifier): string
+    {
+        return '"' . str_replace('"', '""', $identifier) . '"';
+    }
+
+    public function placeholder(int $number): string
+    {
+        return '$' . $number;
+    }
+
+    public function castType(SqlType $type): string
+    {
+        return match ($type) {
+            SqlType::Integer => 'integer',
+            SqlType::Numeric => 'numeric',
+            SqlType::String => 'text',
+            SqlType::Boolean => 'boolean',
+        };
+    }
+
+    public function supportsLateral(): bool
+    {
+        return true;
+    }
+
+    public function supportsJoin(JoinType $type): bool
+    {
+        return true;
+    }
+
+    public function divide(string $left, string $right): string
+    {
+        return "CAST($left AS numeric) / $right";
+    }
+
+    public function limitOffset(?int $limit, int $offset): string
+    {
+        return ($limit === null ? '' : ' LIMIT ' . $limit) . ($offset === 0 ? '' : ' OFFSET ' . $offset);
+    }
+
+    public function values(array $rows, array $columns): array
+    {
+        return [
+            '(VALUES ' . implode(', ', array_map(static fn (array $r): string => '(' . implode(', ', $r) . ')', $rows)) . ')',
+            ' (' . implode(', ', array_map($this->quote(...), $columns)) . ')',
+        ];
+    }
+}
