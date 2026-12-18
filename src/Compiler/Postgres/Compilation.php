@@ -1,0 +1,768 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Postgres;
+
+use EugeneErg\Preparer\Compiler\CompiledQuery;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\AllOf;
+use EugeneErg\Preparer\Expression\Function\AnyOf;
+use EugeneErg\Preparer\Expression\Function\Divide;
+use EugeneErg\Preparer\Expression\Function\Equals;
+use EugeneErg\Preparer\Expression\Function\FunctionCall;
+use EugeneErg\Preparer\Expression\Function\Greater;
+use EugeneErg\Preparer\Expression\Function\GreaterOrEquals;
+use EugeneErg\Preparer\Expression\Function\IsNull;
+use EugeneErg\Preparer\Expression\Function\Less;
+use EugeneErg\Preparer\Expression\Function\LessOrEquals;
+use EugeneErg\Preparer\Expression\Function\Minus;
+use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Expression\Function\NotEquals;
+use EugeneErg\Preparer\Expression\Function\Plus;
+use EugeneErg\Preparer\Expression\Function\Times;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Union;
+use EugeneErg\Preparer\Source\Values;
+use LogicException;
+
+/**
+ * One run of the PostgreSQL compiler: builds the tree, places every expression (docs/placement.md, §3)
+ * and assembles the SQL.
+ *
+ * Order matters: a query first resolves everything it needs (select, from/on, where, group by, having,
+ * order by) — that registers the values its subqueries must lift — and only then renders the bodies of
+ * its subqueries, dependents before the branches they depend on.
+ *
+ * @internal
+ */
+final class Compilation
+{
+    private const PARAM = "\0";
+
+    private int $aliasCounter = 0;
+
+    /** @var array<int, Node> source id => node, for the original tree */
+    private array $nodes = [];
+
+    /** @var list<int|float|string|bool|null> */
+    private array $params = [];
+
+    /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
+    private array $copies = [];
+
+    public function compile(SelectQuery $root): CompiledQuery
+    {
+        $rootNode = new Node($root, null, null);
+        $this->nodes[spl_object_id($root)] = $rootNode;
+        $this->buildChildren($rootNode);
+
+        return $this->finish($this->renderQuery($rootNode));
+    }
+
+    // ---------------------------------------------------------------- tree
+
+    private function buildChildren(Node $node): void
+    {
+        $source = $node->source;
+
+        if ($source instanceof Union) {
+            foreach ($source->parts as $part) {
+                $node->children[] = $child = $this->register(new Node($part, $node, $this->nextAlias()));
+                $this->buildChildren($child);
+            }
+
+            return;
+        }
+
+        if (!$source instanceof SelectQuery) {
+            return;
+        }
+
+        foreach ($source->getJoins() as $join) {
+            $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $join->on));
+            $node->children[] = $child;
+            $this->buildChildren($child);
+        }
+    }
+
+    private function register(Node $node): Node
+    {
+        $id = spl_object_id($node->source);
+
+        if (isset($this->nodes[$id])) {
+            throw new PlacementException(PlacementError::SourceUsedTwice, 'A source object occurs twice in the query.');
+        }
+
+        return $this->nodes[$id] = $node;
+    }
+
+    private function nextAlias(): string
+    {
+        return 't' . ++$this->aliasCounter;
+    }
+
+    /** The node of a source as seen from $from: a copy's own nodes win inside that copy. */
+    private function find(Node $from, Source $source): ?Node
+    {
+        for ($n = $from; $n !== null; $n = $n->parent) {
+            if ($n->originalOf !== null && isset($n->copyNodes[spl_object_id($source)])) {
+                return $n->copyNodes[spl_object_id($source)];
+            }
+        }
+
+        return $this->nodes[spl_object_id($source)] ?? null;
+    }
+
+    /** The child of $ancestor on the way down to $node. */
+    private function childToward(Node $ancestor, Node $node): Node
+    {
+        for ($n = $node; $n->parent !== null; $n = $n->parent) {
+            if ($n->parent === $ancestor) {
+                if ($ancestor->isUnion()) {
+                    throw new LogicException('Values from inside a union part are used through the union itself.');
+                }
+
+                return $n;
+            }
+        }
+
+        throw new LogicException('Not a descendant.');
+    }
+
+    private function commonAncestor(Node $a, Node $b): Node
+    {
+        for ($n = $a; $n !== null; $n = $n->parent) {
+            if ($n->isAncestorOrSelfOf($b)) {
+                return $n;
+            }
+        }
+
+        throw new LogicException('Nodes of different trees.');
+    }
+
+    // ---------------------------------------------------------------- placement
+
+    /** SQL for $expression evaluated in the scope of query node $q. */
+    private function ref(Node $q, Expression $expression): string
+    {
+        return match (true) {
+            $expression instanceof Literal => $this->param($expression->value),
+            $expression instanceof Field => $this->refField($q, $expression),
+            $expression instanceof Count => $this->refCount($q, $expression),
+            $expression instanceof FunctionCall => $this->renderFunction($q, $expression),
+            default => throw new LogicException('Unknown expression ' . $expression::class),
+        };
+    }
+
+    private function refField(Node $q, Field $field): string
+    {
+        $node = $this->find($q, $field->source)
+            ?? throw new PlacementException(PlacementError::SourceNotInQuery, sprintf('Field "%s" belongs to a source that is not in the query.', $field->name));
+        $owner = $node->parent ?? throw new LogicException('A field of the root query.');
+
+        if ($owner === $q) {
+            return $node->isUnion() ? $this->refUnionField($node, $field) : $this->column($node, $field->name);
+        }
+
+        if ($q->isAncestorOrSelfOf($owner)) {
+            $child = $this->childToward($q, $owner);
+
+            return $this->column($child, $this->lift($child, $field));
+        }
+
+        $common = $this->commonAncestor($q, $owner);
+
+        if ($common === $owner) {
+            return $this->ref($owner, $field); // a correlated reference to an outer query
+        }
+
+        $branch = $this->childToward($common, $owner); // a sibling branch: lifted to the common ancestor
+
+        return $this->column($branch, $this->lift($branch, $field));
+    }
+
+    private function refCount(Node $q, Count $count): string
+    {
+        $context = $this->find($q, $count->context)
+            ?? throw new PlacementException(PlacementError::SourceNotInQuery, 'An aggregate of a query that is not in the tree.');
+
+        if ($context === $q || $context === $q->originalOf) {
+            if ($count->value === null) {
+                return 'COUNT(*)';
+            }
+
+            return 'COUNT(' . ($count->distinct ? 'DISTINCT ' : '') . $this->ref($q, $count->value) . ')';
+        }
+
+        if ($context->isAncestorOrSelfOf($q)) {
+            throw new PlacementException(PlacementError::AggregateInsideOwnContext, 'An aggregate is used inside the query it counts.');
+        }
+
+        if ($context->parent !== $q) {
+            throw new LogicException('Not supported yet: an aggregate of a query that is not a direct subquery.');
+        }
+
+        if ($context->joinType === JoinType::Correlate) {
+            $context->groupedForParent = true;
+
+            return 'COALESCE(' . $this->column($context, $this->registerColumn($context, $count, $this->ref($context, $count))) . ', 0)';
+        }
+
+        // Joined normally, it multiplies the rows: the count comes from a grouped copy of it (C9).
+        $copy = $this->copyFor($q, $context);
+
+        return $this->column($copy, $this->registerColumn($copy, $count, $this->ref($copy, $count)));
+    }
+
+    /** The alias under which $child exposes $field to its parent, lifting it if needed (П2). */
+    private function lift(Node $child, Field $field): string
+    {
+        $query = $child->query();
+
+        if ($child->joinType === JoinType::Correlate && $query->limit !== 1) {
+            throw new PlacementException(PlacementError::CorrelateFieldWithoutLimitOne, sprintf('Field "%s" of a Correlate subquery.', $field->name));
+        }
+
+        if ($query->distinct && $this->userAlias($query, $field) === null) {
+            throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, sprintf('Field "%s" is lifted through DISTINCT.', $field->name));
+        }
+
+        if (Walk::aggregates($query) && !$this->isGrouped($child, $field)) {
+            throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, sprintf('Field "%s" is lifted through GROUP BY.', $field->name));
+        }
+
+        return $this->registerColumn($child, $field);
+    }
+
+    private function registerColumn(Node $child, Expression $expression, ?string $sql = null): string
+    {
+        $alias = $this->userAlias($child->query(), $expression);
+
+        if ($alias !== null) {
+            return $alias;
+        }
+
+        $identity = (string) $expression->identity();
+
+        if (!isset($child->columns[$identity])) {
+            $sql ??= $this->ref($child, $expression);
+            $child->columns[$identity] = ['c' . ++$child->columnCounter, $sql];
+        }
+
+        return $child->columns[$identity][0];
+    }
+
+    private function userAlias(SelectQuery $query, Expression $expression): ?string
+    {
+        foreach ($query->getSelect() as $alias => $value) {
+            if ($value->expression->identity() === $expression->identity()) {
+                return (string) $alias;
+            }
+        }
+
+        return null;
+    }
+
+    private function refUnionField(Node $union, Field $field): string
+    {
+        /** @var Union $source */
+        $source = $union->source;
+        $selectedBy = array_keys(array_filter(
+            $source->parts,
+            static fn (SelectQuery $part): bool => isset($part->getSelect()[$field->name]),
+        ));
+
+        if ($field->part === null ? $selectedBy === [] : !in_array($field->part - 1, $selectedBy, true)) {
+            throw new PlacementException(PlacementError::NoSuchUnionColumn, sprintf('Column "%s".', $field->name));
+        }
+
+        if ($source->distinct && ($field->part !== null || count($selectedBy) !== count($source->parts))) {
+            throw new PlacementException(PlacementError::AutoColumnInDistinctUnion, sprintf('Column "%s".', $field->name));
+        }
+
+        $union->unionColumns[$field->name] ??= $field->type;
+        $column = $this->column($union, $field->name);
+
+        if ($field->part === null) {
+            return $column;
+        }
+
+        $union->unionKey = true;
+
+        return sprintf('CASE WHEN %s = %d THEN %s END', $this->column($union, 'k'), $field->part, $column);
+    }
+
+    /** Values of $q's own scope must be grouped when $q collapses its rows (П5, Р4). */
+    private function isGrouped(Node $q, Expression $expression): bool
+    {
+        foreach ($q->query()->getGroupBy() as $group) {
+            if ($group->expression->identity() === $expression->identity()) {
+                return true;
+            }
+        }
+
+        if ($expression instanceof Field) {
+            $owner = $this->find($q, $expression->source)?->parent;
+
+            // A value from outside $q is a constant for its rows; an unknown source fails later with E2.
+            return $owner === null || !$q->isAncestorOrSelfOf($owner);
+        }
+
+        return match (true) {
+            $expression instanceof FunctionCall => $expression->arguments->all(
+                fn (Expression $a): bool => $this->isGrouped($q, $a),
+            ),
+            default => true,
+        };
+    }
+
+    private function copyFor(Node $q, Node $context): Node
+    {
+        $key = spl_object_id($q) . ':' . spl_object_id($context);
+
+        if (!isset($this->copies[$key])) {
+            $copy = new Node($context->source, $q, $this->nextAlias(), $context->joinType, $context->on, true);
+            $copy->originalOf = $context;
+            $copy->groupedForParent = true;
+            $this->copyChildren($context, $copy, $copy);
+            $q->children[] = $copy;
+            $this->copies[$key] = $copy;
+        }
+
+        return $this->copies[$key];
+    }
+
+    private function copyChildren(Node $from, Node $to, Node $copyRoot): void
+    {
+        foreach ($from->children as $child) {
+            $clone = new Node($child->source, $to, $this->nextAlias(), $child->joinType, $child->on, true);
+            $copyRoot->copyNodes[spl_object_id($child->source)] = $clone;
+            $to->children[] = $clone;
+            $this->copyChildren($child, $clone, $copyRoot);
+        }
+    }
+
+    // ---------------------------------------------------------------- attaching subqueries
+
+    /** @return list<Node> children of $q, each after the branches it reads from (П4) */
+    private function order(Node $q): array
+    {
+        $deps = [];
+
+        foreach ($q->children as $child) {
+            $deps[spl_object_id($child)] = [];
+
+            foreach (Walk::subtreeExpressions($child->source) as $expression) {
+                foreach (Walk::sources($expression) as $source) {
+                    $node = $this->nodes[spl_object_id($source)] ?? null;
+
+                    if ($node === null || !$q->isAncestorOrSelfOf($node) || $node === $q) {
+                        continue;
+                    }
+
+                    $branch = $this->childToward($q, $node);
+
+                    if ($branch !== $child && $branch !== $child->original()) {
+                        $deps[spl_object_id($child)][spl_object_id($branch)] = true;
+                    }
+                }
+            }
+        }
+
+        $ordered = [];
+        $placed = [];
+
+        while (count($ordered) < count($q->children)) {
+            $next = null;
+
+            foreach ($q->children as $child) {
+                if (!isset($placed[spl_object_id($child)])
+                    && array_diff_key($deps[spl_object_id($child)], $placed) === []
+                ) {
+                    $next = $child;
+                    break;
+                }
+            }
+
+            if ($next === null) {
+                throw new PlacementException(PlacementError::DependencyCycle, 'Subqueries of one query refer to each other.');
+            }
+
+            $ordered[] = $next;
+            $placed[spl_object_id($next)] = true;
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * Conditions of a query that may tie it to the outside: the first source's ON and WHERE.
+     *
+     * @return list<Expression>
+     */
+    private function conditions(SelectQuery $query): array
+    {
+        $result = [];
+        $first = $query->getJoins()[0] ?? null;
+
+        if ($first?->on !== null) {
+            array_push($result, ...Walk::conjuncts($first->on));
+        }
+
+        foreach ($query->getWhere() as $where) {
+            array_push($result, ...Walk::conjuncts($where->expression));
+        }
+
+        return $result;
+    }
+
+    /** Decides Plain / Decorrelated / Lateral for a subquery that is not first in its parent's FROM (П3). */
+    private function classify(Node $child): void
+    {
+        if (!$child->isQuery()) {
+            return;
+        }
+
+        $original = $child->original();
+        $query = $child->query();
+        $outside = fn (Source $s): bool => !$original->isAncestorOrSelfOf($this->nodes[spl_object_id($s)] ?? $child->parent ?? $child)
+            || !isset($this->nodes[spl_object_id($s)]);
+        $looksOut = fn (Expression $e): bool => array_filter(Walk::sources($e), $outside) !== [];
+
+        $conditions = $this->conditions($query);
+        $correlated = array_values(array_filter($conditions, $looksOut));
+
+        // Everything else in the subtree: its own expressions except the conditions, and all below it.
+        $conditionSources = array_filter([$query->getJoins()[0]->on ?? null]);
+        foreach ($query->getWhere() as $where) {
+            $conditionSources[] = $where->expression;
+        }
+        $other = array_filter(
+            Walk::ownExpressions($query),
+            static fn (Expression $e): bool => !in_array($e, $conditionSources, true),
+        );
+        foreach ($query->getJoins() as $join) {
+            array_push($other, ...Walk::subtreeExpressions($join->source));
+        }
+
+        if ($correlated === [] && array_filter($other, $looksOut) === []) {
+            $child->kind = PlacementKind::Plain;
+
+            return;
+        }
+
+        $simple = $query->limit === null && $query->offset === 0 && !$query->distinct
+            && !Walk::aggregates($query) && array_filter($other, $looksOut) === [];
+        $keys = [];
+
+        foreach ($correlated as $condition) {
+            if (!$simple || !$condition instanceof Equals || count($condition->arguments) !== 2) {
+                $simple = false;
+                break;
+            }
+
+            [$left, $right] = $condition->arguments->toArray();
+            $leftOut = $looksOut($left) && Walk::sources($left) !== [] && array_filter(Walk::sources($left), fn ($s) => !$outside($s)) === [];
+            $rightOut = $looksOut($right) && Walk::sources($right) !== [] && array_filter(Walk::sources($right), fn ($s) => !$outside($s)) === [];
+
+            if ($leftOut === $rightOut || ($leftOut ? $looksOut($right) : $looksOut($left))) {
+                $simple = false;
+                break;
+            }
+
+            $keys[] = $leftOut ? [$right, $left, false] : [$left, $right, true];
+        }
+
+        if (!$simple) {
+            $child->kind = PlacementKind::Lateral;
+
+            return;
+        }
+
+        $child->kind = PlacementKind::Decorrelated;
+        $child->keys = $keys;
+
+        foreach ($correlated as $condition) {
+            $child->consumed[(string) $condition->identity()] = true;
+        }
+    }
+
+    /**
+     * "JOIN … ON …" for a child that is not first; registers its keys. Body is rendered later.
+     *
+     * @return array{string, string} [keyword, " ON …" or ""]
+     */
+    private function joinClause(Node $q, Node $child): array
+    {
+        $on = [];
+
+        if ($child->on !== null) {
+            $on[] = $this->ref($q, $child->on);
+        }
+
+        if ($child->kind === PlacementKind::Decorrelated) {
+            foreach ($child->keys as [$inner, $outer, $innerLeft]) {
+                $innerSql = $this->column($child, $this->registerColumn($child, $inner));
+                $outerSql = $this->ref($q, $outer);
+                $on[] = $innerLeft ? "$innerSql = $outerSql" : "$outerSql = $innerSql";
+            }
+        }
+
+        $lateral = $child->kind === PlacementKind::Lateral;
+        $keyword = match ($child->joinType) {
+            JoinType::Inner => $on === [] && !$lateral ? 'CROSS JOIN' : 'INNER JOIN',
+            JoinType::Left, JoinType::Correlate => 'LEFT JOIN',
+            JoinType::Right => 'RIGHT JOIN',
+            JoinType::Full => 'FULL JOIN',
+        };
+
+        if ($lateral && in_array($child->joinType, [JoinType::Right, JoinType::Full], true)) {
+            throw new PlacementException(PlacementError::LateralNotSupported, 'RIGHT/FULL JOIN cannot be LATERAL.');
+        }
+
+        if ($lateral) {
+            $keyword .= ' LATERAL';
+        }
+
+        $condition = $keyword === 'CROSS JOIN' ? '' : ' ON ' . ($on === [] ? 'TRUE' : implode(' AND ', $on));
+
+        return [$keyword, $condition];
+    }
+
+    // ---------------------------------------------------------------- rendering
+
+    private function renderQuery(Node $q): string
+    {
+        $query = $q->query();
+        $aggregates = Walk::aggregates($query) || $q->groupedForParent;
+
+        // 1. select
+        $select = [];
+
+        if ($q->isUnionPart()) {
+            $select = $this->unionPartColumns($q);
+        } else {
+            foreach ($query->getSelect() as $alias => $value) {
+                if ($aggregates && !$q->groupedForParent && !$this->isGrouped($q, $value->expression)) {
+                    throw new PlacementException(PlacementError::UngroupedNextToAggregate, sprintf('Column "%s".', $alias));
+                }
+
+                $select[] = $this->ref($q, $value->expression) . ' AS ' . self::quote((string) $alias);
+            }
+        }
+
+        // 2. from: order, attach, register keys
+        $children = $this->order($q);
+        $joins = [];
+
+        foreach ($children as $i => $child) {
+            if ($i > 0) {
+                $this->classify($child);
+                $joins[spl_object_id($child)] = $this->joinClause($q, $child);
+            }
+        }
+
+        // 3. where / having
+        $where = [];
+        $having = [];
+        // The ON of whatever stands first in FROM is a WHERE condition; the others stay in their JOIN.
+        $conditions = isset($children[0]) && $children[0]->on !== null ? Walk::conjuncts($children[0]->on) : [];
+
+        foreach ($query->getWhere() as $condition) {
+            array_push($conditions, ...Walk::conjuncts($condition->expression));
+        }
+
+        foreach ($conditions as $condition) {
+            if (isset($q->consumed[(string) $condition->identity()])) {
+                continue;
+            }
+
+            if (Walk::countsOf($condition, $query)) {
+                $having[] = $this->ref($q, $condition);
+            } else {
+                $where[] = $this->ref($q, $condition);
+            }
+        }
+
+        // 4. group by
+        $groupBy = array_map(fn ($g): string => $this->ref($q, $g->expression), $query->getGroupBy());
+
+        if ($q->groupedForParent || ($q->joinType === JoinType::Correlate && $q->kind === PlacementKind::Decorrelated)) {
+            foreach ($q->keys as [$inner]) {
+                $groupBy[] = $this->ref($q, $inner);
+            }
+        }
+
+        // 5. having, order by
+        foreach ($query->getHaving() as $condition) {
+            $having[] = $this->ref($q, $condition->expression);
+        }
+
+        $orderBy = array_map(
+            fn ($o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+            $query->getOrderBy(),
+        );
+
+        // 6. bodies of subqueries: dependents first, so they can still ask their providers for values
+        $bodies = [];
+
+        foreach (array_reverse($children) as $child) {
+            $bodies[spl_object_id($child)] = $this->renderSource($child);
+        }
+
+        // 7. lifted columns are final now
+        foreach ($q->columns as [$alias, $sql]) {
+            $select[] = $sql . ' AS ' . self::quote($alias);
+        }
+
+        $sql = 'SELECT ' . ($query->distinct ? 'DISTINCT ' : '') . ($select === [] ? '1' : implode(', ', $select));
+
+        foreach ($children as $i => $child) {
+            $item = $bodies[spl_object_id($child)];
+            $sql .= $i === 0 ? ' FROM ' . $item : ' ' . $joins[spl_object_id($child)][0] . ' ' . $item . $joins[spl_object_id($child)][1];
+        }
+
+        $sql .= $where === [] ? '' : ' WHERE ' . implode(' AND ', $where);
+        $sql .= $groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $groupBy);
+        $sql .= $having === [] ? '' : ' HAVING ' . implode(' AND ', $having);
+        $sql .= $orderBy === [] ? '' : ' ORDER BY ' . implode(', ', $orderBy);
+        $sql .= $query->limit === null ? '' : ' LIMIT ' . $query->limit;
+        $sql .= $query->offset === 0 ? '' : ' OFFSET ' . $query->offset;
+
+        return $sql;
+    }
+
+    /** @return list<string> */
+    private function unionPartColumns(Node $part): array
+    {
+        $union = $part->parent ?? throw new LogicException('A part without a union.');
+        $number = array_search($part, $union->children, true) + 1;
+        $select = $part->query()->getSelect();
+        $columns = $union->unionKey ? [$number . ' AS ' . self::quote('k')] : [];
+
+        foreach ($union->unionColumns as $name => $type) {
+            $columns[] = (isset($select[$name]) ? $this->ref($part, $select[$name]->expression) : 'CAST(NULL AS ' . self::type($type) . ')')
+                . ' AS ' . self::quote($name);
+        }
+
+        return $columns;
+    }
+
+    private function renderSource(Node $node): string
+    {
+        $source = $node->source;
+        $alias = ' AS ' . self::quote((string) $node->alias);
+
+        return match (true) {
+            $source instanceof Table => ($source->schema === null ? '' : self::quote($source->schema) . '.') . self::quote($source->name) . $alias,
+            $source instanceof Values => $this->renderValues($source) . $alias
+                . ' (' . implode(', ', array_map(self::quote(...), $source->columns)) . ')',
+            $source instanceof Union => '(' . implode(
+                $source->distinct ? ' UNION ' : ' UNION ALL ',
+                array_map($this->renderQuery(...), $node->children),
+            ) . ')' . $alias,
+            $source instanceof SelectQuery => '(' . $this->renderQuery($node) . ')' . $alias,
+            default => throw new LogicException('Unknown source ' . $source::class),
+        };
+    }
+
+    private function renderValues(Values $values): string
+    {
+        $rows = [];
+
+        foreach ($values->rows as $i => $row) {
+            $cells = [];
+
+            foreach ($row as $value) {
+                $param = $this->param($value);
+                $cells[] = $i === 0
+                    ? 'CAST(' . $param . ' AS ' . self::type($value === null ? SqlType::String : SqlType::ofValue($value)) . ')'
+                    : $param;
+            }
+
+            $rows[] = '(' . implode(', ', $cells) . ')';
+        }
+
+        return '(VALUES ' . implode(', ', $rows) . ')';
+    }
+
+    private function renderFunction(Node $q, FunctionCall $call): string
+    {
+        $args = array_map(
+            fn (Expression $a): string => $a instanceof FunctionCall && !$a instanceof Not ? '(' . $this->ref($q, $a) . ')' : $this->ref($q, $a),
+            $call->arguments->toArray(),
+        );
+
+        return match (true) {
+            $call instanceof Equals => "$args[0] = $args[1]",
+            $call instanceof NotEquals => "$args[0] <> $args[1]",
+            $call instanceof Greater => "$args[0] > $args[1]",
+            $call instanceof GreaterOrEquals => "$args[0] >= $args[1]",
+            $call instanceof Less => "$args[0] < $args[1]",
+            $call instanceof LessOrEquals => "$args[0] <= $args[1]",
+            $call instanceof AllOf => implode(' AND ', $args),
+            $call instanceof AnyOf => implode(' OR ', $args),
+            $call instanceof Not => "NOT $args[0]",
+            $call instanceof IsNull => "$args[0] IS NULL",
+            $call instanceof Plus => "$args[0] + $args[1]",
+            $call instanceof Minus => "$args[0] - $args[1]",
+            $call instanceof Times => "$args[0] * $args[1]",
+            $call instanceof Divide => "CAST($args[0] AS numeric) / $args[1]",
+            default => throw new LogicException('No PostgreSQL rendering for ' . $call::class),
+        };
+    }
+
+    private function column(Node $node, string $name): string
+    {
+        return self::quote((string) $node->alias) . '.' . self::quote($name);
+    }
+
+    private function param(int|float|string|bool|null $value): string
+    {
+        $this->params[] = $value;
+
+        return self::PARAM . (count($this->params) - 1) . self::PARAM;
+    }
+
+    /** Placeholders are numbered in text order, whatever order they were created in. */
+    private function finish(string $sql): CompiledQuery
+    {
+        $params = [];
+        $sql = (string) preg_replace_callback(
+            '/\x00(\d+)\x00/',
+            function (array $m) use (&$params): string {
+                $params[] = $this->params[(int) $m[1]];
+
+                return '$' . count($params);
+            },
+            $sql,
+        );
+
+        return new CompiledQuery($sql, $params);
+    }
+
+    private static function quote(string $identifier): string
+    {
+        return '"' . str_replace('"', '""', $identifier) . '"';
+    }
+
+    private static function type(SqlType $type): string
+    {
+        return match ($type) {
+            SqlType::Integer => 'integer',
+            SqlType::Numeric => 'numeric',
+            SqlType::String => 'text',
+            SqlType::Boolean => 'boolean',
+        };
+    }
+}

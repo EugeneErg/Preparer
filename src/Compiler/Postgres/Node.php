@@ -1,0 +1,102 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Postgres;
+
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Union;
+
+/**
+ * One occurrence of a source in the tree being compiled, with the state the placement collects for it.
+ * Internal to the compiler.
+ *
+ * @internal
+ */
+final class Node
+{
+    /** @var list<Node> in from() order (copies made by the compiler come last) */
+    public array $children = [];
+
+    /** @var array<string, array{string, string}> values lifted out of this subquery: identity => [alias, sql] */
+    public array $columns = [];
+
+    public int $columnCounter = 0;
+
+    /** This subquery is grouped by its correlation keys for its parent (Correlate, or a copy for an aggregate). */
+    public bool $groupedForParent = false;
+
+    public PlacementKind $kind = PlacementKind::Plain;
+
+    /** @var list<array{Expression, Expression, bool}> [inner, outer, inner is the left operand] */
+    public array $keys = [];
+
+    /** @var array<string, true> identities of conditions turned into keys */
+    public array $consumed = [];
+
+    /** @var array<string, SqlType> for a union: the columns asked for, in order */
+    public array $unionColumns = [];
+
+    public bool $unionKey = false;
+
+    /** For a compiler-made copy: the node it copies. */
+    public ?Node $originalOf = null;
+
+    /** @var array<int, Node> for a copy: source id => node of the copy's own subtree */
+    public array $copyNodes = [];
+
+    public function __construct(
+        public readonly Source $source,
+        public readonly ?Node $parent,
+        public readonly ?string $alias,
+        public readonly JoinType $joinType = JoinType::Inner,
+        public readonly ?Expression $on = null,
+        public readonly bool $hidden = false,
+    ) {
+    }
+
+    public function query(): SelectQuery
+    {
+        if (!$this->source instanceof SelectQuery) {
+            throw new \LogicException('Not a query node.');
+        }
+
+        return $this->source;
+    }
+
+    public function isQuery(): bool
+    {
+        return $this->source instanceof SelectQuery;
+    }
+
+    public function isUnion(): bool
+    {
+        return $this->source instanceof Union;
+    }
+
+    public function isUnionPart(): bool
+    {
+        return $this->parent !== null && $this->parent->isUnion();
+    }
+
+    public function isAncestorOrSelfOf(self $node): bool
+    {
+        for ($n = $node; $n !== null; $n = $n->parent) {
+            if ($n === $this) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The original node of this subtree (itself, unless it is a compiler-made copy). */
+    public function original(): self
+    {
+        return $this->originalOf ?? $this;
+    }
+}
