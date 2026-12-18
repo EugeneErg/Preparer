@@ -1,0 +1,27 @@
+{
+    "name": "eugeneerg/preparer",
+    "description": "Typed SQL query builder: sources and functions as objects, aliases and subquery plumbing computed automatically",
+    "license": "MIT",
+    "type": "library",
+    "require": {
+        "php": "^8.2",
+        "eugeneerg/collections": "^1.4"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5",
+        "phpstan/phpstan": "^2.3.7"
+    },
+    "autoload": {
+        "psr-4": {
+            "EugeneErg\\Preparer\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

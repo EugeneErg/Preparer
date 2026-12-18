@@ -1,0 +1,36 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Exception;
+
+/** The ambiguities we refuse to guess. Codes match docs/placement.md, §4. */
+enum PlacementError: string
+{
+    case SourceUsedTwice = 'E1';
+    case SourceNotInQuery = 'E2';
+    case DependencyCycle = 'E3';
+    case LiftThroughDistinctOrGroup = 'E4';
+    case UngroupedNextToAggregate = 'E5';
+    case AggregateInsideOwnContext = 'E6';
+    case LateralNotSupported = 'E7';
+    case NoSuchUnionColumn = 'E8';
+    case AutoColumnInDistinctUnion = 'E9';
+    case CorrelateFieldWithoutLimitOne = 'E10';
+
+    public function hint(): string
+    {
+        return match ($this) {
+            self::SourceUsedTwice => 'Use $source->copy() for the second occurrence.',
+            self::SourceNotInQuery => 'Add the source with from().',
+            self::DependencyCycle => 'Two branches refer to each other; break the cycle.',
+            self::LiftThroughDistinctOrGroup => 'Group or aggregate the value before using it outside.',
+            self::UngroupedNextToAggregate => 'Add the value to groupBy() or aggregate it.',
+            self::AggregateInsideOwnContext => 'An aggregate cannot be used inside the query it counts.',
+            self::LateralNotSupported => 'This dialect has no LATERAL; rewrite the query.',
+            self::NoSuchUnionColumn => 'No part of the union selects this column.',
+            self::AutoColumnInDistinctUnion => 'Select the column in the union parts explicitly, or use UNION ALL.',
+            self::CorrelateFieldWithoutLimitOne => 'Add limit: 1 to the subquery or aggregate the value.',
+        };
+    }
+}

@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Source;
+
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Field;
+use InvalidArgumentException;
+
+/** An array of rows used as a source (П8). Every row has the same keys, in the same order. */
+final class Values implements Source
+{
+    use HasFields;
+
+    /** @var list<array<string, int|float|string|bool|null>> */
+    public readonly array $rows;
+
+    /** @var list<string> */
+    public readonly array $columns;
+
+    /** @param array<string, int|float|string|bool|null> ...$rows */
+    public function __construct(array ...$rows)
+    {
+        if ($rows === []) {
+            throw new InvalidArgumentException('Values needs at least one row.');
+        }
+
+        $rows = array_values($rows);
+        $columns = array_keys($rows[0]);
+
+        foreach ($rows as $i => $row) {
+            if (array_keys($row) !== $columns) {
+                throw new InvalidArgumentException(sprintf('Values row %d has other keys than row 0.', $i));
+            }
+        }
+
+        $this->rows = $rows;
+        $this->columns = array_map('strval', $columns);
+    }
+
+    protected function field(string $name, SqlType $type): Field
+    {
+        if (!in_array($name, $this->columns, true)) {
+            throw new InvalidArgumentException(sprintf('Values has no column "%s".', $name));
+        }
+
+        return new Field($this, $name, $type);
+    }
+}

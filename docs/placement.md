@@ -1,0 +1,308 @@
+# Размещение выражений (placement)
+
+Этот файл — внешняя память проекта. Алгоритм размещения сначала меняется здесь, потом в коде и тестах. Каждый случай из раздела 5 должен стать тестом «дерево объектов → ожидаемый SQL».
+
+## 0. Принцип
+
+1. Где поведение однозначно — делаем за пользователя: альясы, проброс значений между уровнями, LATERAL, порядок источников, HAVING, декорреляция.
+2. Где есть неоднозначность — **не угадываем**, бросаем исключение с текстом: что именно неоднозначно и как это явно указать.
+
+## 1. Термины
+
+- **Источник** — `Table`, `Values`, `Union`, `SelectQuery`. У всех один интерфейс (`QueryTypeInterface`).
+- **Дерево** — источники, связанные через `from()`. Корень — запрос, который компилируем.
+- **Тип подключения** — третий аргумент `from()`: `Inner` (по умолчанию), `Left`, `Right`, `Full`, `Correlate`.
+  - `Inner/Left/Right/Full` — JOIN, размножает строки родителя. `Inner` без условия = `FROM a, b`, с условием = `FROM a, b WHERE cond`.
+  - `Correlate` — подзапрос считается на каждую строку родителя и **не размножает** её. Снаружи из него берутся агрегаты (всегда) или поля (только при `limit: 1`).
+- **Выражение** — поле источника или функция от выражений (`plus`, `equals`, `count`…).
+- **Дом выражения** — самый глубокий запрос дерева, в котором видны все источники выражения.
+- **Место использования** — запрос, в чьём `select / where / having / orderBy / groupBy / on` стоит выражение.
+- **Контекст агрегата** — запрос, у которого вызван агрегат: `$x->count()` считается по строкам `$x`.
+
+## 2. Решения (2026-12-18)
+
+| # | Решение | Отвергнуто |
+|---|---|---|
+| Р1 | Уровень агрегата задаёт запрос, у которого он вызван (`$ordersQ->count()`), как в Preparer | Угадывать уровень по таблице |
+| Р2 | Ссылка на соседнюю ветку → автоматически LATERAL + порядок источников по зависимостям; цикл → ошибка | Ручная пометка `JoinTypeEnum::Correlate` (убрать) |
+| Р3 | Один объект источника в двух местах дерева → ошибка; для self-join — `$t->copy()` | Автоклонирование |
+| Р4 | Проброс значения через DISTINCT / GROUP BY разрешён, только если значение сгруппировано или агрегировано; иначе ошибка | Молча добавлять колонку |
+| Р5 | Юнион: обращение ко всему юниону — в ветках без колонки `NULL` с типом; к части — колонка-ключ ветки (добавляется только при таком обращении) и `CASE WHEN k = n THEN x END` снаружи; колонки нет ни в одной ветке → ошибка | Отдельная колонка на каждую часть |
+| Р6 | Автодобавление колонок в юнион — только для `UNION ALL`; у `UNION` (distinct) колонки задаются явно | Добавлять и в distinct-юнион |
+| Р7 | Тип подключения по умолчанию — `Inner`: ведёт себя ровно как `FROM` в SQL. Остальные — явно. Enum: `Inner, Left, Right, Full, Correlate` | `Outer` (двусмысленно: не LEFT и не FROM); LEFT по умолчанию (удобнее, но расходится с SQL) |
+| Р8 | Альясы детерминированные: одно и то же дерево → один и тот же SQL | Случайные/хэши |
+| Р9 | «Без размножения» задаётся явно типом `Correlate` (как `join = correlate` в SQLPreprocessor 2019). LATERAL — отдельная вещь: механизм видимости соседей, ставится компилятором сам | Неподключённые подзапросы вне `from()`; убрать `Correlate` |
+| Р10 | Поле `Correlate`-подзапроса снаружи без `limit: 1` и без агрегата → ошибка E10 | Брать первую строку |
+| Р11 | Код — в Preparer, ветка master; прежний код сохранён в ветке `legacy-2023` (тег прокси не пропустил). Коллекции — `eugeneerg/collections` ^1.4 (неизменяемые, объекты как ключи вместо `spl_object_hash`, `Hashable` вместо ручных `equals()`); PHP ≥ 8.2 | Новый репозиторий; долгоживущая ветка `v2` |
+
+## 3. Правила
+
+**П1. Где вычислять.** Каждое выражение вычисляется в своём доме. Составное выражение, части которого живут в разных ветках, разбивается: каждая часть — в своём доме, соединение — там, где они встречаются.
+
+**П2. Дом ниже места использования.** Значение добавляется в SELECT каждого промежуточного подзапроса на пути наверх под автоальясом, снаружи используется альяс. Если на пути есть DISTINCT/GROUP BY — см. Р4.
+
+**П3. Дом выше места использования (корреляция).** Прямая ссылка на внешний источник.
+- Подзапрос в FROM ссылается на соседа по FROM родителя → это LATERAL (П4).
+- Если все внешние ссылки подзапроса — равенства в условиях (`inner.col = outer.col`) и в подзапросе нет LIMIT/OFFSET/DISTINCT/оконных функций, компилятор **декоррелирует**: поднимает `inner.col` наверх и переносит равенство в `ON` джойна. Иначе — LATERAL.
+
+**П4. Соседняя ветка.** Значение поднимается до общего предка; ветка, которая его использует, становится LATERAL и ставится после ветки-источника. Порядок источников во FROM — топологическая сортировка по зависимостям, при равенстве — порядок `from()` пользователя. Цикл → ошибка.
+
+**П5. Агрегат своего запроса** (`$q->count()` внутри `$q`). Обычный SQL-агрегат в `$q`.
+- В `where()` → автоматически в HAVING (другого смысла нет).
+- Несгруппированное поле рядом с агрегатом → ошибка (не угадываем, по чему группировать).
+
+**П6. Агрегат дочернего запроса** (`$x->count()`, используется выше `$x`). Считается внутри `$x` на каждую строку внешнего контекста `$x`:
+- внешние ссылки `$x` — равенства → `GROUP BY` по внутренним ключам связи, JOIN по ним;
+- иначе → LATERAL или скалярный подзапрос.
+
+Значение на пустом наборе — как в SQL: `count` → 0 (добавляется `COALESCE(…, 0)`), остальные агрегаты → NULL.
+
+**П7. Агрегат внутри поддерева собственного контекста** (`$q->count()` используется в подзапросе `$q`) → ошибка: значение зависит само от себя.
+
+**П8. Массив (`Values`).** PG и MySQL ≥ 8.0.19 → `VALUES` / `VALUES ROW(...)`; ниже → `SELECT … UNION ALL SELECT …`. Типы колонок известны из `getString/getNumeric…`, NULL пишется с типом.
+
+## 4. Ошибки
+
+| Код | Когда | Текст подсказки |
+|---|---|---|
+| E1 | Объект источника встречается в дереве дважды | Используйте `$t->copy()` для второго вхождения |
+| E2 | Выражение ссылается на источник, которого нет в дереве | Добавьте источник через `from()` |
+| E3 | Цикл зависимостей между ветками | Указать какие ветки ссылаются друг на друга |
+| E4 | Проброс несгруппированного значения через DISTINCT/GROUP BY | Сгруппируйте или агрегируйте значение |
+| E5 | Несгруппированное поле рядом с агрегатом своего запроса | Добавьте в `groupBy()` или агрегируйте |
+| E6 | Агрегат используется внутри поддерева своего контекста | — |
+| E7 | Нужен LATERAL, а диалект его не умеет (MySQL < 8.0.14) | Переписать запрос / сменить версию (см. В3) |
+| E8 | Колонки нет ни в одной ветке юниона | — |
+| E9 | Автодобавление колонки в `UNION` (distinct) | Задайте колонки юниона явно или используйте UNION ALL |
+| E10 | Поле `Correlate`-подзапроса используется снаружи, а у подзапроса нет `limit: 1` | Добавьте `limit: 1` или агрегируйте значение |
+
+## 5. Случаи
+
+Точный формат SQL — в тестах (`tests/Placement`), он и есть спецификация:
+- источники — `"t1"`, `"t2"`… в порядке обхода `from()` в глубину;
+- поднятые значения — `"c1"`, `"c2"`… в каждом подзапросе, в порядке первой потребности: select, from/on, where, group by, having, order by; если значение уже выбрано под пользовательским альясом, используется он;
+- идентификаторы всегда в кавычках; значения пользователя — параметры `$1, $2…`, никогда не вставляются в текст;
+- условие `on` первого источника запроса становится WHERE.
+
+Соглашения в примерах ниже:
+- `$users->id` — сокращение для типизированного доступа (`$users->getInteger('id')`, `getNumeric`, `getString`, `getBoolean`).
+- `->select([...])` — сокращение для `new Returning(new TypeCollection([...]), $query)`.
+- Альясы в SQL читаемые; реальная схема — детерминированная (`t1, t2…` для источников по обходу дерева, `c1, c2…` для поднятых значений).
+- SQL — для PostgreSQL.
+
+### C1. Поле дочернего подзапроса в родителе (П2)
+
+```php
+$orders = new Table('orders');
+$paid = (new SelectQuery())->from($orders)->where($orders->status->equals('paid'));
+$q = (new SelectQuery())->from($paid)->select(['id' => $orders->id]);
+```
+```sql
+SELECT p.c1 AS id
+FROM (SELECT o.id AS c1 FROM orders o WHERE o.status = 'paid') p
+```
+
+### C2. Проброс через два уровня (П2)
+
+```php
+$inner = (new SelectQuery())->from($orders);
+$mid   = (new SelectQuery())->from($inner);
+$q     = (new SelectQuery())->from($mid)->select(['id' => $orders->id]);
+```
+```sql
+SELECT m.c1 AS id
+FROM (SELECT i.c1 FROM (SELECT o.id AS c1 FROM orders o) i) m
+```
+
+### C3. Корреляция равенством → декорреляция (П3)
+
+```php
+$users  = new Table('users');
+$orders = new Table('orders');
+$ordersQ = (new SelectQuery())->from($orders, $orders->user_id->equals($users->id));
+$q = (new SelectQuery())->from($users)->from($ordersQ)
+    ->select(['name' => $users->name, 'total' => $orders->total]);
+```
+```sql
+SELECT u.name, o.c2 AS total
+FROM users u
+JOIN (SELECT o.user_id AS c1, o.total AS c2 FROM orders o) o ON o.c1 = u.id
+```
+
+### C4. Корреляция с LIMIT → LATERAL (П3)
+
+```php
+$last = (new SelectQuery(limit: 1))
+    ->from($orders, $orders->user_id->equals($users->id))
+    ->orderBy($orders->created_at, desc: true);
+$q = (new SelectQuery())->from($users)->from($last)
+    ->select(['name' => $users->name, 'last' => $orders->id]);
+```
+```sql
+SELECT u.name, o.c1 AS last
+FROM users u
+JOIN LATERAL (
+    SELECT o.id AS c1 FROM orders o
+    WHERE o.user_id = u.id
+    ORDER BY o.created_at DESC LIMIT 1
+) o ON true
+```
+Декорреляция здесь недопустима: LIMIT применился бы ко всей таблице, а не к каждому пользователю.
+
+### C5. Ссылка на соседнюю ветку (П4)
+
+```php
+$oi = new Table('order_items');
+$items = (new SelectQuery())->from($oi, $oi->order_id->equals($orders->id)); // $orders живёт в $last
+$q = (new SelectQuery())->from($users)->from($items)->from($last)            // порядок пользователя неважен
+    ->select(['name' => $users->name, 'product' => $oi->product_id]);
+```
+```sql
+SELECT u.name, i.c1 AS product
+FROM users u
+JOIN LATERAL (
+    SELECT o.id AS c1 FROM orders o
+    WHERE o.user_id = u.id ORDER BY o.created_at DESC LIMIT 1
+) o ON true
+JOIN (SELECT i.order_id AS c2, i.product_id AS c1 FROM order_items i) i ON i.c2 = o.c1
+```
+`$items` поставлен после `$last` по зависимости. Ссылка — равенство, поэтому `$items` декоррелирован в обычный JOIN.
+
+### C6. Цикл → E3
+
+`$a` ссылается на поле из `$b`, `$b` — на поле из `$a`, оба в одном `from` → ошибка E3.
+
+### C7. Агрегат своего запроса + HAVING (П5)
+
+```php
+$q = (new SelectQuery())->from($orders)->groupBy($orders->user_id);
+$q->where($q->count()->greater(5))             // уйдёт в HAVING
+    ->select(['user' => $orders->user_id, 'cnt' => $q->count()]);
+```
+```sql
+SELECT o.user_id AS user, COUNT(*) AS cnt
+FROM orders o
+GROUP BY o.user_id
+HAVING COUNT(*) > 5
+```
+Без `groupBy` и с `$orders->user_id` в select → E5.
+
+### C8. Агрегаты двух дочерних запросов без размножения (П6, `Correlate`)
+
+```php
+$payments  = new Table('payments');
+$ordersQ   = (new SelectQuery())->from($orders,   $orders->user_id->equals($users->id));
+$paymentsQ = (new SelectQuery())->from($payments, $payments->user_id->equals($users->id));
+$q = (new SelectQuery())->from($users)
+    ->from($ordersQ,   joinType: JoinTypeEnum::Correlate)
+    ->from($paymentsQ, joinType: JoinTypeEnum::Correlate)
+    ->select([
+        'name'     => $users->name,
+        'orders'   => $ordersQ->count(),
+        'payments' => $paymentsQ->count(),
+    ]);
+```
+```sql
+SELECT u.name, COALESCE(o.c2, 0) AS orders, COALESCE(p.c2, 0) AS payments
+FROM users u
+LEFT JOIN (SELECT o.user_id AS c1, COUNT(*) AS c2 FROM orders o   GROUP BY o.user_id) o ON o.c1 = u.id
+LEFT JOIN (SELECT p.user_id AS c1, COUNT(*) AS c2 FROM payments p GROUP BY p.user_id) p ON p.c1 = u.id
+```
+3 заказа и 2 платежа → 3 и 2, а не 6 и 6. LEFT JOIN и COALESCE добавлены компилятором: `Correlate` не фильтрует и не размножает родителя.
+
+Поле вместо агрегата (`'total' => $orders->total`) при таком подключении → E10; с `new SelectQuery(limit: 1)` — допустимо, это C4.
+
+### C9. Агрегат подзапроса, подключённого обычным JOIN (П6)
+
+```php
+$q = (new SelectQuery())->from($users)->from($ordersQ)   // Inner → размножает
+    ->select(['name' => $users->name, 'total' => $orders->total, 'cnt' => $ordersQ->count()]);
+```
+```sql
+SELECT u.name, o.c2 AS total, a.c2 AS cnt
+FROM users u
+JOIN (SELECT o.user_id AS c1, o.total AS c2 FROM orders o) o ON o.c1 = u.id
+JOIN (SELECT o.user_id AS c1, COUNT(*) AS c2 FROM orders o GROUP BY o.user_id) a ON a.c1 = u.id
+```
+Строка на каждый заказ, `cnt` — число заказов пользователя (3 в каждой из трёх строк).
+
+### C10. Агрегат внутри своего же поддерева → E6
+
+`$q->count()` в условии подзапроса, подключённого к `$q` → ошибка.
+
+### C11. Проброс через DISTINCT (Р4)
+
+```php
+$d = (new SelectQuery(distinct: true))->from($orders)->select(['user' => $orders->user_id]);
+$q = (new SelectQuery())->from($d)->select(['total' => $orders->total]);   // → E4
+```
+Иначе DISTINCT стал бы по `(user_id, total)` и строк стало бы больше. Проброс `$orders->user_id` — можно, оно уже в DISTINCT.
+
+### C12. Массив как источник (П8)
+
+```php
+$v = new Values(['id' => 1, 'is_new' => false], ['id' => 2, 'is_new' => true]);
+$q = (new SelectQuery())->from($v)->where($v->is_new)->select(['id' => $v->id]);
+```
+```sql
+SELECT v.id FROM (VALUES (1, false), (2, true)) v(id, is_new) WHERE v.is_new
+```
+
+### C13. Юнион целиком, колонки нет в части веток (Р5)
+
+```php
+$u = new Union(false, $clientsR, $partnersR);   // distinct: false = UNION ALL; email есть только у clients
+$q = (new SelectQuery())->from($u)->select(['name' => $u->name, 'email' => $u->email]);
+```
+```sql
+SELECT u.c1 AS name, u.c2 AS email
+FROM (
+    SELECT c.name AS c1, c.email AS c2 FROM clients c
+    UNION ALL
+    SELECT p.name, CAST(NULL AS text) FROM partners p
+) u
+```
+
+### C14. Обращение к части юниона (Р5)
+
+```php
+$q = (new SelectQuery())->from($u)
+    ->select(['name' => $u->name, 'partner_inn' => $u->part(2)->inn]);
+```
+```sql
+SELECT u.c1 AS name, CASE WHEN u.k = 2 THEN u.c2 END AS partner_inn
+FROM (
+    SELECT 1 AS k, c.name AS c1, CAST(NULL AS text) AS c2 FROM clients c
+    UNION ALL
+    SELECT 2, p.name, p.inn FROM partners p
+) u
+```
+`CASE` нужен, если `inn` есть и у `clients`: снаружи берётся только значение части 2.
+`new Union(true, …)` (distinct) с таким обращением → E9.
+
+### C15. Self-join (Р3)
+
+```php
+$emp = new Table('employees');
+$boss = $emp->copy();
+$q = (new SelectQuery())->from($emp)->from($boss, $boss->id->equals($emp->boss_id))
+    ->select(['name' => $emp->name, 'boss' => $boss->name]);
+```
+```sql
+SELECT e.name, b.name AS boss
+FROM employees e
+JOIN employees b ON b.id = e.boss_id
+```
+`->from($emp)` дважды вместо `copy()` → E1.
+
+## 6. Открытые вопросы
+
+Закрыты 2026-12-18: подзапросы без размножения → Р9; тип по умолчанию → Р7.
+
+**В3. MySQL без LATERAL (< 8.0.14).** В первой версии — ошибка E7. Переписывание в скалярные подзапросы — позже.
+
+**В4. `Correlate`-подзапрос как фильтр.** `$ordersQ->exists()` в `where()` → `EXISTS (…)`. В первую версию можно не брать.
+
+## 7. Идеи на потом (не в первой версии)
+
+**И1. Свой строковый синтаксис запросов.** Запрос можно описать строкой, которая разбирается в то же дерево объектов (те же правила размещения, та же типизация). Зачатки — в SQLPreprocessor (2019: блоки `from … endfrom`, `select`, `groupBy`, `if/switch` через `Structure`). Парсер — на `eugeneerg/peg-parser`. Начинать после того, как объектный API и компилятор PG пройдут все случаи раздела 5: строка — лишь ещё один способ построить дерево.
