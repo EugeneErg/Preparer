@@ -6,27 +6,162 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\Constraint;
+use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Syntax\Embeddable;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
+use InvalidArgumentException;
 
+/**
+ * A table: a source for queries and, with columns, a schema for CREATE TABLE.
+ *
+ *     $users = new Table('users', columns: [
+ *         'id' => Column::bigInt()->identity()->primaryKey(),
+ *         'email' => Column::varchar(255)->notNull()->unique(),
+ *     ]);
+ *     $users->email;                       // StringType, typed by the schema
+ *
+ * Without columns it is just a name: $users->email is then of unknown type, getString('email') types it.
+ * PHPStan knows the columns from the array given (extension.neon): $users->email is StringType there too,
+ * and $users->emial an error. (The properties of the class itself have names no column is likely to have.)
+ *
+ * @template TColumns of array<string, Column<AbstractType>> = array<string, Column<AbstractType>>
+ */
 final class Table implements Source
 {
     use HasFields;
     use Embeddable;
 
-    public function __construct(
-        public readonly string $name,
-        public readonly ?string $schema = null,
-    ) {
+    /** @var TColumns */
+    private array $tableColumns;
+
+    /** @var list<Constraint> */
+    private array $tableConstraints = [];
+
+    private readonly string $tableName;
+
+    private readonly ?string $tableSchema;
+
+    /** @param TColumns $columns */
+    public function __construct(string $name, ?string $schema = null, array $columns = [])
+    {
+        $this->tableName = $name;
+        $this->tableSchema = $schema;
+        $this->tableColumns = $columns;
     }
 
-    /** A second, independent occurrence of the same table — for self-joins (Р3). */
+    public function getName(): string
+    {
+        return $this->tableName;
+    }
+
+    public function getSchema(): ?string
+    {
+        return $this->tableSchema;
+    }
+
+    /** @return TColumns */
+    public function getColumns(): array
+    {
+        return $this->tableColumns;
+    }
+
+    /** @return list<Constraint> table constraints added with primaryKey(), unique(), foreignKey(), check() */
+    public function getConstraints(): array
+    {
+        return $this->tableConstraints;
+    }
+
+    /** A column by its name, typed by the schema; of unknown type without one. */
+    public function __get(string $column): AbstractType
+    {
+        if ($this->tableColumns === []) {
+            return AbstractType::of(new Field($this, $column, SqlType::Unknown));
+        }
+
+        $definition = $this->tableColumns[$column]
+            ?? throw new InvalidArgumentException(sprintf('Table "%s" has no column "%s".', $this->tableName, $column));
+
+        return AbstractType::of(new Field($this, $column, $definition->type->sqlType()));
+    }
+
+    public function __isset(string $column): bool
+    {
+        return $this->tableColumns === [] || isset($this->tableColumns[$column]);
+    }
+
+    /**
+     * A second, independent occurrence of the same table — for self-joins (Р3).
+     *
+     * @return self<TColumns>
+     */
     public function copy(): self
     {
-        return new self($this->name, $this->schema);
+        $copy = new self($this->tableName, $this->tableSchema, $this->tableColumns);
+        $copy->tableConstraints = $this->tableConstraints;
+
+        return $copy;
+    }
+
+    /** @return $this */
+    public function primaryKey(string ...$columns): self
+    {
+        $this->tableConstraints[] = Constraint::primaryKey(array_values($columns));
+
+        return $this;
+    }
+
+    /**
+     * @param list<string> $columns
+     * @return $this
+     */
+    public function unique(array $columns, ?string $name = null): self
+    {
+        $this->tableConstraints[] = Constraint::unique($columns, $name);
+
+        return $this;
+    }
+
+    /**
+     * @param list<string> $columns
+     * @param non-empty-list<AbstractType> $references columns of one other table, in the same order
+     * @return $this
+     */
+    public function foreignKey(
+        array $columns,
+        array $references,
+        ReferenceAction $onDelete = ReferenceAction::NoAction,
+        ReferenceAction $onUpdate = ReferenceAction::NoAction,
+        ?string $name = null,
+    ): self {
+        $fields = array_map(static fn (AbstractType $r): Field => $r->expression instanceof Field
+            ? $r->expression
+            : throw new InvalidArgumentException('A foreign key references columns: $table->column.'), $references);
+        $this->tableConstraints[] = Constraint::foreignKey($columns, $fields, $onDelete, $onUpdate, $name);
+
+        return $this;
+    }
+
+    /**
+     * A CHECK on this table's columns: $users->check($users->balance->greaterOrEquals(0)).
+     *
+     * @return $this
+     */
+    public function check(BooleanType $condition, ?string $name = null): self
+    {
+        $this->tableConstraints[] = Constraint::check($condition->expression, $name);
+
+        return $this;
     }
 
     protected function field(string $name, SqlType $type): Field
     {
+        if ($this->tableColumns !== [] && !isset($this->tableColumns[$name])) {
+            throw new InvalidArgumentException(sprintf('Table "%s" has no column "%s".', $this->tableName, $name));
+        }
+
         return new Field($this, $name, $type);
     }
 }

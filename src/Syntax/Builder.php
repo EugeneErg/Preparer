@@ -56,6 +56,7 @@ use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\UnionPart;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Source\View;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 
@@ -229,7 +230,7 @@ final class Builder
             $insert->set(array_combine($columns, $expressions));
         }
         $scope = new Scope();
-        $scope->add($table, $table->name);
+        $scope->add($table, $table->getName());
         $this->returning($node, $scope, $insert->returning(...));
 
         return $insert;
@@ -283,7 +284,7 @@ final class Builder
         }
 
         $alias = $this->aliasOf($node);
-        $scope->add($table, $alias ?? $table->name);
+        $scope->add($table, $alias ?? $table->getName());
 
         return [$table, $alias];
     }
@@ -359,7 +360,7 @@ final class Builder
             }
         } else {
             $source = new Table($this->unquote($first->value));
-            $alias ??= $source->name;
+            $alias ??= $source->getName();
         }
 
         $scope->add($source, $alias);
@@ -645,7 +646,8 @@ final class Builder
     private function property(object $object, string $name, Node $node): Expression
     {
         return match (true) {
-            $object instanceof Table, $object instanceof Values, $object instanceof Union => new Field($object, $name, SqlType::Unknown),
+            $object instanceof Table, $object instanceof View => $object->__get($name)->expression,
+            $object instanceof Values, $object instanceof Union => new Field($object, $name, SqlType::Unknown),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
             $object instanceof SelectQuery => ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression,
             default => throw $this->error($node, 'This object has no columns.'),

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- DDL for PostgreSQL and MySQL 8.0: CREATE TABLE (types, identity, defaults, primary/unique/foreign keys, CHECK), CREATE TABLE … AS query, ALTER TABLE (add/drop/rename/alter column, add/drop constraint), RENAME, TRUNCATE, DROP; indexes on columns and expressions; views and materialized views as sources; schemas: docs/ddl.md.
+- One schema for DDL and queries: a table built with columns types `$table->column` (StringType, NumericType…), and an unknown column is an error.
+- PHPStan extension: `$table->column` typed from the columns array, unknown columns reported.
+- Dialect differences are emulated where the meaning stays the same (PG ALTER split around renames and run in one transaction; MySQL MODIFY COLUMN, DROP INDEX … ON) and refused otherwise: E15. Parameters in DDL: E16.
+- `CompiledQuery::statements()`; `Connection::execute()` runs several statements in order.
+- Float type for real/double columns.
+
 ## 0.2.0 — 2026-12-18
 
 - `Database\Connection` over PDO: picks the compiler from the driver and server version; `fetchAll`, `fetchOne`, `fetchValue`, `execute`; values for :name parameters left open; `QueryException` with SQLSTATE and the SQL.
