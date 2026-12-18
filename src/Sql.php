@@ -24,10 +24,8 @@ use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Random;
-use EugeneErg\Preparer\Expression\Quantified;
 use EugeneErg\Preparer\Type\CaseBuilder;
 use EugeneErg\Preparer\Type\NumericType;
-use EugeneErg\Preparer\Type\Quantifier;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\MixedType;
 
@@ -48,7 +46,12 @@ final class Sql
         return self::value($value);
     }
 
-    /** Typed by the PHP value: a number, a string, a boolean, a date. */
+    /**
+     * Typed by the PHP value: a number, a string, a boolean, a date.
+     *
+     * @return ($value is int|float ? NumericType : ($value is string ? StringType : ($value is bool ? BooleanType
+     *     : ($value is \DateTimeInterface ? DateTimeType : AbstractType))))
+     */
     public static function value(int|float|string|bool|\DateTimeInterface|null $value): AbstractType
     {
         return AbstractType::of(new Literal($value));
@@ -65,18 +68,6 @@ final class Sql
     public static function secret(Secret|string $value): StringType
     {
         return new StringType(new Literal($value instanceof Secret ? $value : Secret::of($value), SqlType::String));
-    }
-
-    /** x > Sql::all($q): greater than every value of the query's one column (also equals, less…). */
-    public static function all(SelectQuery $query): Quantifier
-    {
-        return new Quantifier(new Quantified($query, true));
-    }
-
-    /** x = Sql::any($q): equal to some value of the query's one column. */
-    public static function any(SelectQuery $query): Quantifier
-    {
-        return new Quantifier(new Quantified($query, false));
     }
 
     /**

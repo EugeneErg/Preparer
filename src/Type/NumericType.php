@@ -39,22 +39,22 @@ final readonly class NumericType extends AbstractType
         return new self(new Divide($this->expression, $this->operand($value)));
     }
 
-    public function greater(self|int|float|Quantifier $value): BooleanType
+    public function greater(self|int|float $value): BooleanType
     {
         return new BooleanType(new Greater($this->expression, $this->operand($value)));
     }
 
-    public function greaterOrEquals(self|int|float|Quantifier $value): BooleanType
+    public function greaterOrEquals(self|int|float $value): BooleanType
     {
         return new BooleanType(new GreaterOrEquals($this->expression, $this->operand($value)));
     }
 
-    public function less(self|int|float|Quantifier $value): BooleanType
+    public function less(self|int|float $value): BooleanType
     {
         return new BooleanType(new Less($this->expression, $this->operand($value)));
     }
 
-    public function lessOrEquals(self|int|float|Quantifier $value): BooleanType
+    public function lessOrEquals(self|int|float $value): BooleanType
     {
         return new BooleanType(new LessOrEquals($this->expression, $this->operand($value)));
     }

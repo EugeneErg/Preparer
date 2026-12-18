@@ -312,7 +312,13 @@ final class MySqlDialect implements Dialect
 
         return match ($fn) {
             // MySQL's LIKE follows the column's collation; lower case on both sides is case-insensitive in any
+            Func::IsNotTrue => "($a) IS NOT TRUE",
+            Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "(LOWER($a) LIKE LOWER($b))",
+            // match type 'c' as well: without it the collation decides the case
+            Func::RegexMatch => "REGEXP_LIKE($a, $b, '" . ($option === 'i' ? 'i' : 'c') . "')",
+            Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(substr((string) $option, 1)) . ", 1, 0, '" . (str_starts_with((string) $option, 'i') ? 'i' : 'c') . "')",
+            Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
             // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value
             // stands in for itself or, when NULL, for the others
             Func::Greatest, Func::Least => strtoupper($fn->value) . '(' . implode(', ', array_map(
@@ -338,8 +344,15 @@ final class MySqlDialect implements Dialect
             },
             Func::AddInterval => '(' . $a . ' + INTERVAL ' . $b . ' ' . strtoupper((string) $option) . ')',
             Func::Diff => match ($option) {
-                'day' => "DATEDIFF($a, $b)",
-                default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)",
+                'month', 'quarter', 'year' => WholeMonths::sql(
+                    "((YEAR($a) * 12 + MONTH($a)) - (YEAR($b) * 12 + MONTH($b)))",
+                    $a,
+                    $b,
+                    static fn (string $from, string $months): string => "($from + INTERVAL $months MONTH)",
+                    (string) $option,
+                    'DIV',
+                ),
+                default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed
             },
             Func::DayOfWeek => "(WEEKDAY($a) + 1)",
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
@@ -371,5 +384,10 @@ final class MySqlDialect implements Dialect
     public function supportsGroupingSets(): bool
     {
         return false;
+    }
+
+    public function typedValue(string $sql, SqlType $type): string
+    {
+        return $sql;
     }
 }

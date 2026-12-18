@@ -159,4 +159,7 @@ interface Dialect
 
     /** GROUP BY ROLLUP (…) / CUBE / GROUPING SETS; otherwise only … WITH ROLLUP. */
     public function supportsGroupingSets(): bool;
+
+    /** A bare value (a parameter) where a function needs its type: PostgreSQL cannot resolve EXTRACT(YEAR FROM $1). */
+    public function typedValue(string $sql, SqlType $type): string;
 }

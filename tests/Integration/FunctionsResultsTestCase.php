@@ -124,14 +124,14 @@ abstract class FunctionsResultsTestCase extends TestCase
             'month' => $t->d->truncate(TimeUnit::Month), 'week' => $t->d->truncate(TimeUnit::Week),
             'quarter' => $t->d->truncate(TimeUnit::Quarter), 'plus' => $t->d->plus(1, TimeUnit::Month),
             'minus' => $t->d->minus(2, TimeUnit::Day), 'dow' => $t->d->dayOfWeek(),
-            'days' => $t->d->diff($from, TimeUnit::Day), 'hours' => $t->d->diff($from, TimeUnit::Hour), 'text' => $t->d->toString(),
+            'days' => $t->d->diff($from, TimeUnit::Day), 'calendarDays' => $t->d->calendarDiff($from, TimeUnit::Day), 'hours' => $t->d->diff($from, TimeUnit::Hour), 'text' => $t->d->toString(),
         ]);
 
         self::assertSame([
             ['month' => '2026-01-01 00:00:00', 'week' => '2026-01-26 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-02-28 13:45:10',
-                'minus' => '2026-01-29 13:45:10', 'dow' => 6.0, 'days' => 30.0, 'hours' => 710.0, 'text' => '2026-01-31 13:45:10'],
+                'minus' => '2026-01-29 13:45:10', 'dow' => 6.0, 'days' => 29.0, 'calendarDays' => 30.0, 'hours' => 710.0, 'text' => '2026-01-31 13:45:10'],
             ['month' => '2026-03-01 00:00:00', 'week' => '2026-03-02 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-04-04 00:00:00',
-                'minus' => '2026-03-02 00:00:00', 'dow' => 3.0, 'days' => 62.0, 'hours' => 1465.0, 'text' => '2026-03-04 00:00:00'],
+                'minus' => '2026-03-02 00:00:00', 'dow' => 3.0, 'days' => 61.0, 'calendarDays' => 62.0, 'hours' => 1465.0, 'text' => '2026-03-04 00:00:00'],
         ], $this->rows($q));
     }
 
@@ -170,13 +170,100 @@ abstract class FunctionsResultsTestCase extends TestCase
         ], $this->rows($q));
     }
 
-    #[TestDox('ANY / ALL of a subquery; INTERVAL and date functions in the string syntax')]
-    public function testQuantifiedAndStringSyntax(): void
+    #[TestDox('Months as PHP counts them: January 31 → February 28 is 1, by the same addition as plus()')]
+    public function testMonths(): void
     {
-        $rows = $this->rows(Sql::select("SELECT id FROM f_rows WHERE id < ALL (SELECT id FROM f_rows AS x WHERE x.g = 'b')
-            AND id = ANY (SELECT id FROM f_rows AS y WHERE y.s ILIKE '%C%') ORDER BY id"));
-        self::assertSame([['id' => 2.0]], $rows);
+        $cases = [
+            ['2026-02-28 00:00:00', '2026-01-31 00:00:00', 1, 0, 1],
+            ['2026-02-27 00:00:00', '2026-01-31 00:00:00', 0, 0, 1],
+            ['2026-02-28 10:00:00', '2026-01-28 12:00:00', 0, 0, 1],
+            ['2025-02-28 00:00:00', '2024-02-29 00:00:00', 12, 1, 12],
+            ['2026-01-31 00:00:00', '2026-02-28 00:00:00', -1, 0, -1],
+            ['2026-02-01 00:00:00', '2026-01-31 23:59:00', 0, 0, 1],
+        ];
 
+        foreach ($cases as [$a, $b, $months, $years, $calendar]) {
+            $value = Sql::value(new DateTimeImmutable($a));
+            $other = new DateTimeImmutable($b);
+            $q = (new SelectQuery())->select([
+                'months' => $value->diff($other, TimeUnit::Month),
+                'years' => $value->diff($other, TimeUnit::Year),
+                'calendar' => $value->calendarDiff($other, TimeUnit::Month),
+            ]);
+            self::assertSame([['months' => (float) $months, 'years' => (float) $years, 'calendar' => (float) $calendar]], $this->rows($q), "$a − $b");
+        }
+    }
+
+    #[TestDox('every() / some(): never unknown — a NULL fails every() and is no match for some(); an empty query is every()')]
+    public function testEverySome(): void
+    {
+        $t = self::table();
+        // each query reads its own f_rows: one source object is in one place of a statement
+        $rows = static function (string $g): array {
+            $x = self::table();
+
+            return [(new SelectQuery())->from($x)->where($x->g->equals($g)), $x];
+        };
+        [$b, $xb] = $rows('b');
+        [$a, $xa] = $rows('a');
+        [$z, $xz] = $rows('z');
+        [$a2, $xa2] = $rows('a');
+        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'id' => $t->id,
+            'below_b' => $b->every($t->id->less($xb->id)),
+            'below_a_n' => $a->every($t->n->less($xa->n)), // NULLs on either side: unknown, so not every
+            'none' => $z->every($t->id->less($xz->id)),
+            'any_a' => $a2->some($t->id->equals($xa2->id)),
+            'same_n' => $t->n->same(null),
+        ]);
+
+        self::assertSame([
+            ['id' => 1.0, 'below_b' => true, 'below_a_n' => false, 'none' => true, 'any_a' => true, 'same_n' => false],
+            ['id' => 2.0, 'below_b' => true, 'below_a_n' => false, 'none' => true, 'any_a' => true, 'same_n' => false],
+            ['id' => 3.0, 'below_b' => false, 'below_a_n' => false, 'none' => true, 'any_a' => false, 'same_n' => true],
+        ], $this->rows($q));
+
+        $rows = $this->rows(Sql::select("SELECT id FROM f_rows WHERE (SELECT FROM f_rows AS x WHERE x.g = 'b').every(id < x.id)
+            AND (SELECT FROM f_rows AS y WHERE y.s ILIKE '%C%').some(id = y.id) ORDER BY id"));
+        self::assertSame([['id' => 2.0]], $rows);
+    }
+
+    #[TestDox('CUBE and GROUPING SETS: the same rows in MySQL, read once per set')]
+    public function testCube(): void
+    {
+        $t = self::table();
+        $q = (new SelectQuery())->from($t);
+        $q->groupByCube($t->g, $t->b)->orderBy($q->grouping($t->g))->orderBy($q->grouping($t->b))->orderBy($q->count(), true)
+            ->select(['g' => $t->g, 'b' => $t->b, 'n' => $q->count(), 'total_g' => $q->grouping($t->g)]);
+        $rows = $this->rows($q);
+        self::assertCount(9, $rows); // 3 pairs, 2 by g, 3 by b (true, false, NULL), the total
+        self::assertSame(['g' => null, 'b' => null, 'n' => 3.0, 'total_g' => 1.0], $rows[8]);
+
+        $sets = (new SelectQuery())->from($t);
+        $sets->groupingSets([$t->g], [])->orderBy($sets->grouping($t->g))->orderBy($t->g)
+            ->select(['g' => $t->g, 'n' => $sets->count()]);
+        self::assertSame([['g' => 'a', 'n' => 2.0], ['g' => 'b', 'n' => 1.0], ['g' => null, 'n' => 3.0]], $this->rows($sets));
+    }
+
+    #[TestDox('Regular expressions: case by the flag, every match replaced with $1, the whole first match')]
+    public function testRegex(): void
+    {
+        $s = Sql::value('Order-12, order-345 and ORDER-6');
+        $q = (new SelectQuery())->select([
+            'm' => $s->matches('order-\\d+'), 'case' => $s->matches('^order'), 'nocase' => $s->matches('^order', true),
+            'r' => $s->replaceMatches('order-(\\d+)', '#$1'), 'all' => $s->replaceMatches('order-\\d+', '[$0]', true),
+            'f' => $s->firstMatch('o(r)der-\\d+'), 'none' => $s->firstMatch('xyz'),
+        ]);
+
+        self::assertSame([[
+            'm' => true, 'case' => false, 'nocase' => true, 'r' => 'Order-12, #345 and ORDER-6',
+            'all' => '[Order-12], [order-345] and [ORDER-6]', 'f' => 'order-345', 'none' => null,
+        ]], $this->rows($q));
+    }
+
+    #[TestDox('INTERVAL and date functions in the string syntax')]
+    public function testDateStringSyntax(): void
+    {
         $rows = $this->rows(Sql::select("SELECT d + INTERVAL 1 MONTH AS plus, d - INTERVAL '2 days' AS minus, date_trunc('week', d) AS week,
             extract(isodow from d) AS dow, timestampdiff(hour, CAST('2026-01-01 23:00:00' AS timestamp), d) AS hours FROM f_rows WHERE id = 1"));
         self::assertSame([['plus' => '2026-02-28 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);

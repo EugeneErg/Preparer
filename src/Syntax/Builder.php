@@ -15,7 +15,6 @@ use EugeneErg\Preparer\Expression\Aggregate\StdDev;
 use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Variance;
 use EugeneErg\Preparer\Expression\Function\Call;
-use EugeneErg\Preparer\Expression\Quantified;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -708,7 +707,11 @@ final class Builder
             'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->each($parts, $scope)),
             'substringFrom' => new Call(Func::Substring, SqlType::String, null, ...$this->each($parts, $scope)),
             'timestampdiff' => $this->diff($node, strtolower($this->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope)),
-            'quantified' => $this->quantified($node, $scope),
+            'quantified' => throw $this->error($node, sprintf(
+                '%s (…) is not supported: write (SELECT …).every(x < col) or .some(x = col) — there NULL means no, not unknown.',
+                strtoupper($this->token($node, 'quantifier')->value),
+            )),
+            'subqueryCall' => $this->subqueryCall($node, $scope),
             'interval' => throw $this->error($node, 'An INTERVAL is added to or taken from a date: x + INTERVAL 1 DAY.'),
             'case' => $this->caseWhen($node, $scope),
             'function' => $this->function($node, $scope),
@@ -747,7 +750,7 @@ final class Builder
             return $node->get('isNot') !== null ? new Not(new IsNull($left)) : new IsNull($left);
         }
 
-        foreach (['in', 'like', 'ilike', 'between'] as $name) {
+        foreach (['in', 'like', 'ilike', 'regexp', 'between'] as $name) {
             $predicate = $this->first($node, $name, false);
 
             if ($predicate !== null) {
@@ -766,6 +769,8 @@ final class Builder
         $right = $this->expr($parts[1], $scope);
 
         return match ($op->value) {
+            '~', '~*' => new Call(Func::RegexMatch, SqlType::Boolean, $op->value === '~' ? 'c' : 'i', $left, $right),
+            '!~', '!~*' => new Not(new Call(Func::RegexMatch, SqlType::Boolean, $op->value === '!~' ? 'c' : 'i', $left, $right)),
             '=' => new Equals($left, $right),
             '<>', '!=' => new NotEquals($left, $right),
             '<' => new Less($left, $right),
@@ -782,6 +787,7 @@ final class Builder
         return match ($node->name) {
             'like' => new Like($left, $this->expr($operands[0], $scope)),
             'ilike' => new Call(Func::Ilike, SqlType::Boolean, null, $left, $this->expr($operands[0], $scope)),
+            'regexp' => new Call(Func::RegexMatch, SqlType::Boolean, 'c', $left, $this->expr($operands[0], $scope)),
             'between' => new Between($left, $this->expr($operands[0], $scope), $this->expr($operands[1], $scope)),
             default => $this->in($node, $left, $scope),
         };
@@ -845,6 +851,7 @@ final class Builder
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
+            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -873,7 +880,23 @@ final class Builder
             'power', 'sqrt' => $call(Func::from($name), SqlType::Float, ...$arguments),
             'sign', 'grouping' => $call(Func::from($name), SqlType::Integer, ...$arguments),
             'date_trunc' => new Call(Func::DateTrunc, SqlType::DateTime, $this->unit($node, $first)->value, $arguments[1]),
-            'datediff' => $this->diff($node, 'day', ...$arguments),
+            'regexp_like' => new Call(Func::RegexMatch, SqlType::Boolean, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
+            'regexp_substr' => new Call(Func::RegexSubstr, SqlType::String, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
+            'regexp_replace' => new Call(
+                Func::RegexReplace,
+                SqlType::String,
+                $this->caseFlag($node, $arguments[3] ?? null) . ($arguments[2] instanceof Literal && is_string($arguments[2]->value)
+                    ? $arguments[2]->value
+                    : throw $this->error($node, 'REGEXP_REPLACE takes its replacement as text: $1 is a group, $0 the match.')),
+                $arguments[0],
+                $arguments[1],
+            ),
+            'datediff' => $this->diff(
+                $node,
+                'day',
+                new Call(Func::DateTrunc, SqlType::DateTime, 'day', $arguments[0]),
+                new Call(Func::DateTrunc, SqlType::DateTime, 'day', $arguments[1]),
+            ), // calendar days, as MySQL's DATEDIFF
             default => $call(Func::from($name), SqlType::String, ...$arguments),
         };
     }
@@ -882,6 +905,18 @@ final class Builder
     private function diff(Node $node, string $unit, Expression $a, Expression $b): Expression
     {
         return new Call(Func::Diff, SqlType::Integer, $unit, $a, $b);
+    }
+
+    /** 'i' ignores case, 'c' (or nothing) does not — the same in both databases. */
+    private function caseFlag(Node $node, ?Expression $flags): string
+    {
+        if ($flags === null) {
+            return 'c';
+        }
+
+        return $flags instanceof Literal && in_array($flags->value, ['i', 'c'], true)
+            ? $flags->value
+            : throw $this->error($node, "The flags of a regular expression are 'i' (ignore case) or 'c'.");
     }
 
     private function unit(Node $node, Expression $text): TimeUnit
@@ -903,16 +938,6 @@ final class Builder
             'timestamp', 'datetime', 'date' => SqlType::DateTime,
             default => SqlType::String,
         };
-    }
-
-    private function quantified(Node $node, Scope $scope): Expression
-    {
-        $object = $node->get('object');
-        $query = $object instanceof Token ? $this->object($object) : $this->query($this->first($node, 'query'), $scope);
-
-        return $query instanceof SelectQuery
-            ? new Quantified($query, strtolower($this->token($node, 'quantifier')->value) === 'all')
-            : throw $this->error($node, 'ANY and ALL take a query.');
     }
 
     /** The INTERVAL under a term of + or -, when the term is just one. */
@@ -1160,10 +1185,38 @@ final class Builder
             throw $this->error($node, 'Methods are called on queries: {$query}.count().');
         }
 
+        return $this->method($object, $name, $member, $scope);
+    }
+
+    /** (SELECT …).every(…): the query is built in this scope, so the condition sees its names. */
+    private function subqueryCall(Node $node, Scope $scope): Expression
+    {
+        $parts = $this->nodes($node);
+        $query = $this->query($parts[0], $scope);
+
+        if (!$query instanceof SelectQuery || count($parts) !== 2 || $parts[1]->name !== 'method') {
+            throw $this->error($node, 'Write one method of a query: (SELECT …).every(condition).');
+        }
+
+        return $this->method($query, $this->unquote($this->token($parts[1], 'name')->value), $parts[1], $scope);
+    }
+
+    private function method(SelectQuery $object, string $name, Node $member, Scope $scope): Expression
+    {
         $arguments = $this->each($this->nodes($member), $scope);
 
         if (strtolower($name) === 'exists') {
             return new Exists($object);
+        }
+
+        if (in_array(strtolower($name), ['every', 'some'], true)) {
+            if (count($arguments) !== 1) {
+                throw $this->error($member, ucfirst(strtolower($name)) . ' takes one condition.');
+            }
+
+            $condition = new BooleanType($arguments[0]);
+
+            return (strtolower($name) === 'every' ? $object->every($condition) : $object->some($condition))->expression;
         }
 
         return $this->aggregate(strtolower($name), $object, $arguments[0] ?? null, false, $member);

@@ -32,12 +32,17 @@ enum Func: string
     case Rpad = 'rpad';
     case Reverse = 'reverse';
     case Ilike = 'ilike';
+    case RegexMatch = 'regex_match';
+    case RegexReplace = 'regex_replace';
+    case RegexSubstr = 'regex_substr';
     // any type
     case Nullif = 'nullif';
     case Greatest = 'greatest';
     case Least = 'least';
     case Cast = 'cast';
     case Grouping = 'grouping';
+    case IsNotTrue = 'is_not_true';
+    case Same = 'same';
     // dates
     case CurrentDate = 'current_date';
     case DateTrunc = 'date_trunc';

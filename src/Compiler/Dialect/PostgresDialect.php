@@ -253,7 +253,14 @@ final class PostgresDialect implements Dialect
         return match ($fn) {
             // round(double, n) does not exist: by numeric, which rounds halves away from zero as MySQL's DECIMAL does
             Func::Round => count($args) === 1 ? "ROUND($a)" : "ROUND(CAST($a AS numeric), $b)",
+            Func::IsNotTrue => "($a) IS NOT TRUE",
+            Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "($a ILIKE $b)",
+            // the option is 'i' or 'c' (case), for a replacement followed by the replacement in our $1 syntax
+            Func::RegexMatch => '(' . $a . ($option === 'i' ? ' ~* ' : ' ~ ') . $b . ')',
+            Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",
+            // SUBSTRING … FROM gives the first group: the whole pattern is made that group
+            Func::RegexSubstr => "SUBSTRING($a FROM " . ($option === 'i' ? "'(?i)(' || " : "'(' || ") . "$b || ')')",
             Func::Cast => 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
@@ -265,8 +272,15 @@ final class PostgresDialect implements Dialect
                 default => '1 ' . $option,
             } . "')",
             Func::Diff => match ($option) {
-                'day' => "(CAST($a AS date) - CAST($b AS date))",
-                default => "CAST(TRUNC(EXTRACT(EPOCH FROM ($a - $b)) / " . ['second' => 1, 'minute' => 60, 'hour' => 3600, 'week' => 604800][$option ?? 'second'] . ') AS bigint)',
+                'month', 'quarter', 'year' => WholeMonths::sql(
+                    "CAST((EXTRACT(YEAR FROM $a) * 12 + EXTRACT(MONTH FROM $a)) - (EXTRACT(YEAR FROM $b) * 12 + EXTRACT(MONTH FROM $b)) AS integer)",
+                    $a,
+                    $b,
+                    static fn (string $from, string $months): string => "($from + $months * INTERVAL '1 month')",
+                    (string) $option,
+                    '/',
+                ),
+                default => "CAST(TRUNC(EXTRACT(EPOCH FROM ($a - $b)) / " . ['second' => 1, 'minute' => 60, 'hour' => 3600, 'day' => 86400, 'week' => 604800][$option ?? 'second'] . ') AS bigint)',
             },
             Func::DayOfWeek => "CAST(EXTRACT(ISODOW FROM $a) AS integer)",
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
@@ -296,5 +310,33 @@ final class PostgresDialect implements Dialect
     public function supportsGroupingSets(): bool
     {
         return true;
+    }
+
+    public function typedValue(string $sql, SqlType $type): string
+    {
+        return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;
+    }
+
+    /** $1 / $0 / \$ / \\ (ICU, as in MySQL) into PostgreSQL's \1 / \& / $ / \\. */
+    private static function replacement(string $text): string
+    {
+        $out = '';
+
+        for ($i = 0, $n = strlen($text); $i < $n; $i++) {
+            $c = $text[$i];
+            $next = $text[$i + 1] ?? '';
+
+            if ($c === '\\' && $next !== '') {
+                $out .= $next === '\\' ? '\\\\' : $next;
+                $i++;
+            } elseif ($c === '$' && ctype_digit($next)) {
+                $out .= $next === '0' ? '\\&' : '\\' . $next;
+                $i++;
+            } else {
+                $out .= $c === '\\' ? '\\\\' : $c;
+            }
+        }
+
+        return $out;
     }
 }

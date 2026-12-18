@@ -7,7 +7,6 @@ namespace Tests\Syntax;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\TimeUnit;
-use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -45,7 +44,7 @@ final class FunctionsSyntaxTest extends TestCase
 
                 return (new SelectQuery())->from($t)->select([
                     'a' => $d->plus(1, TimeUnit::Month), 'b' => $d->minus(2, TimeUnit::Day), 'w' => $d->truncate(TimeUnit::Week),
-                    'dd' => $d->diff($t->getDateTime('e'), TimeUnit::Day), 'h' => $d->diff($t->getDateTime('e'), TimeUnit::Hour), 'dow' => $d->dayOfWeek(),
+                    'dd' => $d->calendarDiff($t->getDateTime('e'), TimeUnit::Day), 'h' => $d->diff($t->getDateTime('e'), TimeUnit::Hour), 'dow' => $d->dayOfWeek(),
                 ]);
             },
             static fn (): SelectQuery => Sql::select("SELECT d + INTERVAL 1 MONTH AS a, d - INTERVAL '2 days' AS b, date_trunc('week', d) AS w,
@@ -75,7 +74,7 @@ final class FunctionsSyntaxTest extends TestCase
         );
     }
 
-    #[TestDox('GROUP BY ROLLUP (…) and … WITH ROLLUP are one thing; CUBE and GROUPING SETS are PostgreSQL only')]
+    #[TestDox('GROUP BY ROLLUP (…) and … WITH ROLLUP are one thing; CUBE and GROUPING SETS are written by hand in MySQL')]
     public function testGrouping(): void
     {
         $rollup = static function (): SelectQuery {
@@ -89,23 +88,44 @@ final class FunctionsSyntaxTest extends TestCase
 
         $sets = Sql::select('SELECT g, id, count(*) AS n FROM t GROUP BY GROUPING SETS ((g, id), g, ())');
         self::assertStringContainsString('GROUPING SETS (("t1"."g", "t1"."id"), ("t1"."g"), ())', (new PostgresCompiler())->compile($sets)->sql);
-        $this->expectException(PlacementException::class);
-        $this->expectExceptionMessage('[E15]');
-        (new MySqlCompiler('8.0.46'))->compile($sets);
+        // MySQL: each row once per set, CROSS JOIN (1, 2, 3), the values outside a set NULL
+        self::assertStringContainsString(
+            'CROSS JOIN (SELECT 1 AS k UNION ALL SELECT 2 UNION ALL SELECT 3) AS `gs1` GROUP BY `gs1`.`k`',
+            (new MySqlCompiler('8.0.46'))->compile($sets)->sql,
+        );
     }
 
-    #[TestDox('x < ALL (query), x = ANY (query)')]
-    public function testQuantified(): void
+    #[TestDox('(SELECT …).every(cond) / .some(cond): the same as $query->every() / some()')]
+    public function testEverySome(): void
     {
         $this->assertSame2(
             static function (): SelectQuery {
                 $t = new Table('t');
                 $u = new Table('u');
-                $ids = (new SelectQuery())->from($u)->select(['id' => $u->getNumeric('id')]);
+                $ids = (new SelectQuery())->from($u)->where($u->getString('g')->equals('b'));
 
-                return (new SelectQuery())->from($t)->where($t->getNumeric('id')->less(Sql::all($ids)))->select(['id' => $t->getNumeric('id')]);
+                return (new SelectQuery())->from($t)
+                    ->where($ids->every($t->getNumeric('id')->less($u->getNumeric('id'))))
+                    ->select(['id' => $t->getNumeric('id')]);
             },
-            static fn (): SelectQuery => Sql::select('SELECT t.id FROM t WHERE t.id < ALL (SELECT u.id FROM u)'),
+            static fn (): SelectQuery => Sql::select("SELECT t.id FROM t WHERE (SELECT FROM u WHERE u.g = 'b').every(t.id < u.id)"),
+        );
+    }
+
+    #[TestDox('Regular expressions: ~, ~*, !~, REGEXP and regexp_like / regexp_replace / regexp_substr')]
+    public function testRegex(): void
+    {
+        $this->assertSame2(
+            static function (): SelectQuery {
+                $t = new Table('t');
+                $s = $t->getString('s');
+
+                return (new SelectQuery())->from($t)
+                    ->where($s->matches('^a', true)->and($s->matches('z')->not())->and($s->matches('b')))
+                    ->select(['r' => $s->replaceMatches('a(\\d)', '<$1>', true), 'f' => $s->firstMatch('\\d+')]);
+            },
+            static fn (): SelectQuery => Sql::select("SELECT regexp_replace(s, 'a(\\d)', '<$1>', 'i') AS r, regexp_substr(s, '\\d+') AS f
+                FROM t WHERE s ~* '^a' AND s !~ 'z' AND s REGEXP 'b'"),
         );
     }
 
@@ -117,6 +137,8 @@ final class FunctionsSyntaxTest extends TestCase
             'SELECT date_trunc(u, d) AS x FROM t' => 'unit is written as text',
             'SELECT sum(n ORDER BY id) AS x FROM t' => 'STRING_AGG',
             'SELECT round(n, 1, 2) AS x FROM t' => 'ROUND takes 1–2',
+            'SELECT id FROM t WHERE id < ALL (SELECT id FROM u)' => '.every(x < col)',
+            "SELECT regexp_like(s, 'a', 'x') AS x FROM t" => "are 'i' (ignore case) or 'c'",
         ] as $sql => $message) {
             try {
                 Sql::select($sql);

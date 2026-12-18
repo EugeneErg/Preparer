@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike';
 
     private static ?Grammar $statement = null;
 
@@ -506,7 +506,7 @@ final class SqlGrammar
                 'compare',
                 Peg::ref('sum'),
                 Peg::optional(Peg::choice(
-                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('<>|!=|<=|>=|=|<|>'))), Peg::ref('sum')),
+                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('sum')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
                     Peg::seq(
                         Peg::optional(Peg::token('notOp', self::kw('not'))),
@@ -518,6 +518,7 @@ final class SqlGrammar
                             )),
                             Peg::node('like', self::kw('like'), Peg::ref('sum')),
                             Peg::node('ilike', self::kw('ilike'), Peg::ref('sum')),
+                            Peg::node('regexp', self::ws(Peg::pattern('(?:regexp|rlike)\b', 'i')), Peg::ref('sum')),
                             Peg::node('between', self::kw('between'), Peg::ref('sum'), self::kw('and'), Peg::ref('sum')),
                         ),
                     ),
@@ -573,7 +574,7 @@ final class SqlGrammar
                     'timestampdiff',
                     self::ws(Peg::token('function', Peg::pattern('timestampdiff(?=\\s*\\()', 'i'))),
                     self::sym('('),
-                    self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week)\\b', 'i'))),
+                    self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week|month|quarter|year)\\b', 'i'))),
                     self::sym(','),
                     Peg::ref('expr'),
                     self::sym(','),
@@ -616,7 +617,7 @@ final class SqlGrammar
                     'function',
                     self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign'
                         . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|nullif|greatest|least|grouping'
-                        . '|date_trunc|datediff|current_date)(?=\s*\()', 'i'))),
+                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),
@@ -627,6 +628,8 @@ final class SqlGrammar
                 Peg::node('number', self::ws(Peg::token('number', Peg::pattern('\d+(?:\.\d+)?')))),
                 Peg::node('string', self::ws(Peg::token('string', Peg::pattern("'(?<value>(?:[^']|'')*+)'")))),
                 Peg::node('constant', self::ws(Peg::token('constant', Peg::pattern('(?:true|false|null)\b', 'i')))),
+                // (SELECT …).every(condition), (SELECT …).some(…): a query written in place, then its method
+                Peg::node('subqueryCall', self::sym('('), Peg::ref('query'), self::sym(')'), Peg::some(Peg::ref('member'))),
                 Peg::node('paren', self::sym('('), Peg::ref('expr'), self::sym(')')),
                 Peg::ref('column'),
             ),
