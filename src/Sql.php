@@ -80,31 +80,31 @@ final class Sql
         return new MixedType(new Param($name));
     }
 
-    /** @param array<string, int|float|string|bool|null> $bindings */
+    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
     public static function statement(string $sql, array $bindings = []): Statement
     {
         return (new Builder($sql, $bindings))->statement(self::parse($sql, SqlGrammar::statement()));
     }
 
-    /** @param array<string, int|float|string|bool|null> $bindings */
+    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
     public static function select(string $sql, array $bindings = []): SelectQuery
     {
         return self::expect(self::statement($sql, $bindings), SelectQuery::class);
     }
 
-    /** @param array<string, int|float|string|bool|null> $bindings */
+    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
     public static function insert(string $sql, array $bindings = []): InsertQuery
     {
         return self::expect(self::statement($sql, $bindings), InsertQuery::class);
     }
 
-    /** @param array<string, int|float|string|bool|null> $bindings */
+    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
     public static function update(string $sql, array $bindings = []): UpdateQuery
     {
         return self::expect(self::statement($sql, $bindings), UpdateQuery::class);
     }
 
-    /** @param array<string, int|float|string|bool|null> $bindings */
+    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
     public static function delete(string $sql, array $bindings = []): DeleteQuery
     {
         return self::expect(self::statement($sql, $bindings), DeleteQuery::class);
@@ -120,7 +120,7 @@ final class Sql
         return new BooleanType(self::expr($sql, $bindings)->expression);
     }
 
-    /** @param array<string, int|float|string|bool|null> $bindings */
+    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
     public static function expr(string $sql, array $bindings = []): AbstractType
     {
         return (new Builder($sql, $bindings))->fragment(self::parse($sql, SqlGrammar::expression()));

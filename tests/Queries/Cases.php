@@ -31,7 +31,7 @@ final class Cases
             'id' => Column::bigInt()->identity()->primaryKey(),
             'email' => Column::varchar(255)->notNull()->unique(),
             'visits' => Column::integer()->notNull()->default(0),
-            'seen' => Column::integer(),
+            'seen' => Column::integer()->nullable(),
         ]);
     }
 

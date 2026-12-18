@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Columns are NOT NULL by default**; `->nullable()` lets NULL in. In the string syntax a column says `NULL` or `NOT NULL` (a key and identity need not).
+- String syntax: `WITH` (a name read twice is `reuse()`), `WITH RECURSIVE`, window functions with `OVER`, `FOR UPDATE / SHARE … [OF …] [NOWAIT | SKIP LOCKED]`, `ON CONFLICT … DO NOTHING / DO UPDATE` with `excluded.col`, `random()`; a select item `x.col` is named `col`; two sources of one name in a query are refused.
+- A column reached through a source and through its handle from `of()` is one column of a shared WITH body.
+- Fixed: the generated name of a CHECK constraint depended on object ids, so it changed from run to run and could not be found again to drop; it now depends on the condition only.
+- Users, roles and rights in the string syntax: `CREATE / ALTER / DROP / RENAME USER`, `CREATE ROLE`, `GRANT` / `REVOKE` on tables, columns, `ALL TABLES IN SCHEMA s` (existing) and `s.* [FOR ROLE …]` (always), roles `WITH ADMIN OPTION, INHERIT FALSE`, `ALTER … OWNER TO`; a password is a Secret, written or bound (`:pw`); bindings may hold a Secret.
+- DDL in the string syntax: `CREATE TABLE` (common type names of both databases, an unknown one kept as written), `… AS SELECT`, `ALTER TABLE` (`MODIFY COLUMN` replaces the column; `ALTER COLUMN … TYPE / SET / DROP` changes one thing, the rest taken from the table object's schema), `DROP`, `TRUNCATE` (restarts identity; `CONTINUE IDENTITY` keeps it), indexes, views, schemas.
+
+## 0.5.0 — 2026-12-18
+
 - Users, roles and rights for PostgreSQL and MySQL 8.0: `CreateUser`, `CreateRole`, `AlterUser`, `RenameUser`, `DropUser`; `Grant` / `Revoke` on tables, views, columns and every table of a schema (`TablesOf::existing()` / `always()`); `GrantRole` / `RevokeRole`; `ChangeOwner`: docs/access.md.
 - MySQL: a granted role works at once, as in PostgreSQL — it is added to the member's default roles by statements that build the list in the database; `inherit: false` for a role switched on by its member (PostgreSQL 16+).
 - MySQL user hosts: `new User('bob', 'localhost')`; no host is '%'. A host in PostgreSQL is refused (E15).

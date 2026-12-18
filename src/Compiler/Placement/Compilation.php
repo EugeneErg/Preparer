@@ -1350,7 +1350,11 @@ final class Compilation
             return $alias;
         }
 
-        $identity = (string) $expression->identity();
+        // A column reached two ways (a source and its handle from of()) is one column.
+        $node = $expression instanceof Field ? $this->find($child, $expression->source) : null;
+        $identity = $node === null
+            ? (string) $expression->identity()
+            : 'column#' . spl_object_id($node) . '.' . $expression->name . '@' . ($expression->part ?? '');
 
         if (!isset($child->columns[$identity])) {
             $sql ??= $this->ref($child, $expression);
