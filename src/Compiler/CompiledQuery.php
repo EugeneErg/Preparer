@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Param;
+use Closure;
 use LogicException;
 
 /**
@@ -19,13 +20,57 @@ final readonly class CompiledQuery
      * @param array<string, SqlType> $columns what the statement returns (select list or RETURNING): alias => type
      * @param list<string> $statements when the dialect needs several statements for it (DDL): all of them, in order;
      *        $sql is then them joined by ";\n", for reading
+     * @param list<int> $secretParams positions in $params of secret values
+     * @param list<string> $secretTexts secret values written into the text (passwords in DDL), as written
+     * @param (Closure(int|float|string|bool|null): string)|null $literal how the dialect writes a value
      */
     public function __construct(
         public string $sql,
         public array $params = [],
         public array $columns = [],
         public array $statements = [],
+        public array $secretParams = [],
+        public array $secretTexts = [],
+        public ?Closure $literal = null,
     ) {
+    }
+
+    /**
+     * The statement as one text with its values written in — it can be run again as it is — except
+     * secrets, which are '***'. For logs and errors; never runs itself.
+     */
+    public function printable(): string
+    {
+        $sql = $this->sql;
+
+        foreach ($this->secretTexts as $text) {
+            $sql = str_replace($text, "'***'", $sql);
+        }
+
+        if ($this->params === []) {
+            return $sql;
+        }
+
+        $secret = array_flip($this->secretParams);
+        $write = function (int $i) use ($secret): string {
+            $value = $this->params[$i] ?? null;
+
+            return match (true) {
+                isset($secret[$i]) => "'***'",
+                $value instanceof Param => ':' . $value->name,
+                $this->literal !== null => ($this->literal)($value),
+                default => var_export($value, true),
+            };
+        };
+        $next = 0;
+
+        return (string) preg_replace_callback(
+            '/\$(\d+)|\?/',
+            static function (array $m) use (&$next, $write): string {
+                return $write(str_starts_with($m[0], '$') ? (int) substr($m[0], 1) - 1 : $next++);
+            },
+            $sql,
+        );
     }
 
     /** @return list<string> the statements to run, in order: usually just $sql */
@@ -55,7 +100,7 @@ final readonly class CompiledQuery
             throw new LogicException('No value for: ' . implode(', ', $missing) . '.');
         }
 
-        return new self($this->sql, $params, $this->columns, $this->statements);
+        return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal);
     }
 
     /** @return list<string> names still waiting for bind() */

@@ -8,12 +8,12 @@ use EugeneErg\Preparer\Compiler\CompiledQuery;
 use PDOException;
 use RuntimeException;
 
-/** The database refused a statement. Carries the SQL and its parameters, for logs. */
+/** The database refused a statement. Carries the SQL and its parameters; the message shows it printable, secrets as '***'. */
 final class QueryException extends RuntimeException
 {
     public function __construct(public readonly CompiledQuery $query, PDOException $previous)
     {
-        parent::__construct($previous->getMessage() . "\nSQL: " . $query->sql, 0, $previous);
+        parent::__construct($previous->getMessage() . "\nSQL: " . $query->printable(), 0, $previous);
     }
 
     /** SQLSTATE, e.g. 21000 for "more than one row returned by a subquery". */

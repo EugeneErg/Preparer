@@ -17,6 +17,11 @@ use EugeneErg\Preparer\Enum\SqlType;
  */
 interface Dialect
 {
+    /** 'postgres' or 'mysql': for statements whose whole shape differs (users and rights). */
+    public function family(): string;
+
+    public function atLeast(string $version): bool;
+
     public function quote(string $identifier): string;
 
     /** @param int $number 1-based, in text order */
