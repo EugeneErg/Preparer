@@ -94,7 +94,37 @@ final class Connection
      */
     public function execute(Statement|CompiledQuery $statement, array $bind = []): int
     {
-        return $this->run($this->prepare($statement, $bind))->rowCount();
+        $compiled = $this->prepare($statement, $bind);
+        $statements = $compiled->statements();
+
+        if (count($statements) === 1) {
+            return $this->run($compiled)->rowCount();
+        }
+
+        // Several statements for one (DDL a dialect splits): together, where the database can roll DDL back.
+        $own = !$this->pdo->inTransaction() && $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql';
+
+        if ($own) {
+            $this->pdo->beginTransaction();
+        }
+
+        try {
+            foreach ($statements as $sql) {
+                $this->run(new CompiledQuery($sql));
+            }
+
+            if ($own) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($own) {
+                $this->pdo->rollBack();
+            }
+
+            throw $e;
+        }
+
+        return 0;
     }
 
     /** @param array<string, int|float|string|bool|null> $bind */

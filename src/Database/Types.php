@@ -10,7 +10,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 /**
  * Values from the driver to PHP by the column's type, the same for every database
  * (drivers give strings, ints, floats or booleans as they like):
- * integer → int, numeric → string (no float rounding: it is usually money), boolean → bool,
+ * integer → int, numeric → string (no float rounding: it is usually money), float → float, boolean → bool,
  * date-time → DateTimeImmutable, string → string, unknown → as the driver gave it. NULL stays null.
  *
  * @internal
@@ -41,6 +41,7 @@ final class Types
         return match ($type) {
             SqlType::Integer => (int) $value,
             SqlType::Numeric => is_float($value) ? self::decimal($value) : (string) $value,
+            SqlType::Float => (float) $value,
             SqlType::String => (string) $value,
             SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,
             SqlType::DateTime => new DateTimeImmutable((string) $value),

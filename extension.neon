@@ -1,2 +1,8 @@
 rules:
     - EugeneErg\Preparer\PHPStan\InterpolationRule
+
+services:
+    -
+        class: EugeneErg\Preparer\PHPStan\ColumnPropertiesExtension
+        tags:
+            - phpstan.broker.propertiesClassReflectionExtension

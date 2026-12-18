@@ -11,8 +11,12 @@ abstract readonly class Arithmetic extends FunctionCall
 {
     public function sqlType(): SqlType
     {
-        return $this->arguments->all(static fn ($a): bool => $a->sqlType() === SqlType::Integer)
-            ? SqlType::Integer
-            : SqlType::Numeric;
+        $types = $this->arguments->map(static fn ($a): SqlType => $a->sqlType())->toArray();
+
+        return match (true) {
+            in_array(SqlType::Float, $types, true) => SqlType::Float,
+            array_filter($types, static fn (SqlType $t): bool => $t !== SqlType::Integer) === [] => SqlType::Integer,
+            default => SqlType::Numeric,
+        };
     }
 }
