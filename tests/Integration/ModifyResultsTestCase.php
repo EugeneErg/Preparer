@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use EugeneErg\Preparer\Compiler\Compiler;
+use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
@@ -104,6 +105,23 @@ abstract class ModifyResultsTestCase extends TestCase
             ->set(['name' => 'vip']));
 
         self::assertSame([['1', 'vip'], ['2', 'Bob'], ['3', 'Cid']], $this->table('SELECT id, name FROM dml_users'));
+    }
+
+    #[TestDox('Connection: affected rows; RETURNING as typed rows where the dialect has it')]
+    public function testConnection(): void
+    {
+        $db = new Connection($this->pdo ?? throw new \LogicException('No connection.'));
+        $users = new Table('dml_users');
+        $update = (new UpdateQuery($users))->where($users->getInteger('id')->in(1, 2))->set(['orders_count' => 7]);
+
+        self::assertSame(2, $db->execute($update));
+
+        if ($this->compiler() instanceof \EugeneErg\Preparer\Compiler\PostgresCompiler) {
+            $users = new Table('dml_users');
+            $delete = (new DeleteQuery($users))->where($users->getInteger('id')->equals(3))
+                ->returning(['id' => $users->getInteger('id'), 'name' => $users->getString('name')]);
+            self::assertSame([['id' => 3, 'name' => 'Cid']], $db->fetchAll($delete));
+        }
     }
 
     #[TestDox('D6. Users without orders are deleted')]

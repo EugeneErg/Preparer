@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Database;
+
+use DateTimeImmutable;
+use EugeneErg\Preparer\Enum\SqlType;
+
+/**
+ * Values from the driver to PHP by the column's type, the same for every database
+ * (drivers give strings, ints, floats or booleans as they like):
+ * integer → int, numeric → string (no float rounding: it is usually money), boolean → bool,
+ * date-time → DateTimeImmutable, string → string, unknown → as the driver gave it. NULL stays null.
+ *
+ * @internal
+ */
+final class Types
+{
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, SqlType> $columns
+     * @return array<string, mixed>
+     */
+    public static function row(array $row, array $columns): array
+    {
+        foreach ($row as $name => $value) {
+            $type = $columns[$name] ?? SqlType::Unknown;
+            $row[$name] = $value === null ? null : self::value($value, $type);
+        }
+
+        return $row;
+    }
+
+    private static function value(mixed $value, SqlType $type): mixed
+    {
+        if (!is_scalar($value)) {
+            return $value;
+        }
+
+        return match ($type) {
+            SqlType::Integer => (int) $value,
+            SqlType::Numeric => is_float($value) ? self::decimal($value) : (string) $value,
+            SqlType::String => (string) $value,
+            SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,
+            SqlType::DateTime => new DateTimeImmutable((string) $value),
+            SqlType::Unknown => $value,
+        };
+    }
+
+    /** A float some driver returned for a decimal: written without exponent and trailing zeros. */
+    private static function decimal(float $value): string
+    {
+        $text = rtrim(rtrim(sprintf('%.15F', $value), '0'), '.');
+
+        return $text === '-0' ? '0' : $text;
+    }
+}

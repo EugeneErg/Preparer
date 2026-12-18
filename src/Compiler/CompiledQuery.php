@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Param;
 use LogicException;
 
@@ -13,10 +14,14 @@ use LogicException;
  */
 final readonly class CompiledQuery
 {
-    /** @param list<int|float|string|bool|null|Param> $params */
+    /**
+     * @param list<int|float|string|bool|null|Param> $params
+     * @param array<string, SqlType> $columns what the statement returns (select list or RETURNING): alias => type
+     */
     public function __construct(
         public string $sql,
         public array $params = [],
+        public array $columns = [],
     ) {
     }
 
@@ -41,7 +46,7 @@ final readonly class CompiledQuery
             throw new LogicException('No value for: ' . implode(', ', $missing) . '.');
         }
 
-        return new self($this->sql, $params);
+        return new self($this->sql, $params, $this->columns);
     }
 
     /** @return list<string> names still waiting for bind() */

@@ -12,6 +12,11 @@ use EugeneErg\Preparer\Exception\PlacementException;
 
 final class PostgresDialect implements Dialect
 {
+    /** @param bool $questionMarks "?" instead of $1, $2…: PDO takes only "?" and numbers them itself */
+    public function __construct(private readonly bool $questionMarks = false)
+    {
+    }
+
     public function quote(string $identifier): string
     {
         return '"' . str_replace('"', '""', $identifier) . '"';
@@ -19,7 +24,7 @@ final class PostgresDialect implements Dialect
 
     public function placeholder(int $number): string
     {
-        return '$' . $number;
+        return $this->questionMarks ? '?' : '$' . $number;
     }
 
     public function castType(SqlType $type): string

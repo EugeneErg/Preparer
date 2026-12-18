@@ -10,6 +10,9 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Database\RowMapper;
 use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -309,6 +312,75 @@ abstract class ResultsTestCase extends TestCase
             ->where($at->less(Sql::now()))
             ->where($at->greaterOrEquals(new \DateTimeImmutable('2026-01-01')))
             ->select(['y' => $at->year(), 'm' => $at->month(), 'd' => $at->day(), 's' => $at->second()])));
+    }
+
+    #[TestDox('Connection: values come back with PHP types, the same on every database')]
+    public function testConnectionTypes(): void
+    {
+        $db = new Connection(self::$connections[static::class] ?? throw new \LogicException('No connection.'));
+        [$users, $orders, $events] = [new Table('users'), new Table('orders'), new Table('events')];
+
+        $row = $db->fetchOne((new SelectQuery())->from($users)->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->where($orders->getInteger('id')->equals(12))
+            ->select([
+                'id' => $users->getInteger('id'),
+                'name' => $users->getString('name'),
+                'total' => $orders->getNumeric('total'),
+                'paid' => $orders->getString('status')->equals('paid'),
+            ]));
+        self::assertSame(['id' => 1, 'name' => 'Ann', 'total' => '9', 'paid' => true], $row);
+
+        $at = $db->fetchValue((new SelectQuery())->from($events)->select(['at' => $events->getDateTime('at')]));
+        self::assertInstanceOf(\DateTimeImmutable::class, $at);
+        self::assertSame('2026-03-15 10:20:30', $at->format('Y-m-d H:i:s'));
+
+        $orders = new Table('orders');
+        self::assertSame(4, $db->fetchValue(Sql::select("SELECT COUNT(*) AS n FROM {$orders}")));
+    }
+
+    #[TestDox('Connection: a :name left open is bound at execution; the same compiled SQL runs again')]
+    public function testConnectionDeferredBind(): void
+    {
+        $db = new Connection(self::$connections[static::class] ?? throw new \LogicException('No connection.'));
+        $users = new Table('users');
+        $compiled = $db->compile(Sql::select("SELECT {$users}.id FROM {$users} WHERE {$users}.name = :name"));
+
+        self::assertSame([['id' => 1]], $db->fetchAll($compiled, ['name' => 'Ann']));
+        self::assertSame([['id' => 2]], $db->fetchAll($compiled, ['name' => 'Bob']));
+    }
+
+    #[TestDox('Connection: "more than one row" is a QueryException with SQLSTATE 21000 and the SQL')]
+    public function testConnectionError(): void
+    {
+        $db = new Connection(self::$connections[static::class] ?? throw new \LogicException('No connection.'));
+        [$users, $orders] = [new Table('users'), new Table('orders')];
+
+        try {
+            $db->fetchAll(Sql::select("SELECT {$orders}.total FROM {$users} CORRELATE JOIN {$orders} ON {$orders}.user_id = {$users}.id"));
+            self::fail('Expected a QueryException.');
+        } catch (QueryException $e) {
+            self::assertSame('21000', $e->sqlState());
+            self::assertStringContainsString('SQL: SELECT', $e->getMessage());
+        }
+    }
+
+    #[TestDox('Connection: rows as objects through a RowMapper')]
+    public function testConnectionMapper(): void
+    {
+        $pdo = self::$connections[static::class] ?? throw new \LogicException('No connection.');
+        $mapper = new class implements RowMapper {
+            public function map(array $row, string $class): object
+            {
+                return new $class(...$row);
+            }
+        };
+        $users = new Table('users');
+        $q = Sql::select("SELECT {$users->getInteger('id')} AS id, {$users}.name FROM {$users} WHERE {$users}.id = 2");
+
+        self::assertEquals([new UserRow(2, 'Bob')], (new Connection($pdo, mapper: $mapper))->fetchAll($q, [], UserRow::class));
+
+        $this->expectException(\LogicException::class);
+        (new Connection($pdo))->fetchAll($q, [], UserRow::class);
     }
 
     #[TestDox('C12. Values as a source')]
