@@ -1,0 +1,121 @@
+# Строковый синтаксис (черновик)
+
+Статус: **черновик для обсуждения**, кода нет. Решения — в разделе 6.
+
+## 1. Идея
+
+Это обычный SQL, но:
+
+1. **в строке стоят наши объекты** — таблицы, подзапросы, значения. Альясы писать не нужно: на источник ссылаются им самим;
+2. **всё, что умеет объектный API, работает и здесь**: подъём значений из подзапросов, корреляция, LATERAL, агрегаты по контексту, юнионы, проверки E1–E13. Строка разбирается в то же дерево объектов (`SelectQuery`, `UpdateQuery`…) и компилируется теми же компиляторами под PostgreSQL / MySQL.
+
+Строка — только ещё один способ построить дерево. Можно смешивать: часть запроса объектами, часть строкой.
+
+## 2. Как объект попадает в строку
+
+Так было и в SQLPreprocessor (2019, `spl_object_hash` → реестр), и в старом Preparer (`ToStringAsHash`, токен `:<32 hex>` → `Hasher`): объект при подстановке в строку превращается в токен, парсер находит по токену объект.
+
+```php
+$users  = new Table('users');
+$orders = new Table('orders');
+
+$q = Sql::select("
+    SELECT {$users}.name, {$orders}.total
+    FROM {$users}
+    JOIN {$orders} ON {$orders}.user_id = {$users}.id
+    WHERE {$orders}.status = 'paid'
+");
+```
+
+`{$users}` — обычная интерполяция PHP: `Table::__toString()` отдаёт токен вида `⟦t:17⟧`, а реестр по токену возвращает объект. Реестр держит объекты слабо (`WeakMap` / `WeakReference`), чтобы не было утечки, которая была у глобального `static $hashes` в 2019.
+
+Типизированный доступ тоже работает, потому что PHP интерполирует вызовы методов: `{$orders->getNumeric('total')}`.
+
+## 3. Что добавлено к SQL
+
+| Синтаксис | Значит | Как в объектах |
+|---|---|---|
+| `{$t}.col` | колонка источника; альяс не нужен | `$t->get…('col')` |
+| `FROM {$sub}` / `JOIN {$sub}` | подзапрос-объект как источник | `->from($sub)` |
+| `JOIN (SELECT …)` | подзапрос прямо в строке; на его поля снаружи ссылаются через их собственные таблицы — подъём наверх автоматический | вложенный `SelectQuery` |
+| `CORRELATE JOIN x ON …` | «на каждую строку родителя, не размножает» (было и в старом QueryRaw) | `JoinType::Correlate` |
+| `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
+| `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |
+| `EXISTS {$sub}` / `EXISTS (SELECT …)` | как в SQL | `$sub->exists()` |
+| альясы `AS x` у источников | разрешены, но не нужны | — |
+
+Всё остальное — как в SQL: `SELECT [DISTINCT] … FROM … [INNER|LEFT|RIGHT|FULL] JOIN … ON … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT … OFFSET …`, `UNION [ALL]`, `INSERT INTO … (…) VALUES … | SELECT …`, `UPDATE … SET … [FROM …] WHERE …`, `DELETE FROM … WHERE …`, операторы, `AND/OR/NOT`, `IS NULL`, скобки, строки и числа.
+
+## 4. Примеры: строка → то же, что объекты → SQL
+
+### C8 — два агрегата без размножения
+
+```php
+$ordersQ   = Sql::select("SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+$paymentsQ = Sql::select("SELECT FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
+
+$q = Sql::select("
+    SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
+    FROM {$users}
+    CORRELATE JOIN {$ordersQ}
+    CORRELATE JOIN {$paymentsQ}
+");
+```
+
+Даёт тот же SQL, что C8 в `tests/Placement/CasesTest.php`: `LEFT JOIN (… GROUP BY …)` и `COALESCE(…, 0)`, 3 и 2, а не 6 и 6.
+
+Пустой `SELECT FROM …` у подзапроса — допустимо: что из него выбрать, библиотека решит сама по тому, что используется снаружи.
+
+### C5 — соседняя ветка
+
+```php
+$q = Sql::select("
+    SELECT {$users}.name, {$oi}.product_id AS product
+    FROM {$users}
+    JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
+    JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC LIMIT 1)
+");
+```
+
+Порядок джойнов неважен: библиотека сама поставит зависимый подзапрос после того, на который он ссылается, и сделает LATERAL.
+
+### D4 — UPDATE со значением из другой таблицы
+
+```php
+$u = Sql::update("
+    UPDATE {$orders} SET user_name = {$users}.name
+    FROM {$users} WHERE {$users}.id = {$orders}.user_id
+");
+```
+
+То же, что D4: скалярный подзапрос плюс EXISTS, а при нескольких кандидатах ошибку выдаёт база.
+
+### Смешивание
+
+```php
+$q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
+    ->where(Sql::condition("{$ordersQ}.count() > 1 OR {$users}.name = 'Ann'"))
+    ->select(['name' => $users->getString('name')]);
+```
+
+## 5. Как устроено
+
+1. Лексер: токены объектов `⟦…⟧`, ключевые слова, идентификаторы, литералы, операторы.
+2. Грамматика на `eugene-erg/peg-parser` (PEG: упорядоченный выбор, именованные узлы, ошибки со строкой и колонкой).
+3. Дерево разбора → наши объекты: `SelectQuery`, `Join`, функции (`Equals`, `Plus`, …), агрегаты. Дальше — обычная компиляция.
+
+Ошибки разбора — с позицией: `Unexpected "WHER" at line 3, column 5, expected WHERE, GROUP BY, …`.
+
+## 6. Решения, которые нужны
+
+**С1. Значения пользователя и SQL-инъекции.** `"… WHERE name = '{$name}'"` с обычной PHP-строкой `$name` — это инъекция: в строку попадёт текст, а не параметр, и отличить его от литерала, написанного программистом, нельзя. Варианты:
+- (а) литералы в строке разрешены, а значения от пользователя — только объектами: `{Sql::value($name)}` → параметр. Документировать и надеяться на дисциплину;
+- (б) **строковые литералы в синтаксисе запрещены совсем**, только объекты и числа: тогда случайная инъекция невозможна, а `'paid'` пишется как `{$v('paid')}` или `Sql::value('paid')`.
+
+Я за (б): строки в SQL почти всегда приходят из данных, а цена — чуть длиннее запись констант.
+
+**С2. Колонки без типа.** `{$users}.name` типа не знает. Для большинства мест тип не нужен; нужен он для `CAST(NULL AS …)` в юнионах и для `VALUES`. Предлагаю: без типа можно, а где тип обязателен и не выводится — ошибка с подсказкой написать `{$users->getString('name')}`.
+
+**С3. Что разбирается**: целые запросы (`Sql::select/insert/update/delete`) и фрагменты (`Sql::condition`, `Sql::expr`) — оба? Я за оба: фрагменты и дают смешивание.
+
+**С4. Токен объекта**: `⟦t:17⟧` (не ASCII, в нормальном SQL не встретится) или ASCII вроде `{{#17}}`. Я за первый.
