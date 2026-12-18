@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Placement;
 
 use EugeneErg\Preparer\Compiler\CompiledQuery;
+use EugeneErg\Preparer\Compiler\Ddl\DdlRenderer;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -60,6 +62,7 @@ use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Source\View;
 use LogicException;
 
 /**
@@ -90,12 +93,43 @@ final class Compilation
     /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
     private array $copies = [];
 
-    public function __construct(private readonly Dialect $dialect)
+    /**
+     * @param bool $inline values written into the text instead of parameters (DDL, views)
+     * @param bool $bare columns without the source alias (CHECK, DEFAULT, index expressions)
+     */
+    public function __construct(
+        private readonly Dialect $dialect,
+        private readonly bool $inline = false,
+        private readonly bool $bare = false,
+    ) {
+    }
+
+    /** A query as text with its values written in: for views and CREATE TABLE … AS. */
+    public function selectSql(SelectQuery $query): string
     {
+        return $this->renderQuery($this->tree($query));
+    }
+
+    /** An expression over one table, its columns bare: for CHECK, DEFAULT and indexes. */
+    public function expressionSql(Expression $expression, ?Table $table): string
+    {
+        $query = new SelectQuery();
+
+        if ($table !== null) {
+            $query->from($table);
+        }
+
+        return $this->ref($this->tree($query), $expression);
     }
 
     public function compile(Statement $statement): CompiledQuery
     {
+        if ($statement instanceof DdlStatement) {
+            $statements = (new DdlRenderer($this->dialect))->render($statement);
+
+            return new CompiledQuery(implode(";\n", $statements), [], [], count($statements) > 1 ? $statements : []);
+        }
+
         $this->columns = self::resultColumns($statement);
 
         return $this->finish(match (true) {
@@ -257,9 +291,9 @@ final class Compilation
         return ' RETURNING ' . implode(', ', $items);
     }
 
-    private function table(Table $table): string
+    private function table(Table|View $table): string
     {
-        return ($table->schema === null ? '' : $this->dialect->quote($table->schema) . '.') . $this->dialect->quote($table->name);
+        return ($table->getSchema() === null ? '' : $this->dialect->quote($table->getSchema()) . '.') . $this->dialect->quote($table->getName());
     }
 
     // ---------------------------------------------------------------- tree
@@ -967,7 +1001,7 @@ final class Compilation
         $alias = ' AS ' . $this->dialect->quote((string) $node->alias);
 
         return match (true) {
-            $source instanceof Table => $this->table($source) . $alias,
+            $source instanceof Table, $source instanceof View => $this->table($source) . $alias,
             $source instanceof Values => (static fn (array $v): string => $v[0] . $alias . $v[1])($this->renderValues($source)),
             $source instanceof Union => '(' . implode(
                 $source->distinct ? ' UNION ' : ' UNION ALL ',
@@ -1053,11 +1087,21 @@ final class Compilation
 
     private function column(Node $node, string $name): string
     {
+        if ($this->bare) {
+            return $this->dialect->quote($name);
+        }
+
         return $this->dialect->quote((string) $node->alias) . '.' . $this->dialect->quote($name);
     }
 
     private function param(int|float|string|bool|null|Param $value): string
     {
+        if ($this->inline) {
+            return $value instanceof Param
+                ? throw new PlacementException(PlacementError::ParamInDdl, sprintf('Parameter :%s.', $value->name))
+                : $this->dialect->literal($value);
+        }
+
         $this->params[] = $value;
 
         return self::PARAM . (count($this->params) - 1) . self::PARAM;

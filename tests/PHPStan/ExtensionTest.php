@@ -4,17 +4,28 @@ declare(strict_types=1);
 
 namespace Tests\PHPStan;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Runs PHPStan with the extension on tests/PHPStan/data and compares the errors with the lines marked
- * "// error". Skipped unless PHPStan is found (vendor/bin/phpstan, or PREPARER_PHPSTAN=/path/to/phpstan).
+ * Runs PHPStan with the extension on tests/PHPStan/data and compares the lines with errors with the lines
+ * marked "// error". Skipped unless PHPStan is found (vendor/bin/phpstan, or PREPARER_PHPSTAN=/path/to/phpstan).
  */
-final class InterpolationRuleTest extends TestCase
+final class ExtensionTest extends TestCase
 {
-    #[TestDox('Only Preparer objects may be interpolated into Sql::*()')]
-    public function testRule(): void
+    /** @return array<string, array{string}> */
+    public static function files(): array
+    {
+        return [
+            'only Preparer objects may be interpolated into Sql::*()' => ['interpolation.php'],
+            'columns of a table with a schema are typed, unknown ones reported' => ['columns.php'],
+        ];
+    }
+
+    #[TestDox('PHPStan extension: $_dataName')]
+    #[DataProvider('files')]
+    public function testRule(string $file): void
     {
         $root = dirname(__DIR__, 2);
         $phpstan = getenv('PREPARER_PHPSTAN') ?: $root . '/vendor/bin/phpstan';
@@ -41,14 +52,16 @@ final class InterpolationRuleTest extends TestCase
         $reported = [];
 
         foreach ($output as $line) {
-            if (preg_match('/interpolation\.php:(\d+):/', $line, $m) === 1) {
-                $reported[] = (int) $m[1];
+            if (preg_match('/' . preg_quote($file, '/') . ':(\d+):/', $line, $m) === 1) {
+                $reported[(int) $m[1]] = (int) $m[1];
             }
         }
 
+        ksort($reported);
+        $reported = array_values($reported);
         $expected = [];
 
-        foreach ((array) file($root . '/tests/PHPStan/data/interpolation.php') as $i => $line) {
+        foreach ((array) file($root . '/tests/PHPStan/data/' . $file) as $i => $line) {
             if (str_contains((string) $line, '// error')) {
                 $expected[] = $i + 1;
             }

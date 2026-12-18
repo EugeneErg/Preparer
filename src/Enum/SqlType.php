@@ -8,6 +8,8 @@ enum SqlType: string
 {
     case Integer = 'integer';
     case Numeric = 'numeric';
+    /** Binary floating point: comes back as a PHP float. */
+    case Float = 'float';
     case String = 'string';
     case Boolean = 'boolean';
     case DateTime = 'datetime';

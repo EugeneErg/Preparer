@@ -95,7 +95,7 @@ abstract readonly class AbstractType
     public static function of(Expression $expression): self
     {
         return match ($expression->sqlType()) {
-            SqlType::Integer, SqlType::Numeric => new NumericType($expression),
+            SqlType::Integer, SqlType::Numeric, SqlType::Float => new NumericType($expression),
             SqlType::String => new StringType($expression),
             SqlType::Boolean => new BooleanType($expression),
             SqlType::DateTime => new DateTimeType($expression),
