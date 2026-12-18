@@ -84,6 +84,9 @@ final class Compilation
     /** @var list<int|float|string|bool|null|Param> */
     private array $params = [];
 
+    /** @var array<string, SqlType> result columns: alias => type */
+    private array $columns = [];
+
     /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
     private array $copies = [];
 
@@ -93,6 +96,8 @@ final class Compilation
 
     public function compile(Statement $statement): CompiledQuery
     {
+        $this->columns = self::resultColumns($statement);
+
         return $this->finish(match (true) {
             $statement instanceof SelectQuery => $this->renderQuery($this->tree($statement)),
             $statement instanceof InsertQuery => $this->renderInsert($statement),
@@ -1059,6 +1064,18 @@ final class Compilation
     }
 
     /** Placeholders are numbered in text order, whatever order they were created in. */
+    /** @return array<string, SqlType> the columns a statement returns: its select list or RETURNING */
+    private static function resultColumns(Statement $statement): array
+    {
+        $values = match (true) {
+            $statement instanceof SelectQuery => $statement->getSelect(),
+            $statement instanceof InsertQuery, $statement instanceof ModifyingQuery => $statement->getReturning(),
+            default => [],
+        };
+
+        return array_map(static fn ($v): SqlType => $v->expression->sqlType(), $values);
+    }
+
     private function finish(string $sql): CompiledQuery
     {
         $params = [];
@@ -1072,6 +1089,6 @@ final class Compilation
             $sql,
         );
 
-        return new CompiledQuery($sql, $params);
+        return new CompiledQuery($sql, $params, $this->columns);
     }
 }

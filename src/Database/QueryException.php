@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Database;
+
+use EugeneErg\Preparer\Compiler\CompiledQuery;
+use PDOException;
+use RuntimeException;
+
+/** The database refused a statement. Carries the SQL and its parameters, for logs. */
+final class QueryException extends RuntimeException
+{
+    public function __construct(public readonly CompiledQuery $query, PDOException $previous)
+    {
+        parent::__construct($previous->getMessage() . "\nSQL: " . $query->sql, 0, $previous);
+    }
+
+    /** SQLSTATE, e.g. 21000 for "more than one row returned by a subquery". */
+    public function sqlState(): string
+    {
+        $info = $this->getPrevious() instanceof PDOException ? $this->getPrevious()->errorInfo : null;
+
+        return is_array($info) && is_string($info[0] ?? null) ? $info[0] : (string) $this->getPrevious()?->getCode();
+    }
+}

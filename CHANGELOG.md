@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `Database\Connection` over PDO: picks the compiler from the driver and server version; `fetchAll`, `fetchOne`, `fetchValue`, `execute`; values for :name parameters left open; `QueryException` with SQLSTATE and the SQL.
+- Typed rows by the column types of the statement (`CompiledQuery::$columns`): int, numeric as string, bool, DateTimeImmutable.
+- `RowMapper` interface for rows as objects.
+- `PostgresCompiler(questionMarks: true)` for PDO placeholders.
+
 ## 0.1.0 — 2026-12-18
 
 First release of the rewrite. The previous code is kept in the tag `legacy-2023`.

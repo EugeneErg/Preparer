@@ -12,8 +12,14 @@ $query = Sql::select("
     WHERE {$users}.status = :status
 ", ['status' => $status]);
 
-$compiled = (new PostgresCompiler())->compile($query);   // or new MySqlCompiler('8.0.36')
+$db = new Connection($pdo);                // PostgreSQL or MySQL, version from the connection
+$rows = $db->fetchAll($query);             // [['name' => 'Ann', 'orders' => 3], …] with PHP types
+$db->execute($update);                     // affected rows
+
+$compiled = (new PostgresCompiler())->compile($query);   // or just the SQL and its parameters
 ```
+
+Values come back by their column type, the same on every database: integer → `int`, numeric → `string` (no float rounding), boolean → `bool`, date-time → `DateTimeImmutable`. Rows as objects: give `Connection` a `RowMapper` (eugeneerg/preparer-assert builds and checks them with Assert).
 
 - Rules and cases: [docs/placement.md](docs/placement.md)
 - String syntax: [docs/syntax.md](docs/syntax.md); PHPStan rule against raw values in it: `extension.neon`
