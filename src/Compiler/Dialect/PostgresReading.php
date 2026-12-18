@@ -1,0 +1,142 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Dialect;
+
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\RawSql;
+use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+
+/**
+ * How PostgreSQL answers about its schema: format_type() names, pg_get_expr() expressions.
+ *
+ * @internal part of PostgresDialect
+ */
+trait PostgresReading
+{
+    public function tablesSql(): string
+    {
+        return "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relkind IN ('r', 'p') AND n.nspname = COALESCE(?, current_schema()) ORDER BY c.relname";
+    }
+
+    public function schemasSql(): string
+    {
+        return "SELECT nspname AS name FROM pg_namespace
+            WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY nspname";
+    }
+
+    public function columnsSql(): string
+    {
+        return "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,
+                pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation
+            FROM pg_attribute a
+            JOIN pg_class c ON c.oid = a.attrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE n.nspname = COALESCE(?, current_schema()) AND c.relname = ? AND a.attnum > 0 AND NOT a.attisdropped
+            ORDER BY a.attnum";
+    }
+
+    public function constraintsSql(): string
+    {
+        $columns = static fn (string $keys, string $relation): string => "(SELECT json_agg(a.attname ORDER BY k.i)
+            FROM unnest($keys) WITH ORDINALITY AS k(num, i) JOIN pg_attribute a ON a.attrelid = $relation AND a.attnum = k.num)";
+        $action = static fn (string $code): string => "CASE $code WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE'
+            WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END";
+
+        return 'SELECT con.conname AS name, con.contype AS kind, ' . $columns('con.conkey', 'con.conrelid') . ' AS columns,
+                NULLIF(fn.nspname, n.nspname) AS ref_schema, fc.relname AS ref_table, '
+            . $columns('con.confkey', 'con.confrelid') . ' AS ref_columns, '
+            . $action('con.confdeltype') . ' AS on_delete, ' . $action('con.confupdtype') . " AS on_update,
+                CASE WHEN con.contype = 'c' THEN pg_get_expr(con.conbin, con.conrelid) END AS \"check\"
+            FROM pg_constraint con
+            JOIN pg_class c ON c.oid = con.conrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_class fc ON fc.oid = con.confrelid
+            LEFT JOIN pg_namespace fn ON fn.oid = fc.relnamespace
+            WHERE n.nspname = COALESCE(?, current_schema()) AND c.relname = ? AND con.contype IN ('p', 'u', 'f', 'c')
+            ORDER BY con.conname";
+    }
+
+    public function readType(array $column): ColumnType
+    {
+        $type = strtolower((string) $column['type']);
+        $size = preg_match('/\((\d+)(?:,(\d+))?\)/', $type, $m) === 1 ? [(int) $m[1], isset($m[2]) ? (int) $m[2] : null] : [null, null];
+        $base = trim((string) preg_replace('/\(.*?\)/', '', $type));
+
+        return match ($base) {
+            'smallint' => ColumnType::integer(2),
+            'integer' => ColumnType::integer(4),
+            'bigint' => ColumnType::integer(8),
+            'numeric' => $size[0] === null ? ColumnType::raw('numeric', SqlType::Numeric) : ColumnType::decimal($size[0], $size[1] ?? 0),
+            'real' => ColumnType::float(4),
+            'double precision' => ColumnType::float(8),
+            'character varying' => ColumnType::string($size[0]),
+            'character' => ColumnType::string($size[0] ?? 1, true),
+            'text' => ColumnType::string(),
+            'citext' => ColumnType::string()->caseInsensitive(),
+            'boolean' => ColumnType::boolean(),
+            'date' => ColumnType::date(),
+            'time without time zone', 'time with time zone' => ColumnType::time($size[0] ?? 6, str_contains($base, 'with time')),
+            'timestamp without time zone', 'timestamp with time zone' => ColumnType::dateTime(str_contains($base, 'with time'), $size[0] ?? 6),
+            'jsonb' => ColumnType::json(),
+            'uuid' => ColumnType::uuid(),
+            'bytea' => ColumnType::bytes(),
+            default => ColumnType::raw((string) $column['type'], Sql::typeOf((string) $column['type'])),
+        };
+    }
+
+    public function readDefault(array $column, ColumnType $type, Table $table): ?Expression
+    {
+        $text = $column['default'];
+
+        if (!is_string($text) || $column['identity'] === true) {
+            return null;
+        }
+
+        return match (true) {
+            in_array(strtolower($text), ['current_timestamp', 'now()', 'localtimestamp'], true) => new Now(),
+            str_starts_with($text, 'nextval(') => new RawSql($text, 'postgres', $type->sqlType()), // serial: a sequence of its own
+            default => $this->readCondition($text, $table),
+        };
+    }
+
+    public function readCondition(string $sql, Table $table): Expression
+    {
+        try {
+            return Sql::exprOver($sql, $table)->expression;
+        } catch (SyntaxException) {
+            return new RawSql($sql, 'postgres');
+        }
+    }
+
+    public function readRange(ColumnType $type, string $check): ?ColumnType
+    {
+        $numbers = preg_match_all('/-?\d+/', $check, $m) > 0 ? $m[0] : [];
+
+        if (in_array($type->kind, [TypeKind::Integer, TypeKind::Decimal], true) && count($numbers) === 2) {
+            foreach ([[1, false], [1, true], [2, true], [3, false], [3, true], [4, true], [8, true]] as [$bytes, $unsigned]) {
+                $candidate = ColumnType::integer($bytes, $unsigned);
+
+                if (array_map('strval', $candidate->range()) === $numbers && $this->columnType($candidate) === $this->columnType($type)) {
+                    return $candidate;
+                }
+            }
+        }
+
+        if (in_array($type->kind, [TypeKind::String, TypeKind::Bytes], true)
+            && preg_match('/^\(?(?:char|octet)_length\(.*\) (<=|=) (\d+)\)?$/', $check, $l) === 1) {
+            return $type->limited(length: (int) $l[2], fixed: $l[1] === '=');
+        }
+
+        return null;
+    }
+}

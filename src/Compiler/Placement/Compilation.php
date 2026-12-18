@@ -60,6 +60,7 @@ use EugeneErg\Preparer\Expression\Function\Operator;
 use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\Call;
@@ -1166,6 +1167,9 @@ final class Compilation
 
         return match (true) {
             $expression instanceof Literal => $this->param($expression->value, $expression->secret),
+            $expression instanceof RawSql => $expression->family === $this->dialect->family()
+                ? $expression->sql
+                : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('SQL of %s read from the database: %s', $expression->family, $expression->sql)),
             $expression instanceof Param => $this->param($expression),
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),

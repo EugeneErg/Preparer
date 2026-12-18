@@ -40,6 +40,12 @@ final class Connection
         $this->compiler = $compiler ?? self::compilerFor($pdo);
     }
 
+    /** The schema as the database has it: tables(), table('users') as a Table, schemas(). */
+    public function schema(): SchemaReader
+    {
+        return new SchemaReader($this->pdo, $this->compiler->dialect());
+    }
+
     public function compile(Statement $statement): CompiledQuery
     {
         return $this->compiler->compile($statement);

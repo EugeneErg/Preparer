@@ -21,6 +21,11 @@ final class PostgresCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
-        return (new Compilation(new PostgresDialect($this->questionMarks, $this->version)))->compile($statement);
+        return (new Compilation($this->dialect()))->compile($statement);
+    }
+
+    public function dialect(): PostgresDialect
+    {
+        return new PostgresDialect($this->questionMarks, $this->version);
     }
 }

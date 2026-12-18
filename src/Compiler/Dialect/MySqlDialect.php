@@ -21,6 +21,8 @@ use EugeneErg\Preparer\Schema\TypeKind;
 /** MySQL 8.0. LATERAL needs 8.0.14, VALUES ROW(…) 8.0.19; below that VALUES becomes UNION ALL. */
 final class MySqlDialect implements Dialect
 {
+    use MySqlReading;
+
     public function __construct(private readonly string $version = '8.0.19')
     {
     }
@@ -142,25 +144,49 @@ final class MySqlDialect implements Dialect
     public function columnType(ColumnType $type): string
     {
         return match ($type->kind) {
-            TypeKind::SmallInt => 'SMALLINT',
-            TypeKind::Integer => 'INT',
-            TypeKind::BigInt => 'BIGINT',
+            TypeKind::Integer => ['', 'TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', '', '', '', 'BIGINT'][(int) $type->bytes]
+                . ($type->unsigned ? ' UNSIGNED' : ''),
             TypeKind::Decimal => sprintf('DECIMAL(%d, %d)', $type->precision, $type->scale),
-            TypeKind::Real => 'FLOAT',
-            TypeKind::Double => 'DOUBLE',
-            TypeKind::Varchar => sprintf('VARCHAR(%d)', $type->length),
-            TypeKind::Char => sprintf('CHAR(%d)', $type->length),
-            TypeKind::Text => 'LONGTEXT',
+            TypeKind::Float => $type->bytes === 4 ? 'FLOAT' : 'DOUBLE',
+            TypeKind::String => match (true) {
+                $type->length === null => 'LONGTEXT', // TEXT stops at 64 KB
+                $type->fixed => sprintf('CHAR(%d)', $type->length),
+                default => sprintf('VARCHAR(%d)', $type->length),
+            } . ' COLLATE ' . $this->collation($type),
             TypeKind::Boolean => 'BOOLEAN',
             TypeKind::Date => 'DATE',
-            TypeKind::Time => 'TIME',
-            TypeKind::Timestamp => 'DATETIME',
-            TypeKind::TimestampTz => 'TIMESTAMP',
+            TypeKind::Time => $type->timeZone
+                ? throw new PlacementException(PlacementError::FeatureNotSupported, 'A time of day with a time zone: MySQL has none.')
+                : 'TIME' . ($type->fraction === 0 ? '' : sprintf('(%d)', $type->fraction)),
+            // TIMESTAMP keeps a moment (UTC inside, the session's zone outside); DATETIME a wall-clock time
+            TypeKind::DateTime => ($type->timeZone ? 'TIMESTAMP' : 'DATETIME') . ($type->fraction === 0 ? '' : sprintf('(%d)', $type->fraction)),
             TypeKind::Json => 'JSON',
-            TypeKind::Uuid => 'CHAR(36)',
-            TypeKind::Binary => 'LONGBLOB',
+            TypeKind::Uuid => 'CHAR(36) COLLATE utf8mb4_0900_as_ci', // PostgreSQL reads 'A1…' and 'a1…' as one uuid
+            TypeKind::Bytes => match (true) {
+                $type->length === null => 'LONGBLOB',
+                $type->fixed => sprintf('BINARY(%d)', $type->length),
+                default => sprintf('VARBINARY(%d)', $type->length),
+            },
             TypeKind::Raw => (string) $type->raw,
         };
+    }
+
+    private const CASE_SENSITIVE = 'utf8mb4_0900_as_cs';
+
+    /** Strings compare as in PostgreSQL and PHP unless the type says otherwise: the server's default would not. */
+    private function collation(ColumnType $type): string
+    {
+        return match (true) {
+            !$type->caseInsensitive && !$type->accentInsensitive => self::CASE_SENSITIVE,
+            !$type->accentInsensitive => 'utf8mb4_0900_as_ci',
+            $type->caseInsensitive => 'utf8mb4_0900_ai_ci',
+            default => throw new PlacementException(PlacementError::FeatureNotSupported, 'Accents ignored but case kept: MySQL has no such collation.'),
+        };
+    }
+
+    public function typeCheck(ColumnType $type, string $column): ?string
+    {
+        return null; // every option has its own type here
     }
 
     public function identityClause(): string
@@ -172,17 +198,18 @@ final class MySqlDialect implements Dialect
     public function defaultClause(string $value, bool $isLiteral, bool $isNow, ColumnType $type): string
     {
         if ($isNow) {
-            return 'DEFAULT CURRENT_TIMESTAMP';
+            // the default's fractions must be the column's: DATETIME(6) takes CURRENT_TIMESTAMP(6)
+            return 'DEFAULT CURRENT_TIMESTAMP' . ((int) $type->fraction > 0 ? '(' . $type->fraction . ')' : '');
         }
 
-        $blob = in_array($type->kind, [TypeKind::Text, TypeKind::Json, TypeKind::Binary], true);
+        $blob = self::isBlob($type);
 
         return 'DEFAULT ' . ($isLiteral && !$blob ? $value : '(' . $value . ')');
     }
 
     public function checkKeyType(ColumnType $type, string $column): void
     {
-        if (in_array($type->kind, [TypeKind::Text, TypeKind::Json, TypeKind::Binary], true)) {
+        if (self::isBlob($type)) {
             throw new PlacementException(
                 PlacementError::FeatureNotSupported,
                 sprintf('MySQL cannot build a key on "%s" (TEXT, BLOB or JSON) without a prefix length: make it varchar(n).', $column),
@@ -325,9 +352,13 @@ final class MySqlDialect implements Dialect
                 static fn (int $i): string => count($args) === 1 ? $args[0] : 'COALESCE(' . implode(', ', [$args[$i], ...array_values(array_diff_key($args, [$i => true]))]) . ')',
                 array_keys($args),
             )) . ')',
-            Func::Cast => ($types[0] ?? null) === SqlType::Boolean && $option === SqlType::String->value
-                ? "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END" // PostgreSQL's text of a boolean
-                : 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
+            Func::Cast => match (true) {
+                ($types[0] ?? null) === SqlType::Boolean && $option === SqlType::String->value
+                    => "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END", // PostgreSQL's text of a boolean
+                ($types[0] ?? null) === SqlType::DateTime && $option === SqlType::String->value
+                    => "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')", // Y-m-d H:i:s whatever fractions the column keeps
+                default => 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
+            },
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
             Func::DateTrunc => match ($option) {
@@ -389,5 +420,11 @@ final class MySqlDialect implements Dialect
     public function typedValue(string $sql, SqlType $type): string
     {
         return $sql;
+    }
+
+    /** LONGTEXT, LONGBLOB, JSON: no plain default, no key without a prefix. */
+    private static function isBlob(ColumnType $type): bool
+    {
+        return $type->kind === TypeKind::Json || (in_array($type->kind, [TypeKind::String, TypeKind::Bytes], true) && $type->length === null);
     }
 }
