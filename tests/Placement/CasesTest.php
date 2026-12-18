@@ -378,4 +378,40 @@ final class CasesTest extends PlacementTestCase
             $q,
         );
     }
+
+    #[TestDox('C19. A field of a Correlate subquery without limit: 1 is a scalar subquery; the database checks uniqueness')]
+    public function testC19CorrelateFieldIsScalar(): void
+    {
+        $emp = new Table('employees');
+        $boss = $emp->copy();
+        $bossQ = (new SelectQuery())->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')));
+        $q = (new SelectQuery())->from($emp)->from($bossQ, joinType: JoinType::Correlate)
+            ->select(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')]);
+
+        $this->assertCompiles(
+            'SELECT "t1"."name" AS "name",
+                    (SELECT "t3"."name" FROM "employees" AS "t3" WHERE "t3"."id" = "t1"."boss_id") AS "boss"
+             FROM "employees" AS "t1"',
+            [],
+            $q,
+        );
+    }
+
+    #[TestDox('C20. Correlate straight on a table: no wrapping subquery needed')]
+    public function testC20CorrelateTable(): void
+    {
+        $emp = new Table('employees');
+        $boss = $emp->copy();
+        $q = (new SelectQuery())->from($emp)
+            ->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')), JoinType::Correlate)
+            ->select(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')]);
+
+        $this->assertCompiles(
+            'SELECT "t1"."name" AS "name",
+                    (SELECT "t3"."name" FROM "employees" AS "t3" WHERE "t3"."id" = "t1"."boss_id") AS "boss"
+             FROM "employees" AS "t1"',
+            [],
+            $q,
+        );
+    }
 }

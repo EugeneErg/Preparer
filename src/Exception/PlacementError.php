@@ -16,7 +16,6 @@ enum PlacementError: string
     case LateralNotSupported = 'E7';
     case NoSuchUnionColumn = 'E8';
     case AutoColumnInDistinctUnion = 'E9';
-    case CorrelateFieldWithoutLimitOne = 'E10';
     case JoinTypeNotSupported = 'E11';
     case ValueFromFilter = 'E12';
     case ReturningNotSupported = 'E13';
@@ -33,7 +32,6 @@ enum PlacementError: string
             self::LateralNotSupported => 'LATERAL is needed here, but the dialect (or RIGHT/FULL JOIN) does not allow it; rewrite the query.',
             self::NoSuchUnionColumn => 'No part of the union selects this column.',
             self::AutoColumnInDistinctUnion => 'Select the column in the union parts explicitly, or use UNION ALL.',
-            self::CorrelateFieldWithoutLimitOne => 'Add limit: 1 to the subquery or aggregate the value.',
             self::JoinTypeNotSupported => 'No such join here: MySQL has no FULL JOIN; UPDATE/DELETE take only Inner (filter) and Correlate (value) sources.',
             self::ValueFromFilter => 'A subquery used in exists() only answers yes/no; put it into from() to take values from it.',
             self::ReturningNotSupported => 'RETURNING exists only in PostgreSQL.',

@@ -371,7 +371,7 @@ final class Compilation
         if ($q->isAncestorOrSelfOf($owner)) {
             $child = $this->childToward($q, $owner);
 
-            return $child->inline ? $this->scalar($child, $field) : $this->column($child, $this->lift($child, $field));
+            return $this->perRow($child) ? $this->scalar($child, $field) : $this->column($child, $this->lift($child, $field));
         }
 
         $common = $this->commonAncestor($q, $owner);
@@ -382,7 +382,7 @@ final class Compilation
 
         $branch = $this->childToward($common, $owner); // a sibling branch: lifted to the common ancestor
 
-        return $branch->inline ? $this->scalar($branch, $field) : $this->column($branch, $this->lift($branch, $field));
+        return $this->perRow($branch) ? $this->scalar($branch, $field) : $this->column($branch, $this->lift($branch, $field));
     }
 
     private function refAggregate(Node $q, Aggregate $aggregate): string
@@ -408,7 +408,7 @@ final class Compilation
             // One value per row of the context's parent, lifted from there like a field (C18).
             $child = $this->childToward($q, $parent);
 
-            return $child->inline ? $this->scalar($child, $aggregate) : $this->column($child, $this->lift($child, $aggregate));
+            return $this->perRow($child) ? $this->scalar($child, $aggregate) : $this->column($child, $this->lift($child, $aggregate));
         }
 
         if ($context->inline) {
@@ -426,6 +426,16 @@ final class Compilation
         $copy = $this->copyFor($q, $context);
 
         return $this->column($copy, $this->registerColumn($copy, $aggregate, $this->ref($copy, $aggregate)));
+    }
+
+    /**
+     * Values of this child are taken as scalar subqueries: it is not in FROM, or it is Correlate without
+     * limit: 1 — one value per row is then checked by the database ("more than one row"), not guessed (Р10).
+     */
+    private function perRow(Node $child): bool
+    {
+        return $child->inline
+            || ($child->joinType === JoinType::Correlate && $child->isQuery() && $child->query()->limit !== 1);
     }
 
     /** A value from a subquery rendered inside the expression: (SELECT value FROM … WHERE …), one per row. */
@@ -464,10 +474,6 @@ final class Compilation
     {
         $query = $child->query();
         $what = $value instanceof Field ? sprintf('Field "%s"', $value->name) : 'An aggregate';
-
-        if ($child->joinType === JoinType::Correlate && $query->limit !== 1) {
-            throw new PlacementException(PlacementError::CorrelateFieldWithoutLimitOne, $what . ' of a Correlate subquery.');
-        }
 
         if ($query->distinct && $this->userAlias($query, $value) === null) {
             throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, $what . ' is lifted through DISTINCT.');
@@ -810,6 +816,12 @@ final class Compilation
         }
 
         // 2. from: order, attach, register keys
+        foreach ($q->children as $child) {
+            if ($child->joinType === JoinType::Correlate && $child->columns === [] && !$child->groupedForParent) {
+                $child->inline = true; // only scalar values were taken from it: no join needed
+            }
+        }
+
         $children = $this->order($q);
         $joins = [];
 
