@@ -32,6 +32,11 @@ final class Node
 
     public PlacementKind $kind = PlacementKind::Plain;
 
+    /** Not in FROM: rendered inside an expression — EXISTS (…) when $filter, a scalar (SELECT …) otherwise. */
+    public bool $inline = false;
+
+    public bool $filter = false;
+
     /** @var list<array{Expression, Expression, bool}> [inner, outer, inner is the left operand] */
     public array $keys = [];
 

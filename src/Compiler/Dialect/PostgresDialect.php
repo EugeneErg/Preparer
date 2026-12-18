@@ -44,6 +44,16 @@ final class PostgresDialect implements Dialect
         return "CAST($left AS numeric) / $right";
     }
 
+    public function supportsReturning(): bool
+    {
+        return true;
+    }
+
+    public function deleteFrom(string $table, string $alias): string
+    {
+        return 'DELETE FROM ' . $table . ' AS ' . $alias;
+    }
+
     public function limitOffset(?int $limit, int $offset): string
     {
         return ($limit === null ? '' : ' LIMIT ' . $limit) . ($offset === 0 ? '' : ' OFFSET ' . $offset);

@@ -26,6 +26,11 @@ interface Dialect
 
     public function divide(string $left, string $right): string;
 
+    public function supportsReturning(): bool;
+
+    /** "DELETE FROM t AS a" in PostgreSQL, "DELETE a FROM t AS a" in MySQL. */
+    public function deleteFrom(string $table, string $alias): string;
+
     /** " LIMIT …", " OFFSET …" or "" */
     public function limitOffset(?int $limit, int $offset): string;
 

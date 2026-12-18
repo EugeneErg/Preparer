@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Expression\Aggregate\Count;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
+use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
@@ -34,7 +35,13 @@ use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
@@ -70,13 +77,165 @@ final class Compilation
     {
     }
 
-    public function compile(SelectQuery $root): CompiledQuery
+    public function compile(Statement $statement): CompiledQuery
+    {
+        return $this->finish(match (true) {
+            $statement instanceof SelectQuery => $this->renderQuery($this->tree($statement)),
+            $statement instanceof InsertQuery => $this->renderInsert($statement),
+            $statement instanceof ModifyingQuery => $this->renderModifying($statement),
+            default => throw new LogicException('Unknown statement ' . $statement::class),
+        });
+    }
+
+    private function tree(SelectQuery $root): Node
     {
         $rootNode = new Node($root, null, null);
         $this->nodes[spl_object_id($root)] = $rootNode;
         $this->buildChildren($rootNode);
 
-        return $this->finish($this->renderQuery($rootNode));
+        return $rootNode;
+    }
+
+    // ---------------------------------------------------------------- INSERT / UPDATE / DELETE
+
+    private function renderInsert(InsertQuery $insert): string
+    {
+        $columns = array_map($this->dialect->quote(...), array_keys($insert->getSet()));
+        $head = 'INSERT INTO ' . $this->table($insert->into) . ' (' . implode(', ', $columns) . ')';
+
+        if ($insert->source === null) {
+            $scope = $this->tree(new SelectQuery());
+            $values = array_map(fn ($v): string => $this->ref($scope, $v->expression), array_values($insert->getSet()));
+            $body = ' VALUES (' . implode(', ', $values) . ')';
+        } else {
+            $body = ' ' . $this->renderQuery($this->tree((new SelectQuery())->from($insert->source)->select($insert->getSet())));
+        }
+
+        $returning = [];
+
+        foreach ($insert->getReturning() as $alias => $value) {
+            $field = $value->expression;
+
+            if (!$field instanceof Field || $field->source !== $insert->into) {
+                throw new PlacementException(PlacementError::SourceNotInQuery, 'INSERT … RETURNING takes columns of the inserted table only.');
+            }
+
+            $returning[] = $this->dialect->quote($field->name) . ' AS ' . $this->dialect->quote((string) $alias);
+        }
+
+        return $head . $body . $this->returning($returning);
+    }
+
+    /**
+     * UPDATE / DELETE through the same placement as SELECT (docs/placement.md, §8). The target is the
+     * first source of a query. An Inner source whose values are used (set, returning) becomes a scalar
+     * subquery per target row — the database itself fails if there is more than one candidate — plus
+     * EXISTS on it, so that rows without a match stay untouched, as with a join. Inner sources only
+     * filtered on become one EXISTS (…). Correlate sources are scalar subqueries.
+     */
+    private function renderModifying(ModifyingQuery $statement): string
+    {
+        $used = [];
+
+        foreach (array_merge($statement instanceof UpdateQuery ? $statement->getSet() : [], $statement->getReturning()) as $value) {
+            foreach (Walk::sources($value->expression) as $source) {
+                $used[spl_object_id($source)] = true;
+            }
+        }
+
+        $root = (new SelectQuery())->from($statement->target);
+        $filter = new SelectQuery();
+        /** @var array<int, SelectQuery> $owners source id => the query its conditions go to */
+        $owners = [];
+
+        foreach ($statement->getJoins() as $join) {
+            $on = $join->on === null ? null : new BooleanType($join->on);
+            $sources = Walk::subtreeSources($join->source);
+            $isValue = array_filter($sources, static fn (Source $s): bool => isset($used[spl_object_id($s)])) !== [];
+
+            if ($join->type === JoinType::Inner && $isValue) {
+                $owner = (new SelectQuery())->from($join->source, $on);
+                $root->from($owner, joinType: JoinType::Correlate)->where($owner->exists());
+            } elseif ($join->type === JoinType::Correlate) {
+                $owner = $root;
+                $root->from($join->source, $on, JoinType::Correlate);
+            } elseif ($join->type === JoinType::Inner) {
+                $owner = $filter;
+                $filter->from($join->source, $on);
+            } else {
+                throw new PlacementException(PlacementError::JoinTypeNotSupported, sprintf('%s JOIN in UPDATE/DELETE.', strtoupper($join->type->value)));
+            }
+
+            foreach ($sources as $source) {
+                $owners[spl_object_id($source)] = $owner;
+            }
+        }
+
+        // A condition goes where its sources are: the filter wins, then a value source, then the target.
+        foreach ($statement->getWhere() as $condition) {
+            $targets = array_map(
+                static fn (Source $s): ?SelectQuery => $owners[spl_object_id($s)] ?? null,
+                Walk::sources($condition->expression),
+            );
+            $owner = in_array($filter, $targets, true) ? $filter : (array_values(array_filter($targets))[0] ?? $root);
+            $owner->where($condition);
+        }
+
+        if ($filter->getJoins() !== []) {
+            $root->where($filter->exists());
+        }
+
+        $scope = $this->tree($root);
+
+        foreach ($scope->children as $child) {
+            if ($child->joinType === JoinType::Correlate) {
+                $child->inline = true; // one value per target row: a scalar subquery
+            }
+        }
+
+        $target = $scope->children[0];
+        $set = [];
+
+        if ($statement instanceof UpdateQuery) {
+            foreach ($statement->getSet() as $column => $value) {
+                $set[] = $this->dialect->quote((string) $column) . ' = ' . $this->ref($scope, $value->expression);
+            }
+        }
+
+        $returning = [];
+
+        foreach ($statement->getReturning() as $alias => $value) {
+            $returning[] = $this->ref($scope, $value->expression) . ' AS ' . $this->dialect->quote((string) $alias);
+        }
+
+        $where = [];
+        $this->renderQuery($scope, ['1'], $where);
+        $table = $this->table($statement->target);
+        $alias = $this->dialect->quote((string) $target->alias);
+        $head = $statement instanceof DeleteQuery
+            ? $this->dialect->deleteFrom($table, $alias)
+            : 'UPDATE ' . $table . ' AS ' . $alias . ' SET ' . implode(', ', $set);
+
+        return $head . ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where)) . $this->returning($returning);
+    }
+
+    /** @param list<string> $items */
+    private function returning(array $items): string
+    {
+        if ($items === []) {
+            return '';
+        }
+
+        if (!$this->dialect->supportsReturning()) {
+            throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING.');
+        }
+
+        return ' RETURNING ' . implode(', ', $items);
+    }
+
+    private function table(Table $table): string
+    {
+        return ($table->schema === null ? '' : $this->dialect->quote($table->schema) . '.') . $this->dialect->quote($table->name);
     }
 
     // ---------------------------------------------------------------- tree
@@ -99,9 +258,30 @@ final class Compilation
         }
 
         foreach ($source->getJoins() as $join) {
-            $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $join->on));
+            if ($join->type === JoinType::Correlate && !$join->source instanceof SelectQuery) {
+                // A table attached as Correlate: its condition goes inside, one value per parent row.
+                $wrapper = (new SelectQuery())->from($join->source, $join->on === null ? null : new BooleanType($join->on));
+                $child = $this->register(new Node($wrapper, $node, $this->nextAlias(), JoinType::Correlate));
+            } else {
+                $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $join->on));
+            }
+
             $node->children[] = $child;
             $this->buildChildren($child);
+        }
+
+        foreach (Walk::ownExpressions($source) as $expression) {
+            foreach (Walk::subqueries($expression) as $subquery) {
+                if (isset($this->nodes[spl_object_id($subquery)]) && $this->nodes[spl_object_id($subquery)]->parent === $node) {
+                    continue; // the same EXISTS used twice in one query
+                }
+
+                $child = $this->register(new Node($subquery, $node, $this->nextAlias()));
+                $child->inline = true;
+                $child->filter = true;
+                $node->children[] = $child;
+                $this->buildChildren($child);
+            }
         }
     }
 
@@ -169,6 +349,10 @@ final class Compilation
             $expression instanceof Literal => $this->param($expression->value),
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),
+            $expression instanceof Exists => 'EXISTS (' . $this->renderQuery(
+                $this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.'),
+                ['1'],
+            ) . ')',
             $expression instanceof FunctionCall => $this->renderFunction($q, $expression),
             default => throw new LogicException('Unknown expression ' . $expression::class),
         };
@@ -187,7 +371,7 @@ final class Compilation
         if ($q->isAncestorOrSelfOf($owner)) {
             $child = $this->childToward($q, $owner);
 
-            return $this->column($child, $this->lift($child, $field));
+            return $child->inline ? $this->scalar($child, $field) : $this->column($child, $this->lift($child, $field));
         }
 
         $common = $this->commonAncestor($q, $owner);
@@ -198,7 +382,7 @@ final class Compilation
 
         $branch = $this->childToward($common, $owner); // a sibling branch: lifted to the common ancestor
 
-        return $this->column($branch, $this->lift($branch, $field));
+        return $branch->inline ? $this->scalar($branch, $field) : $this->column($branch, $this->lift($branch, $field));
     }
 
     private function refAggregate(Node $q, Aggregate $aggregate): string
@@ -224,7 +408,11 @@ final class Compilation
             // One value per row of the context's parent, lifted from there like a field (C18).
             $child = $this->childToward($q, $parent);
 
-            return $this->column($child, $this->lift($child, $aggregate));
+            return $child->inline ? $this->scalar($child, $aggregate) : $this->column($child, $this->lift($child, $aggregate));
+        }
+
+        if ($context->inline) {
+            return $this->scalar($context, $aggregate);
         }
 
         if ($context->joinType === JoinType::Correlate) {
@@ -238,6 +426,19 @@ final class Compilation
         $copy = $this->copyFor($q, $context);
 
         return $this->column($copy, $this->registerColumn($copy, $aggregate, $this->ref($copy, $aggregate)));
+    }
+
+    /** A value from a subquery rendered inside the expression: (SELECT value FROM … WHERE …), one per row. */
+    private function scalar(Node $child, Expression $value): string
+    {
+        if ($child->filter) {
+            throw new PlacementException(PlacementError::ValueFromFilter, 'A value is taken from a subquery used only in EXISTS.');
+        }
+
+        // More than one row is not guessed around: the database fails with "more than one row".
+        $ownAggregate = $value instanceof Aggregate && $value->context === $child->source;
+
+        return '(' . $this->renderQuery($child, [$ownAggregate ? $this->renderAggregate($child, $value) : $this->ref($child, $value)]) . ')';
     }
 
     private function renderAggregate(Node $q, Aggregate $aggregate): string
@@ -393,8 +594,9 @@ final class Compilation
     private function order(Node $q): array
     {
         $deps = [];
+        $fromChildren = array_values(array_filter($q->children, static fn (Node $c): bool => !$c->inline));
 
-        foreach ($q->children as $child) {
+        foreach ($fromChildren as $child) {
             $deps[spl_object_id($child)] = [];
 
             foreach (Walk::subtreeExpressions($child->source) as $expression) {
@@ -407,7 +609,7 @@ final class Compilation
 
                     $branch = $this->childToward($q, $node);
 
-                    if ($branch !== $child && $branch !== $child->original()) {
+                    if (!$branch->inline && $branch !== $child && $branch !== $child->original()) {
                         $deps[spl_object_id($child)][spl_object_id($branch)] = true;
                     }
                 }
@@ -417,10 +619,10 @@ final class Compilation
         $ordered = [];
         $placed = [];
 
-        while (count($ordered) < count($q->children)) {
+        while (count($ordered) < count($fromChildren)) {
             $next = null;
 
-            foreach ($q->children as $child) {
+            foreach ($fromChildren as $child) {
                 if (!isset($placed[spl_object_id($child)])
                     && array_diff_key($deps[spl_object_id($child)], $placed) === []
                 ) {
@@ -580,7 +782,12 @@ final class Compilation
 
     // ---------------------------------------------------------------- rendering
 
-    private function renderQuery(Node $q): string
+    /**
+     * @param list<string>|null $override the select list to use instead of the query's own (EXISTS, scalar)
+     * @param list<string> $whereOut receives the WHERE conditions (UPDATE / DELETE)
+     * @param-out list<string> $whereOut
+     */
+    private function renderQuery(Node $q, ?array $override = null, array &$whereOut = []): string
     {
         $query = $q->query();
         $aggregates = Walk::aggregates($query) || $q->groupedForParent;
@@ -588,7 +795,9 @@ final class Compilation
         // 1. select
         $select = [];
 
-        if ($q->isUnionPart()) {
+        if ($override !== null) {
+            $select = $override;
+        } elseif ($q->isUnionPart()) {
             $select = $this->unionPartColumns($q);
         } else {
             foreach ($query->getSelect() as $alias => $value) {
@@ -660,9 +869,13 @@ final class Compilation
         }
 
         // 7. lifted columns are final now
-        foreach ($q->columns as [$alias, $sql]) {
-            $select[] = $sql . ' AS ' . $this->dialect->quote($alias);
+        if ($override === null) {
+            foreach ($q->columns as [$alias, $sql]) {
+                $select[] = $sql . ' AS ' . $this->dialect->quote($alias);
+            }
         }
+
+        $whereOut = $where;
 
         $sql = 'SELECT ' . ($query->distinct ? 'DISTINCT ' : '') . ($select === [] ? '1' : implode(', ', $select));
 
@@ -702,7 +915,7 @@ final class Compilation
         $alias = ' AS ' . $this->dialect->quote((string) $node->alias);
 
         return match (true) {
-            $source instanceof Table => ($source->schema === null ? '' : $this->dialect->quote($source->schema) . '.') . $this->dialect->quote($source->name) . $alias,
+            $source instanceof Table => $this->table($source) . $alias,
             $source instanceof Values => (static fn (array $v): string => $v[0] . $alias . $v[1])($this->renderValues($source)),
             $source instanceof Union => '(' . implode(
                 $source->distinct ? ' UNION ' : ' UNION ALL ',

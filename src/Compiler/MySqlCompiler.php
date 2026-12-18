@@ -6,7 +6,7 @@ namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Compiler\Dialect\MySqlDialect;
 use EugeneErg\Preparer\Compiler\Placement\Compilation;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
 
 /**
  * MySQL 8.0. The version decides what is available: LATERAL from 8.0.14 (E7 below),
@@ -18,8 +18,8 @@ final class MySqlCompiler implements Compiler
     {
     }
 
-    public function compile(SelectQuery $query): CompiledQuery
+    public function compile(Statement $statement): CompiledQuery
     {
-        return (new Compilation(new MySqlDialect($this->version)))->compile($query);
+        return (new Compilation(new MySqlDialect($this->version)))->compile($statement);
     }
 }

@@ -48,6 +48,16 @@ final class MySqlDialect implements Dialect
         return "$left / $right";
     }
 
+    public function supportsReturning(): bool
+    {
+        return false;
+    }
+
+    public function deleteFrom(string $table, string $alias): string
+    {
+        return 'DELETE ' . $alias . ' FROM ' . $table . ' AS ' . $alias;
+    }
+
     public function limitOffset(?int $limit, int $offset): string
     {
         if ($offset === 0) {

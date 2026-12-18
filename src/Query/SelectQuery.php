@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Expression\Aggregate\Count;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
+use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -22,7 +23,7 @@ use EugeneErg\Preparer\Type\NumericType;
  * rather than copied. Nothing here decides aliases or where values are computed — the compiler does,
  * by the rules of docs/placement.md.
  */
-final class SelectQuery implements Source
+final class SelectQuery implements Source, Statement
 {
     /** @var list<Join> */
     private array $joins = [];
@@ -91,6 +92,12 @@ final class SelectQuery implements Source
         $this->select = array_merge($this->select, $values);
 
         return $this;
+    }
+
+    /** EXISTS (this query): use it in where() of another query instead of putting this one into from(). */
+    public function exists(): BooleanType
+    {
+        return new BooleanType(new Exists($this));
     }
 
     /** COUNT over the rows of this query, wherever it is used (Р1). 0 over no rows. */

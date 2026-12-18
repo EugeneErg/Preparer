@@ -7,7 +7,7 @@ namespace Tests\Placement;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
 abstract class PlacementTestCase extends TestCase
 {
     /** @param list<int|float|string|bool|null> $expectedParams */
-    protected function assertCompiles(string $expectedSql, array $expectedParams, SelectQuery $query): void
+    protected function assertCompiles(string $expectedSql, array $expectedParams, Statement $query): void
     {
         $compiled = (new PostgresCompiler())->compile($query);
 
@@ -27,7 +27,7 @@ abstract class PlacementTestCase extends TestCase
         self::assertSame($expectedParams, $compiled->params);
     }
 
-    protected function assertRefuses(PlacementError $expected, SelectQuery $query): void
+    protected function assertRefuses(PlacementError $expected, Statement $query): void
     {
         try {
             (new PostgresCompiler())->compile($query);
