@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Access\AccessStatement;
+use EugeneErg\Preparer\Compiler\Access\AccessRenderer;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Ddl\DdlRenderer;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
@@ -127,6 +129,12 @@ final class Compilation
 
     private bool $recursive = false;
 
+    /** @var array<int, true> indexes in $params of secret values */
+    private array $secretParams = [];
+
+    /** @var list<string> secret values written into the text, as written */
+    private array $secretTexts = [];
+
     /** In an upsert's update: how the new row's column is written (sprintf with the quoted column). */
     private ?string $excluded = null;
 
@@ -163,6 +171,20 @@ final class Compilation
 
     public function compile(Statement $statement): CompiledQuery
     {
+        if ($statement instanceof AccessStatement) {
+            [$statements, $secrets] = (new AccessRenderer($this->dialect))->render($statement);
+
+            return new CompiledQuery(
+                implode(";\n", $statements),
+                [],
+                [],
+                count($statements) > 1 ? $statements : [],
+                [],
+                $secrets,
+                $this->dialect->literal(...),
+            );
+        }
+
         if ($statement instanceof DdlStatement) {
             $statements = (new DdlRenderer($this->dialect))->render($statement);
 
@@ -1078,7 +1100,7 @@ final class Compilation
     private function ref(Node $q, Expression $expression): string
     {
         return match (true) {
-            $expression instanceof Literal => $this->param($expression->value),
+            $expression instanceof Literal => $this->param($expression->value, $expression->secret),
             $expression instanceof Param => $this->param($expression),
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),
@@ -2072,18 +2094,38 @@ final class Compilation
         return ($node->qualifier ?? $this->dialect->quote((string) $node->alias)) . '.' . $this->dialect->quote($name);
     }
 
-    private function param(int|float|string|bool|null|Param $value): string
+    private function param(int|float|string|bool|null|Param $value, bool $secret = false): string
     {
+        $root = $this->root ?? $this;
+
         if ($this->inline) {
-            return $value instanceof Param
+            $text = $value instanceof Param
                 ? throw new PlacementException(PlacementError::ParamInDdl, sprintf('Parameter :%s.', $value->name))
                 : $this->dialect->literal($value);
+
+            if ($secret) {
+                $root->secretTexts[] = $text;
+            }
+
+            return $text;
         }
 
-        $root = $this->root ?? $this;
         $root->params[] = $value;
 
+        if ($secret) {
+            $root->secretParams[count($root->params) - 1] = true;
+        }
+
         return self::PARAM . (count($root->params) - 1) . self::PARAM;
+    }
+
+    /** A secret written into the text: shown as '***' when the statement is printed. */
+    public function secretText(string $text): string
+    {
+        $root = $this->root ?? $this;
+        $root->secretTexts[] = $text;
+
+        return $text;
     }
 
     /** Placeholders are numbered in text order, whatever order they were created in. */
@@ -2102,9 +2144,14 @@ final class Compilation
     private function finish(string $sql): CompiledQuery
     {
         $params = [];
+        $secret = [];
         $sql = (string) preg_replace_callback(
             '/\x00(\d+)\x00/',
-            function (array $m) use (&$params): string {
+            function (array $m) use (&$params, &$secret): string {
+                if (isset($this->secretParams[(int) $m[1]])) {
+                    $secret[] = count($params);
+                }
+
                 $params[] = $this->params[(int) $m[1]];
 
                 return $this->dialect->placeholder(count($params));
@@ -2112,6 +2159,6 @@ final class Compilation
             $sql,
         );
 
-        return new CompiledQuery($sql, $params, $this->columns);
+        return new CompiledQuery($sql, $params, $this->columns, [], $secret, array_values(array_unique($this->secretTexts)), $this->dialect->literal(...));
     }
 }

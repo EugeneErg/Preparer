@@ -322,7 +322,7 @@ final class Connection
         $version = is_string($version) ? $version : '';
 
         return match ($driver) {
-            'pgsql' => new PostgresCompiler(questionMarks: true),
+            'pgsql' => new PostgresCompiler(questionMarks: true, version: preg_match('/^\d+(\.\d+)?/', $version, $m) === 1 ? $m[0] : '16.0'),
             'mysql' => str_contains(strtolower($version), 'mariadb')
                 ? throw new LogicException('MariaDB is not supported yet: give a Compiler explicitly if you know it fits.')
                 : new MySqlCompiler((string) preg_replace('/^(\d+\.\d+\.\d+).*/', '$1', $version)),
