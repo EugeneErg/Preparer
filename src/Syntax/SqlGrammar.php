@@ -17,7 +17,7 @@ use EugeneErg\PegParser\Peg;
 final class SqlGrammar
 {
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
-        . '|having|order|asc|desc|limit|offset|union|all|insert|into|values|update|set|delete|using|returning'
+        . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract';
 
     private static ?Grammar $statement = null;
@@ -47,11 +47,20 @@ final class SqlGrammar
             ),
             'fragment' => Peg::seq(Peg::ref('expr'), self::ws(), Peg::end()),
 
-            // SELECT … [UNION [ALL] SELECT …]
+            // SELECT … [UNION|INTERSECT|EXCEPT [ALL] SELECT …]
             'query' => Peg::node(
                 'query',
                 Peg::ref('select'),
-                Peg::many(Peg::node('union', self::kw('union'), Peg::optional(Peg::token('all', self::kw('all'))), Peg::ref('select'))),
+                Peg::many(Peg::node(
+                    'union',
+                    Peg::choice(
+                        Peg::token('op', self::kw('union')),
+                        Peg::token('op', self::kw('intersect')),
+                        Peg::token('op', self::kw('except')),
+                    ),
+                    Peg::optional(Peg::token('all', self::kw('all'))),
+                    Peg::ref('select'),
+                )),
             ),
             'select' => Peg::node(
                 'select',

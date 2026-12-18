@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
@@ -45,6 +47,9 @@ final class SelectQuery implements Source, Statement
 
     /** @var array<string, AbstractType> */
     private array $select = [];
+
+    /** @var array{LockMode, LockWait, list<Source>}|null */
+    private ?array $lock = null;
 
     public function __construct(
         public readonly bool $distinct = false,
@@ -139,6 +144,29 @@ final class SelectQuery implements Source, Statement
     public function max(AbstractType $value): AbstractType
     {
         return new ($value::class)(new Max($this, $value->expression));
+    }
+
+    /**
+     * A locking read: FOR UPDATE / FOR SHARE … [OF …] [NOWAIT | SKIP LOCKED]. $of: only the rows of these
+     * sources of this query's own from(); without — of all of them (docs/queries.md, §5).
+     */
+    public function lock(LockMode $mode = LockMode::Update, LockWait $wait = LockWait::Wait, Source ...$of): self
+    {
+        $this->lock = [$mode, $wait, array_values($of)];
+
+        return $this;
+    }
+
+    /** @return array{LockMode, LockWait, list<Source>}|null */
+    public function getLock(): ?array
+    {
+        return $this->lock;
+    }
+
+    /** A window over the rows of this query, for row numbers, ranks, running totals (docs/queries.md, §3). */
+    public function window(): Window
+    {
+        return new Window($this);
     }
 
     /** @return list<Join> */

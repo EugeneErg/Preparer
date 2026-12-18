@@ -6,6 +6,9 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -239,5 +242,40 @@ final class MySqlDialect implements Dialect
     public function renameTo(string $name, ?string $schema): string
     {
         return ($schema === null ? '' : $this->quote($schema) . '.') . $this->quote($name);
+    }
+
+    public function withInsideInsert(): bool
+    {
+        return true;
+    }
+
+    public function supportsSetOperator(SetOperator $operator): bool
+    {
+        return $operator === SetOperator::Union || version_compare($this->version, '8.0.31', '>=');
+    }
+
+    public function nullSafeEquals(string $left, string $right): string
+    {
+        return "$left <=> $right";
+    }
+
+    public function supportsOnConflict(): bool
+    {
+        return false;
+    }
+
+    public function supportsRowAlias(): bool
+    {
+        return version_compare($this->version, '8.0.19', '>=');
+    }
+
+    public function assignsInOrder(): bool
+    {
+        return true;
+    }
+
+    public function supportsLock(LockMode $mode, LockWait $wait): bool
+    {
+        return in_array($mode, [LockMode::Update, LockMode::Share], true);
     }
 }

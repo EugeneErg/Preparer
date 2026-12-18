@@ -1,0 +1,265 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Query;
+
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\NumericType;
+use InvalidArgumentException;
+
+/**
+ * OVER (PARTITION BY … ORDER BY … frame) over the rows of $context — the query window() was called
+ * on, as aggregates are counted over the query they were called on (docs/queries.md, §3).
+ *
+ *     $w = $q->window()->partitionBy($orders->user_id)->orderBy($orders->created_at);
+ *     $q->select(['n' => $w->rowNumber(), 'running' => $w->sum($orders->total)]);
+ *
+ * Used in another query, the value is lifted out of $context like a column. In $context's own WHERE,
+ * GROUP BY or HAVING it does not exist yet (E17): filter on it in a query that reads $context.
+ * Immutable: each method returns a new window.
+ */
+final readonly class Window
+{
+    /**
+     * @param list<Expression> $partition
+     * @param list<Order> $order
+     * @param array{string, int|null, int|null}|null $frame [ROWS|RANGE, start, end]
+     */
+    public function __construct(
+        public SelectQuery $context,
+        public array $partition = [],
+        public array $order = [],
+        public ?array $frame = null,
+    ) {
+    }
+
+    public function partitionBy(AbstractType ...$values): self
+    {
+        return new self(
+            $this->context,
+            [...$this->partition, ...array_map(static fn (AbstractType $v): Expression => $v->expression, array_values($values))],
+            $this->order,
+            $this->frame,
+        );
+    }
+
+    public function orderBy(AbstractType $value, bool $desc = false): self
+    {
+        return new self($this->context, $this->partition, [...$this->order, new Order($value->expression, $desc)], $this->frame);
+    }
+
+    /**
+     * ROWS BETWEEN …: rows relative to the current one. Negative — before it, 0 — the row itself,
+     * positive — after it; null start — from the first row, null end — to the last.
+     * rows(-2, 0): the two rows before and the current one; rows(null, 0): from the start up to here.
+     */
+    public function rows(?int $start, ?int $end): self
+    {
+        return $this->frame('ROWS', $start, $end);
+    }
+
+    /** RANGE BETWEEN …: like rows(), but by the value of the single ORDER BY, not by row count. */
+    public function range(?int $start, ?int $end): self
+    {
+        if ($this->order === [] || count($this->order) > 1 && ($start !== null && $start !== 0 || $end !== null && $end !== 0)) {
+            throw new InvalidArgumentException('RANGE with an offset needs exactly one orderBy() value.');
+        }
+
+        return $this->frame('RANGE', $start, $end);
+    }
+
+    /** 1, 2, 3… in window order; rows with equal order get different numbers. */
+    public function rowNumber(): NumericType
+    {
+        return new NumericType(new WindowFunction('ROW_NUMBER', $this, SqlType::Integer));
+    }
+
+    /** 1, 2, 2, 4…: equal rows share a rank, then a gap. */
+    public function rank(): NumericType
+    {
+        return new NumericType(new WindowFunction('RANK', $this, SqlType::Integer));
+    }
+
+    /** 1, 2, 2, 3…: equal rows share a rank, no gap. */
+    public function denseRank(): NumericType
+    {
+        return new NumericType(new WindowFunction('DENSE_RANK', $this, SqlType::Integer));
+    }
+
+    /** (rank - 1) / (rows - 1), from 0 to 1. */
+    public function percentRank(): NumericType
+    {
+        return new NumericType(new WindowFunction('PERCENT_RANK', $this, SqlType::Float));
+    }
+
+    /** The share of rows ordered before or equal to this one, above 0 up to 1. */
+    public function cumeDist(): NumericType
+    {
+        return new NumericType(new WindowFunction('CUME_DIST', $this, SqlType::Float));
+    }
+
+    /** The number (1…$buckets) of the bucket this row falls into, the rows split as evenly as possible. */
+    public function ntile(int $buckets): NumericType
+    {
+        if ($buckets < 1) {
+            throw new InvalidArgumentException('NTILE needs at least one bucket.');
+        }
+
+        return new NumericType(new WindowFunction('NTILE', $this, SqlType::Integer, [], [$buckets]));
+    }
+
+    /**
+     * The value $offset rows before this one; $default (or NULL) where there is no such row.
+     *
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function lag(AbstractType $value, int $offset = 1, int|float|string|bool|null $default = null): AbstractType
+    {
+        return $this->shifted('LAG', $value, $offset, $default);
+    }
+
+    /**
+     * The value $offset rows after this one; $default (or NULL) where there is no such row.
+     *
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function lead(AbstractType $value, int $offset = 1, int|float|string|bool|null $default = null): AbstractType
+    {
+        return $this->shifted('LEAD', $value, $offset, $default);
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function firstValue(AbstractType $value): AbstractType
+    {
+        return $this->same('FIRST_VALUE', $value);
+    }
+
+    /**
+     * The value of the frame's last row. Without rows(), the frame ends at the current row (and its
+     * equals in order) — so set rows(null, null) for the last row of the partition.
+     *
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function lastValue(AbstractType $value): AbstractType
+    {
+        return $this->same('LAST_VALUE', $value);
+    }
+
+    /**
+     * The value of the frame's $n-th row (1-based), NULL if there are fewer.
+     *
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function nthValue(AbstractType $value, int $n): AbstractType
+    {
+        if ($n < 1) {
+            throw new InvalidArgumentException('NTH_VALUE counts from 1.');
+        }
+
+        return new ($value::class)(new WindowFunction('NTH_VALUE', $this, $value->expression->sqlType(), [$value->expression], [$n]));
+    }
+
+    /** COUNT over the frame: rows, or non-NULL values. */
+    public function count(?AbstractType $value = null): NumericType
+    {
+        return new NumericType(new WindowFunction('COUNT', $this, SqlType::Integer, $value === null ? [] : [$value->expression]));
+    }
+
+    public function sum(NumericType $value): NumericType
+    {
+        return new NumericType(new WindowFunction('SUM', $this, SqlType::Numeric, [$value->expression]));
+    }
+
+    public function avg(NumericType $value): NumericType
+    {
+        return new NumericType(new WindowFunction('AVG', $this, SqlType::Numeric, [$value->expression]));
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function min(AbstractType $value): AbstractType
+    {
+        return $this->same('MIN', $value);
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function max(AbstractType $value): AbstractType
+    {
+        return $this->same('MAX', $value);
+    }
+
+    public function identity(): string
+    {
+        return '#' . spl_object_id($this->context) . '(' . implode(', ', array_map(
+            static fn (Expression $e): string => (string) $e->identity(),
+            $this->partition,
+        )) . '; ' . implode(', ', array_map(
+            static fn (Order $o): string => $o->value->identity() . ($o->descending ? ' desc' : ''),
+            $this->order,
+        )) . '; ' . ($this->frame === null ? '' : implode(' ', array_map(static fn ($p): string => var_export($p, true), $this->frame))) . ')';
+    }
+
+    private function frame(string $kind, ?int $start, ?int $end): self
+    {
+        if ($start !== null && $end !== null && $start > $end) {
+            throw new InvalidArgumentException(sprintf('The frame starts (%d) after it ends (%d).', $start, $end));
+        }
+
+        return new self($this->context, $this->partition, $this->order, [$kind, $start, $end]);
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    private function same(string $name, AbstractType $value): AbstractType
+    {
+        return new ($value::class)(new WindowFunction($name, $this, $value->expression->sqlType(), [$value->expression]));
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    private function shifted(string $name, AbstractType $value, int $offset, int|float|string|bool|null $default): AbstractType
+    {
+        if ($offset < 0) {
+            throw new InvalidArgumentException(sprintf('%s takes a non-negative offset; the other direction is %s.', $name, $name === 'LAG' ? 'LEAD' : 'LAG'));
+        }
+
+        return new ($value::class)(new WindowFunction(
+            $name,
+            $this,
+            $value->expression->sqlType(),
+            [$value->expression],
+            [$offset],
+            $default === null ? null : new Literal($default),
+        ));
+    }
+}

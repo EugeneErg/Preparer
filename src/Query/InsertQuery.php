@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Expression\Excluded;
+use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
+use InvalidArgumentException;
 
 /**
  * INSERT INTO $into: one row of values, or one row per row of $source
@@ -21,6 +25,8 @@ final class InsertQuery implements Statement
 
     /** @var array<string, AbstractType> */
     private array $returning = [];
+
+    private ?OnConflict $onConflict = null;
 
     public function __construct(
         public readonly Table $into,
@@ -36,6 +42,67 @@ final class InsertQuery implements Statement
         }
 
         return $this;
+    }
+
+    /**
+     * A row that breaks a unique key is skipped. With $columns — only a conflict on that key
+     * (ON CONFLICT (…) DO NOTHING); without — on any unique key (docs/queries.md, §4).
+     */
+    public function onConflictDoNothing(string ...$columns): self
+    {
+        $this->onConflict = new OnConflict(array_values($columns));
+
+        return $this;
+    }
+
+    /**
+     * Upsert: a row that conflicts on the key $columns updates the existing row instead.
+     * Values: the existing row's columns are fields of the table ($users->visits), the new row's are
+     * excluded('visits'); all of them are read before any is changed, in both dialects.
+     * $where: update only when it holds (otherwise the row is left as it is).
+     *
+     * @param non-empty-list<string> $columns
+     * @param array<string, AbstractType|int|float|string|bool|null> $set column => value
+     */
+    public function onConflictUpdate(array $columns, array $set, ?BooleanType $where = null): self
+    {
+        if ($set === []) {
+            throw new InvalidArgumentException('An upsert needs at least one column to update.');
+        }
+
+        $values = [];
+
+        foreach ($set as $column => $value) {
+            $values[(string) $column] = $value instanceof AbstractType ? $value : AbstractType::of(new Literal($value));
+        }
+
+        $this->onConflict = new OnConflict($columns, $values, $where);
+
+        return $this;
+    }
+
+    /**
+     * In onConflictUpdate(): the value the conflicting row would have been inserted with, for a column of
+     * the table — excluded($users->visits) — of its type.
+     *
+     * @template T of AbstractType
+     * @param T $column
+     * @return T
+     */
+    public function excluded(AbstractType $column): AbstractType
+    {
+        $field = $column->expression;
+
+        if (!$field instanceof Field || $field->source !== $this->into) {
+            throw new InvalidArgumentException('excluded() takes a column of the table inserted into.');
+        }
+
+        return new ($column::class)(new Excluded($this->into, $field->name, $field->type));
+    }
+
+    public function getOnConflict(): ?OnConflict
+    {
+        return $this->onConflict;
     }
 
     /**
