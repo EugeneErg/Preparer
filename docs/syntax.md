@@ -60,7 +60,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 
 | Строкой | Объектами |
 |---|---|
-| `CREATE TABLE [IF NOT EXISTS] t (col тип [NOT NULL / NULL] [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
+| `CREATE TABLE [IF NOT EXISTS] t (col тип NOT NULL / NULL (обязательно; не нужно у PRIMARY KEY и identity) [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
 | `CREATE TABLE t AS SELECT …` | `CreateTableAs` |
 | `ALTER TABLE t ADD [COLUMN] …, DROP [COLUMN] c, RENAME [COLUMN] a TO b, MODIFY [COLUMN] c <всё определение>, ADD CONSTRAINT …, DROP CONSTRAINT n` | `AlterTable` |
 | `ALTER TABLE {$t} ALTER [COLUMN] c TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное из схемы объекта; по имени таблицы без схемы — ошибка (пишите `MODIFY`) | `alterColumn($c, $column->withType(…))` |

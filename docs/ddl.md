@@ -10,7 +10,7 @@
 $users = new Table('users', columns: [
     'id'         => Column::bigInt()->identity()->primaryKey(),
     'email'      => Column::varchar(255)->notNull()->unique(),
-    'name'       => Column::text(),
+    'name'       => Column::text()->nullable(),       // NULL можно только так: колонки обязательны по умолчанию
     'balance'    => Column::decimal(12, 2)->notNull()->default(0),
     'active'     => Column::boolean()->notNull()->default(true),
     'created_at' => Column::timestamp()->notNull()->default(Sql::now()),
@@ -22,6 +22,8 @@ $orders = new Table('orders', 'shop', [
     'user_id' => Column::bigInt()->notNull()->references($users->id, onDelete: ReferenceAction::Cascade),
 ]);
 ```
+
+**Колонки обязательны (NOT NULL) по умолчанию**, как в построителях схем (Laravel и др.): NULL разрешает только `->nullable()`. В строковом синтаксисе SQL-привычка обратная, поэтому там `NULL` или `NOT NULL` надо написать явно (кроме `PRIMARY KEY` и identity) — иначе ошибка.
 
 Таблица без `columns` — просто имя, как раньше: её колонки неизвестного типа (`getString('x')` типизирует).
 
