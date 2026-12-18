@@ -10,12 +10,14 @@ enum SqlType: string
     case Numeric = 'numeric';
     case String = 'string';
     case Boolean = 'boolean';
+    case DateTime = 'datetime';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 
-    public static function ofValue(int|float|string|bool $value): self
+    public static function ofValue(int|float|string|bool|\DateTimeInterface $value): self
     {
         return match (true) {
+            $value instanceof \DateTimeInterface => self::DateTime,
             is_int($value) => self::Integer,
             is_float($value) => self::Numeric,
             is_bool($value) => self::Boolean,

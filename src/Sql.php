@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer;
 
 use EugeneErg\PegParser\Exceptions\ParseException;
 use EugeneErg\PegParser\Parser;
+use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
@@ -18,6 +19,8 @@ use EugeneErg\Preparer\Syntax\SqlGrammar;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\CaseBuilder;
+use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\MixedType;
 
 /**
@@ -32,14 +35,27 @@ use EugeneErg\Preparer\Type\MixedType;
 final class Sql
 {
     /** "{$q($value)}": the value as a parameter, never as text. */
-    public function __invoke(int|float|string|bool|null $value): MixedType
+    public function __invoke(int|float|string|bool|\DateTimeInterface|null $value): AbstractType
     {
         return self::value($value);
     }
 
-    public static function value(int|float|string|bool|null $value): MixedType
+    /** Typed by the PHP value: a number, a string, a boolean, a date. */
+    public static function value(int|float|string|bool|\DateTimeInterface|null $value): AbstractType
     {
-        return new MixedType(new Literal($value));
+        return AbstractType::of(new Literal($value));
+    }
+
+    /** The current date and time of the database. */
+    public static function now(): DateTimeType
+    {
+        return new DateTimeType(new Now());
+    }
+
+    /** CASE WHEN …: Sql::case()->when($cond, $then)->else($value). */
+    public static function case(): CaseBuilder
+    {
+        return new CaseBuilder();
     }
 
     /** A named value given later: CompiledQuery::bind([$name => …]). */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 
@@ -27,6 +28,19 @@ interface Dialect
     public function divide(string $left, string $right): string;
 
     public function supportsReturning(): bool;
+
+    /** Length in characters. */
+    public function length(string $value): string;
+
+    /**
+     * NULL if any part is NULL.
+     *
+     * @param list<string> $parts
+     */
+    public function concat(array $parts): string;
+
+    /** The part as an integer. */
+    public function extract(DatePart $part, string $value): string;
 
     /** "DELETE FROM t AS a" in PostgreSQL, "DELETE a FROM t AS a" in MySQL. */
     public function deleteFrom(string $table, string $alias): string;

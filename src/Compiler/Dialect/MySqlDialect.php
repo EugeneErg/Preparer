@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -36,6 +37,7 @@ final class MySqlDialect implements Dialect
             SqlType::Integer, SqlType::Boolean => 'SIGNED',
             SqlType::Numeric => 'DECIMAL(65, 30)',
             SqlType::String => 'CHAR',
+            SqlType::DateTime => 'DATETIME',
         };
     }
 
@@ -52,6 +54,23 @@ final class MySqlDialect implements Dialect
     public function divide(string $left, string $right): string
     {
         return "$left / $right";
+    }
+
+    /** LENGTH counts bytes in MySQL. */
+    public function length(string $value): string
+    {
+        return "CHAR_LENGTH($value)";
+    }
+
+    /** CONCAT is NULL if any part is NULL in MySQL. */
+    public function concat(array $parts): string
+    {
+        return 'CONCAT(' . implode(', ', $parts) . ')';
+    }
+
+    public function extract(DatePart $part, string $value): string
+    {
+        return "EXTRACT({$part->value} FROM $value)";
     }
 
     public function supportsReturning(): bool

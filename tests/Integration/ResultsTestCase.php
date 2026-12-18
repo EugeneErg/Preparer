@@ -48,6 +48,7 @@ abstract class ResultsTestCase extends TestCase
                 INSERT INTO employees VALUES (1, 'Boss', NULL), (2, 'Dev', 1);
                 INSERT INTO clients VALUES ('Acme', 'a@acme.test');
                 INSERT INTO partners VALUES ('Bolt', '7701');
+                INSERT INTO events VALUES (1, '2026-03-15 10:20:30');
                 SQL);
         }
 
@@ -269,6 +270,45 @@ abstract class ResultsTestCase extends TestCase
             'SELECT u.name FROM users u WHERE EXISTS (SELECT FROM orders o WHERE o.user_id = u.id AND o.status = :status) AND u.id < 2',
             ['status' => 'paid'],
         )));
+    }
+
+    #[TestDox('Functions: IN, NOT IN (query), LIKE, BETWEEN, CASE, ||, COALESCE, LENGTH, dates')]
+    public function testFunctions(): void
+    {
+        [$users, $payments, $orders] = [new Table('users'), new Table('payments'), new Table('orders')];
+        $payers = (new SelectQuery())->from($payments)->select(['user_id' => $payments->getInteger('user_id')]);
+        self::assertSame([['Bob']], $this->rows((new SelectQuery())->from($users)
+            ->where($users->getInteger('id')->in(1, 2))
+            ->where($users->getInteger('id')->in($payers)->not())
+            ->select(['name' => $users->getString('name')])));
+
+        self::assertSame([['10'], ['11'], ['12']], $this->rows(Sql::select("
+            SELECT {$orders}.id FROM {$orders} JOIN {$users} ON {$users}.id = {$orders}.user_id
+            WHERE LOWER({$users}.name) LIKE 'a%'
+        ")));
+
+        [$users, $orders] = [new Table('users'), new Table('orders')];
+        self::assertSame(
+            [['10', 'small', 'Ann!', '3'], ['11', 'big', 'Ann!', '3'], ['12', 'big', 'Ann!', '3'], ['20', 'small', 'Bob!', '3']],
+            $this->rows(Sql::select("
+                SELECT {$orders}.id, CASE WHEN {$orders}.total > 6 THEN 'big' ELSE 'small' END AS size,
+                       {$users}.name || '!' AS who, LENGTH({$users}.name) AS len
+                FROM {$orders} JOIN {$users} ON {$users}.id = {$orders}.user_id
+            ")),
+        );
+
+        $orders = new Table('orders');
+        self::assertSame([['10'], ['11']], $this->rows(Sql::select("SELECT {$orders}.id FROM {$orders} WHERE {$orders}.total BETWEEN 5 AND 8")));
+
+        $clients = new Table('clients');
+        self::assertSame([['none']], $this->rows(Sql::select("SELECT COALESCE(NULL, 'none') AS v FROM {$clients}")));
+
+        $events = new Table('events');
+        $at = $events->getDateTime('at');
+        self::assertSame([['2026', '3', '15', '30']], $this->rows((new SelectQuery())->from($events)
+            ->where($at->less(Sql::now()))
+            ->where($at->greaterOrEquals(new \DateTimeImmutable('2026-01-01')))
+            ->select(['y' => $at->year(), 'm' => $at->month(), 'd' => $at->day(), 's' => $at->second()])));
     }
 
     #[TestDox('C12. Values as a source')]

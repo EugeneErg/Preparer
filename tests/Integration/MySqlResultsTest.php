@@ -38,7 +38,7 @@ final class MySqlResultsTest extends ResultsTestCase
     protected static function createTables(PDO $pdo): void
     {
         $pdo->exec(<<<'SQL'
-            DROP TABLE IF EXISTS users, orders, payments, order_items, employees, clients, partners;
+            DROP TABLE IF EXISTS users, orders, payments, order_items, employees, clients, partners, events;
             CREATE TABLE users (id integer, name text);
             CREATE TABLE orders (id integer, user_id integer, total decimal(10, 0), status text, created_at text);
             CREATE TABLE payments (id integer, user_id integer);
@@ -46,6 +46,7 @@ final class MySqlResultsTest extends ResultsTestCase
             CREATE TABLE employees (id integer, name text, boss_id integer);
             CREATE TABLE clients (name text, email text);
             CREATE TABLE partners (name text, inn text);
+            CREATE TABLE events (id integer, at datetime);
             SQL);
     }
 
