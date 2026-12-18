@@ -19,9 +19,22 @@ use EugeneErg\Preparer\Schema\TypeKind;
 
 final class PostgresDialect implements Dialect
 {
-    /** @param bool $questionMarks "?" instead of $1, $2…: PDO takes only "?" and numbers them itself */
-    public function __construct(private readonly bool $questionMarks = false)
+    /**
+     * @param bool $questionMarks "?" instead of $1, $2…: PDO takes only "?" and numbers them itself
+     * @param string $version the server's, for what came later (WITH INHERIT FALSE from 16)
+     */
+    public function __construct(private readonly bool $questionMarks = false, private readonly string $version = '16.0')
     {
+    }
+
+    public function family(): string
+    {
+        return 'postgres';
+    }
+
+    public function atLeast(string $version): bool
+    {
+        return version_compare($this->version, $version, '>=');
     }
 
     public function quote(string $identifier): string

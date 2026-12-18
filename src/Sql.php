@@ -17,6 +17,8 @@ use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Syntax\Builder;
 use EugeneErg\Preparer\Syntax\SqlGrammar;
 use EugeneErg\Preparer\Syntax\SyntaxException;
+use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Expression\Function\Random;
@@ -55,6 +57,12 @@ final class Sql
     }
 
     /** CASE WHEN …: Sql::case()->when($cond, $then)->else($value). */
+    /** A value bound as usual but printed as '***' in logs and errors: Sql::secret($token). */
+    public static function secret(Secret|string $value): StringType
+    {
+        return new StringType(new Literal($value instanceof Secret ? $value : Secret::of($value), SqlType::String));
+    }
+
     /** A random number from 0 to 1, new for each row: random() / RAND(). */
     public static function random(): NumericType
     {

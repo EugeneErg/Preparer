@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Users, roles and rights for PostgreSQL and MySQL 8.0: `CreateUser`, `CreateRole`, `AlterUser`, `RenameUser`, `DropUser`; `Grant` / `Revoke` on tables, views, columns and every table of a schema (`TablesOf::existing()` / `always()`); `GrantRole` / `RevokeRole`; `ChangeOwner`: docs/access.md.
+- MySQL: a granted role works at once, as in PostgreSQL — it is added to the member's default roles by statements that build the list in the database; `inherit: false` for a role switched on by its member (PostgreSQL 16+).
+- MySQL user hosts: `new User('bob', 'localhost')`; no host is '%'. A host in PostgreSQL is refused (E15).
+- `Secret` and `Sql::secret()`: values bound or written in as they are, printed as '***'. `CompiledQuery::printable()`: the statement with its values written in, runnable again; `QueryException` shows it.
+- `PostgresCompiler(version: …)`; `Connection` passes the server's version.
+
+## 0.4.0 — 2026-12-18
+
 - A query read more than once: `copy()` (evaluated again) and `reuse()` (the same rows), both full queries with `of($source)` for their sources; the compiler writes them through WITH where that keeps the meaning (`NOT MATERIALIZED` / `MATERIALIZED`), in place otherwise; several copies in reach without `of()` — E18: docs/queries.md.
 - Recursive queries: `Recursive::of()` (WITH RECURSIVE), with `copy()` / `reuse()`.
 - `Sql::random()`.

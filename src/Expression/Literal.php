@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Secret;
 
 /** A value supplied by the user. Compiled to a bound parameter, never inlined. */
 final readonly class Literal implements Expression
@@ -14,9 +15,14 @@ final readonly class Literal implements Expression
 
     public int|float|string|bool|null $value;
 
+    /** From a Secret: bound as usual, printed as '***'. */
+    public bool $secret;
+
     /** A date is passed as 'Y-m-d H:i:s' text, which both PostgreSQL and MySQL read as a timestamp. */
-    public function __construct(int|float|string|bool|\DateTimeInterface|null $value, ?SqlType $type = null)
+    public function __construct(int|float|string|bool|\DateTimeInterface|Secret|null $value, ?SqlType $type = null)
     {
+        $this->secret = $value instanceof Secret;
+        $value = $value instanceof Secret ? $value->reveal() : $value;
         $this->type = $type ?? ($value === null ? SqlType::String : SqlType::ofValue($value));
         $this->value = $value instanceof \DateTimeInterface ? $value->format('Y-m-d H:i:s') : $value;
     }
@@ -28,6 +34,10 @@ final readonly class Literal implements Expression
 
     public function identity(): string
     {
+        if ($this->secret) {
+            return 'secret#' . spl_object_id($this); // never part of a text that could be printed
+        }
+
         return 'literal#' . $this->type->value . ':' . var_export($this->value, true);
     }
 }
