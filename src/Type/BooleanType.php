@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\AllOf;
 use EugeneErg\Preparer\Expression\Function\AnyOf;
 use EugeneErg\Preparer\Expression\Function\Not;
@@ -23,5 +26,11 @@ final readonly class BooleanType extends AbstractType
     public function not(): self
     {
         return new self(new Not($this->expression));
+    }
+
+    /** 'true' or 'false', as PostgreSQL writes them, in both databases. */
+    public function toString(): StringType
+    {
+        return new StringType(new Call(Func::Cast, SqlType::String, SqlType::String->value, $this->expression));
     }
 }

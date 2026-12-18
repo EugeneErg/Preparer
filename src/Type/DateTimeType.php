@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Enum\TimeUnit;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Enum\Func;
 use DateTimeInterface;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Expression\Function\Extract;
@@ -68,5 +73,55 @@ final readonly class DateTimeType extends AbstractType
     public function lessOrEquals(self|DateTimeInterface $value): BooleanType
     {
         return new BooleanType(new LessOrEquals($this->expression, $this->operand($value)));
+    }
+
+    /** The start of its $unit: truncate(TimeUnit::Month) is the first of the month, 00:00:00. Weeks start on Monday. */
+    public function truncate(TimeUnit $unit): self
+    {
+        return new self(new Call(Func::DateTrunc, SqlType::DateTime, $unit->value, $this->expression));
+    }
+
+    /** Later by $amount units; a month from January 31 is the last day of February. */
+    public function plus(NumericType|int $amount, TimeUnit $unit): self
+    {
+        return new self(new Call(Func::AddInterval, SqlType::DateTime, $unit->value, $this->expression, $amount instanceof NumericType ? $amount->expression : new Literal($amount)));
+    }
+
+    public function minus(NumericType|int $amount, TimeUnit $unit): self
+    {
+        return $this->plus($amount instanceof NumericType ? (new NumericType(new Literal(0)))->minus($amount) : -$amount, $unit);
+    }
+
+    /**
+     * This minus $other in whole units, as PHP's DateTime::diff counts: the most n with
+     * $other->plus(n, $unit) ≤ this (negative when this is earlier). January 31 → February 28 is 1 month,
+     * because plus() gives February 28; 13:00 → 12:00 the next day is 0 days.
+     */
+    public function diff(self|DateTimeInterface $other, TimeUnit $unit): NumericType
+    {
+        return new NumericType(new Call(Func::Diff, SqlType::Integer, $unit->value, $this->expression, $this->operand($other)));
+    }
+
+    /**
+     * Unit boundaries crossed from $other to this: January 31 → February 1 is 1 month, 23:59 → 00:01 is
+     * 1 day. For reports by period; diff() is for time passed.
+     */
+    public function calendarDiff(self|DateTimeInterface $other, TimeUnit $unit): NumericType
+    {
+        $other = $other instanceof self ? $other : new self($this->operand($other));
+
+        return $this->truncate($unit)->diff($other->truncate($unit), $unit);
+    }
+
+    /** 1 for Monday … 7 for Sunday (ISO). */
+    public function dayOfWeek(): NumericType
+    {
+        return new NumericType(new Call(Func::DayOfWeek, SqlType::Integer, null, $this->expression));
+    }
+
+    /** 'Y-m-d H:i:s'. */
+    public function toString(): StringType
+    {
+        return new StringType(new Call(Func::Cast, SqlType::String, SqlType::String->value, $this->expression));
     }
 }
