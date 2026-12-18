@@ -88,7 +88,7 @@ final class Builder
     /** While ON CONFLICT … DO UPDATE is built: the insert whose excluded.col is meant. */
     private ?InsertQuery $conflicting = null;
 
-    /** @param array<string, int|float|string|bool|null> $bindings */
+    /** @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret> $bindings */
     public function __construct(
         private readonly string $subject,
         private readonly array $bindings,
@@ -107,6 +107,7 @@ final class Builder
             'update', 'delete' => $this->modifying($node),
             'createTable', 'alterTable', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
             'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema' => (new DdlBuilder($this))->statement($node),
+            'createUser', 'alterUser', 'dropUser', 'renameUser', 'grant', 'revoke', 'changeOwner' => (new AccessBuilder($this))->statement($node),
             default => throw $this->error($node, 'Unexpected ' . $node->name . '.'),
         };
         $this->popWith($pushed);
@@ -1067,6 +1068,18 @@ final class Builder
         }
 
         return $this->property($tables[0], $names[0], $node);
+    }
+
+    /** A :name given in the bindings, for AccessBuilder (passwords); marks it used. */
+    public function binding(string $name): mixed
+    {
+        if (!array_key_exists($name, $this->bindings)) {
+            return null;
+        }
+
+        $this->usedBindings[$name] = true;
+
+        return $this->bindings[$name];
     }
 
     private function param(Node $node): Expression

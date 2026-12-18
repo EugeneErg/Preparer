@@ -56,6 +56,27 @@ $q = Sql::select("
 
 Одно имя для двух источников одного запроса — ошибка: различайте их через `AS`.
 
+DDL и права пишутся строкой так же, как в SQL, и разбираются в те же объекты (docs/ddl.md, docs/access.md):
+
+| Строкой | Объектами |
+|---|---|
+| `CREATE TABLE [IF NOT EXISTS] t (col тип [NOT NULL / NULL] [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
+| `CREATE TABLE t AS SELECT …` | `CreateTableAs` |
+| `ALTER TABLE t ADD [COLUMN] …, DROP [COLUMN] c, RENAME [COLUMN] a TO b, MODIFY [COLUMN] c <всё определение>, ADD CONSTRAINT …, DROP CONSTRAINT n` | `AlterTable` |
+| `ALTER TABLE {$t} ALTER [COLUMN] c TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное из схемы объекта; по имени таблицы без схемы — ошибка (пишите `MODIFY`) | `alterColumn($c, $column->withType(…))` |
+| `ALTER TABLE t RENAME TO u`, `DROP TABLE [IF EXISTS] a, b [CASCADE]`, `TRUNCATE [TABLE] t [CONTINUE IDENTITY]` (по умолчанию счётчик сбрасывается, как в объектах) | `RenameTable`, `DropTable`, `TruncateTable` |
+| `CREATE [UNIQUE] INDEX n ON t (lower(email), …)`, `DROP INDEX n ON t` | `CreateIndex`, `DropIndex` |
+| `CREATE [OR REPLACE] [MATERIALIZED] VIEW v AS SELECT …`, `DROP VIEW`, `REFRESH MATERIALIZED VIEW`, `CREATE / DROP SCHEMA` | `CreateView`… |
+| `CREATE USER [IF NOT EXISTS] bob [WITH] PASSWORD :pw / IDENTIFIED BY '…' [CONNECTION LIMIT n]`; `'bob'@'host'`; `CREATE ROLE app` | `CreateUser`, `CreateRole`; пароль всегда `Secret` |
+| `ALTER USER bob [WITH] PASSWORD … / CONNECTION LIMIT n / LOGIN / NOLOGIN / ACCOUNT LOCK / UNLOCK`; `DROP USER / ROLE`; `RENAME USER a TO b` | `AlterUser`, `DropUser`, `RenameUser` |
+| `GRANT SELECT, UPDATE (a, b) ON [TABLE] t TO app [WITH GRANT OPTION]`; `ALL [PRIVILEGES]` | `Grant` |
+| `… ON ALL TABLES IN SCHEMA s` (те, что есть) / `… ON s.* [FOR ROLE создатели]` (и будущие) | `TablesOf::existing()` / `always()` |
+| `REVOKE [IF EXISTS] [GRANT OPTION FOR] … FROM … [CASCADE]` | `Revoke` |
+| `GRANT app TO bob [WITH ADMIN OPTION] [, INHERIT FALSE]`, `REVOKE [ADMIN OPTION FOR] app FROM bob` | `GrantRole`, `RevokeRole` |
+| `ALTER TABLE / VIEW / SCHEMA x OWNER TO r` | `ChangeOwner` |
+
+Типы колонок — общие имена обеих баз (`int`, `bigint`, `numeric(p, s)`, `varchar(n)`, `text`, `boolean`, `timestamp`, `timestamptz` / `timestamp with time zone`, `json`/`jsonb`, `uuid`, `bytea`/`blob`…); незнакомое имя пишется как есть (`ColumnType::raw`). `FLOAT` — ошибка: в MySQL это одинарная точность, в PostgreSQL двойная.
+
 Всё остальное — как в SQL: `SELECT [DISTINCT] … FROM … [INNER|LEFT|RIGHT|FULL] JOIN … ON … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT … OFFSET …`, `UNION/INTERSECT/EXCEPT [ALL]`, `INSERT INTO … (…) VALUES … | SELECT …`, `UPDATE … SET … [FROM …] WHERE …`, `DELETE FROM … WHERE …`, операторы, `AND/OR/NOT`, `IS NULL`, скобки, строки и числа.
 
 ## 4. Примеры: строка → то же, что объекты → SQL
