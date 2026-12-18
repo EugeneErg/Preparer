@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Placement;
 
-use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
@@ -106,18 +105,5 @@ final class ErrorsTest extends PlacementTestCase
         $q = (new SelectQuery())->from($u)->select(['inn' => $u->part(2)->getString('inn')]);
 
         $this->assertRefuses(PlacementError::AutoColumnInDistinctUnion, $q);
-    }
-
-    #[TestDox('E10 / C8. A field of a Correlate subquery without limit: 1')]
-    public function testE10CorrelateFieldWithoutLimitOne(): void
-    {
-        $users = new Table('users');
-        $orders = new Table('orders');
-        $ordersQ = (new SelectQuery())
-            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
-            ->select(['total' => $orders->getNumeric('total')]);
-
-        $this->assertRefuses(PlacementError::CorrelateFieldWithoutLimitOne, $q);
     }
 }

@@ -219,6 +219,31 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['Ann', '5', '0'], ['Ann', '7', '0'], ['Ann', '9', '2'], ['Bob', '4', '1']], $this->rows($q));
     }
 
+    #[TestDox('C19. The boss of each employee through a Correlate table; NULL without one')]
+    public function testC19(): void
+    {
+        $emp = new Table('employees');
+        $boss = $emp->copy();
+        $q = (new SelectQuery())->from($emp)
+            ->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')), JoinType::Correlate)
+            ->select(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')]);
+
+        self::assertSame([['Dev', 'Boss'], ['Boss', null]], $this->rows($q));
+    }
+
+    #[TestDox('C19. Several candidates: the database refuses, nothing is guessed')]
+    public function testC19MoreThanOneRow(): void
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $q = (new SelectQuery())->from($users)
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Correlate)
+            ->select(['total' => $orders->getNumeric('total')]);
+
+        $this->expectException(\PDOException::class);
+        $this->rows($q);
+    }
+
     #[TestDox('C12. Values as a source')]
     public function testC12(): void
     {
