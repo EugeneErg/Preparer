@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Source;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
 
@@ -31,6 +32,11 @@ trait HasFields
     public function getBoolean(string $name): BooleanType
     {
         return new BooleanType($this->field($name, SqlType::Boolean));
+    }
+
+    public function getDateTime(string $name): DateTimeType
+    {
+        return new DateTimeType($this->field($name, SqlType::DateTime));
     }
 
     abstract protected function field(string $name, SqlType $type): Field;

@@ -34,6 +34,7 @@ final class PostgresResultsTest extends ResultsTestCase
             CREATE TABLE employees (id integer, name text, boss_id integer);
             CREATE TABLE clients (name text, email text);
             CREATE TABLE partners (name text, inn text);
+            CREATE TABLE events (id integer, at timestamp);
             SQL);
     }
 

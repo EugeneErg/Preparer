@@ -11,9 +11,14 @@ final readonly class Literal implements Expression
 {
     public SqlType $type;
 
-    public function __construct(public int|float|string|bool|null $value, ?SqlType $type = null)
+
+    public int|float|string|bool|null $value;
+
+    /** A date is passed as 'Y-m-d H:i:s' text, which both PostgreSQL and MySQL read as a timestamp. */
+    public function __construct(int|float|string|bool|\DateTimeInterface|null $value, ?SqlType $type = null)
     {
         $this->type = $type ?? ($value === null ? SqlType::String : SqlType::ofValue($value));
+        $this->value = $value instanceof \DateTimeInterface ? $value->format('Y-m-d H:i:s') : $value;
     }
 
     public function sqlType(): SqlType

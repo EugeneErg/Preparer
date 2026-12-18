@@ -4,13 +4,20 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use DateTimeInterface;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Between;
+use EugeneErg\Preparer\Expression\Function\Coalesce;
 use EugeneErg\Preparer\Expression\Function\Equals;
+use EugeneErg\Preparer\Expression\Function\In;
 use EugeneErg\Preparer\Expression\Function\IsNull;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
+use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Syntax\Embeddable;
+use InvalidArgumentException;
 
 /**
  * A typed handle over an expression: what the user holds and chains.
@@ -24,12 +31,12 @@ abstract readonly class AbstractType
     {
     }
 
-    public function equals(self|int|float|string|bool $value): BooleanType
+    public function equals(self|int|float|string|bool|DateTimeInterface $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    public function notEquals(self|int|float|string|bool $value): BooleanType
+    public function notEquals(self|int|float|string|bool|DateTimeInterface $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -39,13 +46,50 @@ abstract readonly class AbstractType
         return new BooleanType(new IsNull($this->expression));
     }
 
-    protected function operand(self|int|float|string|bool $value): Expression
+    /** IN (a, b, …), or IN (SELECT one column …) when given a query. NOT IN: ->in(…)->not(). */
+    public function in(self|int|float|string|bool|DateTimeInterface|SelectQuery ...$values): BooleanType
+    {
+        $values = array_values($values);
+
+        if (count($values) === 1 && $values[0] instanceof SelectQuery) {
+            return new BooleanType(new InQuery($this->expression, $values[0]));
+        }
+
+        if ($values === []) {
+            throw new InvalidArgumentException('IN needs at least one value.');
+        }
+
+        return new BooleanType(new In($this->expression, ...array_map(function ($v): Expression {
+            return $v instanceof SelectQuery
+                ? throw new InvalidArgumentException('IN takes either one query or values.')
+                : $this->operand($v);
+        }, $values)));
+    }
+
+    /** BETWEEN low AND high, both included. */
+    public function between(
+        self|int|float|string|DateTimeInterface $low,
+        self|int|float|string|DateTimeInterface $high,
+    ): BooleanType {
+        return new BooleanType(new Between($this->expression, $this->operand($low), $this->operand($high)));
+    }
+
+    /** The first of this and the others that is not NULL; the type stays this one's. */
+    public function coalesce(self|int|float|string|bool|DateTimeInterface ...$others): static
+    {
+        return new static(new Coalesce($this->expression, ...array_map($this->operand(...), array_values($others))));
+    }
+
+    protected function operand(self|int|float|string|bool|DateTimeInterface $value): Expression
     {
         if ($value instanceof self) {
             return $value->expression;
         }
 
-        return new Literal($value, is_int($value) || is_float($value) ? null : $this->expression->sqlType());
+        return new Literal(
+            $value,
+            is_int($value) || is_float($value) || $value instanceof DateTimeInterface ? null : $this->expression->sqlType(),
+        );
     }
 
     public static function of(Expression $expression): self
@@ -54,6 +98,7 @@ abstract readonly class AbstractType
             SqlType::Integer, SqlType::Numeric => new NumericType($expression),
             SqlType::String => new StringType($expression),
             SqlType::Boolean => new BooleanType($expression),
+            SqlType::DateTime => new DateTimeType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

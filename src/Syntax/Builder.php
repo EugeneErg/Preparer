@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
@@ -30,6 +31,18 @@ use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
+use EugeneErg\Preparer\Expression\Function\Between;
+use EugeneErg\Preparer\Expression\Function\CaseWhen;
+use EugeneErg\Preparer\Expression\Function\Coalesce;
+use EugeneErg\Preparer\Expression\Function\Concat;
+use EugeneErg\Preparer\Expression\Function\Extract;
+use EugeneErg\Preparer\Expression\Function\In;
+use EugeneErg\Preparer\Expression\Function\Length;
+use EugeneErg\Preparer\Expression\Function\Like;
+use EugeneErg\Preparer\Expression\Function\Lower;
+use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Function\Upper;
+use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
@@ -377,6 +390,12 @@ final class Builder
             'paren' => $this->expr($parts[0], $scope),
             'exists' => $this->exists($node, $scope),
             'call' => $this->call($node, $scope),
+            'case' => $this->caseWhen($node, $scope),
+            'function' => $this->function($node, $scope),
+            'extract' => new Extract(
+                DatePart::from(strtoupper($this->token($node, 'part')->value)),
+                $this->expr($this->nodes($node)[0], $scope),
+            ),
             'reference' => $this->reference($node, $scope),
             'column' => $this->column($node, $scope),
             'param' => $this->param($node),
@@ -409,6 +428,16 @@ final class Builder
             return $node->get('isNot') !== null ? new Not(new IsNull($left)) : new IsNull($left);
         }
 
+        foreach (['in', 'like', 'between'] as $name) {
+            $predicate = $this->first($node, $name, false);
+
+            if ($predicate !== null) {
+                $result = $this->predicate($predicate, $left, $scope);
+
+                return $node->get('notOp') !== null ? new Not($result) : $result;
+            }
+        }
+
         $op = $node->get('op');
 
         if (!$op instanceof Token) {
@@ -427,6 +456,87 @@ final class Builder
         };
     }
 
+    private function predicate(Node $node, Expression $left, Scope $scope): Expression
+    {
+        $operands = $this->nodes($node);
+
+        return match ($node->name) {
+            'like' => new Like($left, $this->expr($operands[0], $scope)),
+            'between' => new Between($left, $this->expr($operands[0], $scope), $this->expr($operands[1], $scope)),
+            default => $this->in($node, $left, $scope),
+        };
+    }
+
+    private function in(Node $node, Expression $left, Scope $scope): Expression
+    {
+        $object = $node->get('object');
+
+        if ($object instanceof Token) {
+            $query = $this->object($object);
+
+            return $query instanceof SelectQuery ? new InQuery($left, $query) : throw $this->error($node, 'IN takes a query or a list.');
+        }
+
+        $query = $this->first($node, 'query', false);
+
+        if ($query !== null) {
+            $subquery = $this->query($query, $scope);
+
+            return $subquery instanceof SelectQuery
+                ? new InQuery($left, $subquery)
+                : throw $this->error($node, 'IN of a UNION is not supported.');
+        }
+
+        return new In($left, ...$this->each($this->nodes($node), $scope));
+    }
+
+    private function caseWhen(Node $node, Scope $scope): Expression
+    {
+        $subject = $this->first($node, 'subject', false);
+        $subjectValue = $subject === null ? null : $this->expr($this->nodes($subject)[0], $scope);
+        $arguments = [];
+
+        foreach ($this->all($node, 'when') as $when) {
+            [$condition, $then] = $this->nodes($when);
+            $value = $this->expr($condition, $scope);
+            // CASE x WHEN v THEN … is CASE WHEN x = v THEN …
+            $arguments[] = $subjectValue === null ? $value : new Equals($subjectValue, $value);
+            $arguments[] = $this->expr($then, $scope);
+        }
+
+        $else = $this->first($node, 'else', false);
+
+        if ($else !== null) {
+            $arguments[] = $this->expr($this->nodes($else)[0], $scope);
+        }
+
+        return new CaseWhen(...$arguments);
+    }
+
+    private function function(Node $node, Scope $scope): Expression
+    {
+        $name = strtolower($this->token($node, 'function')->value);
+        $arguments = $this->each($this->nodes($node), $scope);
+        $count = ['coalesce' => null, 'concat' => null, 'lower' => 1, 'upper' => 1, 'length' => 1, 'char_length' => 1, 'now' => 0, 'current_timestamp' => 0][$name] ?? null;
+
+        if ($count !== null && count($arguments) !== $count) {
+            throw $this->error($node, sprintf('%s takes %d argument(s).', strtoupper($name), $count));
+        }
+
+        if (in_array($name, ['coalesce', 'concat'], true) && $arguments === []) {
+            throw $this->error($node, strtoupper($name) . ' needs arguments.');
+        }
+
+        return match ($name) {
+            'coalesce' => new Coalesce(...$arguments),
+            'concat' => new Concat(...$arguments),
+            'lower' => new Lower(...$arguments),
+            'upper' => new Upper(...$arguments),
+            'length', 'char_length' => new Length(...$arguments),
+            default => new Now(),
+        };
+    }
+
     private function arithmetic(Node $node, Scope $scope): Expression
     {
         $result = null;
@@ -440,6 +550,7 @@ final class Builder
 
             $value = $this->expr($child, $scope);
             $result = $result === null ? $value : match ($op) {
+                '||' => new Concat($result, $value),
                 '+' => new Plus($result, $value),
                 '-' => new Minus($result, $value),
                 '*' => new Times($result, $value),

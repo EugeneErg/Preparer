@@ -346,6 +346,25 @@ JOIN employees b ON b.id = e.boss_id
 - `returning()` — только PostgreSQL (E13).
 - MySQL: `DELETE a FROM t AS a`; известное ограничение MySQL — подзапрос по той же таблице, что обновляется (ошибка 1093).
 
+## 9. Функции
+
+Каждая функция — класс со своими аргументами и типом результата (`Expression\Function\*`); диалект только пишет её.
+
+| Объекты | Строкой | PostgreSQL | MySQL |
+|---|---|---|---|
+| `->in(1, 2)`, `->in($query)`, `->in(…)->not()` | `x [NOT] IN (1, 2)`, `x IN (SELECT …)` | `IN (…)` | `IN (…)` |
+| `->like('a%')` | `x [NOT] LIKE 'a%'` | `LIKE` (с учётом регистра) | `LIKE` (по collation) |
+| `->between(a, b)` | `x [NOT] BETWEEN a AND b` | `BETWEEN` | `BETWEEN` |
+| `Sql::case()->when(c, v)->else(e)` | `CASE WHEN … THEN … ELSE … END`, `CASE x WHEN v THEN …` | `CASE` | `CASE` |
+| `->coalesce(…)` | `COALESCE(…)` | `COALESCE` | `COALESCE` |
+| `->lower()`, `->upper()` | `LOWER()`, `UPPER()` | | |
+| `->length()` — символы | `LENGTH()`, `CHAR_LENGTH()` | `LENGTH` | `CHAR_LENGTH` (`LENGTH` в MySQL — байты) |
+| `->concat(…)` — NULL, если любая часть NULL | `a \|\| b`, `CONCAT(…)` | `\|\|` | `CONCAT()` (в PG `CONCAT` пропускал бы NULL — другой смысл) |
+| `Sql::now()` | `NOW()`, `CURRENT_TIMESTAMP` | `NOW()` | `NOW()` |
+| `->year()`…`->second()`, `->extract(DatePart)` — целое | `EXTRACT(YEAR FROM x)` | `CAST(FLOOR(EXTRACT(…)) AS integer)` | `EXTRACT(…)` |
+
+Тип «дата-время»: `$t->getDateTime('at')`, PHP-даты (`DateTimeInterface`) уходят параметром `'Y-m-d H:i:s'`.
+
 ## 7. Идеи на потом (не в первой версии)
 
 Черновик строкового синтаксиса — [docs/syntax.md](syntax.md).

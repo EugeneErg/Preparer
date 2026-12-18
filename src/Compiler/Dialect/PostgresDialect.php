@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -32,6 +33,7 @@ final class PostgresDialect implements Dialect
             SqlType::Numeric => 'numeric',
             SqlType::String => 'text',
             SqlType::Boolean => 'boolean',
+            SqlType::DateTime => 'timestamp',
         };
     }
 
@@ -48,6 +50,22 @@ final class PostgresDialect implements Dialect
     public function divide(string $left, string $right): string
     {
         return "CAST($left AS numeric) / $right";
+    }
+
+    public function length(string $value): string
+    {
+        return "LENGTH($value)";
+    }
+
+    public function concat(array $parts): string
+    {
+        return implode(' || ', $parts);
+    }
+
+    /** EXTRACT gives numeric in PostgreSQL (seconds with fractions): the whole part, as in MySQL. */
+    public function extract(DatePart $part, string $value): string
+    {
+        return "CAST(FLOOR(EXTRACT({$part->value} FROM $value)) AS integer)";
     }
 
     public function supportsReturning(): bool

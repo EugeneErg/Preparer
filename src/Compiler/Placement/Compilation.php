@@ -34,6 +34,19 @@ use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
+use EugeneErg\Preparer\Expression\Function\Between;
+use EugeneErg\Preparer\Expression\Function\CaseWhen;
+use EugeneErg\Preparer\Expression\Function\Coalesce;
+use EugeneErg\Preparer\Expression\Function\Concat;
+use EugeneErg\Preparer\Expression\Function\Extract;
+use EugeneErg\Preparer\Expression\Function\In;
+use EugeneErg\Preparer\Expression\Function\Length;
+use EugeneErg\Preparer\Expression\Function\Like;
+use EugeneErg\Preparer\Expression\Function\Lower;
+use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Function\Operator;
+use EugeneErg\Preparer\Expression\Function\Upper;
+use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
@@ -356,6 +369,7 @@ final class Compilation
             $expression instanceof Param => $this->param($expression),
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),
+            $expression instanceof InQuery => $this->renderInQuery($q, $expression),
             $expression instanceof Exists => 'EXISTS (' . $this->renderQuery(
                 $this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.'),
                 ['1'],
@@ -443,6 +457,20 @@ final class Compilation
     {
         return $child->inline
             || ($child->joinType === JoinType::Correlate && $child->isQuery() && $child->query()->limit !== 1);
+    }
+
+    /** value IN (SELECT one column …): the query's own single column. */
+    private function renderInQuery(Node $q, InQuery $in): string
+    {
+        $node = $this->find($q, $in->query) ?? throw new LogicException('IN of an unknown query.');
+
+        if (count($in->query->getSelect()) !== 1) {
+            throw new LogicException('IN (subquery) needs a query that selects exactly one column.');
+        }
+
+        $value = $this->ref($q, $in->value);
+
+        return ($in->value instanceof Operator ? '(' . $value . ')' : $value) . ' IN (' . $this->renderQuery($node) . ')';
     }
 
     /** A value from a subquery rendered inside the expression: (SELECT value FROM … WHERE …), one per row. */
@@ -968,9 +996,12 @@ final class Compilation
 
     private function renderFunction(Node $q, FunctionCall $call): string
     {
+        $raw = array_map(fn (Expression $a): string => $this->ref($q, $a), $call->arguments->toArray());
+        // Operators nested in operators get parentheses; arguments of function-style calls need none.
         $args = array_map(
-            fn (Expression $a): string => $a instanceof FunctionCall && !$a instanceof Not ? '(' . $this->ref($q, $a) . ')' : $this->ref($q, $a),
+            static fn (Expression $a, string $sql): string => $a instanceof Operator ? '(' . $sql . ')' : $sql,
             $call->arguments->toArray(),
+            $raw,
         );
 
         return match (true) {
@@ -988,8 +1019,31 @@ final class Compilation
             $call instanceof Minus => "$args[0] - $args[1]",
             $call instanceof Times => "$args[0] * $args[1]",
             $call instanceof Divide => $this->dialect->divide($args[0], $args[1]),
-            default => throw new LogicException('No PostgreSQL rendering for ' . $call::class),
+            $call instanceof In => $args[0] . ' IN (' . implode(', ', array_slice($raw, 1)) . ')',
+            $call instanceof Like => "$args[0] LIKE $args[1]",
+            $call instanceof Between => "$args[0] BETWEEN $args[1] AND $args[2]",
+            $call instanceof CaseWhen => $this->renderCase($raw),
+            $call instanceof Coalesce => 'COALESCE(' . implode(', ', $raw) . ')',
+            $call instanceof Lower => "LOWER($raw[0])",
+            $call instanceof Upper => "UPPER($raw[0])",
+            $call instanceof Length => $this->dialect->length($raw[0]),
+            $call instanceof Concat => $this->dialect->concat($args),
+            $call instanceof Now => 'NOW()',
+            $call instanceof Extract => $this->dialect->extract($call->part, $raw[0]),
+            default => throw new LogicException('No rendering for ' . $call::class),
         };
+    }
+
+    /** @param list<string> $args c1, v1, c2, v2, …, [else] */
+    private function renderCase(array $args): string
+    {
+        $sql = 'CASE';
+
+        for ($i = 0; $i + 1 < count($args); $i += 2) {
+            $sql .= ' WHEN ' . $args[$i] . ' THEN ' . $args[$i + 1];
+        }
+
+        return $sql . (count($args) % 2 === 1 ? ' ELSE ' . $args[count($args) - 1] : '') . ' END';
     }
 
     private function column(Node $node, string $name): string

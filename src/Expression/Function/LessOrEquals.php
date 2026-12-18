@@ -4,6 +4,6 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Expression\Function;
 
-final readonly class LessOrEquals extends Predicate
+final readonly class LessOrEquals extends Predicate implements Operator
 {
 }
