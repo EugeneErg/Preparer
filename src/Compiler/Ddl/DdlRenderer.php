@@ -1,0 +1,417 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Ddl;
+
+use EugeneErg\Preparer\Compiler\Dialect\DdlFeature;
+use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Compiler\Placement\Compilation;
+use EugeneErg\Preparer\Ddl\AlterTable;
+use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Ddl\CreateSchema;
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\CreateTableAs;
+use EugeneErg\Preparer\Ddl\CreateView;
+use EugeneErg\Preparer\Ddl\DdlStatement;
+use EugeneErg\Preparer\Ddl\DropIndex;
+use EugeneErg\Preparer\Ddl\DropSchema;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Ddl\DropView;
+use EugeneErg\Preparer\Ddl\RefreshMaterializedView;
+use EugeneErg\Preparer\Ddl\RenameTable;
+use EugeneErg\Preparer\Ddl\TruncateTable;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\Constraint;
+use EugeneErg\Preparer\Schema\ConstraintKind;
+use EugeneErg\Preparer\Schema\ReferenceAction;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\View;
+use LogicException;
+
+/**
+ * DDL as text (docs/ddl.md). Values are written in (no parameters in DDL); queries of views and
+ * CREATE TABLE … AS are placed by the usual compiler; what a dialect cannot do is refused (E15).
+ *
+ * @internal
+ */
+final class DdlRenderer
+{
+    public function __construct(private readonly Dialect $dialect)
+    {
+    }
+
+    /** @return non-empty-list<string> one statement, or several when the dialect needs them */
+    public function render(DdlStatement $statement): array
+    {
+        return $statement instanceof AlterTable ? $this->alterTable($statement) : [$this->single($statement)];
+    }
+
+    private function single(DdlStatement $statement): string
+    {
+        return match (true) {
+            $statement instanceof CreateTable => $this->createTable($statement),
+            $statement instanceof CreateTableAs => 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
+                . $this->name($statement->table) . ' AS ' . $this->select($statement->query),
+            $statement instanceof DropTable => $this->dropTable($statement),
+            $statement instanceof TruncateTable => $this->dialect->truncate(
+                $this->name($statement->table),
+                $statement->restartIdentity,
+                $statement->cascade,
+            ),
+            $statement instanceof RenameTable => 'ALTER TABLE ' . $this->name($statement->table) . ' RENAME TO '
+                . $this->dialect->renameTo($statement->newName, $statement->table->getSchema()),
+            $statement instanceof CreateIndex => $this->createIndex($statement),
+            $statement instanceof DropIndex => $this->dialect->dropIndex(
+                $statement->name,
+                $this->name($statement->table),
+                $statement->table->getSchema(),
+                $statement->ifExists,
+            ),
+            $statement instanceof CreateView => $this->createView($statement),
+            $statement instanceof DropView => $this->dropView($statement),
+            $statement instanceof RefreshMaterializedView => $this->need(DdlFeature::MaterializedViews)
+                . 'REFRESH MATERIALIZED VIEW ' . $this->name($statement->view),
+            $statement instanceof CreateSchema => 'CREATE SCHEMA ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
+                . $this->dialect->quote($statement->name),
+            $statement instanceof DropSchema => $this->dropSchema($statement),
+            default => throw new LogicException('Unknown DDL statement ' . $statement::class),
+        };
+    }
+
+    private function createTable(CreateTable $statement): string
+    {
+        $table = $statement->table;
+
+        if ($table->getColumns() === []) {
+            throw new LogicException(sprintf('Table "%s" has no columns to create.', $table->getName()));
+        }
+
+        $items = [];
+
+        foreach ($table->getColumns() as $name => $column) {
+            $items[] = $this->columnDefinition($table, $name, $column);
+        }
+
+        foreach ($this->constraints($table) as $constraint) {
+            $items[] = $this->constraint($table, $constraint);
+        }
+
+        return 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $this->name($table)
+            . ' (' . implode(', ', $items) . ')';
+    }
+
+    /**
+     * The table's constraints, with the ones written on columns (primaryKey(), unique(), references()).
+     *
+     * @return list<Constraint>
+     */
+    private function constraints(Table $table): array
+    {
+        $primary = [];
+        $result = [];
+
+        foreach ($table->getColumns() as $name => $column) {
+            if ($column->primaryKey) {
+                $primary[] = $name;
+            }
+
+            if ($column->unique) {
+                $result[] = Constraint::unique([$name]);
+            }
+
+            if ($column->references !== null) {
+                $result[] = Constraint::foreignKey([$name], [$column->references], $column->onDelete, $column->onUpdate);
+            }
+        }
+
+        return array_merge($primary === [] ? [] : [Constraint::primaryKey($primary)], $result, $table->getConstraints());
+    }
+
+    private function columnDefinition(Table $table, string $name, Column $column): string
+    {
+        $parts = [$this->dialect->quote($name), $this->dialect->columnType($column->type)];
+
+        if (!$column->nullable) {
+            $parts[] = 'NOT NULL';
+        }
+
+        if ($column->default !== null) {
+            $parts[] = $this->dialect->defaultClause(
+                $this->expression($column->default, $table),
+                $column->default instanceof Literal,
+                $column->default instanceof Now,
+                $column->type,
+            );
+        }
+
+        if ($column->identity) {
+            $parts[] = $this->dialect->identityClause();
+        }
+
+        return implode(' ', $parts);
+    }
+
+    private function constraint(Table $table, Constraint $constraint): string
+    {
+        $sql = 'CONSTRAINT ' . $this->dialect->quote($constraint->nameIn($table->getName())) . ' ';
+
+        if ($constraint->kind !== ConstraintKind::Check) {
+            foreach ($constraint->columns as $column) {
+                $definition = $table->getColumns()[$column] ?? null;
+
+                if ($definition !== null) {
+                    $this->dialect->checkKeyType($definition->type, $column);
+                }
+            }
+        }
+
+        return $sql . match ($constraint->kind) {
+            ConstraintKind::PrimaryKey => 'PRIMARY KEY (' . $this->columns($constraint->columns) . ')',
+            ConstraintKind::Unique => 'UNIQUE (' . $this->columns($constraint->columns) . ')',
+            ConstraintKind::ForeignKey => $this->foreignKey($constraint),
+            ConstraintKind::Check => $this->need(DdlFeature::CheckConstraints)
+                . 'CHECK (' . $this->expression($constraint->check ?? throw new LogicException('No condition.'), $table) . ')',
+        };
+    }
+
+    private function foreignKey(Constraint $constraint): string
+    {
+        $sql = 'FOREIGN KEY (' . $this->columns($constraint->columns) . ') REFERENCES '
+            . ($constraint->referencedSchema === null ? '' : $this->dialect->quote($constraint->referencedSchema) . '.')
+            . $this->dialect->quote((string) $constraint->referencedTable)
+            . ' (' . $this->columns(array_map(static fn (Field $f): string => $f->name, $constraint->references)) . ')';
+
+        foreach (['DELETE' => $constraint->onDelete, 'UPDATE' => $constraint->onUpdate] as $event => $action) {
+            if ($action === ReferenceAction::SetDefault) {
+                $this->need(DdlFeature::SetDefaultAction);
+            }
+
+            if ($action !== ReferenceAction::NoAction) {
+                $sql .= ' ON ' . $event . ' ' . $action->value;
+            }
+        }
+
+        return $sql;
+    }
+
+    /**
+     * One ALTER TABLE; in PostgreSQL a RENAME COLUMN cannot share it with other changes,
+     * so there the changes are split around renames into several statements, in order.
+     *
+     * @return non-empty-list<string>
+     */
+    private function alterTable(AlterTable $statement): array
+    {
+        $table = $statement->table;
+        $groups = [[]];
+        $clauses = &$groups[0];
+
+        foreach ($statement->getChanges() as $change) {
+            $kind = $change[0];
+
+            if ($kind === 'addColumn' || $kind === 'alterColumn') {
+                [, $name, $column] = $change;
+                assert(is_string($name) && $column instanceof Column);
+                $definition = $this->columnDefinition($table, $name, $column);
+
+                if ($kind === 'addColumn') {
+                    $clauses[] = 'ADD COLUMN ' . $definition;
+
+                    foreach ($this->constraints(new Table($table->getName(), $table->getSchema(), [$name => $column])) as $constraint) {
+                        $clauses[] = 'ADD ' . $this->constraint($table, $constraint);
+                    }
+                } else {
+                    array_push($clauses, ...$this->dialect->alterColumn(
+                        $this->dialect->quote($name),
+                        $definition,
+                        $this->dialect->columnType($column->type),
+                        $column->nullable,
+                        $column->default === null ? null : $this->dialect->defaultClause(
+                            $this->expression($column->default, $table),
+                            $column->default instanceof Literal,
+                            $column->default instanceof Now,
+                            $column->type,
+                        ),
+                    ));
+                }
+            } elseif ($kind === 'dropColumn') {
+                $clauses[] = 'DROP COLUMN ' . $this->dialect->quote((string) $change[1]);
+            } elseif ($kind === 'renameColumn') {
+                $rename = 'RENAME COLUMN ' . $this->dialect->quote((string) $change[1]) . ' TO ' . $this->dialect->quote((string) $change[2]);
+
+                if ($this->dialect->supports(DdlFeature::RenameWithOtherChanges)) {
+                    $clauses[] = $rename;
+                } else {
+                    unset($clauses);
+                    $groups[] = [$rename];
+                    $groups[] = [];
+                    $clauses = &$groups[count($groups) - 1];
+                }
+            } elseif ($kind === 'addConstraint') {
+                assert($change[1] instanceof Constraint);
+                $clauses[] = 'ADD ' . $this->constraint($table, $change[1]);
+            } else {
+                assert($change[1] instanceof Constraint || is_string($change[1]));
+                $clauses[] = $this->dialect->dropConstraint($change[1], $table->getName());
+            }
+        }
+
+        unset($clauses);
+        $statements = [];
+
+        foreach ($groups as $group) {
+            if ($group !== []) {
+                $statements[] = 'ALTER TABLE ' . $this->name($table) . ' ' . implode(', ', $group);
+            }
+        }
+
+        return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
+    }
+
+    private function createIndex(CreateIndex $statement): string
+    {
+        if ($statement->ifNotExists) {
+            $this->need(DdlFeature::IndexIfExists);
+        }
+
+        $parts = [];
+
+        foreach ($statement->parts as $part) {
+            $expression = $part->expression;
+
+            if ($expression instanceof Field && $expression->source === $statement->table) {
+                $definition = $statement->table->getColumns()[$expression->name] ?? null;
+
+                if ($definition !== null) {
+                    $this->dialect->checkKeyType($definition->type, $expression->name);
+                }
+
+                $parts[] = $this->dialect->quote($expression->name);
+            } else {
+                // A string-valued expression over a TEXT/BLOB/JSON column is no key in MySQL either.
+                if (in_array($expression->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
+                    foreach ($this->fieldsOf($expression) as $field) {
+                        $definition = $statement->table->getColumns()[$field->name] ?? null;
+
+                        if ($definition !== null && $field->source === $statement->table) {
+                            $this->dialect->checkKeyType($definition->type, $field->name);
+                        }
+                    }
+                }
+
+                $parts[] = '(' . $this->expression($expression, $statement->table) . ')';
+            }
+        }
+
+        return 'CREATE ' . ($statement->unique ? 'UNIQUE ' : '') . 'INDEX ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
+            . $this->dialect->quote($statement->name) . ' ON ' . $this->name($statement->table) . ' (' . implode(', ', $parts) . ')';
+    }
+
+    private function dropTable(DropTable $statement): string
+    {
+        if ($statement->cascade) {
+            $this->need(DdlFeature::Cascade);
+        }
+
+        return 'DROP TABLE ' . ($statement->ifExists ? 'IF EXISTS ' : '')
+            . implode(', ', array_map($this->name(...), $statement->tables)) . ($statement->cascade ? ' CASCADE' : '');
+    }
+
+    private function createView(CreateView $statement): string
+    {
+        $materialized = $statement->view->isMaterialized();
+
+        if ($materialized) {
+            $this->need(DdlFeature::MaterializedViews);
+
+            if ($statement->orReplace) {
+                $this->need(DdlFeature::ReplaceMaterializedView);
+            }
+        }
+
+        return 'CREATE ' . ($statement->orReplace ? 'OR REPLACE ' : '') . ($materialized ? 'MATERIALIZED ' : '')
+            . 'VIEW ' . $this->name($statement->view) . ' AS ' . $this->select($statement->view->getQuery());
+    }
+
+    private function dropView(DropView $statement): string
+    {
+        $materialized = $statement->view->isMaterialized();
+
+        if ($materialized) {
+            $this->need(DdlFeature::MaterializedViews);
+        }
+
+        if ($statement->cascade) {
+            $this->need(DdlFeature::Cascade);
+        }
+
+        return 'DROP ' . ($materialized ? 'MATERIALIZED ' : '') . 'VIEW ' . ($statement->ifExists ? 'IF EXISTS ' : '')
+            . $this->name($statement->view) . ($statement->cascade ? ' CASCADE' : '');
+    }
+
+    private function dropSchema(DropSchema $statement): string
+    {
+        if (!$statement->cascade) {
+            $this->need(DdlFeature::DropSchemaRestrict);
+        } elseif ($this->dialect->supports(DdlFeature::DropSchemaRestrict)) {
+            $this->need(DdlFeature::Cascade);
+        }
+
+        $cascade = $statement->cascade && $this->dialect->supports(DdlFeature::Cascade);
+
+        return 'DROP SCHEMA ' . ($statement->ifExists ? 'IF EXISTS ' : '') . $this->dialect->quote($statement->name)
+            . ($cascade ? ' CASCADE' : '');
+    }
+
+    /** @return list<Field> */
+    private function fieldsOf(\EugeneErg\Preparer\Expression\Expression $expression): array
+    {
+        return match (true) {
+            $expression instanceof Field => [$expression],
+            $expression instanceof \EugeneErg\Preparer\Expression\Function\FunctionCall => array_merge(
+                [],
+                ...array_map($this->fieldsOf(...), $expression->arguments->toArray()),
+            ),
+            default => [],
+        };
+    }
+
+    /** Refuses what the dialect lacks; '' to concatenate when it has it. */
+    private function need(DdlFeature $feature): string
+    {
+        if (!$this->dialect->supports($feature)) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, ucfirst($feature->value) . '.');
+        }
+
+        return '';
+    }
+
+    private function name(Table|View $source): string
+    {
+        return ($source->getSchema() === null ? '' : $this->dialect->quote($source->getSchema()) . '.')
+            . $this->dialect->quote($source->getName());
+    }
+
+    /** @param list<string> $columns */
+    private function columns(array $columns): string
+    {
+        return implode(', ', array_map($this->dialect->quote(...), $columns));
+    }
+
+    private function select(\EugeneErg\Preparer\Query\SelectQuery $query): string
+    {
+        return (new Compilation($this->dialect, inline: true))->selectSql($query);
+    }
+
+    private function expression(\EugeneErg\Preparer\Expression\Expression $expression, Table $table): string
+    {
+        return (new Compilation($this->dialect, inline: true, bare: true))->expressionSql($expression, $table);
+    }
+}

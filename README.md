@@ -2,7 +2,7 @@
 
 Typed SQL query builder for PHP 8.2+. Sources (tables, arrays, unions, subqueries) and functions are objects; aliases, lifting values out of subqueries, correlation and LATERAL are computed by the compiler. Where a query is ambiguous, the compiler refuses instead of guessing.
 
-Status: SELECT, INSERT, UPDATE and DELETE compile for PostgreSQL and MySQL 8.0; every case of the spec is also run on real PostgreSQL 16 and MySQL 8.0.
+Status: SELECT, INSERT, UPDATE, DELETE and DDL (tables, views, indexes, schemas) compile for PostgreSQL and MySQL 8.0; every case of the spec is also run on real PostgreSQL 16 and MySQL 8.0.
 
 ```php
 $ordersQ = Sql::select("SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
@@ -23,6 +23,7 @@ Values come back by their column type, the same on every database: integer → `
 
 - Rules and cases: [docs/placement.md](docs/placement.md)
 - String syntax: [docs/syntax.md](docs/syntax.md); PHPStan rule against raw values in it: `extension.neon`
+- DDL and the table schema that also types queries: [docs/ddl.md](docs/ddl.md)
 - Executable specification: `tests/Placement`
 - Previous code: tag `legacy-2023`
 

@@ -1,0 +1,19 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Dialect;
+
+/** What a dialect may lack in DDL. */
+enum DdlFeature: string
+{
+    case CheckConstraints = 'CHECK constraints';
+    case MaterializedViews = 'materialized views';
+    case Cascade = 'CASCADE';
+    case IndexIfExists = 'IF [NOT] EXISTS for indexes';
+    case ReplaceMaterializedView = 'OR REPLACE for materialized views';
+    case SetDefaultAction = 'ON DELETE/UPDATE SET DEFAULT';
+    case DropSchemaRestrict = 'DROP SCHEMA without CASCADE';
+    case DropConstraintByName = 'DROP CONSTRAINT by name alone';
+    case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
+}
