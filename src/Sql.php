@@ -19,7 +19,9 @@ use EugeneErg\Preparer\Syntax\SqlGrammar;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Type\CaseBuilder;
+use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\MixedType;
 
@@ -53,6 +55,12 @@ final class Sql
     }
 
     /** CASE WHEN …: Sql::case()->when($cond, $then)->else($value). */
+    /** A random number from 0 to 1, new for each row: random() / RAND(). */
+    public static function random(): NumericType
+    {
+        return new NumericType(new Random());
+    }
+
     public static function case(): CaseBuilder
     {
         return new CaseBuilder();

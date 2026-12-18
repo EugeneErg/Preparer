@@ -278,4 +278,19 @@ final class MySqlDialect implements Dialect
     {
         return in_array($mode, [LockMode::Update, LockMode::Share], true);
     }
+
+    public function computesWithOnce(): bool
+    {
+        return version_compare($this->version, '8.0.46', '>=');
+    }
+
+    public function withMaterialized(bool $once): string
+    {
+        return '';
+    }
+
+    public function random(): string
+    {
+        return 'RAND()';
+    }
 }

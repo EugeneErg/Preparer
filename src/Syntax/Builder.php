@@ -52,7 +52,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Source;
-use EugeneErg\Preparer\Source\Cte;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\UnionPart;
@@ -664,7 +664,7 @@ final class Builder
     private function property(object $object, string $name, Node $node): Expression
     {
         return match (true) {
-            $object instanceof Table, $object instanceof View, $object instanceof Cte => $object->__get($name)->expression,
+            $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
             $object instanceof Values, $object instanceof Union => new Field($object, $name, SqlType::Unknown),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
             $object instanceof SelectQuery => ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression,

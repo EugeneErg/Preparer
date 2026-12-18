@@ -224,4 +224,24 @@ final class Walk
 
         return array_values(array_unique($found));
     }
+
+    /** @return list<Source> every source inside the query: its from() tree and the subqueries of its expressions */
+    public static function allSources(SelectQuery $query): array
+    {
+        $result = [];
+
+        foreach (self::subtreeSources($query) as $source) {
+            $result[] = $source;
+
+            if ($source instanceof SelectQuery) {
+                foreach (self::ownExpressions($source) as $expression) {
+                    foreach (self::subqueries($expression) as $subquery) {
+                        array_push($result, ...self::allSources($subquery));
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($result, SORT_REGULAR));
+    }
 }

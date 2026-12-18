@@ -14,7 +14,7 @@ use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
-use EugeneErg\Preparer\Source\Cte;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Sql;
@@ -25,13 +25,13 @@ use PHPUnit\Framework\TestCase;
 /** WITH, INTERSECT/EXCEPT, windows, upserts and locks as text in both dialects: docs/queries.md. */
 final class QueriesTest extends TestCase
 {
-    #[TestDox('WITH: one entry, read twice through copy(); its body is a query of its own')]
+    #[TestDox('A query and its copy share one WITH entry; values of either are lifted through it; an aggregate of the copy is grouped by its ON')]
     public function testCte(): void
     {
         $this->assertBoth(
-            'WITH "w1" AS (SELECT "t4"."user_id" AS "user_id", "t4"."total" AS "total" FROM "orders" AS "t4" WHERE "t4"."status" = $1) SELECT "t1"."name" AS "name", "t2"."total" AS "total" FROM "users" AS "t1" INNER JOIN "w1" AS "t2" ON "t2"."user_id" = "t1"."id" LEFT JOIN "w1" AS "t3" ON "t3"."user_id" = "t1"."id"',
-            'WITH `w1` AS (SELECT `t4`.`user_id` AS `user_id`, `t4`.`total` AS `total` FROM `orders` AS `t4` WHERE `t4`.`status` = ?) SELECT `t1`.`name` AS `name`, `t2`.`total` AS `total` FROM `users` AS `t1` INNER JOIN `w1` AS `t2` ON `t2`.`user_id` = `t1`.`id` LEFT JOIN `w1` AS `t3` ON `t3`.`user_id` = `t1`.`id`',
-            ['paid'],
+            'WITH "w1" AS NOT MATERIALIZED (SELECT "t6"."user_id" AS "user_id", "t6"."total" AS "total", "t6"."status" AS "c1" FROM "orders" AS "t6" WHERE "t6"."status" = $1) SELECT "t1"."name" AS "name", "t2"."total" AS "paid", "t4"."total" AS "again", "t4"."c1" AS "status", COALESCE("t7"."c1", 0) AS "n" FROM "users" AS "t1" INNER JOIN "w1" AS "t2" ON "t2"."user_id" = "t1"."id" LEFT JOIN "w1" AS "t4" ON "t4"."user_id" = "t1"."id" LEFT JOIN (SELECT COUNT(*) AS "c1", "t8"."user_id" AS "c2" FROM "orders" AS "t8" WHERE "t8"."status" = $2 GROUP BY "t8"."user_id") AS "t7" ON "t7"."c2" = "t1"."id"',
+            'WITH `w1` AS (SELECT `t6`.`user_id` AS `user_id`, `t6`.`total` AS `total`, `t6`.`status` AS `c1` FROM `orders` AS `t6` WHERE `t6`.`status` = ?) SELECT `t1`.`name` AS `name`, `t2`.`total` AS `paid`, `t4`.`total` AS `again`, `t4`.`c1` AS `status`, COALESCE(`t7`.`c1`, 0) AS `n` FROM `users` AS `t1` INNER JOIN `w1` AS `t2` ON `t2`.`user_id` = `t1`.`id` LEFT JOIN `w1` AS `t4` ON `t4`.`user_id` = `t1`.`id` LEFT JOIN (SELECT COUNT(*) AS `c1`, `t8`.`user_id` AS `c2` FROM `orders` AS `t8` WHERE `t8`.`status` = ? GROUP BY `t8`.`user_id`) AS `t7` ON `t7`.`c2` = `t1`.`id`',
+            ['paid', 'paid'],
             Cases::cte(...),
         );
     }
@@ -113,6 +113,29 @@ final class QueriesTest extends TestCase
         );
     }
 
+    #[TestDox('Used once: a subquery as always; a copy of a query reading its outside: written in place, each with its own link')]
+    public function testInPlace(): void
+    {
+        $postgres = new PostgresCompiler();
+        self::assertSame(
+            'SELECT "t1"."c1" AS "total" FROM (SELECT "t2"."total" AS "c1" FROM "orders" AS "t2" WHERE "t2"."status" = $1) AS "t1"',
+            $postgres->compile(Cases::once())->sql,
+        );
+        self::assertSame(
+            'SELECT "t2"."id" AS "a", "t4"."id" AS "b" FROM "users" AS "t1" '
+                . 'INNER JOIN (SELECT "t3"."id" AS "id", "t3"."user_id" AS "c1" FROM "orders" AS "t3") AS "t2" ON "t2"."c1" = "t1"."id" '
+                . 'INNER JOIN (SELECT "t5"."id" AS "id", "t5"."user_id" AS "c1" FROM "orders" AS "t5") AS "t4" ON "t4"."c1" = "t1"."id"',
+            $postgres->compile(Cases::correlated())->sql,
+        );
+    }
+
+    #[TestDox('copy() and reuse() of a random pick: computed twice in place, or once in WITH MATERIALIZED')]
+    public function testRandomCopies(): void
+    {
+        $this->assertBoth('SELECT "t1"."id" AS "a", "t3"."id" AS "b" FROM (SELECT "t2"."id" AS "id" FROM "prizes" AS "t2" ORDER BY random() LIMIT 1) AS "t1" CROSS JOIN (SELECT "t4"."id" AS "id" FROM "prizes" AS "t4" ORDER BY random() LIMIT 1) AS "t3"', 'SELECT `t1`.`id` AS `a`, `t3`.`id` AS `b` FROM (SELECT `t2`.`id` AS `id` FROM `prizes` AS `t2` ORDER BY RAND() LIMIT 1) AS `t1` CROSS JOIN (SELECT `t4`.`id` AS `id` FROM `prizes` AS `t4` ORDER BY RAND() LIMIT 1) AS `t3`', [], static fn (): Statement => Cases::draw(false));
+        $this->assertBoth('WITH "w1" AS MATERIALIZED (SELECT "t5"."id" AS "id" FROM "prizes" AS "t5" ORDER BY random() LIMIT 1) SELECT "t1"."id" AS "a", "t3"."id" AS "b" FROM "w1" AS "t1" CROSS JOIN "w1" AS "t3"', 'WITH `w1` AS (SELECT `t5`.`id` AS `id` FROM `prizes` AS `t5` ORDER BY RAND() LIMIT 1) SELECT `t1`.`id` AS `a`, `t3`.`id` AS `b` FROM `w1` AS `t1` CROSS JOIN `w1` AS `t3`', [], static fn (): Statement => Cases::draw(true));
+    }
+
     #[TestDox('MySQL before 8.0.31: EXCEPT by NOT EXISTS; before 8.0.19: VALUES(col) for the new row')]
     public function testOlderMySql(): void
     {
@@ -149,11 +172,34 @@ final class QueriesTest extends TestCase
         $query->where($query->window()->rowNumber()->equals(1));
         self::assertRefused(PlacementError::WindowInFilter, $postgres, $query);
 
-        // the body of a CTE cannot see the query that reads it
+        // a recursive query cannot see the query that reads it
         $users = new Table('users');
+        $staff = new Table('staff');
+        $tree = Recursive::of(
+            (new SelectQuery())->from($staff)->where($staff->getInteger('id')->equals($users->getInteger('boss')))->select(['id' => $staff->getInteger('id')]),
+            static fn (Recursive $t): SelectQuery => (new SelectQuery())->from($t)->select(['id' => $t->getInteger('id')]),
+        );
+        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, (new SelectQuery())->from($users)->from($tree)->select(['id' => $tree->getInteger('id')]));
+
+        // two copies and not the query itself: whose orders?
         $orders = new Table('orders');
-        $mine = Cte::of((new SelectQuery())->from($orders)->where($orders->getInteger('user_id')->equals($users->getInteger('id')))->select(['id' => $orders->getInteger('id')]));
-        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, (new SelectQuery())->from($users)->from($mine)->select(['id' => $mine->id]));
+        $paid = (new SelectQuery())->from($orders);
+        self::assertRefused(PlacementError::AmbiguousCopy, $postgres, (new SelectQuery())->from($paid->copy())->from($paid->copy())->select(['t' => $orders->getNumeric('total')]));
+
+        // the same rows of a random pick, read where WITH cannot be: per user (LATERAL)
+        $orders = new Table('orders');
+        $users = new Table('users');
+        $pick = (new SelectQuery(limit: 1))->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))->orderBy(Sql::random());
+        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, (new SelectQuery())->from($users)->from($pick)->from($pick->reuse())->select(['id' => $orders->getInteger('id')]));
+        // and not on a MySQL version where computing WITH once was not checked
+        $prizes = new Table('prizes');
+        $draw = (new SelectQuery(limit: 1))->from($prizes)->orderBy(Sql::random())->select(['id' => $prizes->getInteger('id')]);
+        $again = $draw->reuse();
+        self::assertRefused(PlacementError::FeatureNotSupported, new MySqlCompiler('8.0.36'), (new SelectQuery())->from($draw)->from($again)->select(['a' => $prizes->getInteger('id'), 'b' => $again->of($prizes)->getInteger('id')]));
+        // an aggregate of a random subquery would count another evaluation
+        $prizes = new Table('prizes');
+        $some = (new SelectQuery(limit: 2))->from($prizes);
+        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, (new SelectQuery())->from(new Table('x'))->from($some)->select(['n' => $some->count()]));
 
         // FOR UPDATE OF: only sources of the locking query's own from()
         $inner = new Table('inner');
@@ -171,7 +217,8 @@ final class QueriesTest extends TestCase
 
         foreach ([
             static fn () => Union::except(true, $x(new Table('c')), (new SelectQuery())->from($b)->select(['y' => $b->getInteger('y')])),
-            static fn () => Cte::recursive($x(new Table('d')), static fn (Cte $c): SelectQuery => (new SelectQuery())->from($c)->select(['y' => $c->x])),
+            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): SelectQuery => (new SelectQuery())->from($c)->select(['y' => $c->getInteger('x')])),
+            static fn () => $x(new Table('e'))->copy()->of(new Table('elsewhere')),
             static fn () => $intersect->part(1),
             static fn () => $intersect->getString('nope'),
             static fn () => (new SelectQuery())->window()->ntile(0),
@@ -209,7 +256,7 @@ final class QueriesTest extends TestCase
         $compiled = (new PostgresCompiler())->compile($statement());
         self::assertSame($postgres, $compiled->sql);
         self::assertSame($params, $compiled->params);
-        self::assertSame($mysql, (new MySqlCompiler('8.0.36'))->compile($statement())->sql);
+        self::assertSame($mysql, (new MySqlCompiler('8.0.46'))->compile($statement())->sql);
     }
 
     private static function assertRefused(PlacementError $error, PostgresCompiler|MySqlCompiler $compiler, Statement $statement): void

@@ -114,4 +114,16 @@ interface Dialect
     public function assignsInOrder(): bool;
 
     public function supportsLock(LockMode $mode, LockWait $wait): bool;
+
+    /**
+     * A WITH entry read from two places is computed once, also with randomness in it: checked on a real
+     * database (PostgreSQL by its documentation; MySQL from the version our CI ran it on).
+     */
+    public function computesWithOnce(): bool;
+
+    /** The hint after AS in WITH: computed once for sure, or left to the planner. */
+    public function withMaterialized(bool $once): string;
+
+    /** A random number from 0 to 1, new per row. */
+    public function random(): string;
 }

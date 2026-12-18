@@ -215,4 +215,19 @@ final class PostgresDialect implements Dialect
     {
         return true;
     }
+
+    public function computesWithOnce(): bool
+    {
+        return true;
+    }
+
+    public function withMaterialized(bool $once): string
+    {
+        return $once ? ' MATERIALIZED' : ' NOT MATERIALIZED';
+    }
+
+    public function random(): string
+    {
+        return 'random()';
+    }
 }

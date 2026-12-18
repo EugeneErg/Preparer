@@ -54,6 +54,7 @@ use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Excluded;
+use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\OnConflict;
 use EugeneErg\Preparer\Schema\ConstraintKind;
@@ -66,7 +67,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Type\BooleanType;
-use EugeneErg\Preparer\Source\Cte;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
@@ -106,8 +107,21 @@ final class Compilation
     /** The compilation of the whole statement, when this one compiles a WITH entry of it. */
     private ?self $root = null;
 
-    /** @var array<int, array{string, string|null, list<string>}> definition id => [name, body (null while compiled), columns], dependencies first */
-    private array $ctes = [];
+    /**
+     * WITH entries, by the id of the query or recursive definition they hold.
+     *
+     * @var array<int, array{name: string, body: string|null, columns: list<string>, leader: Node|null, owner: self|null, once: bool|null, deps: array<int, true>}>
+     */
+    private array $with = [];
+
+    /** @var list<int> entries whose body is being written, innermost last */
+    private array $writing = [];
+
+    /** @var list<Node> occurrences of queries (copy, reuse) in this compilation's trees */
+    private array $occurrences = [];
+
+    /** @var array<int, int> while a recursive entry is written: definition id => the entry its step reads */
+    private array $recursiveSelf = [];
 
     private int $cteCounter = 0;
 
@@ -172,38 +186,297 @@ final class Compilation
 
     // ---------------------------------------------------------------- WITH
 
-    /** The name of a WITH entry; its body is compiled on first use, as a query of its own (docs/queries.md, §1). */
-    private function cteName(Cte $cte): string
+    /**
+     * A WITH entry's name; using it inside another entry's body makes that one depend on it.
+     *
+     * @param list<string> $columns
+     */
+    private function withEntry(int $id, ?string $name, array $columns, ?Node $leader = null, ?bool $once = null): string
     {
         $root = $this->root ?? $this;
-        $definition = $cte->getDefinition();
-        $id = spl_object_id($definition);
+        $current = $root->writing === [] ? null : $root->writing[count($root->writing) - 1];
 
-        if (isset($root->ctes[$id])) {
-            return $root->ctes[$id][0];
+        if (!isset($root->with[$id])) {
+            $name ??= 'w' . ++$root->cteCounter;
+
+            foreach ($root->with as $entry) {
+                if ($entry['name'] === $name) {
+                    throw new InvalidArgumentException(sprintf('Two different queries are named "%s" in WITH.', $name));
+                }
+            }
+
+            $root->with[$id] = [
+                'name' => $name,
+                'body' => null,
+                'columns' => $columns,
+                'leader' => $leader,
+                'owner' => $leader === null ? null : $this,
+                'once' => $once,
+                'deps' => [],
+            ];
         }
 
-        $name = $definition->name ?? 'w' . ++$root->cteCounter;
+        $name = $root->with[$id]['name'];
 
-        foreach ($root->ctes as [$other]) {
-            if ($other === $name) {
-                throw new InvalidArgumentException(sprintf('Two different CTEs are named "%s".', $name));
+        if ($current !== null && $current !== $id && isset($root->with[$current])) {
+            $entry = $root->with[$current];
+            $entry['deps'][$id] = true;
+            $root->with[$current] = $entry;
+        }
+
+        return $name;
+    }
+
+    /** @param callable(): string $write */
+    private function writeEntry(int $id, callable $write): void
+    {
+        $root = $this->root ?? $this;
+
+        if ($root->with[$id]['body'] !== null || in_array($id, $root->writing, true)) {
+            return; // written, or being written: a recursive query reading itself
+        }
+
+        $root->writing[] = $id;
+        $body = $write();
+        array_pop($root->writing);
+        $root->with[$id]['body'] = $body;
+    }
+
+    /**
+     * WITH RECURSIVE "name" (columns) AS (anchor UNION [ALL] step). A copy() with randomness has an entry
+     * of its own; while an entry is written, the step's reference to itself means that entry.
+     */
+    private function recursiveName(Recursive $source): string
+    {
+        $root = $this->root ?? $this;
+        $definition = $source->getDefinition();
+        $definitionId = spl_object_id($definition);
+
+        if (isset($root->recursiveSelf[$definitionId])) {
+            return $this->withEntry($root->recursiveSelf[$definitionId], null, []);
+        }
+
+        $separate = $source->isSeparate()
+            && ($this->nondeterministic($definition->query) || $this->nondeterministic($definition->step));
+        $id = $separate ? spl_object_id($source) : $definitionId;
+        $columns = array_map('strval', array_keys($definition->query->getSelect()));
+        $name = $this->withEntry($id, $separate ? null : $definition->name, $columns);
+        $root->recursive = true;
+        $this->writeEntry($id, function () use ($root, $definition, $definitionId, $id, $columns): string {
+            $root->recursiveSelf[$definitionId] = $id;
+
+            try {
+                return $this->child()->compileBody($definition->query, $columns)
+                    . ($definition->distinct ? ' UNION ' : ' UNION ALL ')
+                    . $this->child()->compileBody($definition->step, $columns);
+            } finally {
+                unset($root->recursiveSelf[$definitionId]);
+            }
+        });
+
+        return $name;
+    }
+
+    /**
+     * Occurrences of one query in a tree (the query itself, copy(), reuse()) that read the same rows go
+     * to one WITH entry, written from a hidden node of their own (docs/queries.md, §1):
+     * - copy() of a query that gives the same rows each time, and every reuse(), share;
+     * - copy() of a query with randomness is written in place: evaluated once more, as asked;
+     * - the query itself shares when a reuse() of it does, or when its rows are always the same.
+     * Only an occurrence in FROM of a query that does not read its outside can be in WITH. One that must
+     * share and cannot — a reuse() of rows that could differ — is refused (E15).
+     */
+    private function planSharing(Node $root): void
+    {
+        $groups = [];
+
+        foreach ($this->descendants($root) as $node) {
+            if ($node->isQuery() && !$node->query()->isHandle() && !$node->hidden && $node->parent !== null) {
+                $query = $node->query()->getOrigin() ?? $node->query();
+                $groups[spl_object_id($query)][] = $node;
             }
         }
 
-        $columns = array_map('strval', array_keys($definition->query->getSelect()));
-        $root->ctes[$id] = [$name, null, $columns];
-        $body = $this->child()->compileBody($definition->query, $definition->step === null ? null : $columns);
+        foreach ($groups as $members) {
+            $query = $members[0]->query()->getOrigin() ?? $members[0]->query();
+            $copies = array_filter($members, static fn (Node $m): bool => $m->query()->getOrigin() !== null);
 
-        if ($definition->step !== null) {
-            $root->recursive = true;
-            $body .= ($definition->distinct ? ' UNION ' : ' UNION ALL ') . $this->child()->compileBody($definition->step, $columns);
+            if ($copies === []) {
+                continue;
+            }
+
+            $once = $this->nondeterministic($query);
+            $reused = array_filter($copies, static fn (Node $m): bool => $m->query()->isReuse()) !== [];
+            $alone = $this->readsOnlyItself($query);
+            $share = [];
+
+            foreach ($members as $member) {
+                $isOriginal = $member->query()->getOrigin() === null;
+                $must = $once && ($member->query()->isReuse() || ($isOriginal && $reused));
+                $wants = !$once || $must;
+                $can = $alone && !$member->inline && !$member->isUnionPart() && $member->joinType !== JoinType::Correlate;
+
+                if ($must && !$can) {
+                    throw new PlacementException(PlacementError::FeatureNotSupported, $alone
+                        ? 'reuse() of a query whose rows could differ, used where WITH cannot be read (EXISTS, IN, a value, a union part).'
+                        : 'reuse() of a query whose rows could differ and that reads its outside: WITH cannot hold it, and computing it twice could give other rows.');
+                }
+
+                if ($wants && $can) {
+                    $share[] = $member;
+                }
+            }
+
+            if (count($share) < 2) {
+                continue; // read once: a subquery as always
+            }
+
+            if ($once && !$this->dialect->computesWithOnce()) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, 'The same rows of a query with randomness, read twice: this version is not known to compute WITH once.');
+            }
+
+            $leader = new Node($query, $root, null, hidden: true);
+            $leader->occurrence = true;
+            $leader->copyNodes[spl_object_id($query)] = $leader;
+            $this->buildChildren($leader, $leader);
+
+            foreach ($share as $member) {
+                $member->sharedWith = $leader;
+                $leader->copyNodes[spl_object_id($member->source)] = $leader;
+
+                foreach ($member->query()->getHandles() as $inner => $handle) {
+                    if (isset($leader->copyNodes[$inner])) {
+                        $leader->copyNodes[spl_object_id($handle)] = $leader->copyNodes[$inner];
+                    }
+                }
+            }
+
+            $leader->once = $once;
+        }
+    }
+
+    /** @return list<Node> */
+    private function descendants(Node $node): array
+    {
+        $result = [$node];
+
+        foreach ($node->children as $child) {
+            array_push($result, ...$this->descendants($child));
         }
 
-        unset($root->ctes[$id]); // after the entries its body read: WITH lists dependencies first
-        $root->ctes[$id] = [$name, $body, $columns];
+        return $result;
+    }
 
-        return $name;
+    /** The query reads nothing outside itself: it can be computed apart, in WITH. */
+    private function readsOnlyItself(SelectQuery $query): bool
+    {
+        $inside = [];
+
+        foreach (Walk::allSources($query) as $source) {
+            $inside[spl_object_id($source)] = true;
+        }
+
+        foreach (Walk::subtreeExpressions($query) as $expression) {
+            foreach (Walk::sources($expression) as $source) {
+                if (!isset($inside[spl_object_id($source)])) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Two evaluations could give different rows: Sql::random(), limit/offset or an order-dependent window
+     * without a full order (by a unique key of the only table), SKIP LOCKED. Unsure counts as yes.
+     */
+    private function nondeterministic(SelectQuery $query): bool
+    {
+        foreach (Walk::allSources($query) as $source) {
+            if ($source instanceof Recursive) {
+                $definition = $source->getDefinition();
+
+                if ($this->nondeterministic($definition->query) || $this->nondeterministic($definition->step)) {
+                    return true;
+                }
+            }
+
+            if (!$source instanceof SelectQuery) {
+                continue;
+            }
+
+            if (($source->limit !== null || $source->offset > 0)
+                && !$this->fullOrder($source, array_map(static fn (Order $o): Expression => $o->value, $source->getOrderBy()))
+            ) {
+                return true;
+            }
+
+            if (($source->getLock()[1] ?? null) === LockWait::SkipLocked) {
+                return true;
+            }
+
+            foreach (Walk::ownExpressions($source) as $expression) {
+                if ($this->volatile($expression)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function volatile(Expression $expression): bool
+    {
+        if ($expression instanceof Random) {
+            return true;
+        }
+
+        if ($expression instanceof WindowFunction) {
+            $window = $expression->window;
+            $byOrder = in_array($expression->name, ['ROW_NUMBER', 'NTILE', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'], true)
+                || ($window->frame[0] ?? null) === 'ROWS';
+
+            if ($byOrder && !$this->fullOrder($window->context, [...$window->partition, ...array_map(static fn (Order $o): Expression => $o->value, $window->order)])) {
+                return true;
+            }
+
+            return array_filter(Walk::windowParts($expression), $this->volatile(...)) !== [];
+        }
+
+        return match (true) {
+            $expression instanceof FunctionCall => $expression->arguments->any(fn (Expression $a): bool => $this->volatile($a)),
+            $expression instanceof Aggregate => $expression->value !== null && $this->volatile($expression->value),
+            $expression instanceof InQuery => $this->volatile($expression->value),
+            default => false,
+        };
+    }
+
+    /** @param list<Expression> $order the rows of $query are fully ordered: the order holds a key of its only table */
+    private function fullOrder(SelectQuery $query, array $order): bool
+    {
+        $joins = $query->getJoins();
+
+        if (count($joins) !== 1 || !$joins[0]->source instanceof Table) {
+            return false;
+        }
+
+        $table = $joins[0]->source;
+        $names = [];
+
+        foreach ($order as $expression) {
+            if ($expression instanceof Field && $expression->source === $table) {
+                $names[] = $expression->name;
+            }
+        }
+
+        foreach ($table->getKeys() as $key) {
+            if (array_diff($key, $names) === []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function child(): self
@@ -245,16 +518,47 @@ final class Compilation
 
     private function withClause(): string
     {
-        if ($this->ctes === []) {
+        // Shared queries are written last: by now every value lifted out of them is known.
+        do {
+            $missing = false;
+
+            foreach (array_keys($this->with) as $id) {
+                $entry = $this->with[$id];
+
+                if ($entry['body'] === null && $entry['leader'] !== null && $entry['owner'] !== null) {
+                    $missing = true;
+                    $owner = $entry['owner'];
+                    $leader = $entry['leader'];
+                    $this->writeEntry($id, static fn (): string => $owner->renderQuery($leader));
+                }
+            }
+        } while ($missing); // a body may read other shared queries
+
+        if ($this->with === []) {
             return '';
+        }
+
+        // Each entry after the ones it reads; otherwise in order of first use.
+        $ordered = [];
+
+        while (count($ordered) < count($this->with)) {
+            foreach ($this->with as $id => $entry) {
+                if (!isset($ordered[$id]) && array_diff_key($entry['deps'], $ordered, [$id => true]) === []) {
+                    $ordered[$id] = $entry;
+                    continue 2;
+                }
+            }
+
+            throw new PlacementException(PlacementError::DependencyCycle, 'Queries in WITH read each other.');
         }
 
         $items = [];
 
-        foreach ($this->ctes as [$name, $body, $columns]) {
-            $items[] = $this->dialect->quote($name)
-                . ($this->recursive ? ' (' . implode(', ', array_map($this->dialect->quote(...), $columns)) . ')' : '')
-                . ' AS (' . $body . ')';
+        foreach ($ordered as $entry) {
+            $items[] = $this->dialect->quote($entry['name'])
+                . ($this->recursive ? ' (' . implode(', ', array_map($this->dialect->quote(...), $entry['columns'])) . ')' : '')
+                . ' AS' . ($entry['once'] === null ? '' : $this->dialect->withMaterialized($entry['once']))
+                . ' (' . $entry['body'] . ')';
         }
 
         return 'WITH ' . ($this->recursive ? 'RECURSIVE ' : '') . implode(', ', $items) . ' ';
@@ -264,7 +568,15 @@ final class Compilation
     {
         $rootNode = new Node($root, null, null);
         $this->nodes[spl_object_id($root)] = $rootNode;
-        $this->buildChildren($rootNode);
+
+        if ($root->getOrigin() !== null) {
+            $rootNode->occurrence = true;
+            $rootNode->copyNodes[spl_object_id($root->getOrigin())] = $rootNode;
+            $this->occurrences[] = $rootNode;
+        }
+
+        $this->buildChildren($rootNode, $rootNode->occurrence ? $rootNode : null);
+        $this->planSharing($rootNode);
 
         return $rootNode;
     }
@@ -400,28 +712,7 @@ final class Compilation
             ));
         }
 
-        $keys = [];
-        $primary = [];
-
-        foreach ($into->getColumns() as $name => $column) {
-            if ($column->primaryKey) {
-                $primary[] = (string) $name;
-            }
-
-            if ($column->unique) {
-                $keys[] = [(string) $name];
-            }
-        }
-
-        if ($primary !== []) {
-            $keys[] = $primary;
-        }
-
-        foreach ($into->getConstraints() as $constraint) {
-            if (in_array($constraint->kind, [ConstraintKind::PrimaryKey, ConstraintKind::Unique], true)) {
-                $keys[] = $constraint->columns;
-            }
-        }
+        $keys = $into->getKeys();
 
         $possible = [];
 
@@ -622,14 +913,15 @@ final class Compilation
 
     // ---------------------------------------------------------------- tree
 
-    private function buildChildren(Node $node): void
+    /** @param Node|null $scope the nearest occurrence: sources inside it are its own nodes */
+    private function buildChildren(Node $node, ?Node $scope = null): void
     {
         $source = $node->source;
 
         if ($source instanceof Union) {
             foreach ($source->parts as $part) {
-                $node->children[] = $child = $this->register(new Node($part, $node, $this->nextAlias()));
-                $this->buildChildren($child);
+                $node->children[] = $child = $this->register(new Node($part, $node, $this->nextAlias()), $scope);
+                $this->buildChildren($child, $scope);
             }
 
             return;
@@ -643,40 +935,72 @@ final class Compilation
             if ($join->type === JoinType::Correlate && !$join->source instanceof SelectQuery) {
                 // A table attached as Correlate: its condition goes inside, one value per parent row.
                 $wrapper = (new SelectQuery())->from($join->source, $join->on === null ? null : new BooleanType($join->on));
-                $child = $this->register(new Node($wrapper, $node, $this->nextAlias(), JoinType::Correlate));
+                $child = $this->register(new Node($wrapper, $node, $this->nextAlias(), JoinType::Correlate), $scope);
             } else {
-                $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $join->on));
+                $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $join->on), $scope);
             }
 
             $node->children[] = $child;
-            $this->buildChildren($child);
+            $this->buildChildren($child, $child->occurrence ? $child : $scope);
         }
 
         foreach (Walk::ownExpressions($source) as $expression) {
             foreach (Walk::subqueries($expression) as $subquery) {
-                if (isset($this->nodes[spl_object_id($subquery)]) && $this->nodes[spl_object_id($subquery)]->parent === $node) {
+                $existing = $scope === null ? ($this->nodes[spl_object_id($subquery)] ?? null) : ($scope->copyNodes[spl_object_id($subquery)] ?? null);
+
+                if ($existing !== null && $existing->parent === $node) {
                     continue; // the same EXISTS used twice in one query
                 }
 
-                $child = $this->register(new Node($subquery, $node, $this->nextAlias()));
+                $child = $this->register(new Node($subquery, $node, $this->nextAlias()), $scope);
                 $child->inline = true;
                 $child->filter = true;
                 $node->children[] = $child;
-                $this->buildChildren($child);
+                $this->buildChildren($child, $child->occurrence ? $child : $scope);
             }
         }
     }
 
-    private function register(Node $node): Node
+    /**
+     * Inside an occurrence (copy, reuse, a WITH body) a source is that occurrence's own node, and so is
+     * every handle of it from of(); elsewhere it is the statement's.
+     */
+    private function register(Node $node, ?Node $scope = null): Node
     {
         $id = spl_object_id($node->source);
 
-        if (isset($this->nodes[$id])) {
+        if ($node->source instanceof SelectQuery && $node->source->isHandle()) {
+            throw new InvalidArgumentException('A source from of() is read, not put into from(): put the copy itself there.');
+        }
+
+        if ($node->source instanceof SelectQuery && $node->source->getOrigin() !== null) {
+            $node->occurrence = true;
+            $node->copyNodes[spl_object_id($node->source->getOrigin())] = $node; // its own aggregates and windows
+            $this->occurrences[] = $node;
+        }
+
+        $map = $scope === null ? $this->nodes : $scope->copyNodes;
+
+        if (isset($map[$id])) {
             throw new PlacementException(PlacementError::SourceUsedTwice, 'A source object occurs twice in the query.');
         }
 
-        return $this->nodes[$id] = $node;
+        if ($scope === null) {
+            return $this->nodes[$id] = $node;
+        }
+
+        $scope->copyNodes[$id] = $node;
+        $handle = $scope->isQuery() ? ($scope->query()->getHandles()[$id] ?? null) : null;
+
+        if ($handle !== null) {
+            $scope->copyNodes[spl_object_id($handle)] = $node;
+            $this->nodes[spl_object_id($handle)] = $node;
+        }
+
+        return $node;
     }
+
+
 
     private function nextAlias(): string
     {
@@ -685,16 +1009,40 @@ final class Compilation
         return 't' . ++$root->aliasCounter;
     }
 
-    /** The node of a source as seen from $from: a copy's own nodes win inside that copy. */
+    /**
+     * The node of a source as seen from $from: inside a copy, the copy's own; else the statement's — the
+     * query itself when it is there; else the one copy that has it. Several copies and not the query
+     * itself: which one is meant is not guessed (E18).
+     */
     private function find(Node $from, Source $source): ?Node
     {
+        $id = spl_object_id($source);
+
         for ($n = $from; $n !== null; $n = $n->parent) {
-            if ($n->originalOf !== null && isset($n->copyNodes[spl_object_id($source)])) {
-                return $n->copyNodes[spl_object_id($source)];
+            if (($n->originalOf !== null || $n->occurrence) && isset($n->copyNodes[$id])) {
+                return $n->copyNodes[$id];
             }
         }
 
-        return $this->nodes[spl_object_id($source)] ?? null;
+        if (isset($this->nodes[$id])) {
+            return $this->nodes[$id];
+        }
+
+        $found = [];
+
+        foreach ($this->occurrences as $occurrence) {
+            $node = $occurrence->copyNodes[$id] ?? ($occurrence->query()->getOrigin() === $source ? $occurrence : null);
+
+            if ($node !== null) {
+                $found[spl_object_id($node)] = $node;
+            }
+        }
+
+        if (count($found) > 1) {
+            throw new PlacementException(PlacementError::AmbiguousCopy, 'A source of a query used through several copies.');
+        }
+
+        return $found === [] ? null : array_values($found)[0];
     }
 
     /** The child of $ancestor on the way down to $node. */
@@ -878,10 +1226,17 @@ final class Compilation
             return $aggregate instanceof Count ? 'COALESCE(' . $column . ', 0)' : $column;
         }
 
+        if (Walk::aggregates($context->query())) {
+            // The query groups by itself: the aggregate is a column of each of its rows, lifted as one.
+            return $this->column($context, $this->lift($context, $aggregate));
+        }
+
         // Joined normally, it multiplies the rows: the value comes from a grouped copy of it (C9).
         $copy = $this->copyFor($q, $context);
+        $column = $this->column($copy, $this->registerColumn($copy, $aggregate, $this->ref($copy, $aggregate)));
 
-        return $this->column($copy, $this->registerColumn($copy, $aggregate, $this->ref($copy, $aggregate)));
+        // Joined outer, a parent row without matches gets no group: its count is 0, not NULL.
+        return $aggregate instanceof Count && $copy->joinType !== JoinType::Inner ? 'COALESCE(' . $column . ', 0)' : $column;
     }
 
     /**
@@ -962,7 +1317,12 @@ final class Compilation
 
     private function registerColumn(Node $child, Expression $expression, ?string $sql = null): string
     {
-        $alias = $this->userAlias($child->query(), $expression);
+        if ($child->sharedWith !== null) {
+            return $this->registerColumn($child->sharedWith, $expression); // the WITH body gives it to every reader
+        }
+
+        // A grouped copy for an aggregate has no select list of its own to reuse.
+        $alias = $child->originalOf !== null && $child->groupedForParent ? null : $this->userAlias($child->query(), $expression, $child);
 
         if ($alias !== null) {
             return $alias;
@@ -978,10 +1338,34 @@ final class Compilation
         return $child->columns[$identity][0];
     }
 
-    private function userAlias(SelectQuery $query, Expression $expression): ?string
+    /**
+     * The same value as seen from $scope: by structure, or a column of one node reached two ways — the
+     * source itself and its handle from of().
+     */
+    private function sameValue(Node $scope, Expression $a, Expression $b): bool
+    {
+        if ($a->identity() === $b->identity()) {
+            return true;
+        }
+
+        if ($a instanceof Field && $b instanceof Field) {
+            return $a->name === $b->name && $a->part === $b->part && $this->find($scope, $a->source) === $this->find($scope, $b->source);
+        }
+
+        if ($a instanceof Aggregate && $b instanceof Aggregate) {
+            return $a::class === $b::class && $a->distinct === $b->distinct
+                && ($a->value === null ? $b->value === null : $b->value !== null && $this->sameValue($scope, $a->value, $b->value))
+                && $this->find($scope, $a->context) === $this->find($scope, $b->context);
+        }
+
+        return false;
+    }
+
+    /** @param Node|null $node where fields are resolved: a handle from of() and its original are one column */
+    private function userAlias(SelectQuery $query, Expression $expression, ?Node $node = null): ?string
     {
         foreach ($query->getSelect() as $alias => $value) {
-            if ($value->expression->identity() === $expression->identity()) {
+            if ($node === null ? $value->expression->identity() === $expression->identity() : $this->sameValue($node, $value->expression, $expression)) {
                 return (string) $alias;
             }
         }
@@ -1026,7 +1410,7 @@ final class Compilation
     private function isGrouped(Node $q, Expression $expression): bool
     {
         foreach ($q->query()->getGroupBy() as $group) {
-            if ($group->expression->identity() === $expression->identity()) {
+            if ($this->sameValue($q, $group->expression, $expression)) {
                 return true;
             }
         }
@@ -1058,10 +1442,34 @@ final class Compilation
         $key = spl_object_id($q) . ':' . spl_object_id($context);
 
         if (!isset($this->copies[$key])) {
-            $copy = new Node($context->source, $q, $this->nextAlias(), $context->joinType, $context->on, true);
+            if ($this->nondeterministic($context->query()->getOrigin() ?? $context->query())) {
+                throw new PlacementException(
+                    PlacementError::FeatureNotSupported,
+                    'An aggregate of a subquery with randomness, joined normally: it would be counted over another evaluation. Join it as Correlate, or aggregate inside it.',
+                );
+            }
+
+            // The ON it was joined with becomes its keys: the copy is grouped by them, one row per match.
+            $copy = new Node($context->source, $q, $this->nextAlias(), $context->joinType, null, true);
             $copy->originalOf = $context;
             $copy->groupedForParent = true;
-            $this->copyChildren($context, $copy, $copy);
+            $clones = [spl_object_id($context) => $copy];
+            $this->copyChildren($context, $copy, $copy, $clones);
+
+            // Inside copies of queries (and for their handles from of()), sources are the clones too.
+            foreach ($this->descendants($context) as $original) {
+                if ($original->occurrence) {
+                    $scope = $clones[spl_object_id($original)];
+
+                    foreach ($original->copyNodes as $id => $node) {
+                        if (isset($clones[spl_object_id($node)])) {
+                            $scope->copyNodes[$id] = $clones[spl_object_id($node)];
+                        }
+                    }
+                }
+            }
+
+            $copy->onKeys = $context->on === null ? [] : $this->keysOf($copy, $context->on);
             $q->children[] = $copy;
             $this->copies[$key] = $copy;
         }
@@ -1069,14 +1477,62 @@ final class Compilation
         return $this->copies[$key];
     }
 
-    private function copyChildren(Node $from, Node $to, Node $copyRoot): void
+    /** @param array<int, Node> $clones original node id => its clone */
+    private function copyChildren(Node $from, Node $to, Node $scope, array &$clones): void
     {
         foreach ($from->children as $child) {
             $clone = new Node($child->source, $to, $this->nextAlias(), $child->joinType, $child->on, true);
-            $copyRoot->copyNodes[spl_object_id($child->source)] = $clone;
+            $clone->inline = $child->inline;
+            $clone->filter = $child->filter;
+            $clone->occurrence = $child->occurrence;
+            $clones[spl_object_id($child)] = $clone;
+            $scope->copyNodes[spl_object_id($child->source)] = $clone;
             $to->children[] = $clone;
-            $this->copyChildren($child, $clone, $copyRoot);
+            $this->copyChildren($child, $clone, $child->occurrence ? $clone : $scope, $clones);
         }
+    }
+
+    /**
+     * inner = outer AND …: the keys an aggregate copy is grouped by and joined on. Any other condition
+     * would need the copy per parent row, where it is not grouped by anything (E4).
+     *
+     * @return list<array{Expression, Expression, bool}>
+     */
+    private function keysOf(Node $copy, Expression $on): array
+    {
+        $inside = function (Expression $e) use ($copy): ?bool {
+            $sources = Walk::sources($e);
+
+            if ($sources === []) {
+                return null;
+            }
+
+            $in = array_map(function (Source $s) use ($copy): bool {
+                $node = $this->find($copy, $s);
+
+                return $node !== null && $copy->isAncestorOrSelfOf($node);
+            }, $sources);
+
+            return count(array_unique($in)) === 1 ? $in[0] : null;
+        };
+        $keys = [];
+
+        foreach (Walk::conjuncts($on) as $condition) {
+            [$left, $right] = $condition instanceof Equals && count($condition->arguments) === 2 ? $condition->arguments->toArray() : [null, null];
+            $leftIn = $left === null ? null : $inside($left);
+            $rightIn = $right === null ? null : $inside($right);
+
+            if ($left === null || $right === null || $leftIn === null || $rightIn === null || $leftIn === $rightIn) {
+                throw new PlacementException(
+                    PlacementError::LiftThroughDistinctOrGroup,
+                    'An aggregate of a subquery joined on a condition other than "its value = an outer value": put the condition inside the subquery.',
+                );
+            }
+
+            $keys[] = $leftIn ? [$left, $right, true] : [$right, $left, false];
+        }
+
+        return $keys;
     }
 
     // ---------------------------------------------------------------- attaching subqueries
@@ -1092,7 +1548,7 @@ final class Compilation
 
             foreach (Walk::subtreeExpressions($child->source) as $expression) {
                 foreach (Walk::sources($expression) as $source) {
-                    $node = $this->nodes[spl_object_id($source)] ?? null;
+                    $node = $this->find($child, $source);
 
                     if ($node === null || !$q->isAncestorOrSelfOf($node) || $node === $q) {
                         continue;
@@ -1163,8 +1619,11 @@ final class Compilation
 
         $original = $child->original();
         $query = $child->query();
-        $outside = fn (Source $s): bool => !$original->isAncestorOrSelfOf($this->nodes[spl_object_id($s)] ?? $child->parent ?? $child)
-            || !isset($this->nodes[spl_object_id($s)]);
+        $outside = function (Source $s) use ($child, $original): bool {
+            $node = $this->find($child, $s);
+
+            return $node === null || (!$child->isAncestorOrSelfOf($node) && !$original->isAncestorOrSelfOf($node));
+        };
         $looksOut = fn (Expression $e): bool => array_filter(Walk::sources($e), $outside) !== [];
 
         $conditions = $this->conditions($query);
@@ -1288,6 +1747,8 @@ final class Compilation
 
         if ($override !== null) {
             $select = $override;
+        } elseif ($q->originalOf !== null && $q->groupedForParent) {
+            $select = []; // a grouped copy for an aggregate gives only what is asked of it
         } elseif ($q->isUnionPart()) {
             $select = $this->unionPartColumns($q);
         } else {
@@ -1313,6 +1774,16 @@ final class Compilation
         foreach ($children as $i => $child) {
             if ($i > 0) {
                 $this->classify($child);
+
+                if ($child->onKeys !== []) {
+                    if ($child->kind === PlacementKind::Lateral) {
+                        throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, 'An aggregate of a subquery that is both joined on keys and read per row.');
+                    }
+
+                    $child->kind = PlacementKind::Decorrelated;
+                    $child->keys = [...$child->keys, ...$child->onKeys];
+                }
+
                 $joins[spl_object_id($child)] = $this->joinClause($q, $child);
             }
         }
@@ -1448,13 +1919,21 @@ final class Compilation
 
         return match (true) {
             $source instanceof Table, $source instanceof View => $this->table($source) . $alias,
-            $source instanceof Cte => $this->dialect->quote($this->cteName($source)) . $alias,
+            $source instanceof Recursive => $this->dialect->quote($this->recursiveName($source)) . $alias,
+
             $source instanceof Values => (static fn (array $v): string => $v[0] . $alias . $v[1])($this->renderValues($source)),
             $source instanceof Union && $source->getOperator() !== SetOperator::Union => '(' . $this->renderCompared($node, $source) . ')' . $alias,
             $source instanceof Union => '(' . implode(
                 $source->distinct ? ' UNION ' : ' UNION ALL ',
                 array_map($this->renderQuery(...), $node->children),
             ) . ')' . $alias,
+            $source instanceof SelectQuery && $node->sharedWith !== null => $this->dialect->quote($this->withEntry(
+                spl_object_id($node->sharedWith),
+                null,
+                array_map('strval', array_keys($source->getSelect())),
+                $node->sharedWith,
+                $node->sharedWith->once,
+            )) . $alias,
             $source instanceof SelectQuery => '(' . $this->renderQuery($node) . ')' . $alias,
             default => throw new LogicException('Unknown source ' . $source::class),
         };
@@ -1566,6 +2045,7 @@ final class Compilation
             $call instanceof Length => $this->dialect->length($raw[0]),
             $call instanceof Concat => $this->dialect->concat($args),
             $call instanceof Now => 'NOW()',
+            $call instanceof Random => $this->dialect->random(),
             $call instanceof Extract => $this->dialect->extract($call->part, $raw[0]),
             default => throw new LogicException('No rendering for ' . $call::class),
         };

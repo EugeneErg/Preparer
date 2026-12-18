@@ -40,6 +40,9 @@ final class Node
     /** @var list<array{Expression, Expression, bool}> [inner, outer, inner is the left operand] */
     public array $keys = [];
 
+    /** @var list<array{Expression, Expression, bool}> a grouped copy's keys from the ON it was joined with */
+    public array $onKeys = [];
+
     /** @var array<string, true> identities of conditions turned into keys */
     public array $consumed = [];
 
@@ -47,6 +50,15 @@ final class Node
     public array $unionColumns = [];
 
     public bool $unionKey = false;
+
+    /** A copy() / reuse() of a query, or the hidden body of a WITH entry: its sources resolve to its own nodes. */
+    public bool $occurrence = false;
+
+    /** Read from a WITH entry: its values are lifted out of that entry's body (this node). */
+    public ?Node $sharedWith = null;
+
+    /** For the body of a WITH entry: computed once for sure (true), or left to the planner (false). */
+    public ?bool $once = null;
 
     /** Columns are written with this instead of the alias (the table name of an upsert's target). */
     public ?string $qualifier = null;

@@ -12,7 +12,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
-use EugeneErg\Preparer\Source\Cte;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Sql;
@@ -38,24 +38,64 @@ final class Cases
     public static function cte(): Statement
     {
         $orders = new Table('orders');
-        $paid = Cte::of((new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'))
-            ->select(['user_id' => $orders->getInteger('user_id'), 'total' => $orders->getNumeric('total')]));
+        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'))
+            ->select(['user_id' => $orders->getInteger('user_id'), 'total' => $orders->getNumeric('total')]);
         $again = $paid->copy();
+        $ordersAgain = $again->of($orders);
         $users = new Table('users');
 
         return (new SelectQuery())->from($users)
-            ->from($paid, $paid->user_id->equals($users->getInteger('id')))
-            ->from($again, $again->user_id->equals($users->getInteger('id')), JoinType::Left)
-            ->select(['name' => $users->getString('name'), 'total' => $paid->total]);
+            ->from($paid, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->from($again, $ordersAgain->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Left)
+            ->select([
+                'name' => $users->getString('name'),
+                'paid' => $orders->getNumeric('total'),
+                'again' => $ordersAgain->getNumeric('total'),
+                'status' => $ordersAgain->getString('status'), // not in the select list: lifted through WITH
+                'n' => $again->count(),
+            ]);
+    }
+
+    /** Used once: a subquery as always. */
+    public static function once(): Statement
+    {
+        $orders = new Table('orders');
+        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
+
+        return (new SelectQuery())->from($paid)->select(['total' => $orders->getNumeric('total')]);
+    }
+
+    /** The query reads its outside (this user), so WITH cannot hold it: each occurrence is written in place. */
+    public static function correlated(): Statement
+    {
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $mine = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->select(['id' => $orders->getInteger('id')]);
+        $again = $mine->copy();
+
+        return (new SelectQuery())->from($users)->from($mine)->from($again)
+            ->select(['a' => $orders->getInteger('id'), 'b' => $again->of($orders)->getInteger('id')]);
+    }
+
+    /** Two draws of a random prize: copy() — two draws, reuse() — the same prize twice. */
+    public static function draw(bool $same): Statement
+    {
+        $prizes = new Table('prizes');
+        $draw = (new SelectQuery(limit: 1))->from($prizes)->orderBy(Sql::random())->select(['id' => $prizes->getInteger('id')]);
+        $again = $same ? $draw->reuse() : $draw->copy();
+
+        return (new SelectQuery())->from($draw)->from($again)
+            ->select(['a' => $prizes->getInteger('id'), 'b' => $again->of($prizes)->getInteger('id')]);
     }
 
     public static function recursive(): Statement
     {
         $staff = new Table('staff');
-        $tree = Cte::recursive(
+        $tree = Recursive::of(
             (new SelectQuery())->from($staff)->where($staff->getInteger('boss_id')->isNull())
                 ->select(['id' => $staff->getInteger('id'), 'depth' => Sql::value(0)]),
-            static function (Cte $tree): SelectQuery {
+            static function (Recursive $tree): SelectQuery {
                 $staff = new Table('staff');
 
                 return (new SelectQuery())->from($staff)->from($tree, $staff->getInteger('boss_id')->equals($tree->id))
