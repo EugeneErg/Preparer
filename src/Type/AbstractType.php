@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Expression\Function\Equals;
 use EugeneErg\Preparer\Expression\Function\IsNull;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Syntax\Embeddable;
 
 /**
  * A typed handle over an expression: what the user holds and chains.
@@ -17,6 +18,8 @@ use EugeneErg\Preparer\Expression\Literal;
  */
 abstract readonly class AbstractType
 {
+    use Embeddable;
+
     final public function __construct(public Expression $expression)
     {
     }
@@ -51,6 +54,7 @@ abstract readonly class AbstractType
             SqlType::Integer, SqlType::Numeric => new NumericType($expression),
             SqlType::String => new StringType($expression),
             SqlType::Boolean => new BooleanType($expression),
+            SqlType::Unknown => new MixedType($expression),
         };
     }
 }

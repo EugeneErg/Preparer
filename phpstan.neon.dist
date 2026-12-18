@@ -1,8 +1,11 @@
 includes:
     - vendor/eugeneerg/collections/extension.neon
+    - extension.neon
 
 parameters:
     level: 8
     paths:
         - src
         - tests
+    excludePaths:
+        - tests/PHPStan/data

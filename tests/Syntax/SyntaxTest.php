@@ -1,0 +1,357 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Syntax;
+
+use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Union;
+use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The string syntax (docs/syntax.md) builds the same trees as the object API:
+ * every case is written both ways and must compile to the same SQL and parameters.
+ */
+final class SyntaxTest extends TestCase
+{
+    private Table $users;
+    private Table $orders;
+    private Table $payments;
+    private Table $oi;
+
+    protected function setUp(): void
+    {
+        $this->users = new Table('users');
+        $this->orders = new Table('orders');
+        $this->payments = new Table('payments');
+        $this->oi = new Table('order_items');
+    }
+
+    #[TestDox('C1. A filtered subquery; a field lifted out of it')]
+    public function testC1(): void
+    {
+        [$o] = [$this->orders];
+        $paid = Sql::select("SELECT FROM {$o} WHERE {$o}.status = 'paid'");
+        $string = Sql::select("SELECT {$o}.id FROM {$paid}");
+
+        $paid2 = (new SelectQuery())->from($o2 = new Table('orders'))->where($o2->getString('status')->equals('paid'));
+        $objects = (new SelectQuery())->from($paid2)->select(['id' => $o2->getInteger('id')]);
+
+        $this->assertCompilesLike($objects, $string);
+    }
+
+    #[TestDox('C3, C4. Correlation by equality and with LIMIT')]
+    public function testC3C4(): void
+    {
+        [$u, $o] = [$this->users, $this->orders];
+        $string = Sql::select("
+            SELECT {$u}.name, {$o}.total
+            FROM {$u}
+            JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id)
+        ");
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "total" FROM "users" AS "t1"
+             INNER JOIN (SELECT "t3"."total" AS "c1", "t3"."user_id" AS "c2" FROM "orders" AS "t3") AS "t2" ON "t2"."c2" = "t1"."id"',
+            $string,
+        );
+
+        [$u, $o] = [new Table('users'), new Table('orders')];
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "last" FROM "users" AS "t1"
+             INNER JOIN LATERAL (SELECT "t3"."id" AS "c1" FROM "orders" AS "t3" WHERE "t3"."user_id" = "t1"."id"
+                 ORDER BY "t3"."created_at" DESC LIMIT 1) AS "t2" ON TRUE',
+            Sql::select("
+                SELECT {$u}.name, {$o}.id AS last
+                FROM {$u}
+                JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC LIMIT 1)
+            "),
+        );
+    }
+
+    #[TestDox('C5. Sibling branches in any order')]
+    public function testC5(): void
+    {
+        [$u, $o, $oi] = [$this->users, $this->orders, $this->oi];
+        $string = Sql::select("
+            SELECT {$u}.name, {$oi}.product_id AS product
+            FROM {$u}
+            JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$o}.id)
+            JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC LIMIT 1)
+        ");
+
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "product" FROM "users" AS "t1"
+             INNER JOIN LATERAL (SELECT "t5"."id" AS "c1" FROM "orders" AS "t5" WHERE "t5"."user_id" = "t1"."id"
+                 ORDER BY "t5"."created_at" DESC LIMIT 1) AS "t4" ON TRUE
+             INNER JOIN (SELECT "t3"."product_id" AS "c1", "t3"."order_id" AS "c2" FROM "order_items" AS "t3") AS "t2"
+                 ON "t2"."c2" = "t4"."c1"',
+            $string,
+        );
+    }
+
+    #[TestDox('C7. COUNT(*) of the query itself; a condition on it goes to HAVING')]
+    public function testC7(): void
+    {
+        $o = $this->orders;
+        $this->assertSql(
+            'SELECT "t1"."user_id" AS "user", COUNT(*) AS "cnt" FROM "orders" AS "t1" GROUP BY "t1"."user_id" HAVING COUNT(*) > $1',
+            Sql::select("SELECT {$o}.user_id AS user, COUNT(*) AS cnt FROM {$o} WHERE COUNT(*) > 5 GROUP BY {$o}.user_id"),
+            [5],
+        );
+    }
+
+    #[TestDox('C8. CORRELATE JOIN and {$query}.count()')]
+    public function testC8(): void
+    {
+        [$u, $o, $p] = [$this->users, $this->orders, $this->payments];
+        $ordersQ = Sql::select("SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id");
+        $paymentsQ = Sql::select("SELECT FROM {$p} WHERE {$p}.user_id = {$u}.id");
+        $string = Sql::select("
+            SELECT {$u}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
+            FROM {$u}
+            CORRELATE JOIN {$ordersQ}
+            CORRELATE JOIN {$paymentsQ}
+        ");
+
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", COALESCE("t2"."c1", 0) AS "orders", COALESCE("t4"."c1", 0) AS "payments"
+             FROM "users" AS "t1"
+             LEFT JOIN (SELECT COUNT(*) AS "c1", "t3"."user_id" AS "c2" FROM "orders" AS "t3" GROUP BY "t3"."user_id") AS "t2"
+                 ON "t2"."c2" = "t1"."id"
+             LEFT JOIN (SELECT COUNT(*) AS "c1", "t5"."user_id" AS "c2" FROM "payments" AS "t5" GROUP BY "t5"."user_id") AS "t4"
+                 ON "t4"."c2" = "t1"."id"',
+            $string,
+        );
+    }
+
+    #[TestDox('C17. Nested aggregates: {$ordersQ}.sum({$itemsQ}.count())')]
+    public function testC17(): void
+    {
+        [$u, $o, $oi] = [$this->users, $this->orders, $this->oi];
+        $itemsQ = Sql::select("SELECT FROM {$oi} WHERE {$oi}.order_id = {$o}.id");
+        $ordersQ = Sql::select("SELECT FROM {$o} CORRELATE JOIN {$itemsQ} WHERE {$o}.user_id = {$u}.id");
+        $string = Sql::select("SELECT {$u}.name, {$ordersQ}.sum({$itemsQ}.count()) AS items FROM {$u} CORRELATE JOIN {$ordersQ}");
+
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "items" FROM "users" AS "t1"
+             LEFT JOIN (SELECT SUM(COALESCE("t4"."c1", 0)) AS "c1", "t3"."user_id" AS "c2" FROM "orders" AS "t3"
+                 LEFT JOIN (SELECT COUNT(*) AS "c1", "t5"."order_id" AS "c2" FROM "order_items" AS "t5" GROUP BY "t5"."order_id") AS "t4"
+                     ON "t4"."c2" = "t3"."id"
+                 GROUP BY "t3"."user_id") AS "t2" ON "t2"."c2" = "t1"."id"',
+            $string,
+        );
+    }
+
+    #[TestDox('C12. Values; C13. a union needs typed columns for NULL fill (С2)')]
+    public function testValuesAndUnion(): void
+    {
+        $v = new Values(['id' => 1, 'is_new' => false], ['id' => 2, 'is_new' => true]);
+        $this->assertSql(
+            'SELECT "t1"."id" AS "id" FROM (VALUES (CAST($1 AS integer), CAST($2 AS boolean)), ($3, $4)) AS "t1" ("id", "is_new")
+             WHERE "t1"."is_new"',
+            Sql::select("SELECT {$v}.id FROM {$v} WHERE {$v}.is_new"),
+            [1, false, 2, true],
+        );
+
+        $clients = new Table('clients');
+        $partners = new Table('partners');
+        $u = new Union(
+            false,
+            Sql::select("SELECT {$clients}.name, {$clients}.email FROM {$clients}"),
+            Sql::select("SELECT {$partners}.name FROM {$partners}"),
+        );
+
+        try {
+            (new PostgresCompiler())->compile(Sql::select("SELECT {$u}.name, {$u}.email FROM {$u}"));
+            self::fail('An untyped column cannot be NULL-filled.');
+        } catch (PlacementException $e) {
+            self::assertSame(PlacementError::TypeUnknown, $e->error);
+        }
+
+        $email = $u->getString('email');
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", "t1"."email" AS "email" FROM (
+                SELECT "t3"."name" AS "name", "t3"."email" AS "email" FROM "clients" AS "t3"
+                UNION ALL SELECT "t5"."name" AS "name", CAST(NULL AS text) AS "email" FROM "partners" AS "t5") AS "t1"',
+            Sql::select("SELECT {$u}.name, {$email} AS email FROM {$u}"),
+        );
+    }
+
+    #[TestDox('A union written inline in FROM; plain table names with aliases, as in SQL')]
+    public function testPlainSql(): void
+    {
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", "t2"."c1" AS "total" FROM "users" AS "t1"
+             INNER JOIN (SELECT "t3"."total" AS "c1", "t3"."user_id" AS "c2" FROM "orders" AS "t3") AS "t2" ON "t2"."c2" = "t1"."id"',
+            Sql::select('SELECT u.name, o.total FROM users u JOIN (SELECT FROM orders o WHERE o.user_id = u.id) x'),
+        );
+
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name" FROM (SELECT "t3"."name" AS "name" FROM "clients" AS "t3"
+             UNION ALL SELECT "t5"."name" AS "name" FROM "partners" AS "t5") AS "t1"',
+            Sql::select('SELECT q.name FROM (SELECT c.name FROM clients c UNION ALL SELECT p.name FROM partners p) q'),
+        );
+    }
+
+    #[TestDox('C19, C20. CORRELATE JOIN on a table; S1. EXISTS')]
+    public function testCorrelateTableAndExists(): void
+    {
+        $emp = new Table('employees');
+        $boss = $emp->copy();
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name", (SELECT "t3"."name" FROM "employees" AS "t3" WHERE "t3"."id" = "t1"."boss_id") AS "boss"
+             FROM "employees" AS "t1"',
+            Sql::select("SELECT {$emp}.name, {$boss}.name AS boss FROM {$emp} CORRELATE JOIN {$boss} ON {$boss}.id = {$emp}.boss_id"),
+        );
+
+        [$u, $o] = [$this->users, $this->orders];
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name" FROM "users" AS "t1" WHERE EXISTS (SELECT 1 FROM "orders" AS "t3" WHERE "t3"."user_id" = "t1"."id")',
+            Sql::select("SELECT {$u}.name FROM {$u} WHERE EXISTS (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id)"),
+        );
+    }
+
+    #[TestDox('D1–D6. INSERT, UPDATE, DELETE')]
+    public function testModifying(): void
+    {
+        [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
+        $archive = new Table('dml_archive');
+
+        $this->assertSql(
+            'INSERT INTO "dml_archive" ("id", "total") SELECT "t1"."c1" AS "id", "t1"."c2" AS "total"
+             FROM (SELECT "t2"."id" AS "c1", "t2"."total" AS "c2" FROM "dml_orders" AS "t2" WHERE "t2"."status" = $1) AS "t1"',
+            Sql::insert("INSERT INTO {$archive} (id, total) SELECT {$o}.id, {$o}.total FROM (SELECT FROM {$o} WHERE {$o}.status = 'paid')"),
+            ['paid'],
+        );
+        $this->assertSql(
+            'INSERT INTO "dml_users" ("id", "name") VALUES ($1, $2) RETURNING "id" AS "id"',
+            Sql::insert("INSERT INTO {$u} (id, name) VALUES (4, 'Dan') RETURNING {$u}.id"),
+            [4, 'Dan'],
+        );
+
+        [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
+        $ordersQ = Sql::select("SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id");
+        $this->assertSql(
+            'UPDATE "dml_users" AS "t1" SET "orders_count" = (SELECT COUNT(*) FROM "dml_orders" AS "t3" WHERE "t3"."user_id" = "t1"."id")',
+            Sql::update("UPDATE {$u} CORRELATE JOIN {$ordersQ} SET orders_count = {$ordersQ}.count()"),
+        );
+
+        [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
+        $this->assertSql(
+            'UPDATE "dml_orders" AS "t1" SET "user_name" = (SELECT "t3"."name" FROM "dml_users" AS "t3" WHERE "t3"."id" = "t1"."user_id")
+             WHERE EXISTS (SELECT 1 FROM "dml_users" AS "t3" WHERE "t3"."id" = "t1"."user_id")',
+            Sql::update("UPDATE {$o} SET user_name = {$u}.name FROM {$u} WHERE {$u}.id = {$o}.user_id"),
+        );
+
+        [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
+        $this->assertSql(
+            'UPDATE "dml_users" AS "t1" SET "name" = $1
+             WHERE EXISTS (SELECT 1 FROM "dml_orders" AS "t3" WHERE "t3"."user_id" = "t1"."id" AND "t3"."status" = $2)',
+            Sql::update("UPDATE {$u} JOIN {$o} ON {$o}.user_id = {$u}.id SET name = 'vip' WHERE {$o}.status = 'paid'"),
+            ['vip', 'paid'],
+        );
+
+        [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
+        $ordersQ = Sql::select("SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id");
+        $this->assertSql(
+            'DELETE FROM "dml_users" AS "t1" WHERE (SELECT COUNT(*) FROM "dml_orders" AS "t3" WHERE "t3"."user_id" = "t1"."id") = $1',
+            Sql::delete("DELETE FROM {$u} CORRELATE JOIN {$ordersQ} WHERE {$ordersQ}.count() = 0"),
+            [0],
+        );
+    }
+
+    #[TestDox('С1. Three ways to give a value: bindings, the wrapper, deferred bind()')]
+    public function testValues(): void
+    {
+        $u = $this->users;
+        $q = new Sql();
+        $expected = 'SELECT "t1"."id" AS "id" FROM "users" AS "t1" WHERE "t1"."name" = $1';
+
+        $this->assertSql($expected, Sql::select("SELECT {$u}.id FROM {$u} WHERE {$u}.name = :name", ['name' => "O'Hara"]), ["O'Hara"]);
+        $name = "O'Hara";
+        $this->assertSql($expected, Sql::select("SELECT {$u}.id FROM {$u} WHERE {$u}.name = {$q($name)}"), ["O'Hara"]);
+
+        $compiled = (new PostgresCompiler())->compile(Sql::select("SELECT {$u}.id FROM {$u} WHERE {$u}.name = :name"));
+        self::assertSame($expected, $compiled->sql);
+        self::assertSame(['name'], $compiled->unbound());
+        self::assertSame(["O'Hara"], $compiled->bind(['name' => "O'Hara"])->params);
+    }
+
+    #[TestDox('Mixing: a string condition inside an object query')]
+    public function testFragment(): void
+    {
+        [$u, $o] = [$this->users, $this->orders];
+        $ordersQ = (new SelectQuery())->from($o, $o->getInteger('user_id')->equals($u->getInteger('id')));
+        $q = (new SelectQuery())->from($u)->from($ordersQ, joinType: JoinType::Correlate)
+            ->where(Sql::condition("{$ordersQ}.count() > 1 OR {$u}.name = :name", ['name' => 'Ann']))
+            ->select(['name' => $u->getString('name')]);
+
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name" FROM "users" AS "t1"
+             WHERE ((SELECT COUNT(*) FROM "orders" AS "t3" WHERE "t3"."user_id" = "t1"."id") > $1) OR ("t1"."name" = $2)',
+            $q,
+            [1, 'Ann'],
+        );
+    }
+
+    #[TestDox('Errors: position of a syntax error, unused binding, ambiguous column, unknown name')]
+    public function testErrors(): void
+    {
+        $u = $this->users;
+        $this->assertSyntaxError('At line 2, column', "SELECT {$u}.name\n  FORM {$u}");
+        $this->assertSyntaxError('Bindings not used in the string: id', "SELECT {$u}.name FROM {$u}", ['id' => 1]);
+        $this->assertSyntaxError('Column "name" is ambiguous', 'SELECT name FROM users JOIN orders ON orders.user_id = users.id');
+        $this->assertSyntaxError('No source named "x"', 'SELECT x.name FROM users');
+        $this->assertSyntaxError('needs a name', "SELECT {$u}.id + 1 FROM {$u}");
+    }
+
+    /** @param list<int|float|string|bool|null> $params */
+    private function assertSql(string $expected, Statement $statement, array $params = []): void
+    {
+        $compiled = (new PostgresCompiler())->compile($statement);
+        self::assertSame(self::normalize($expected), self::normalize($compiled->sql));
+        self::assertSame($params, $compiled->params);
+    }
+
+    private function assertCompilesLike(SelectQuery|InsertQuery|UpdateQuery|DeleteQuery $expected, Statement $actual): void
+    {
+        $compiler = new PostgresCompiler();
+        $a = $compiler->compile($expected);
+        $b = $compiler->compile($actual);
+        self::assertEquals([$a->sql, $a->params], [$b->sql, $b->params]);
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bindings */
+    private function assertSyntaxError(string $message, string $sql, array $bindings = []): void
+    {
+        try {
+            Sql::select($sql, $bindings); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+        } catch (SyntaxException $e) {
+            self::assertStringContainsString($message, $e->getMessage());
+
+            return;
+        }
+
+        self::fail('Expected a syntax error: ' . $message);
+    }
+
+    private static function normalize(string $sql): string
+    {
+        $sql = (string) preg_replace('/\s+/', ' ', trim($sql));
+
+        return (string) preg_replace('/\s*([(),])\s*/', '$1', $sql);
+    }
+}

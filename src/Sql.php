@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer;
+
+use EugeneErg\PegParser\Exceptions\ParseException;
+use EugeneErg\PegParser\Parser;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Param;
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Syntax\Builder;
+use EugeneErg\Preparer\Syntax\SqlGrammar;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\MixedType;
+
+/**
+ * The string syntax (docs/syntax.md): SQL with our objects in it.
+ *
+ *     Sql::select("SELECT {$users}.name FROM {$users} WHERE {$users}.id = :id", ['id' => $id]);
+ *
+ * Values never become text. Three ways to give one: bindings as the second argument (:name), the
+ * wrapper "{$q($value)}" where $q = new Sql(), or :name left unbound and given later to
+ * CompiledQuery::bind() — the compiled SQL can then be reused.
+ */
+final class Sql
+{
+    /** "{$q($value)}": the value as a parameter, never as text. */
+    public function __invoke(int|float|string|bool|null $value): MixedType
+    {
+        return self::value($value);
+    }
+
+    public static function value(int|float|string|bool|null $value): MixedType
+    {
+        return new MixedType(new Literal($value));
+    }
+
+    /** A named value given later: CompiledQuery::bind([$name => …]). */
+    public static function param(string $name): MixedType
+    {
+        return new MixedType(new Param($name));
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bindings */
+    public static function statement(string $sql, array $bindings = []): Statement
+    {
+        return (new Builder($sql, $bindings))->statement(self::parse($sql, SqlGrammar::statement()));
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bindings */
+    public static function select(string $sql, array $bindings = []): SelectQuery
+    {
+        return self::expect(self::statement($sql, $bindings), SelectQuery::class);
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bindings */
+    public static function insert(string $sql, array $bindings = []): InsertQuery
+    {
+        return self::expect(self::statement($sql, $bindings), InsertQuery::class);
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bindings */
+    public static function update(string $sql, array $bindings = []): UpdateQuery
+    {
+        return self::expect(self::statement($sql, $bindings), UpdateQuery::class);
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bindings */
+    public static function delete(string $sql, array $bindings = []): DeleteQuery
+    {
+        return self::expect(self::statement($sql, $bindings), DeleteQuery::class);
+    }
+
+    /**
+     * A fragment for the object API: $query->where(Sql::condition("{$t}.a > 1 OR {$t}.b IS NULL")).
+     *
+     * @param array<string, int|float|string|bool|null> $bindings
+     */
+    public static function condition(string $sql, array $bindings = []): BooleanType
+    {
+        return new BooleanType(self::expr($sql, $bindings)->expression);
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bindings */
+    public static function expr(string $sql, array $bindings = []): AbstractType
+    {
+        return (new Builder($sql, $bindings))->fragment(self::parse($sql, SqlGrammar::expression()));
+    }
+
+    private static function parse(string $sql, \EugeneErg\PegParser\Grammar $grammar): \EugeneErg\PegParser\Nodes\Node
+    {
+        try {
+            return (new Parser($grammar))->parse($sql);
+        } catch (ParseException $e) {
+            throw new SyntaxException(
+                (string) preg_replace('/ at line \d+, column \d+/', '', $e->getMessage()),
+                $e->lineNumber,
+                $e->column,
+                $e,
+            );
+        }
+    }
+
+    /**
+     * @template T of Statement
+     * @param class-string<T> $class
+     * @return T
+     */
+    private static function expect(Statement $statement, string $class): Statement
+    {
+        if (!$statement instanceof $class) {
+            throw new SyntaxException(sprintf('Expected %s, got %s.', $class, $statement::class), 1, 1);
+        }
+
+        return $statement;
+    }
+}

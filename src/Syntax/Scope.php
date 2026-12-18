@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Syntax;
+
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Source;
+
+/**
+ * Names visible while a query is being built: its sources by alias, then the outer queries' (correlation).
+ *
+ * @internal
+ */
+final class Scope
+{
+    /** @var array<string, Source> lower-case alias => source */
+    private array $aliases = [];
+
+    /** @var list<Source> */
+    public array $sources = [];
+
+    /** @var list<Scope> scopes of subqueries written inside this one */
+    private array $children = [];
+
+    public function __construct(
+        public readonly ?SelectQuery $query = null,
+        public readonly ?Scope $parent = null,
+    ) {
+        if ($parent !== null) {
+            $parent->children[] = $this;
+        }
+    }
+
+    public function add(Source $source, ?string $alias): void
+    {
+        $this->sources[] = $source;
+
+        if ($alias !== null) {
+            $this->aliases[strtolower($alias)] = $source;
+        }
+    }
+
+    /**
+     * Own and outer names first (correlation); then names declared in subqueries written inside —
+     * their values are lifted out by the compiler, that is the point.
+     *
+     * @return list<Source> one source, none, or several when an inner name is ambiguous
+     */
+    public function find(string $alias): array
+    {
+        for ($scope = $this; $scope !== null; $scope = $scope->parent) {
+            if (isset($scope->aliases[strtolower($alias)])) {
+                return [$scope->aliases[strtolower($alias)]];
+            }
+        }
+
+        return $this->inner(strtolower($alias));
+    }
+
+    /** @return list<Source> */
+    private function inner(string $alias): array
+    {
+        $found = [];
+
+        foreach ($this->children as $child) {
+            if (isset($child->aliases[$alias])) {
+                $found[] = $child->aliases[$alias];
+            }
+
+            array_push($found, ...$child->inner($alias));
+        }
+
+        return array_values(array_unique($found, SORT_REGULAR));
+    }
+}

@@ -6,6 +6,8 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
 
 final class PostgresDialect implements Dialect
 {
@@ -21,6 +23,10 @@ final class PostgresDialect implements Dialect
 
     public function castType(SqlType $type): string
     {
+        if ($type === SqlType::Unknown) {
+            throw new PlacementException(PlacementError::TypeUnknown, 'A column of unknown type is cast.');
+        }
+
         return match ($type) {
             SqlType::Integer => 'integer',
             SqlType::Numeric => 'numeric',

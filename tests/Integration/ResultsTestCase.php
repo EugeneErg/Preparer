@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -242,6 +243,32 @@ abstract class ResultsTestCase extends TestCase
 
         $this->expectException(\PDOException::class);
         $this->rows($q);
+    }
+
+    #[TestDox('String syntax: C8 and C5 written as SQL with objects give the same rows')]
+    public function testStringSyntax(): void
+    {
+        [$users, $orders, $payments, $oi] = [new Table('users'), new Table('orders'), new Table('payments'), new Table('order_items')];
+        $ordersQ = Sql::select("SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+        $paymentsQ = Sql::select("SELECT FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
+
+        self::assertSame([['Ann', '3', '2'], ['Bob', '1', '0'], ['Cid', '0', '0']], $this->rows(Sql::select("
+            SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
+            FROM {$users} CORRELATE JOIN {$ordersQ} CORRELATE JOIN {$paymentsQ}
+        ")));
+
+        [$users, $orders] = [new Table('users'), new Table('orders')];
+        self::assertSame([['Ann', '501'], ['Ann', '502'], ['Bob', '601']], $this->rows(Sql::select("
+            SELECT {$users}.name, {$oi}.product_id AS product
+            FROM {$users}
+            JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
+            JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC LIMIT 1)
+        ")));
+
+        self::assertSame([['Ann']], $this->rows(Sql::select(
+            'SELECT u.name FROM users u WHERE EXISTS (SELECT FROM orders o WHERE o.user_id = u.id AND o.status = :status) AND u.id < 2',
+            ['status' => 'paid'],
+        )));
     }
 
     #[TestDox('C12. Values as a source')]

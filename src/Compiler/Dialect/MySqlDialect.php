@@ -6,6 +6,8 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
 
 /** MySQL 8.0. LATERAL needs 8.0.14, VALUES ROW(…) 8.0.19; below that VALUES becomes UNION ALL. */
 final class MySqlDialect implements Dialect
@@ -26,6 +28,10 @@ final class MySqlDialect implements Dialect
 
     public function castType(SqlType $type): string
     {
+        if ($type === SqlType::Unknown) {
+            throw new PlacementException(PlacementError::TypeUnknown, 'A column of unknown type is cast.');
+        }
+
         return match ($type) {
             SqlType::Integer, SqlType::Boolean => 'SIGNED',
             SqlType::Numeric => 'DECIMAL(65, 30)',
