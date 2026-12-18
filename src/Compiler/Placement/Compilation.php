@@ -2,9 +2,10 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Compiler\Postgres;
+namespace EugeneErg\Preparer\Compiler\Placement;
 
 use EugeneErg\Preparer\Compiler\CompiledQuery;
+use EugeneErg\Preparer\Compiler\Dialect\Dialect;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -41,8 +42,8 @@ use EugeneErg\Preparer\Source\Values;
 use LogicException;
 
 /**
- * One run of the PostgreSQL compiler: builds the tree, places every expression (docs/placement.md, §3)
- * and assembles the SQL.
+ * One run of the compiler: builds the tree, places every expression (docs/placement.md, §3)
+ * and assembles the SQL in the given dialect.
  *
  * Order matters: a query first resolves everything it needs (select, from/on, where, group by, having,
  * order by) — that registers the values its subqueries must lift — and only then renders the bodies of
@@ -64,6 +65,10 @@ final class Compilation
 
     /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
     private array $copies = [];
+
+    public function __construct(private readonly Dialect $dialect)
+    {
+    }
 
     public function compile(SelectQuery $root): CompiledQuery
     {
@@ -556,8 +561,12 @@ final class Compilation
             JoinType::Full => 'FULL JOIN',
         };
 
-        if ($lateral && in_array($child->joinType, [JoinType::Right, JoinType::Full], true)) {
-            throw new PlacementException(PlacementError::LateralNotSupported, 'RIGHT/FULL JOIN cannot be LATERAL.');
+        if (!$this->dialect->supportsJoin($child->joinType)) {
+            throw new PlacementException(PlacementError::JoinTypeNotSupported, sprintf('%s JOIN.', strtoupper($child->joinType->value)));
+        }
+
+        if ($lateral && (!$this->dialect->supportsLateral() || in_array($child->joinType, [JoinType::Right, JoinType::Full], true))) {
+            throw new PlacementException(PlacementError::LateralNotSupported, 'The subquery has to be LATERAL here.');
         }
 
         if ($lateral) {
@@ -587,7 +596,7 @@ final class Compilation
                     throw new PlacementException(PlacementError::UngroupedNextToAggregate, sprintf('Column "%s".', $alias));
                 }
 
-                $select[] = $this->ref($q, $value->expression) . ' AS ' . self::quote((string) $alias);
+                $select[] = $this->ref($q, $value->expression) . ' AS ' . $this->dialect->quote((string) $alias);
             }
         }
 
@@ -652,7 +661,7 @@ final class Compilation
 
         // 7. lifted columns are final now
         foreach ($q->columns as [$alias, $sql]) {
-            $select[] = $sql . ' AS ' . self::quote($alias);
+            $select[] = $sql . ' AS ' . $this->dialect->quote($alias);
         }
 
         $sql = 'SELECT ' . ($query->distinct ? 'DISTINCT ' : '') . ($select === [] ? '1' : implode(', ', $select));
@@ -666,8 +675,7 @@ final class Compilation
         $sql .= $groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $groupBy);
         $sql .= $having === [] ? '' : ' HAVING ' . implode(' AND ', $having);
         $sql .= $orderBy === [] ? '' : ' ORDER BY ' . implode(', ', $orderBy);
-        $sql .= $query->limit === null ? '' : ' LIMIT ' . $query->limit;
-        $sql .= $query->offset === 0 ? '' : ' OFFSET ' . $query->offset;
+        $sql .= $this->dialect->limitOffset($query->limit, $query->offset);
 
         return $sql;
     }
@@ -678,11 +686,11 @@ final class Compilation
         $union = $part->parent ?? throw new LogicException('A part without a union.');
         $number = array_search($part, $union->children, true) + 1;
         $select = $part->query()->getSelect();
-        $columns = $union->unionKey ? [$number . ' AS ' . self::quote('k')] : [];
+        $columns = $union->unionKey ? [$number . ' AS ' . $this->dialect->quote('k')] : [];
 
         foreach ($union->unionColumns as $name => $type) {
-            $columns[] = (isset($select[$name]) ? $this->ref($part, $select[$name]->expression) : 'CAST(NULL AS ' . self::type($type) . ')')
-                . ' AS ' . self::quote($name);
+            $columns[] = (isset($select[$name]) ? $this->ref($part, $select[$name]->expression) : 'CAST(NULL AS ' . $this->dialect->castType($type) . ')')
+                . ' AS ' . $this->dialect->quote($name);
         }
 
         return $columns;
@@ -691,12 +699,11 @@ final class Compilation
     private function renderSource(Node $node): string
     {
         $source = $node->source;
-        $alias = ' AS ' . self::quote((string) $node->alias);
+        $alias = ' AS ' . $this->dialect->quote((string) $node->alias);
 
         return match (true) {
-            $source instanceof Table => ($source->schema === null ? '' : self::quote($source->schema) . '.') . self::quote($source->name) . $alias,
-            $source instanceof Values => $this->renderValues($source) . $alias
-                . ' (' . implode(', ', array_map(self::quote(...), $source->columns)) . ')',
+            $source instanceof Table => ($source->schema === null ? '' : $this->dialect->quote($source->schema) . '.') . $this->dialect->quote($source->name) . $alias,
+            $source instanceof Values => (static fn (array $v): string => $v[0] . $alias . $v[1])($this->renderValues($source)),
             $source instanceof Union => '(' . implode(
                 $source->distinct ? ' UNION ' : ' UNION ALL ',
                 array_map($this->renderQuery(...), $node->children),
@@ -706,7 +713,8 @@ final class Compilation
         };
     }
 
-    private function renderValues(Values $values): string
+    /** @return array{string, string} */
+    private function renderValues(Values $values): array
     {
         $rows = [];
 
@@ -716,14 +724,14 @@ final class Compilation
             foreach ($row as $value) {
                 $param = $this->param($value);
                 $cells[] = $i === 0
-                    ? 'CAST(' . $param . ' AS ' . self::type($value === null ? SqlType::String : SqlType::ofValue($value)) . ')'
+                    ? 'CAST(' . $param . ' AS ' . $this->dialect->castType($value === null ? SqlType::String : SqlType::ofValue($value)) . ')'
                     : $param;
             }
 
-            $rows[] = '(' . implode(', ', $cells) . ')';
+            $rows[] = $cells;
         }
 
-        return '(VALUES ' . implode(', ', $rows) . ')';
+        return $this->dialect->values($rows, $values->columns);
     }
 
     private function renderFunction(Node $q, FunctionCall $call): string
@@ -747,14 +755,14 @@ final class Compilation
             $call instanceof Plus => "$args[0] + $args[1]",
             $call instanceof Minus => "$args[0] - $args[1]",
             $call instanceof Times => "$args[0] * $args[1]",
-            $call instanceof Divide => "CAST($args[0] AS numeric) / $args[1]",
+            $call instanceof Divide => $this->dialect->divide($args[0], $args[1]),
             default => throw new LogicException('No PostgreSQL rendering for ' . $call::class),
         };
     }
 
     private function column(Node $node, string $name): string
     {
-        return self::quote((string) $node->alias) . '.' . self::quote($name);
+        return $this->dialect->quote((string) $node->alias) . '.' . $this->dialect->quote($name);
     }
 
     private function param(int|float|string|bool|null $value): string
@@ -773,26 +781,11 @@ final class Compilation
             function (array $m) use (&$params): string {
                 $params[] = $this->params[(int) $m[1]];
 
-                return '$' . count($params);
+                return $this->dialect->placeholder(count($params));
             },
             $sql,
         );
 
         return new CompiledQuery($sql, $params);
-    }
-
-    private static function quote(string $identifier): string
-    {
-        return '"' . str_replace('"', '""', $identifier) . '"';
-    }
-
-    private static function type(SqlType $type): string
-    {
-        return match ($type) {
-            SqlType::Integer => 'integer',
-            SqlType::Numeric => 'numeric',
-            SqlType::String => 'text',
-            SqlType::Boolean => 'boolean',
-        };
     }
 }

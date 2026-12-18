@@ -17,6 +17,7 @@ enum PlacementError: string
     case NoSuchUnionColumn = 'E8';
     case AutoColumnInDistinctUnion = 'E9';
     case CorrelateFieldWithoutLimitOne = 'E10';
+    case JoinTypeNotSupported = 'E11';
 
     public function hint(): string
     {
@@ -27,10 +28,11 @@ enum PlacementError: string
             self::LiftThroughDistinctOrGroup => 'Group or aggregate the value before using it outside.',
             self::UngroupedNextToAggregate => 'Add the value to groupBy() or aggregate it.',
             self::AggregateInsideOwnContext => 'An aggregate cannot be used inside the query it counts.',
-            self::LateralNotSupported => 'This dialect has no LATERAL; rewrite the query.',
+            self::LateralNotSupported => 'LATERAL is needed here, but the dialect (or RIGHT/FULL JOIN) does not allow it; rewrite the query.',
             self::NoSuchUnionColumn => 'No part of the union selects this column.',
             self::AutoColumnInDistinctUnion => 'Select the column in the union parts explicitly, or use UNION ALL.',
             self::CorrelateFieldWithoutLimitOne => 'Add limit: 1 to the subquery or aggregate the value.',
+            self::JoinTypeNotSupported => 'The dialect has no such join (MySQL has no FULL JOIN).',
         };
     }
 }

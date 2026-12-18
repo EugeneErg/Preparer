@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Compiler\Postgres;
+namespace EugeneErg\Preparer\Compiler\Placement;
 
 /**
  * How a subquery is attached to its parent (docs/placement.md, П3).
