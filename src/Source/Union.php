@@ -51,6 +51,15 @@ final class Union implements Source
         return self::compared(SetOperator::Except, $distinct, ...$parts);
     }
 
+    /** @internal another object for the same union: a handle of it inside a query copy */
+    public function twin(): self
+    {
+        $twin = new self($this->distinct, ...$this->parts);
+        $twin->operator = $this->operator;
+
+        return $twin;
+    }
+
     public function getOperator(): SetOperator
     {
         return $this->operator;

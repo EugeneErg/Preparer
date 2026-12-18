@@ -13,7 +13,15 @@ use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
 use EugeneErg\Preparer\Expression\Exists;
+use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Union;
+use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Source\View;
+use InvalidArgumentException;
+use LogicException;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -29,6 +37,10 @@ use EugeneErg\Preparer\Type\NumericType;
 final class SelectQuery implements Source, Statement
 {
     use Embeddable;
+
+    private const COPY = 'copy';
+    private const REUSE = 'reuse';
+    private const HANDLE = 'handle';
 
     /** @var list<Join> */
     private array $joins = [];
@@ -51,6 +63,14 @@ final class SelectQuery implements Source, Statement
     /** @var array{LockMode, LockWait, list<Source>}|null */
     private ?array $lock = null;
 
+    /** For an occurrence (copy, reuse) or a handle (of()): the query it stands for. */
+    private ?self $origin = null;
+
+    private ?string $role = null;
+
+    /** @var array<int, Source> for an occurrence: source id inside the origin => its handle here */
+    private array $handles = [];
+
     public function __construct(
         public readonly bool $distinct = false,
         public readonly ?int $limit = null,
@@ -58,8 +78,100 @@ final class SelectQuery implements Source, Statement
     ) {
     }
 
+    /**
+     * The same query, evaluated once more: as if it were written twice in SQL (docs/queries.md, §1).
+     * A query that gives the same rows each time is still written once, in WITH; one with randomness
+     * (Sql::random(), limit without a full order…) is written twice, and the rows may differ.
+     * Its sources: of($orders); its aggregates and windows: $copy->count(), $copy->window().
+     * It follows later changes of this query and is itself read-only.
+     */
+    public function copy(): self
+    {
+        return $this->occurrence(self::COPY);
+    }
+
+    /**
+     * The very rows of this query, read once more: computed once (WITH) and read in both places,
+     * also when the query has randomness. Where WITH cannot hold the query (it reads its outside) and
+     * the rows could differ, the compiler refuses (E15) instead of computing it twice.
+     */
+    public function reuse(): self
+    {
+        return $this->occurrence(self::REUSE);
+    }
+
+    /**
+     * A source of this query as seen inside this occurrence: $copy->of($orders)->total.
+     * On the query itself, the source itself.
+     *
+     * @template T of Source
+     * @param T $source
+     * @return T
+     */
+    public function of(Source $source): Source
+    {
+        if ($this->origin === null || $this->role === self::HANDLE) {
+            return $source;
+        }
+
+        $id = spl_object_id($source);
+
+        if (isset($this->handles[$id])) {
+            /** @var T */
+            return $this->handles[$id];
+        }
+
+        if (!in_array($source, Walk::allSources($this->origin), true) || $source === $this->origin) {
+            throw new InvalidArgumentException('of() takes a source from inside the copied query.');
+        }
+
+        /** @var T */
+        return $this->handles[$id] = $this->handleFor($source);
+    }
+
+    private function handleFor(Source $source): Source
+    {
+        return match (true) {
+            $source instanceof Table => $source->copy(),
+            $source instanceof View => new View($source->getName(), $source->getQuery(), $source->getSchema(), $source->isMaterialized()),
+            $source instanceof Values => new Values(...$source->rows),
+            $source instanceof Union => $source->twin(),
+            $source instanceof Recursive => $source->reuse(),
+            $source instanceof self => self::handleOf($source),
+            default => throw new InvalidArgumentException('of() does not know ' . $source::class . '.'),
+        };
+    }
+
+    /** @internal the query an occurrence or a handle stands for */
+    public function getOrigin(): ?self
+    {
+        return $this->origin;
+    }
+
+    /** @internal */
+    public function isReuse(): bool
+    {
+        return $this->role === self::REUSE;
+    }
+
+    /** @internal a handle from of(): it stands for its origin inside an occurrence, it is not one itself */
+    public function isHandle(): bool
+    {
+        return $this->role === self::HANDLE;
+    }
+
+    /**
+     * @internal
+     * @return array<int, Source> source id inside the origin => handle
+     */
+    public function getHandles(): array
+    {
+        return $this->handles;
+    }
+
     public function from(Source $source, ?BooleanType $on = null, JoinType $joinType = JoinType::Inner): self
     {
+        $this->assertOwn();
         $this->joins[] = new Join($source, $joinType, $on?->expression);
 
         return $this;
@@ -68,6 +180,7 @@ final class SelectQuery implements Source, Statement
     /** A condition on an aggregate of this query goes to HAVING by itself (П5). */
     public function where(BooleanType $condition): self
     {
+        $this->assertOwn();
         $this->where[] = $condition;
 
         return $this;
@@ -75,6 +188,7 @@ final class SelectQuery implements Source, Statement
 
     public function having(BooleanType $condition): self
     {
+        $this->assertOwn();
         $this->having[] = $condition;
 
         return $this;
@@ -82,6 +196,7 @@ final class SelectQuery implements Source, Statement
 
     public function groupBy(AbstractType ...$values): self
     {
+        $this->assertOwn();
         array_push($this->groupBy, ...array_values($values));
 
         return $this;
@@ -89,6 +204,7 @@ final class SelectQuery implements Source, Statement
 
     public function orderBy(AbstractType $value, bool $desc = false): self
     {
+        $this->assertOwn();
         $this->orderBy[] = new Order($value->expression, $desc);
 
         return $this;
@@ -97,6 +213,7 @@ final class SelectQuery implements Source, Statement
     /** @param array<string, AbstractType> $values alias => value */
     public function select(array $values): self
     {
+        $this->assertOwn();
         $this->select = array_merge($this->select, $values);
 
         return $this;
@@ -152,6 +269,7 @@ final class SelectQuery implements Source, Statement
      */
     public function lock(LockMode $mode = LockMode::Update, LockWait $wait = LockWait::Wait, Source ...$of): self
     {
+        $this->assertOwn();
         $this->lock = [$mode, $wait, array_values($of)];
 
         return $this;
@@ -160,7 +278,7 @@ final class SelectQuery implements Source, Statement
     /** @return array{LockMode, LockWait, list<Source>}|null */
     public function getLock(): ?array
     {
-        return $this->lock;
+        return $this->origin?->getLock() ?? $this->lock;
     }
 
     /** A window over the rows of this query, for row numbers, ranks, running totals (docs/queries.md, §3). */
@@ -172,36 +290,65 @@ final class SelectQuery implements Source, Statement
     /** @return list<Join> */
     public function getJoins(): array
     {
-        return $this->joins;
+        return $this->origin?->getJoins() ?? $this->joins;
     }
 
     /** @return list<BooleanType> */
     public function getWhere(): array
     {
-        return $this->where;
+        return $this->origin?->getWhere() ?? $this->where;
     }
 
     /** @return list<BooleanType> */
     public function getHaving(): array
     {
-        return $this->having;
+        return $this->origin?->getHaving() ?? $this->having;
     }
 
     /** @return list<AbstractType> */
     public function getGroupBy(): array
     {
-        return $this->groupBy;
+        return $this->origin?->getGroupBy() ?? $this->groupBy;
     }
 
     /** @return list<Order> */
     public function getOrderBy(): array
     {
-        return $this->orderBy;
+        return $this->origin?->getOrderBy() ?? $this->orderBy;
     }
 
     /** @return array<string, AbstractType> */
     public function getSelect(): array
     {
-        return $this->select;
+        return $this->origin?->getSelect() ?? $this->select;
+    }
+
+    private function occurrence(string $role): self
+    {
+        if ($this->origin !== null) {
+            throw new LogicException('copy() and reuse() are taken from the query itself, not from its copy.');
+        }
+
+        $occurrence = new self($this->distinct, $this->limit, $this->offset);
+        $occurrence->origin = $this;
+        $occurrence->role = $role;
+
+        return $occurrence;
+    }
+
+    private static function handleOf(self $query): self
+    {
+        $handle = new self($query->distinct, $query->limit, $query->offset);
+        $handle->origin = $query;
+        $handle->role = self::HANDLE;
+
+        return $handle;
+    }
+
+    private function assertOwn(): void
+    {
+        if ($this->origin !== null) {
+            throw new LogicException('A copy follows its query and is not changed itself: change the query.');
+        }
     }
 }

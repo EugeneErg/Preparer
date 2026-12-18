@@ -15,7 +15,7 @@ use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
-use EugeneErg\Preparer\Source\Cte;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Sql;
@@ -79,35 +79,59 @@ abstract class QueriesResultsTestCase extends TestCase
         ]);
     }
 
-    #[TestDox('WITH: one entry joined twice; WITH RECURSIVE: the chain of bosses')]
+    #[TestDox('A query read twice (copy) through one WITH; WITH RECURSIVE: the chain of bosses')]
     public function testCte(): void
     {
         $staff = self::staff();
-        $grouped = (new SelectQuery())->from($staff)->groupBy($staff->team);
-        $teams = Cte::of($grouped->select(['team' => $staff->team, 'people' => $grouped->count()]));
+        $teams = (new SelectQuery())->from($staff)->groupBy($staff->team);
+        $teams->select(['team' => $staff->team, 'people' => $teams->count()]);
         $other = $teams->copy();
+        $otherStaff = $other->of($staff);
         $query = (new SelectQuery())->from($teams)
-            ->from($other, $other->team->notEquals($teams->team))
-            ->select(['team' => $teams->team, 'other' => $other->team, 'diff' => $teams->getInteger('people')->minus($other->getInteger('people'))])
-            ->orderBy($teams->team);
+            ->from($other, $otherStaff->team->notEquals($staff->team))
+            ->select(['team' => $staff->team, 'other' => $otherStaff->team, 'diff' => $teams->count()->minus($other->count())])
+            ->orderBy($staff->team);
         self::assertSame(
             [['team' => 'a', 'other' => 'b', 'diff' => 1], ['team' => 'b', 'other' => 'a', 'diff' => -1]],
             $this->db()->fetchAll($query),
         );
 
         $staff = self::staff();
-        $chain = Cte::recursive(
+        $chain = Recursive::of(
             (new SelectQuery())->from($staff)->where($staff->name->equals('Jr'))
                 ->select(['id' => $staff->id, 'boss_id' => $staff->boss_id, 'depth' => Sql::value(0)]),
-            static function (Cte $chain): SelectQuery {
+            static function (Recursive $chain): SelectQuery {
                 $boss = self::staff();
 
-                return (new SelectQuery())->from($boss)->from($chain, $boss->id->equals($chain->boss_id))
+                return (new SelectQuery())->from($boss)->from($chain, $boss->id->equals($chain->getInteger('boss_id')))
                     ->select(['depth' => $chain->getInteger('depth')->plus(1), 'id' => $boss->id, 'boss_id' => $boss->boss_id]);
             },
         );
-        $query = (new SelectQuery())->from($chain)->select(['id' => $chain->id, 'depth' => $chain->depth])->orderBy($chain->depth);
+        $query = (new SelectQuery())->from($chain)->select(['id' => $chain->getInteger('id'), 'depth' => $chain->getInteger('depth')])
+            ->orderBy($chain->getInteger('depth'));
         self::assertSame([['id' => 3, 'depth' => 0], ['id' => 2, 'depth' => 1], ['id' => 1, 'depth' => 2]], $this->db()->fetchAll($query));
+    }
+
+    #[TestDox('A random draw: copy() draws again, reuse() reads the same draw')]
+    public function testCopyAndReuse(): void
+    {
+        $draws = static function (bool $same): SelectQuery {
+            $staff = self::staff();
+            $draw = (new SelectQuery(limit: 1))->from($staff)->orderBy(Sql::random())->select(['id' => $staff->id]);
+            $again = $same ? $draw->reuse() : $draw->copy();
+
+            return (new SelectQuery())->from($draw)->from($again)->select(['a' => $staff->id, 'b' => $again->of($staff)->id]);
+        };
+        $differ = 0;
+
+        for ($i = 0; $i < 40; ++$i) {
+            $row = $this->db()->fetchOne($draws(true)) ?? [];
+            self::assertSame($row['a'] ?? null, $row['b'] ?? false, 'reuse() read another draw');
+            $row = $this->db()->fetchOne($draws(false)) ?? [];
+            $differ += ($row['a'] ?? null) === ($row['b'] ?? null) ? 0 : 1;
+        }
+
+        self::assertGreaterThan(0, $differ, 'copy() never drew again in 40 tries of 1 out of 5');
     }
 
     #[TestDox('INTERSECT and EXCEPT, DISTINCT and ALL; MySQL before 8.0.31 by [NOT] EXISTS')]
