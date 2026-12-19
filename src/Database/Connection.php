@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Database;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
@@ -32,6 +33,11 @@ final class Connection
 
     /** @var list<string|null> what begin() opened, innermost last: null — the transaction, else a savepoint */
     private array $levels = [];
+
+    /** A cursor not read to its end: the connection is its until then (docs/queries.md, streaming). */
+    private bool $streaming = false;
+
+    private int $cursors = 0;
 
     public function __construct(
         private readonly PDO $pdo,
@@ -97,6 +103,156 @@ final class Connection
         }
 
         return $types;
+    }
+
+    /**
+     * The rows one by one, from one snapshot of the database, not all in memory at once. PostgreSQL: a
+     * server cursor read $batch rows at a time inside a transaction (the one open, or its own); MySQL: the
+     * result streamed unbuffered. Until it is read to its end (or the loop is left), the connection is the
+     * cursor's: another query through it is an error, not lost rows.
+     *
+     * @template T of object
+     * @param array<string, int|float|string|bool|null> $bind
+     * @param class-string<T>|null $class
+     * @return ($class is null ? \Generator<int, array<string, mixed>> : \Generator<int, T>)
+     */
+    public function cursor(Statement|CompiledQuery $statement, array $bind = [], ?string $class = null, int $batch = 1000): \Generator
+    {
+        $compiled = $this->prepare($statement, $bind);
+
+        if (!$statement instanceof SelectQuery && !$statement instanceof CompiledQuery) {
+            throw new LogicException('A cursor reads a SELECT.');
+        }
+
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'pgsql') {
+            // on the connection, not the statement: the statement option does not stream with emulated prepares
+            $buffered = $this->pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
+            $this->pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+
+            try {
+                $result = $this->run($compiled);
+            } finally {
+                $this->pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buffered);
+            }
+
+            $this->streaming = true;
+
+            try {
+                $types = $this->resultTypes($result, $compiled->columns);
+
+                while (($row = $result->fetch(PDO::FETCH_ASSOC)) !== false) {
+                    /** @var array<string, mixed> $row */
+                    $typed = Types::row($row, $types);
+                    yield $class === null ? $typed : $this->map($typed, $class);
+                }
+            } finally {
+                $result->closeCursor();
+                $this->streaming = false;
+            }
+
+            return;
+        }
+
+        $name = 'preparer_cursor_' . ++$this->cursors;
+        $own = !$this->pdo->inTransaction();
+
+        if ($own) {
+            $this->begin(readOnly: true);
+        }
+
+        $done = false;
+
+        try {
+            $this->run(new CompiledQuery('DECLARE ' . $name . ' NO SCROLL CURSOR FOR ' . $compiled->sql, $compiled->params));
+            $fetch = new CompiledQuery(sprintf('FETCH %d FROM %s', max(1, $batch), $name), [], $compiled->columns);
+
+            while (true) {
+                $result = $this->run($fetch);
+                $types = $this->resultTypes($result, $compiled->columns);
+                $count = 0;
+                $this->streaming = true;
+
+                try {
+                    while (($row = $result->fetch(PDO::FETCH_ASSOC)) !== false) {
+                        $count++;
+                        /** @var array<string, mixed> $row */
+                        $typed = Types::row($row, $types);
+                        yield $class === null ? $typed : $this->map($typed, $class);
+                    }
+                } finally {
+                    $this->streaming = false;
+                }
+
+                if ($count < $batch) {
+                    break;
+                }
+            }
+
+            $this->statement('CLOSE ' . $name);
+            $done = true;
+        } finally {
+            if ($own) {
+                $done ? $this->commit() : $this->rollBack(); // left early: the cursor goes with the transaction
+            } elseif (!$done && $this->pdo->inTransaction()) {
+                try {
+                    $this->statement('CLOSE ' . $name);
+                } catch (\Throwable) {
+                    // the transaction is failed already; it closes the cursor itself
+                }
+            }
+        }
+    }
+
+    /**
+     * The rows one by one, in portions of $size by a unique, NOT NULL key of the query: WHERE key > the
+     * last one ORDER BY key LIMIT $size, again and again. No long transaction and the connection is free
+     * between portions — but it is not one snapshot: rows changed meanwhile may come or go.
+     *
+     * @template T of object
+     * @param array<string, int|float|string|bool|null> $bind
+     * @param class-string<T>|null $class
+     * @return ($class is null ? \Generator<int, array<string, mixed>> : \Generator<int, T>)
+     */
+    public function chunks(\EugeneErg\Preparer\Query\SelectQuery $query, \EugeneErg\Preparer\Type\AbstractType $by, int $size = 1000, array $bind = [], ?string $class = null): \Generator
+    {
+        $field = $by->expression;
+        $column = $field instanceof \EugeneErg\Preparer\Expression\Field && $field->source instanceof \EugeneErg\Preparer\Source\Table
+            ? ($field->source->getColumns()[$field->name] ?? null)
+            : null;
+
+        if ($column === null || $column->nullable || !($column->primaryKey || $column->unique)) {
+            throw new LogicException('chunks() goes by a unique NOT NULL column of a described table; for anything else use cursor().');
+        }
+
+        if ($query->getSelect() === []) {
+            throw new LogicException('chunks() needs the query\'s select list.');
+        }
+
+        $key = 'preparer_key';
+        $page = static function (bool $first) use ($query, $by, $size, $key): \EugeneErg\Preparer\Query\SelectQuery {
+            $outer = (new \EugeneErg\Preparer\Query\SelectQuery(limit: $size))->from($query);
+            // the query's own values, taken out of it by the compiler (objects, not aliases)
+            $select = $query->getSelect();
+            $select[$key] = $by;
+            $outer->select($select)->orderBy($by);
+
+            return $first ? $outer : $outer->where(new \EugeneErg\Preparer\Type\BooleanType(
+                new \EugeneErg\Preparer\Expression\Function\Greater($by->expression, new \EugeneErg\Preparer\Expression\Param($key)),
+            ));
+        };
+        $first = $this->compile($page(true));
+        $next = $this->compile($page(false));
+        $last = null;
+
+        do {
+            $rows = $this->fetchAll($last === null ? $first : $next, $last === null ? $bind : [...$bind, $key => $last]);
+
+            foreach ($rows as $row) {
+                $last = $row[$key];
+                unset($row[$key]);
+                yield $class === null ? $row : $this->map($row, $class);
+            }
+        } while (count($rows) === $size);
     }
 
     /**
@@ -303,6 +459,10 @@ final class Connection
 
     private function run(CompiledQuery $compiled): PDOStatement
     {
+        if ($this->streaming) {
+            throw new LogicException('A cursor of this connection is not read to its end: finish it (or break out of its loop) first.');
+        }
+
         try {
             $statement = $this->pdo->prepare($compiled->sql);
 
