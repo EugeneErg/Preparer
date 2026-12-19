@@ -74,6 +74,7 @@ use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Source\View;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\JsonType;
 
 /**
  * Turns the parse tree of SqlGrammar into the same objects the API builds by hand.
@@ -729,13 +730,22 @@ final class Builder
             'and' => count($parts) === 1 ? $this->expr($parts[0], $scope) : new AllOf(...$this->each($parts, $scope)),
             'not' => count($this->tokens($node, 'negate')) % 2 === 1 ? new Not($this->expr($parts[0], $scope)) : $this->expr($parts[0], $scope),
             'compare' => $this->compare($node, $scope),
+            'access' => $this->access($node, $scope),
             'sum', 'product' => $this->arithmetic($node, $scope),
+            'jsonValue' => $this->jsonValue($node, $scope),
+            'jsonExists' => $this->jsonExists($node, $scope),
+            'jsonRefused' => throw $this->error($node, match (strtolower($this->token($node, 'function')->value)) {
+                'json_query' => 'JSON_QUERY is not supported yet: read a part of JSON by ->, a scalar by JSON_VALUE.',
+                'json_contains' => "JSON_CONTAINS is MySQL's: compare as JSON, x -> 'tags' = CAST('[1, 2]' AS jsonb).",
+                default => "JSON_VALUE(json, '\$.a.b' RETURNING type ERROR ON ERROR) reads a scalar, json -> 'a' -> 'b' a part of JSON.",
+            }),
             'unary' => $this->unary($node, $parts, $scope),
             'paren' => $this->expr($parts[0], $scope),
             'exists' => $this->exists($node, $scope),
             'window' => $this->window($node, $scope),
             'call' => $this->call($node, $scope),
-            'cast' => new Call(Func::Cast, $this->castType($node), $this->castType($node)->value, $this->expr($parts[0], $scope)),
+            'cast' => $this->jsonCast($node, $this->expr($parts[0], $scope), $this->castType($node))
+                ?? new Call(Func::Cast, $this->castType($node), $this->castType($node)->value, $this->expr($parts[0], $scope)),
             'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->each($parts, $scope)),
             'substringFrom' => new Call(Func::Substring, SqlType::String, null, ...$this->each($parts, $scope)),
             'timestampdiff' => $this->diff($node, strtolower($this->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope)),
@@ -781,6 +791,13 @@ final class Builder
 
         if ($node->get('isNull') !== null) {
             return $node->get('isNot') !== null ? new Not(new IsNull($left)) : new IsNull($left);
+        }
+
+        if ($node->get('isJson') !== null) {
+            $shape = $node->get('shape');
+            $isJson = new Call(Func::IsJson, SqlType::Boolean, strtolower($shape instanceof Token ? $shape->value : 'value'), $left);
+
+            return $node->get('isNot') !== null ? new Not($isJson) : $isJson;
         }
 
         foreach (['in', 'like', 'ilike', 'regexp', 'between'] as $name) {
@@ -897,7 +914,7 @@ final class Builder
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
-            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4],
+            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -926,6 +943,7 @@ final class Builder
             'power', 'sqrt' => $call(Func::from($name), SqlType::Float, ...$arguments),
             'sign', 'grouping' => $call(Func::from($name), SqlType::Integer, ...$arguments),
             'date_trunc' => new Call(Func::DateTrunc, SqlType::DateTime, $this->unit($node, $first)->value, $arguments[1]),
+            'jsonb_typeof', 'json_typeof' => (new JsonType($this->json($node, $first)))->kind()->expression,
             'regexp_like' => new Call(Func::RegexMatch, SqlType::Boolean, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
             'regexp_substr' => new Call(Func::RegexSubstr, SqlType::String, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
             'regexp_replace' => new Call(
@@ -978,7 +996,8 @@ final class Builder
         $value = $this->expr($parts[0], $scope);
 
         foreach (array_slice($parts, 1) as $cast) {
-            $value = $this->pgCast($value, self::typeOfName($this->token($cast, 'type')->value));
+            $type = self::typeOfName($this->token($cast, 'type')->value);
+            $value = $this->jsonCast($cast, $value, $type) ?? $this->pgCast($value, $type);
         }
 
         return $node->get('minus') !== null ? self::negate($value) : $value;
@@ -1007,6 +1026,121 @@ final class Builder
         return $type === SqlType::Unknown || $value->sqlType() === $type || ($value->sqlType() === SqlType::Unknown && $value instanceof Field)
             ? $value
             : new Call(Func::Cast, $type, $type->value, $value);
+    }
+
+    /**
+     * json -> 'key' -> 0 of PostgreSQL. A key that starts with $ looks like MySQL's path, which means another
+     * thing there: refused, the key is read by ->get() in objects.
+     */
+    private function access(Node $node, Scope $scope): Expression
+    {
+        $parts = $this->nodes($node);
+        $value = $this->expr($parts[0], $scope);
+
+        foreach (array_slice($parts, 1) as $arrow) {
+            $operator = $this->token($arrow, 'arrow')->value;
+            $step = $this->expr($this->nodes($arrow)[0], $scope);
+
+            if ($operator !== '->') {
+                throw $this->error($arrow, $operator === '->>'
+                    ? "->> gives the text of any value, which the databases write differently: JSON_VALUE(json, '\$.key' RETURNING text ERROR ON ERROR)."
+                    : "#> and #>> are not supported: json -> 'a' -> 'b', or JSON_VALUE(json, '\$.a.b' RETURNING type ERROR ON ERROR).");
+            }
+
+            if (!$step instanceof Literal || !(is_int($step->value) || is_string($step->value))) {
+                throw $this->error($arrow, "After -> comes a key in quotes or an index: json -> 'user' -> 0.");
+            }
+
+            if (is_string($step->value) && str_starts_with($step->value, '$')) {
+                throw $this->error($arrow, "->'\$…' is a key named so in PostgreSQL and a path in MySQL: JSON_VALUE(json, '\$.a' …) reads a path.");
+            }
+
+            $value = (new JsonType($this->json($arrow, $value)))->get($step->value)->expression;
+        }
+
+        return $value;
+    }
+
+    /** The value as JSON: JSON stays, a column of unknown type is read as JSON; text needs CAST(x AS jsonb). */
+    private function json(Node $node, Expression $value): Expression
+    {
+        return match ($value->sqlType()) {
+            SqlType::Json => $value,
+            SqlType::Unknown => new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $value),
+            default => throw $this->error($node, 'This is not JSON: text is read as JSON by CAST(x AS jsonb).'),
+        };
+    }
+
+    /**
+     * A cast of JSON as PostgreSQL casts jsonb: ::numeric and ::boolean of a value of that kind (another kind
+     * fails), ::integer and ::float through the number, ::text its JSON text; null when the value is not JSON.
+     */
+    private function jsonCast(Node $node, Expression $value, SqlType $type): ?Expression
+    {
+        if ($value->sqlType() !== SqlType::Json) {
+            return null;
+        }
+
+        $json = new JsonType($value);
+
+        return match ($type) {
+            SqlType::Numeric => $json->number()->expression,
+            SqlType::Integer => $json->number()->toInteger()->expression,
+            SqlType::Float => new Call(Func::Cast, SqlType::Float, SqlType::Float->value, $json->number()->expression),
+            SqlType::Boolean => $json->bool()->expression,
+            SqlType::Json, SqlType::Unknown => $value,
+            SqlType::String => new Call(Func::Cast, SqlType::String, SqlType::String->value, $value),
+            SqlType::DateTime => throw $this->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
+        };
+    }
+
+    /** JSON_VALUE of the standard; ON ERROR is written: the standard's default is NULL, ours would be an error. */
+    private function jsonValue(Node $node, Scope $scope): Expression
+    {
+        $onEmpty = $node->get('onEmpty');
+
+        if ($onEmpty instanceof Token && !preg_match('/^null\b/i', trim($onEmpty->value))) {
+            throw $this->error($node, 'Only NULL ON EMPTY (the default) is supported: no value at the path is NULL.');
+        }
+
+        $onError = $node->get('onError');
+
+        if (!$onError instanceof Token || preg_match('/^default\b/i', trim($onError->value))) {
+            throw $this->error($node, 'JSON_VALUE needs ERROR ON ERROR or NULL ON ERROR: the standard\'s default (NULL) would hide what is wrong.');
+        }
+
+        $typeToken = $node->get('type');
+        $type = $typeToken instanceof Token ? self::typeOfName($typeToken->value) : SqlType::String;
+
+        return $this->pathOf($node, $scope, fn (JsonType $json, string $path): AbstractType => $json->value(
+            $path,
+            $type === SqlType::Unknown ? SqlType::String : $type,
+            nullOnError: str_starts_with(strtolower(trim($onError->value)), 'null'),
+        ));
+    }
+
+    /** JSON_EXISTS, FALSE ON ERROR — the standard's default, the only one supported. */
+    private function jsonExists(Node $node, Scope $scope): Expression
+    {
+        $onError = $node->get('onError');
+
+        if ($onError instanceof Token && !preg_match('/^false\b/i', trim($onError->value))) {
+            throw $this->error($node, 'Only FALSE ON ERROR (the default) is supported in JSON_EXISTS.');
+        }
+
+        return $this->pathOf($node, $scope, fn (JsonType $json, string $path): AbstractType => $json->exists($path));
+    }
+
+    /** @param callable(JsonType, string): AbstractType $read */
+    private function pathOf(Node $node, Scope $scope, callable $read): Expression
+    {
+        $path = str_replace("''", "'", $this->token($node, 'path')->groups['value'] ?? '');
+
+        try {
+            return $read(new JsonType($this->json($node, $this->expr($this->nodes($node)[0], $scope))), $path)->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
     }
 
     private static function negate(Expression $value): Expression
@@ -1051,6 +1185,7 @@ final class Builder
             'float', 'real', 'double', 'double precision' => SqlType::Float,
             'boolean', 'bool' => SqlType::Boolean,
             'timestamp', 'datetime', 'date' => SqlType::DateTime,
+            'json', 'jsonb' => SqlType::Json,
             default => SqlType::String,
         };
     }
@@ -1058,7 +1193,7 @@ final class Builder
     /** The node itself under single-child wrappers (a term of a sum or product, a unary without minus). */
     private function unwrap(Node $node): Node
     {
-        while (in_array($node->name, ['or', 'and', 'not', 'compare', 'sum', 'product', 'unary', 'paren'], true)
+        while (in_array($node->name, ['or', 'and', 'not', 'compare', 'access', 'sum', 'product', 'unary', 'paren'], true)
             && count($this->nodes($node)) >= 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null
             && ($node->name === 'unary' || count($this->nodes($node)) === 1)) {
             $node = $this->nodes($node)[0];

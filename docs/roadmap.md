@@ -6,9 +6,10 @@
 4. ~~Строковая форма для всего~~ — docs/syntax.md.
 5. ~~Функции и агрегаты, ROLLUP / CUBE / GROUPING SETS~~ — docs/functions.md.
 6. ~~Чтение схемы из базы в объекты Table~~ — docs/ddl.md. Миграции — отдельным пакетом.
-   Дальше по типам, каждый своим PR: `interval`, массивы, `inet`/`cidr`, `SET`, диапазоны, `xml`; ~~JSON-операции в объектах~~ (docs/functions.md), JSON в строковой форме (`->`, `->>`, `JSON_EXTRACT`); генерация классов таблиц из схемы.
+   Дальше по типам, каждый своим PR: `interval`, массивы, `inet`/`cidr`, `SET`, диапазоны, `xml`; ~~JSON~~ (docs/functions.md; `JSON_QUERY`, `JSON_TABLE`, джокеры в путях — позже); генерация классов таблиц из схемы.
 7. ~~Потоковое чтение результата~~ — `cursor()`, `chunks()`: docs/queries.md.
 8. Остальное DDL и права по мере надобности.
+9. Строковая форма по правилу С5 (docs/syntax.md): стандарт, затем PostgreSQL, затем свои имена; MySQL-записи (`REGEXP`, `group_concat`, `datediff`, `timestampdiff`, `INTERVAL 1 DAY`…) уходят.
 
 ## Отложено
 
