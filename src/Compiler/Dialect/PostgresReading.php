@@ -98,6 +98,19 @@ trait PostgresReading
         };
     }
 
+    public function resultType(array $meta): SqlType
+    {
+        return match ($meta['native_type'] ?? null) {
+            'int2', 'int4', 'int8' => SqlType::Integer,
+            'numeric' => SqlType::Numeric,
+            'float4', 'float8' => SqlType::Float,
+            'bool' => SqlType::Boolean,
+            'date', 'timestamp', 'timestamptz' => SqlType::DateTime,
+            'text', 'varchar', 'bpchar', 'name', 'uuid', 'json', 'jsonb', 'citext', 'macaddr', 'inet', 'time', 'timetz' => SqlType::String,
+            default => SqlType::Unknown, // arrays, intervals, ranges, money: their own types, later
+        };
+    }
+
     public function readDefault(array $column, ColumnType $type, Table $table): ?Expression
     {
         $text = $column['default'];

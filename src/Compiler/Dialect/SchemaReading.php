@@ -47,6 +47,14 @@ interface SchemaReading
     /** A CHECK as the database wrote it, over the columns of $table; RawSql where the syntax does not take it. */
     public function readCondition(string $sql, Table $table): Expression;
 
+    /**
+     * How a column of a result behaves, by what the driver says of it (PDOStatement::getColumnMeta());
+     * Unknown where it does not say enough — the value then comes as the driver gave it.
+     *
+     * @param array<string, mixed> $meta
+     */
+    public function resultType(array $meta): \EugeneErg\Preparer\Enum\SqlType;
+
     /** The type with a range CHECK (typeCheck()) folded back into it, or null when the check is not one of ours. */
     public function readRange(ColumnType $type, string $check): ?ColumnType;
 }
