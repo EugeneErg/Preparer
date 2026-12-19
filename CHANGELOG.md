@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Typed parameters: `Sql::param('min', SqlType::Integer)` is a number in the object API (`$t->salary->greater(…)`), and `bind()` refuses a value of another kind (`'5'` for an integer) instead of converting it. Without a type the parameter stays as before.
+
 - Streaming: `$db->cursor($q)` — rows one by one from one snapshot (PostgreSQL: a server cursor in a transaction; MySQL: unbuffered), `$db->chunks($q, by: $key)` — portions by a unique key with no long transaction. While a cursor is not read to its end, another query through the connection is an error, not lost rows: docs/queries.md.
 
 - Several rows at once: an insert from `Values` is written as `INSERT … VALUES (…), (…)` (the columns by its keys when `set()` is not given), with upserts and RETURNING; `VALUES (…), (…)` in the string syntax. A cell of `Values` may be an expression that reads no source (`Sql::now()`). An expression over the row stays `INSERT … SELECT`.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -253,7 +254,8 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testCursor(): void
     {
         $staff = self::staff();
-        $q = \EugeneErg\Preparer\Sql::select("SELECT name, salary FROM {$staff} WHERE salary > :min ORDER BY id");
+        $q = (new SelectQuery())->from($staff)->where($staff->salary->greater(\EugeneErg\Preparer\Sql::param('min', SqlType::Integer)))
+            ->select(['name' => $staff->name, 'salary' => $staff->salary])->orderBy($staff->id);
         $rows = iterator_to_array($this->db()->cursor($q, ['min' => 15], batch: 2), false);
         self::assertSame([['name' => 'Boss', 'salary' => 50], ['name' => 'Dev', 'salary' => 30], ['name' => 'Ops', 'salary' => 30], ['name' => 'QA', 'salary' => 20]], $rows);
 

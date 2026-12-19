@@ -112,9 +112,24 @@ final class Sql
     }
 
     /** A named value given later: CompiledQuery::bind([$name => …]). */
-    public static function param(string $name): MixedType
+    /**
+     * A named value given at bind(): typed like a column of a table that is not described —
+     * Sql::param('min', SqlType::Integer) compares with numbers, and bind() refuses a value of another kind.
+     *
+     * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType
+     *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : MixedType))))
+     */
+    public static function param(string $name, SqlType $type = SqlType::Unknown): AbstractType
     {
-        return new MixedType(new Param($name));
+        $param = new Param($name, $type);
+
+        return match ($type) {
+            SqlType::Integer, SqlType::Numeric, SqlType::Float => new NumericType($param),
+            SqlType::String => new StringType($param),
+            SqlType::Boolean => new BooleanType($param),
+            SqlType::DateTime => new DateTimeType($param),
+            SqlType::Unknown => new MixedType($param),
+        };
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
