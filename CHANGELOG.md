@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Several rows at once: an insert from `Values` is written as `INSERT … VALUES (…), (…)` (the columns by its keys when `set()` is not given), with upserts and RETURNING; `VALUES (…), (…)` in the string syntax. A cell of `Values` may be an expression that reads no source (`Sql::now()`). An expression over the row stays `INSERT … SELECT`.
+
 - Reading indexes and views: `$db->schema()->indexes('users')` (CreateIndex, or RawDdl — the database's own DDL — for GIN, FULLTEXT, prefixes, INCLUDE), `views()`, `view('name')` (columns typed as the database has them; the query parsed, or the database's text kept): docs/ddl.md.
 - `CreateIndex`: descending parts (`new Order(…, true)`, `DESC` in the string syntax) and partial indexes (`where:`, `WHERE …`; PostgreSQL, E15 in MySQL).
 - Fixed: a MySQL unique index on an expression was read as a unique constraint without columns.

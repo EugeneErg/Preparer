@@ -643,11 +643,27 @@ final class Compilation
     {
         $set = $insert->getSet();
         $selectsItself = $set === [] && $insert->source instanceof SelectQuery && $insert->source->getSelect() !== [];
-        $names = array_map('strval', array_keys($selectsItself ? $insert->source->getSelect() : $set));
+        $rows = $this->valuesRows($insert);
+        $names = match (true) {
+            $selectsItself => array_map('strval', array_keys($insert->source->getSelect())),
+            $set === [] && $insert->source instanceof Values => $insert->source->columns,
+            default => array_map('strval', array_keys($set)),
+        };
         $columns = array_map($this->dialect->quote(...), $names);
         $head = 'INSERT INTO ' . $this->table($insert->into) . ' (' . implode(', ', $columns) . ')';
 
-        if ($selectsItself) {
+        if ($rows !== null) {
+            // from Values: the rows themselves, INSERT … VALUES (…), (…)
+            $scope = $this->tree(new SelectQuery());
+            $body = ' VALUES ' . implode(', ', array_map(
+                fn (array $row): string => '(' . implode(', ', array_map(
+                    fn (string $column, Expression $value): string => $this->ref($scope, $this->into($insert->into, $column, $value)),
+                    $names,
+                    $row,
+                )) . ')',
+                $rows,
+            ));
+        } elseif ($selectsItself) {
             // INSERT INTO t (cols) SELECT …: the query's own select list, named after the columns.
             $body = ' ' . $this->renderQuery($this->tree($insert->source));
         } elseif ($insert->source === null) {
@@ -683,7 +699,7 @@ final class Compilation
         $conflict = '';
 
         if ($insert->getOnConflict() !== null) {
-            [$body, $conflict] = $this->renderOnConflict($insert, $insert->getOnConflict(), $names, $body, $insert->source === null);
+            [$body, $conflict] = $this->renderOnConflict($insert, $insert->getOnConflict(), $names, $body, $insert->source === null || $rows !== null);
         }
 
         $with = $this->withClause();
@@ -2107,6 +2123,49 @@ final class Compilation
         return $result;
     }
 
+    /**
+     * The rows of an insert from Values, cell by cell in the order of the inserted columns — when each
+     * value is a column of those Values or reads nothing; null otherwise (INSERT … SELECT then).
+     *
+     * @return list<list<Expression>>|null
+     */
+    private function valuesRows(InsertQuery $insert): ?array
+    {
+        $values = $insert->source;
+
+        if (!$values instanceof Values) {
+            return null;
+        }
+
+        $set = $insert->getSet() !== [] ? $insert->getSet() : array_combine(
+            $values->columns,
+            array_map(static fn (string $c): AbstractType => AbstractType::of(new Field($values, $c, SqlType::Unknown)), $values->columns),
+        );
+
+        foreach ($set as $value) {
+            $expression = $value->expression;
+
+            if (!($expression instanceof Field && $expression->source === $values) && Walk::sources($expression) !== []) {
+                return null;
+            }
+        }
+
+        return array_map(static fn (array $row): array => array_values(array_map(
+            static function (AbstractType $value) use ($row, $values): Expression {
+                $expression = $value->expression;
+
+                if (!$expression instanceof Field || $expression->source !== $values) {
+                    return $expression;
+                }
+
+                $cell = $row[$expression->name];
+
+                return $cell instanceof AbstractType ? $cell->expression : new Literal($cell);
+            },
+            $set,
+        )), $values->rows);
+    }
+
     /** A value written into $column: wrapped where the dialect keeps that type in another form. */
     private function into(Table $table, string $column, Expression $value): Expression
     {
@@ -2275,16 +2334,29 @@ final class Compilation
             $cells = [];
 
             foreach ($row as $value) {
-                $param = $this->param($value);
-                $cells[] = $i === 0
-                    ? 'CAST(' . $param . ' AS ' . $this->dialect->castType($value === null ? SqlType::String : SqlType::ofValue($value)) . ')'
-                    : $param;
+                $sql = $value instanceof AbstractType ? $this->cell($value) : $this->param($value);
+                $type = match (true) {
+                    $value instanceof AbstractType => $value->expression->sqlType(),
+                    $value === null => SqlType::String,
+                    default => SqlType::ofValue($value),
+                };
+                $cells[] = $i === 0 && $type !== SqlType::Unknown ? 'CAST(' . $sql . ' AS ' . $this->dialect->castType($type) . ')' : $sql;
             }
 
             $rows[] = $cells;
         }
 
         return $this->dialect->values($rows, $values->columns);
+    }
+
+    /** An expression in a VALUES row: it reads no source, the row has none. */
+    private function cell(AbstractType $value): string
+    {
+        if (Walk::sources($value->expression) !== []) {
+            throw new PlacementException(PlacementError::SourceNotInQuery, 'A cell of Values reads no source: a constant, a parameter or a function of them.');
+        }
+
+        return $this->ref($this->tree(new SelectQuery()), $value->expression);
     }
 
     private function renderFunction(Node $q, FunctionCall $call): string

@@ -110,7 +110,12 @@ $insert->onConflictUpdate(
     ['visits' => $users->visits->plus($insert->excluded($users->visits)), 'seen' => $users->visits],
     $users->visits->less(100),                                    // необязательное условие
 );
-$insert->onConflictDoNothing('email');                            // или без колонок — при любом ключе
+$insert->onConflictDoNothing('email');
+
+// несколько строк — вставка из Values: INSERT … VALUES (…), (…); колонки по ключам, если нет set()
+$rows = new Values(['email' => 'a@x', 'visits' => 1], ['email' => 'b@x', 'visits' => 1]);
+(new InsertQuery($users, $rows))->onConflictDoNothing('email');
+// или с отображением: ->set(['email' => $rows->getString('mail')…]); выражение над строкой — INSERT … SELECT                            // или без колонок — при любом ключе
 ```
 
 - `$users->visits` — значение существующей строки, `excluded($users->visits)` — той, что не вставилась (того же типа).
