@@ -4,22 +4,72 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Literal;
 use InvalidArgumentException;
 
 /**
- * An SQL/JSON path of the standard, the part both databases can follow: [lax | strict] $ then members
- * (.name, ."any name") and elements ([0]). Wildcards, filters, last and item methods are refused.
- *
- * @internal
+ * A path of the SQL standard over a JSON value: $t->doc->path('user', 'age')->value(SqlType::Integer).
+ * Lax by default: a member of an array is the member of each of its elements, [0] of what is not an array is
+ * that value, what is missing is no value — so a path may find several values, or none. strict() makes all
+ * of that an error (PostgreSQL; E15 in MySQL). Unlike ->get(), which is PostgreSQL's ->.
  */
 final readonly class JsonPath
 {
     /** @param list<string|int> $steps */
-    private function __construct(public bool $strict, public array $steps)
+    public function __construct(private Expression $json, private array $steps, private bool $strict = false)
     {
+        foreach ($steps as $step) {
+            if (is_int($step) && $step < 0) {
+                throw new InvalidArgumentException('A JSON index counts from 0.');
+            }
+        }
     }
 
-    public static function parse(string $path): self
+    public function strict(): self
+    {
+        return new self($this->json, $this->steps, true);
+    }
+
+    /**
+     * JSON_VALUE(json, path RETURNING type ERROR | NULL ON ERROR): the one scalar the path finds, as $type.
+     * A string of digits is a number, "true" a boolean, a number has a text; nothing found is NULL, JSON null is NULL.
+     * Not one scalar, or what does not convert, fails — or is NULL with $nullOnError.
+     *
+     * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType : BooleanType))
+     */
+    public function value(SqlType $type, bool $nullOnError = false): AbstractType
+    {
+        if (!in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::Boolean], true)) {
+            throw new InvalidArgumentException('JSON_VALUE returns a number, a string or a boolean.');
+        }
+
+        $call = $this->call(Func::JsonValue, $type, ['type' => $type->value, 'null' => $nullOnError]);
+
+        return match ($type) {
+            SqlType::Integer, SqlType::Numeric, SqlType::Float => new NumericType($call),
+            SqlType::String => new StringType($call),
+            default => new BooleanType($call),
+        };
+    }
+
+    /** JSON_EXISTS(json, path): whether the path finds anything; FALSE ON ERROR (a strict path that fails). */
+    public function exists(): BooleanType
+    {
+        return new BooleanType($this->call(Func::JsonExists, SqlType::Boolean, []));
+    }
+
+    /**
+     * A path as the string syntax writes it: [lax | strict] $ then .name, ."any name", [0].
+     * Wildcards, filters, last and item methods are refused.
+     *
+     * @internal
+     * @return array{bool, list<string|int>} strict, steps
+     */
+    public static function parse(string $path): array
     {
         if (!preg_match('/^\s*(?:(lax|strict)\s+)?\$(.*)$/is', $path, $m)) {
             throw new InvalidArgumentException(sprintf('A JSON path starts with $ (after lax or strict): %s', $path));
@@ -46,13 +96,14 @@ final readonly class JsonPath
             $rest = $s[2];
         }
 
-        return new self(strtolower($m[1]) === 'strict', $steps);
+        return [strtolower($m[1]) === 'strict', $steps];
     }
 
-    public function __toString(): string
+    /** @param array<string, mixed> $option */
+    private function call(Func $fn, SqlType $type, array $option): Call
     {
-        return ($this->strict ? 'strict' : 'lax') . ' $' . implode('', array_map(
-            static fn (string|int $step): string => is_int($step) ? "[$step]" : '.' . json_encode($step, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        return new Call($fn, $type, json_encode(['strict' => $this->strict] + $option, JSON_THROW_ON_ERROR), $this->json, ...array_map(
+            static fn (string|int $step): Literal => new Literal($step, is_int($step) ? SqlType::Integer : SqlType::String),
             $this->steps,
         ));
     }

@@ -20,7 +20,7 @@ use LogicException;
  * A JSON value: a json / jsonb / JSON column, text read as JSON (->json()), Sql::json($phpValue).
  * Whatever the storage, it is read as JSON in the query: text that is not JSON fails in the database.
  * get(), number(), bool(), kind() mean what ->, ::numeric, ::boolean, jsonb_typeof mean in PostgreSQL;
- * value() and exists() are JSON_VALUE and JSON_EXISTS of the SQL standard (docs/functions.md).
+ * path() is a path of the SQL standard, read by JSON_VALUE and JSON_EXISTS (docs/functions.md).
  */
 final readonly class JsonType extends AbstractType
 {
@@ -51,32 +51,10 @@ final readonly class JsonType extends AbstractType
         return new BooleanType(new Call(Func::JsonBool, SqlType::Boolean, null, $this->expression));
     }
 
-    /**
-     * JSON_VALUE(json, path RETURNING type ERROR | NULL ON ERROR): the one scalar at the path, as $type.
-     * A string of digits is a number, "true" a boolean, a number has a text; no value (lax) is NULL, JSON null is NULL.
-     * Not one scalar, or what does not convert, fails — or is NULL with $nullOnError.
-     *
-     * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType : BooleanType))
-     */
-    public function value(string $path, SqlType $type, bool $nullOnError = false): AbstractType
+    /** A path of the SQL standard from this value: ->path('user', 'age')->value(SqlType::Integer), ->exists(). */
+    public function path(string|int ...$steps): JsonPath
     {
-        if (!in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::Boolean], true)) {
-            throw new InvalidArgumentException('JSON_VALUE returns a number, a string or a boolean.');
-        }
-
-        $call = $this->path(Func::JsonValue, $type, $path, ['type' => $type->value, 'null' => $nullOnError]);
-
-        return match ($type) {
-            SqlType::Integer, SqlType::Numeric, SqlType::Float => new NumericType($call),
-            SqlType::String => new StringType($call),
-            default => new BooleanType($call),
-        };
-    }
-
-    /** JSON_EXISTS(json, path): whether the path finds anything; FALSE ON ERROR (a strict path that fails). */
-    public function exists(string $path): BooleanType
-    {
-        return new BooleanType($this->path(Func::JsonExists, SqlType::Boolean, $path, []));
+        return new JsonPath($this->expression, array_values($steps));
     }
 
     /** 'object', 'array', 'string', 'number', 'boolean' or 'null' (JSON null); NULL when there is no value. */
@@ -107,17 +85,6 @@ final readonly class JsonType extends AbstractType
         AbstractType|int|float|string|DateTimeInterface $high,
     ): BooleanType {
         throw new LogicException('JSON values have no order: compare ->number() or ->string().');
-    }
-
-    /** @param array<string, mixed> $option */
-    private function path(Func $fn, SqlType $type, string $path, array $option): Call
-    {
-        $parsed = JsonPath::parse($path);
-
-        return new Call($fn, $type, json_encode(['strict' => $parsed->strict] + $option, JSON_THROW_ON_ERROR), $this->expression, ...array_map(
-            static fn (string|int $step): Literal => new Literal($step, is_int($step) ? SqlType::Integer : SqlType::String),
-            $parsed->steps,
-        ));
     }
 
     /** @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface $value */
