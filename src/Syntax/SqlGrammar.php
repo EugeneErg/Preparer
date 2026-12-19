@@ -93,7 +93,13 @@ final class SqlGrammar
                     '(?:double\s+precision|character\s+varying|timestamp\s+with(?:out)?\s+time\s+zone|time\s+with(?:out)?\s+time\s+zone|[A-Za-z_]\w*)',
                     'i',
                 ))),
-                Peg::optional(self::sym('('), self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+')))), self::sym(')')),
+                Peg::optional(self::sym('('), Peg::choice(
+                    Peg::seq(self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
+                    // ENUM('a', 'b')
+                    Peg::seq(self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))), Peg::many(self::sym(','), self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))))),
+                ), self::sym(')')),
+                Peg::optional(Peg::token('unsigned', self::kw('unsigned'))),
+                Peg::optional(self::kw('collate'), self::ws(Peg::token('collation', Peg::pattern('[A-Za-z_]\w*')))),
             ),
             'columnOption' => Peg::choice(
                 Peg::token('notNull', Peg::seq(self::kw('not'), self::kw('null'))),

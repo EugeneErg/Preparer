@@ -14,6 +14,11 @@
 - Fixed: the generated name of a CHECK constraint depended on object ids, so it changed from run to run and could not be found again to drop; it now depends on the condition only.
 - Users, roles and rights in the string syntax: `CREATE / ALTER / DROP / RENAME USER`, `CREATE ROLE`, `GRANT` / `REVOKE` on tables, columns, `ALL TABLES IN SCHEMA s` (existing) and `s.* [FOR ROLE …]` (always), roles `WITH ADMIN OPTION, INHERIT FALSE`, `ALTER … OWNER TO`; a password is a Secret, written or bound (`:pw`); bindings may hold a Secret.
 - DDL in the string syntax: `CREATE TABLE` (common type names of both databases, an unknown one kept as written), `… AS SELECT`, `ALTER TABLE` (`MODIFY COLUMN` replaces the column; `ALTER COLUMN … TYPE / SET / DROP` changes one thing, the rest taken from the table object's schema), `DROP`, `TRUNCATE` (restarts identity; `CONTINUE IDENTITY` keeps it), indexes, views, schemas.
+- Column types are a kind and options: `integer(bytes, unsigned)`, `float(bytes)`, `string(length, fixed, bytes)`, `dateTime(timeZone, fraction)`, `bytes(length, fixed)`, `caseInsensitive()`, `accentInsensitive()`; new `year`, `enum`, `bits`, `money`, `macaddr`, `json(verbatim)`. Where PostgreSQL lacks a type, the nearest one plus a CHECK `<table>_<column>_type` keeps it: docs/ddl.md.
+- **Strings compare case- and accent-sensitively in both databases by default** (MySQL tables get `utf8mb4_0900_as_cs`); `ColumnTemplate` gives other defaults. Date-times keep microseconds by default (MySQL `DATETIME(6)`).
+- Reading the schema: `$db->schema()->table('users')`, `tables()`, `schemas()` — a Table that creates the same table; CHECK and DEFAULT become expressions. The dialect understands its database's answers.
+- Values of columns of undescribed tables are typed by the database's own description of the result, with no extra query.
+- String syntax: `x::type` and `= ANY (ARRAY[…])`, as PostgreSQL writes them back.
 
 ## 0.5.0 — 2026-12-18
 

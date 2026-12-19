@@ -75,7 +75,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `GRANT app TO bob [WITH ADMIN OPTION] [, INHERIT FALSE]`, `REVOKE [ADMIN OPTION FOR] app FROM bob` | `GrantRole`, `RevokeRole` |
 | `ALTER TABLE / VIEW / SCHEMA x OWNER TO r` | `ChangeOwner` |
 
-Типы колонок — общие имена обеих баз (`int`, `bigint`, `numeric(p, s)`, `varchar(n)`, `text`, `boolean`, `timestamp`, `timestamptz` / `timestamp with time zone`, `json`/`jsonb`, `uuid`, `bytea`/`blob`…); незнакомое имя пишется как есть (`ColumnType::raw`). `FLOAT` — ошибка: в MySQL это одинарная точность, в PostgreSQL двойная.
+Типы колонок — имена обеих баз: `tinyint`…`bigint` с `UNSIGNED`, `numeric(p, s)`, `real`, `double precision`, `varchar(n)`, `char(n)`, `text`, `tinytext`/`mediumtext`, `citext`, `boolean`, `date`, `time(f)`, `timestamp(f)`, `timestamptz`, `datetime(f)`, `year`, `ENUM('a', 'b')`, `json`/`jsonb`, `uuid`, `bytea`, `binary(n)`/`varbinary(n)`, `tinyblob`…`longblob`, `bit(n)`, `money`, `macaddr`; `COLLATE …_ci` делает строку нечувствительной к регистру (`…_ai_ci` — и к ударениям). Имя, которое есть в обеих базах, значит то же, что в PostgreSQL: `text` без предела, `timestamp` без пояса и с микросекундами, `json` — текст как написан (`jsonb` — нормализованный); `datetime` — по MySQL, без долей секунды. Незнакомое имя пишется как есть (`ColumnType::raw`). `FLOAT` — ошибка: в MySQL это одинарная точность, в PostgreSQL двойная.
 
 Всё остальное — как в SQL: `SELECT [DISTINCT] … FROM … [INNER|LEFT|RIGHT|FULL] JOIN … ON … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT … OFFSET …`, `UNION/INTERSECT/EXCEPT [ALL]`, `INSERT INTO … (…) VALUES … | SELECT …`, `UPDATE … SET … [FROM …] WHERE …`, `DELETE FROM … WHERE …`, операторы, `AND/OR/NOT`, `IS NULL`, скобки, строки и числа.
 
