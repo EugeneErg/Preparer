@@ -55,4 +55,8 @@ enum Func: string
     case JsonString = 'json_string';
     case JsonBool = 'json_bool';
     case JsonKind = 'json_kind';
+    // SQL/JSON of the standard; the option is JSON: {"strict": bool, "type": SqlType, "null": bool}
+    case JsonValue = 'json_value';
+    case JsonExists = 'json_exists';
+    case IsJson = 'is_json';
 }

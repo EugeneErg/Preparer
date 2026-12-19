@@ -169,6 +169,12 @@ final readonly class StringType extends AbstractType
         return (new JsonType(new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $this->expression)))->get(...$path);
     }
 
+    /** IS JSON [VALUE | OBJECT | ARRAY | SCALAR]: whether the text is JSON (of that shape); NULL for NULL. */
+    public function isJson(\EugeneErg\Preparer\Enum\JsonShape $shape = \EugeneErg\Preparer\Enum\JsonShape::Value): BooleanType
+    {
+        return new BooleanType(new Call(Func::IsJson, SqlType::Boolean, $shape->value, $this->expression));
+    }
+
     private function number(NumericType|int $value): \EugeneErg\Preparer\Expression\Expression
     {
         return $value instanceof NumericType ? $value->expression : new Literal($value);

@@ -148,27 +148,47 @@ Unicode properties and back-references inside a pattern differ; they are passed 
 
 ## JSON
 
-A column of `Column::json()` is a `JsonType`; text with JSON in it (a `text` column, a column of an
-undescribed table) becomes one by `->json()`. Whatever the storage — jsonb, json, JSON, text — it is
-read as JSON, so the operation is right for any of them; text that is not JSON fails in the database.
+A column of `Column::json()` is a `JsonType`; text becomes one by `->json()` (`CAST(x AS jsonb)`), a column
+of an undescribed table is read as JSON when used as JSON. Whatever the storage — jsonb, json, JSON, text —
+it is read as JSON, so the operation is right for any of them; text that is not JSON fails in the database.
 
-```php
-$docs->doc->get('user', 'age')->number()->greater(17)     // a path by keys and indexes (from 0)
-$docs->raw->json('user', 'tags')->equals(['a', 'b'])      // text read as JSON, compared with a PHP value
-(new Table('docs'))->data->json('user', 'name')->string()  // a column of unknown type
-```
+Two families, each meaning what it means at its source:
 
-| Object | Result | Note |
+**PostgreSQL's operators.**
+
+| Object | String | Result |
 |---|---|---|
-| `->get('a', 0, …)` | JSON | NULL when there is no such member or element; an index of what is not an array is NULL in both |
-| `->number()` | number | only of a JSON number; JSON null and a missing value are NULL |
-| `->string()` | string, unquoted | only of a JSON string: a number has no one text (PostgreSQL keeps `1.50`, MySQL writes `1.5`) |
-| `->bool()` | boolean | only of `true` / `false` |
-| `->kind()` | `'object'`, `'array'`, `'string'`, `'number'`, `'boolean'`, `'null'` | MySQL's INTEGER, DOUBLE, DECIMAL are `'number'` |
-| `->equals($json)`, `->in(…)`, `->same(…)` | boolean | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
-| `Sql::json($phpValue)` | JSON | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
+| `->get('user', 0)` | `doc -> 'user' -> 0` | JSON; NULL when there is no such member or element (an index of what is not an array too) |
+| `->number()` | `(doc -> 'age')::numeric`, `::integer`, `::float` | a JSON number; another kind of value — JSON null too — fails: "cannot cast jsonb string to type numeric" |
+| `->bool()` | `(doc -> 'ok')::boolean` | `true` / `false`; another kind fails |
+| `->kind()` | `jsonb_typeof(doc)` | `'object'`, `'array'`, `'string'`, `'number'`, `'boolean'`, `'null'` |
+| `->equals($json)`, `->in(…)`, `->same(…)` | `doc -> 'tags' = CAST('["a"]' AS jsonb)` | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
+| `Sql::json($phpValue)` | `CAST('…' AS jsonb)` | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
 
-A value of another kind is not converted: `->number()` of `"18"` fails in the database with
-"expected a JSON number, got string". A number kept as a string is read as one: `->string()->toNumeric()`.
-JSON values have no order (`between()`, `greater()` are not offered): compare what is read out of them.
-A JSON value comes back to PHP as its text, the same in both databases (keys sorted, `", "` and `": "`).
+**SQL/JSON of the standard.**
+
+| Object | String |
+|---|---|
+| `->value('$.user.age', SqlType::Integer)` | `JSON_VALUE(doc, '$.user.age' RETURNING integer ERROR ON ERROR)` |
+| `->value('$.user.age', SqlType::Integer, nullOnError: true)` | `… NULL ON ERROR` |
+| `->exists('$.user.tags')` | `JSON_EXISTS(doc, '$.user.tags')` (FALSE ON ERROR) |
+| `$t->text->isJson(JsonShape::Object)` | `text IS JSON OBJECT` (`VALUE`, `ARRAY`, `SCALAR`) |
+
+JSON_VALUE converts as the standard casts: a string of digits is a number (`"18"` → 18), `"true"` a boolean,
+a number has a text (`1.50` → `'1.5'`: zeros after the point dropped, as both databases agree only on that);
+an integer rounds halves away from zero. No value at the path is NULL, JSON null is NULL. More than one item,
+an object or array, a value that does not convert fails — "JSON_VALUE: an array is not a scalar" — or is NULL
+with NULL ON ERROR. ON ERROR is written in the string: the standard's default, NULL, would hide what is wrong.
+Numbers are read to 30 digits after the point and below 10^35 in absolute value — what MySQL's DECIMAL holds.
+
+Paths: `$`, members `.name` and `."any name"`, elements `[0]`; `lax` (the default) or `strict`. In a lax path
+a member of an array is the member of each of its elements, `[0]` of what is not an array is that value,
+what is missing is no value. Strict paths are PostgreSQL's (E15 in MySQL: it cannot tell their errors apart).
+Wildcards, filters, `last` and item methods are refused.
+
+Refused with a hint: `->>` (the text of any value — the databases write numbers differently: use JSON_VALUE),
+`#>`, `#>>`, `->'$.a'` (a key in PostgreSQL, a path in MySQL), MySQL's `JSON_EXTRACT`, `JSON_UNQUOTE`,
+`JSON_CONTAINS`; `JSON_QUERY` — not yet. JSON values have no order (`between()`, `greater()` are not offered).
+
+A JSON value comes back to PHP as its text: keys sorted, `", "` and `": "` in both; numbers as each database
+keeps them (PostgreSQL `1.50`, MySQL `1.5`).
