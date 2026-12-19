@@ -198,7 +198,12 @@ final class SqlGrammar
                 self::sym(')'),
                 Peg::optional(Peg::node('indexWhere', self::kw('where'), Peg::ref('expr'))),
             ),
-            'indexPart' => Peg::node('indexPart', Peg::ref('expr'), Peg::optional(self::ws(Peg::token('direction', Peg::pattern('(?:asc|desc)\\b', 'i'))))),
+            'indexPart' => Peg::node(
+                'indexPart',
+                Peg::ref('expr'),
+                Peg::optional(self::ws(Peg::token('direction', Peg::pattern('(?:asc|desc)\\b', 'i')))),
+                Peg::optional(self::ws(Peg::token('nulls', Peg::pattern('nulls\\s+(?:first|last)\\b', 'i')))),
+            ),
             'dropIndex' => Peg::node(
                 'dropIndex',
                 self::kw('drop'),
@@ -432,7 +437,12 @@ final class SqlGrammar
                 Peg::seq(self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::ref('expr'),
             )),
-            'orderItem' => Peg::node('orderItem', Peg::ref('expr'), Peg::optional(self::ws(Peg::token('direction', Peg::pattern('(?:asc|desc)\b', 'i'))))),
+            'orderItem' => Peg::node(
+                'orderItem',
+                Peg::ref('expr'),
+                Peg::optional(self::ws(Peg::token('direction', Peg::pattern('(?:asc|desc)\b', 'i')))),
+                Peg::optional(self::ws(Peg::token('nulls', Peg::pattern('nulls\s+(?:first|last)\b', 'i')))),
+            ),
             'source' => Peg::node(
                 'source',
                 Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name')),

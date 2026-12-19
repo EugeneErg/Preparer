@@ -40,7 +40,7 @@ final readonly class StringAgg extends Aggregate
     public function identity(): string
     {
         return parent::identity() . ' sep ' . var_export($this->separator, true) . ' order ' . implode(', ', array_map(
-            static fn (Order $o): string => $o->value->identity() . ($o->descending ? ' desc' : ''),
+            static fn (Order $o): string => $o->identity(),
             $this->order,
         ));
     }

@@ -1272,7 +1272,7 @@ final class Compilation
 
         if ($window->order !== []) {
             $over[] = 'ORDER BY ' . implode(', ', array_map(
-                fn (Order $o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
+                fn (Order $o): string => $this->orderItem($q, $o),
                 $window->order,
             ));
         }
@@ -1424,7 +1424,7 @@ final class Compilation
             $root = $this->root ?? $this;
             $root->longConcat = true;
             $order = array_map(
-                fn (Order $o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
+                fn (Order $o): string => $this->orderItem($q, $o),
                 $aggregate->order,
             );
             $sql = $this->dialect->stringAgg($distinct . (string) $value, $this->dialect->literal($aggregate->separator), $order);
@@ -2012,7 +2012,7 @@ final class Compilation
         }
 
         $orderBy = array_map(
-            fn ($o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
+            fn (Order $o): string => $this->orderItem($q, $o),
             $query->getOrderBy(),
         );
 
@@ -2175,6 +2175,18 @@ final class Compilation
     }
 
     /** What a value sorts by: an enum column in its list's order in every dialect (docs/ddl.md). */
+    /** A sort key with its direction and where its NULLs go, as each dialect can say it. */
+    private function orderItem(Node $q, Order $order): string
+    {
+        $value = $order->value;
+        $column = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null) : null;
+        // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
+        $nullable = !($column !== null && !$column->nullable) && !($value instanceof Literal && $value->value !== null)
+            && !$value instanceof Random && !$value instanceof Count;
+
+        return $this->dialect->orderItem($this->sortKey($q, $value), $order->descending, $order->nulls(), $nullable);
+    }
+
     private function sortKey(Node $q, Expression $value): string
     {
         $type = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null)?->type : null;

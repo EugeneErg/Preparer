@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -278,7 +279,7 @@ final class MySqlDialect implements Dialect
             DdlFeature::CheckConstraints => version_compare($this->version, '8.0.16', '>='),
             DdlFeature::DropConstraintByName => version_compare($this->version, '8.0.19', '>='),
             DdlFeature::RenameWithOtherChanges => true,
-            DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists, DdlFeature::PartialIndexes,
+            DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists, DdlFeature::PartialIndexes, DdlFeature::IndexNullsOrder,
             DdlFeature::ReplaceMaterializedView, DdlFeature::SetDefaultAction, DdlFeature::DropSchemaRestrict => false,
         };
     }
@@ -484,6 +485,15 @@ final class MySqlDialect implements Dialect
     public function supportsGroupingSets(): bool
     {
         return false;
+    }
+
+    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable): string
+    {
+        // MySQL's own: NULL less than any value; no NULLS FIRST / LAST, so x IS NULL goes first where it differs
+        $own = $descending ? Nulls::Last : Nulls::First;
+        $plain = $key . ($descending ? ' DESC' : '');
+
+        return $nulls === $own || !$nullable ? $plain : "$key IS NULL" . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
     }
 
     public function typedValue(string $sql, SqlType $type): string

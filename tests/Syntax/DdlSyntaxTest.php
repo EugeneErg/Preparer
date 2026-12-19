@@ -106,6 +106,10 @@ final class DdlSyntaxTest extends TestCase
 
             return new CreateIndex('t_live', $t, [$t->getString('email')], where: $t->getBoolean('active')->equals(true));
         };
+        self::assertSame(
+            'CREATE INDEX "t_n" ON "t" ("n" NULLS FIRST)',
+            (new PostgresCompiler())->compile(Sql::statement('CREATE INDEX t_n ON t (n NULLS FIRST)'))->sql,
+        );
         $string = Sql::statement('CREATE INDEX t_live ON t (email) WHERE active = true');
         self::assertSame((new PostgresCompiler())->compile($objects())->sql, (new PostgresCompiler())->compile($string)->sql);
         self::assertSame('CREATE INDEX "t_live" ON "t" ("email") WHERE "active" = TRUE', (new PostgresCompiler())->compile($string)->sql);

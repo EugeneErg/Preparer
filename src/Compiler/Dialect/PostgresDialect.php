@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -389,6 +390,14 @@ final class PostgresDialect implements Dialect
     public function supportsGroupingSets(): bool
     {
         return true;
+    }
+
+    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable): string
+    {
+        // PostgreSQL's own: NULL greater than any value; NULLS … only where that is not what is asked
+        $own = $descending ? Nulls::First : Nulls::Last;
+
+        return $key . ($descending ? ' DESC' : '') . ($nulls === $own || !$nullable ? '' : ' NULLS ' . strtoupper($nulls->value));
     }
 
     public function typedValue(string $sql, SqlType $type): string

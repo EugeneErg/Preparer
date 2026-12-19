@@ -179,6 +179,17 @@ foreach ($db->chunks($q, by: $users->id, size: 1000) as $row) { … }  // пор
 Прерванный цикл (`break`) закрывает курсор и свою транзакцию. 200 тысяч строк: `fetchAll()` держит
 ~106 МБ, `cursor()` — память не растёт (проверено на обеих базах).
 
+## 8. Порядок NULL
+
+Куда ставить NULL без `NULLS FIRST / LAST`, стандарт оставляет базе, и базы расходятся: PostgreSQL ставит их в конец при `ASC`, MySQL — в начало. У нас — как в PostgreSQL, в обеих: NULL больше любого значения, в конце при `ASC`, в начале при `DESC`. Иначе — явно:
+
+```php
+$q->orderBy($users->last_login, desc: true, nulls: Nulls::Last);
+Sql::select("SELECT … ORDER BY {$users}.last_login DESC NULLS LAST");
+```
+
+То же в окнах (`$q->window()->orderBy(…, nulls: …)`), в `stringAgg` (`[$value, true, Nulls::First]`) и в индексах (`new Order(…, nulls: …)`, `CREATE INDEX … (x NULLS FIRST)`; в индексе это меняет план, не строки, и в MySQL — E15). MySQL не знает `NULLS FIRST / LAST`: где его порядок другой, компилятор пишет `x IS NULL, x`. Ключ без NULL (колонка NOT NULL, значение, `random()`, `COUNT`) остаётся как есть — индекс работает; у колонки неописанной таблицы NULL возможен, и `IS NULL` добавляется.
+
 ## Ещё не сделано
 
 - В строковом синтаксисе пока нет копий, рекурсии, OVER, ON CONFLICT и FOR UPDATE — только объектами.
