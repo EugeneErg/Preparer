@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use DateInterval;
 use DateTimeImmutable;
 use DateTimeInterface;
 use EugeneErg\Preparer\Database\Connection;
@@ -13,7 +14,10 @@ use EugeneErg\Preparer\Enum\JsonShape;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\TimeUnit;
+use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -125,15 +129,15 @@ abstract class FunctionsResultsTestCase extends TestCase
         $from = new DateTimeImmutable('2026-01-01 23:00:00');
         $q = (new SelectQuery())->from($t)->where($t->id->less(3))->orderBy($t->id)->select([
             'month' => $t->d->truncate(TimeUnit::Month), 'week' => $t->d->truncate(TimeUnit::Week),
-            'quarter' => $t->d->truncate(TimeUnit::Quarter), 'plus' => $t->d->plus(1, TimeUnit::Month),
+            'quarter' => $t->d->truncate(TimeUnit::Quarter), 'plus' => $t->d->plus(2, TimeUnit::Month),
             'minus' => $t->d->minus(2, TimeUnit::Day), 'dow' => $t->d->dayOfWeek(),
             'days' => $t->d->diff($from, TimeUnit::Day), 'calendarDays' => $t->d->calendarDiff($from, TimeUnit::Day), 'hours' => $t->d->diff($from, TimeUnit::Hour), 'text' => $t->d->toString(),
         ]);
 
         self::assertSame([
-            ['month' => '2026-01-01 00:00:00', 'week' => '2026-01-26 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-02-28 13:45:10',
+            ['month' => '2026-01-01 00:00:00', 'week' => '2026-01-26 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-03-31 13:45:10',
                 'minus' => '2026-01-29 13:45:10', 'dow' => 6.0, 'days' => 29.0, 'calendarDays' => 30.0, 'hours' => 710.0, 'text' => '2026-01-31 13:45:10'],
-            ['month' => '2026-03-01 00:00:00', 'week' => '2026-03-02 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-04-04 00:00:00',
+            ['month' => '2026-03-01 00:00:00', 'week' => '2026-03-02 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-05-04 00:00:00',
                 'minus' => '2026-03-02 00:00:00', 'dow' => 3.0, 'days' => 61.0, 'calendarDays' => 62.0, 'hours' => 1465.0, 'text' => '2026-03-04 00:00:00'],
         ], $this->rows($q));
     }
@@ -173,7 +177,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         ], $this->rows($q));
     }
 
-    #[TestDox('Months as PHP counts them: January 31 → February 28 is 1, by the same addition as plus()')]
+    #[TestDox('Whole months passed: January 31 → February 28 is 1 — the month\'s last day stands for a day it lacks')]
     public function testMonths(): void
     {
         $cases = [
@@ -267,9 +271,9 @@ abstract class FunctionsResultsTestCase extends TestCase
     #[TestDox('INTERVAL and date functions in the string syntax')]
     public function testDateStringSyntax(): void
     {
-        $rows = $this->rows(Sql::select("SELECT d + INTERVAL '1' MONTH AS plus, d - INTERVAL '2' DAY AS minus, date_trunc('week', d) AS week,
+        $rows = $this->rows(Sql::select("SELECT d + INTERVAL '2' MONTH AS plus, d - INTERVAL '2' DAY AS minus, date_trunc('week', d) AS week,
             extract(isodow from d) AS dow, date_diff('hour', CAST('2026-01-01 23:00:00' AS timestamp), d) AS hours FROM f_rows WHERE id = 1"));
-        self::assertSame([['plus' => '2026-02-28 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);
+        self::assertSame([['plus' => '2026-03-31 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);
     }
 
     #[TestDox('NULLs in an order: greater than any value unless said (last ascending, first descending), NULLS FIRST / LAST — the same in both')]
@@ -289,6 +293,82 @@ abstract class FunctionsResultsTestCase extends TestCase
         $q = (new SelectQuery())->from($t);
         $rank = $q->window()->orderBy($t->n, true)->rowNumber();
         self::assertSame([3.0, 1.0, 2.0], $ids($q->select(['id' => $t->id])->orderBy($rank)));
+    }
+
+    #[TestDox('Intervals of the standard: months and durations stored, read back as DateInterval, compared, added, multiplied; the schema keeps them')]
+    public function testIntervals(): void
+    {
+        self::assertNotNull($this->db);
+        $t = new Table('i_rows', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'term' => Column::months()->nullable(),
+            'pause' => Column::duration()->nullable(),
+            'at' => Column::timestamp(),
+        ]);
+        $this->db->execute(new DropTable([$t], ifExists: true));
+        $this->db->execute(new CreateTable($t));
+        $this->db->execute((new InsertQuery($t, new Values(
+            ['id' => 1, 'term' => new DateInterval('P1Y2M'), 'pause' => new DateInterval('P1DT2H3M4S'), 'at' => new DateTimeImmutable('2026-01-31 10:00:00')],
+            ['id' => 2, 'term' => Sql::months(-3), 'pause' => Sql::seconds(0.5), 'at' => new DateTimeImmutable('2026-03-15 00:00:00')],
+        ))));
+
+        $rows = $this->db->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['term' => $t->term, 'pause' => $t->pause]));
+        self::assertSame(['+P1Y2M0DT0H0M0S', '+P0Y0M1DT2H3M4S', '-P0Y3M0DT0H0M0S', '+P0Y0M0DT0H0M0S.500000'], [
+            self::interval($rows[0]['term'] ?? null), self::interval($rows[0]['pause'] ?? null),
+            self::interval($rows[1]['term'] ?? null), self::interval($rows[1]['pause'] ?? null),
+        ]);
+
+        $q = (new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+            'twice' => $t->term->times(2), 'half' => $t->pause->divide(2), 'sum' => $t->pause->plus(new DateInterval('PT1H')),
+            'months' => $t->term->toMonths(), 'seconds' => $t->pause->toSeconds(), 'fits' => $t->pause->divide(new DateInterval('PT1H')),
+            'longer' => $t->pause->greater(new DateInterval('P1D')), 'later' => $t->at->plus($t->pause),
+            'back' => $t->at->plus($t->pause)->minus($t->pause), 'since' => $t->at->plus($t->pause)->since($t->at)->equals($t->pause),
+            'march' => $t->at->plus(2, TimeUnit::Month), 'year' => $t->at->plus(new DateInterval('P1Y')),
+        ]);
+        $row = $this->db->fetchAll($q)[0] ?? [];
+        self::assertSame(['+P2Y4M0DT0H0M0S', '+P0Y0M0DT13H1M32S', '+P0Y0M1DT3H3M4S'], [self::interval($row['twice']), self::interval($row['half']), self::interval($row['sum'])]);
+        self::assertSame([14, 93784.0, 26.051, true, true], [(int) $row['months'], (float) $row['seconds'], round((float) $row['fits'], 3), $row['longer'], $row['since']]);
+        self::assertSame(['2026-02-01 12:03:04', '2026-01-31 10:00:00', '2026-03-31 10:00:00', '2027-01-31 10:00:00'], array_map(
+            static fn (mixed $d): string => $d instanceof DateTimeInterface ? $d->format('Y-m-d H:i:s') : '?',
+            [$row['later'], $row['back'], $row['march'], $row['year']],
+        ));
+
+        $string = $this->db->fetchAll(Sql::select("SELECT {$t}.term * 2 AS twice, {$t}.at + INTERVAL '1-2' YEAR TO MONTH AS later,
+            {$t}.at + {$t}.pause - {$t}.at AS pause, {$t}.pause / INTERVAL '1' HOUR AS fits, {$t}.at - INTERVAL '0 02:03:04.5' DAY TO SECOND AS earlier
+            FROM {$t} WHERE {$t}.pause > INTERVAL '1' DAY AND {$t}.term <= INTERVAL '2' YEAR"))[0] ?? [];
+        self::assertSame(['+P2Y4M0DT0H0M0S', '2027-03-31 10:00:00', '+P0Y0M1DT2H3M4S', 26.051, '2026-01-31 07:56:55'], [
+            self::interval($string['twice']), $string['later'] instanceof DateTimeInterface ? $string['later']->format('Y-m-d H:i:s') : '?',
+            self::interval($string['pause']), round((float) $string['fits'], 3),
+            $string['earlier'] instanceof DateTimeInterface ? $string['earlier']->format('Y-m-d H:i:s') : '?',
+        ]);
+
+        $read = $this->db->schema()->table('i_rows');
+        self::assertNotNull($read);
+        self::assertSame([TypeKind::Months, TypeKind::Duration], [$read->getColumns()['term']->type->kind ?? null, $read->getColumns()['pause']->type->kind ?? null]);
+    }
+
+    #[TestDox('Intervals: a day the month lacks fails (January 31 + 1 month), so taking the months away always gives the date back; ½ month fails')]
+    public function testIntervalsThatFail(): void
+    {
+        self::assertNotNull($this->db);
+        $t = self::table();
+
+        foreach ([
+            'no such date: 2026-01-31 + 1 month' => (new SelectQuery())->from($t)->where($t->id->equals(1))->select(['x' => $t->d->plus(Sql::months(1))]),
+            'not a whole number of months' => (new SelectQuery())->from($t)->where($t->id->equals(1))->select(['x' => Sql::months(3)->times($t->n)]),
+        ] as $reason => $q) {
+            try {
+                $this->db->fetchAll($q);
+                self::fail('No error: ' . $reason);
+            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+                self::assertStringContainsString($reason, $e->getMessage());
+            }
+        }
+    }
+
+    private static function interval(mixed $value): string
+    {
+        return $value instanceof DateInterval ? $value->format('%RP%yY%mM%dDT%hH%iM%sS') . ($value->f > 0 ? sprintf('.%06d', (int) round($value->f * 1_000_000)) : '') : '?';
     }
 
     #[TestDox('JSON as PostgreSQL reads it: -> by keys and indexes, jsonb_typeof, ::numeric and ::boolean of a value of that kind')]

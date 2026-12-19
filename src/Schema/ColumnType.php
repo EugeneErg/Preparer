@@ -198,6 +198,18 @@ final readonly class ColumnType
         return new self(TypeKind::Json, verbatim: $verbatim);
     }
 
+    /** An interval of whole months (INTERVAL YEAR TO MONTH): a DateInterval of y and m in PHP. */
+    public static function months(): self
+    {
+        return new self(TypeKind::Months);
+    }
+
+    /** An interval to the microsecond, a day of 24 hours (INTERVAL DAY TO SECOND): a DateInterval of d, h, i, s, f in PHP. */
+    public static function duration(): self
+    {
+        return new self(TypeKind::Duration);
+    }
+
     /** $length bits, 1…64: an integer in PHP and in queries. */
     public static function bits(int $length): self
     {
@@ -263,6 +275,8 @@ final readonly class ColumnType
             TypeKind::Decimal => SqlType::Numeric,
             TypeKind::Float => SqlType::Float,
             TypeKind::Json => SqlType::Json,
+            TypeKind::Months => SqlType::Months,
+            TypeKind::Duration => SqlType::Duration,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,

@@ -12,6 +12,8 @@ use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\JsonType;
+use EugeneErg\Preparer\Type\MonthsType;
+use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
@@ -225,6 +227,20 @@ final readonly class Column
     {
         /** @var self<DateTimeType> */
         return new self(ColumnType::timestampTz());
+    }
+
+    /** @return self<MonthsType> an interval of whole months: INTERVAL YEAR TO MONTH */
+    public static function months(): self
+    {
+        /** @var self<MonthsType> */
+        return new self(ColumnType::months());
+    }
+
+    /** @return self<DurationType> an interval to the microsecond: INTERVAL DAY TO SECOND */
+    public static function duration(): self
+    {
+        /** @var self<DurationType> */
+        return new self(ColumnType::duration());
     }
 
     /** @return self<JsonType> */

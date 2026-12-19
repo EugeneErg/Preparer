@@ -9,7 +9,11 @@ use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\Func;
+use DateInterval;
 use DateTimeInterface;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Minus;
+use InvalidArgumentException;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Expression\Function\Extract;
 use EugeneErg\Preparer\Expression\Function\Greater;
@@ -81,21 +85,57 @@ final readonly class DateTimeType extends AbstractType
         return new self(new Call(Func::DateTrunc, SqlType::DateTime, $unit->value, $this->expression));
     }
 
-    /** Later by $amount units; a month from January 31 is the last day of February. */
-    public function plus(NumericType|int $amount, TimeUnit $unit): self
+    /**
+     * Later by $amount units, or by an interval: plus(3, TimeUnit::Day), plus($t->period), plus(new DateInterval('P1M')).
+     * Months keep the day, as the standard does: a day the month lacks (January 31 + 1 month) fails instead of
+     * moving, so minus() of the same gives the date back. A duration is exact, a day is 24 hours.
+     */
+    public function plus(NumericType|MonthsType|DurationType|DateInterval|int $amount, ?TimeUnit $unit = null): self
     {
-        return new self(new Call(Func::AddInterval, SqlType::DateTime, $unit->value, $this->expression, $amount instanceof NumericType ? $amount->expression : new Literal($amount)));
+        [$count, $unit] = self::interval($amount, $unit);
+
+        return new self(new Call(Func::AddInterval, SqlType::DateTime, $unit, $this->expression, $count));
     }
 
-    public function minus(NumericType|int $amount, TimeUnit $unit): self
+    /** Earlier by $amount units or by an interval: the inverse of plus(). */
+    public function minus(NumericType|MonthsType|DurationType|DateInterval|int $amount, ?TimeUnit $unit = null): self
     {
-        return $this->plus($amount instanceof NumericType ? (new NumericType(new Literal(0)))->minus($amount) : -$amount, $unit);
+        [$count, $unit] = self::interval($amount, $unit);
+
+        $negative = $count instanceof Literal && is_int($count->value) ? new Literal(-$count->value, $count->type) : new Minus(new Literal(0), $count);
+
+        return new self(new Call(Func::AddInterval, SqlType::DateTime, $unit, $this->expression, $negative));
+    }
+
+    /** This minus $other, exactly, as a duration: $other->plus($this->since($other)) is this. */
+    public function since(self|DateTimeInterface $other): DurationType
+    {
+        return new DurationType(new Call(Func::Diff, SqlType::Duration, 'microsecond', $this->expression, $this->operand($other)));
+    }
+
+    /** @return array{Expression, string} the number and its unit (month, microsecond for intervals) */
+    private static function interval(NumericType|MonthsType|DurationType|DateInterval|int $amount, ?TimeUnit $unit): array
+    {
+        if ($amount instanceof MonthsType || $amount instanceof DurationType || $amount instanceof DateInterval) {
+            if ($unit !== null) {
+                throw new InvalidArgumentException('An interval has its own unit: plus($interval), without a TimeUnit.');
+            }
+
+            $value = $amount instanceof DateInterval ? new Literal($amount) : $amount->expression;
+
+            return [$value, $value->sqlType() === SqlType::Months ? 'month' : 'microsecond'];
+        }
+
+        return [
+            $amount instanceof NumericType ? $amount->expression : new Literal($amount),
+            ($unit ?? throw new InvalidArgumentException('A number of what: plus(3, TimeUnit::Day).'))->value,
+        ];
     }
 
     /**
-     * This minus $other in whole units, as PHP's DateTime::diff counts: the most n with
-     * $other->plus(n, $unit) ≤ this (negative when this is earlier). January 31 → February 28 is 1 month,
-     * because plus() gives February 28; 13:00 → 12:00 the next day is 0 days.
+     * This minus $other in whole units: the most n with the date n units after $other ≤ this, where the
+     * month's last day stands for a day it lacks (negative when this is earlier). January 31 → February 28 is
+     * 1 month, to February 27 is 0; 13:00 → 12:00 the next day is 0 days. It counts, it does not add.
      */
     public function diff(self|DateTimeInterface $other, TimeUnit $unit): NumericType
     {

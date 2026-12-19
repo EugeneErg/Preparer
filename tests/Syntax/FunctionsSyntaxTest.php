@@ -143,7 +143,8 @@ final class FunctionsSyntaxTest extends TestCase
     public function testErrors(): void
     {
         foreach ([
-            "SELECT INTERVAL '1' DAY AS x FROM t" => 'INTERVAL is added',
+            "SELECT INTERVAL '1' DAY * d AS x FROM t" => 'intervals are added to dates',
+            "SELECT INTERVAL '1-2' DAY TO SECOND AS x FROM t" => 'Not an interval of the standard',
             'SELECT date_trunc(u, d) AS x FROM t' => 'unit is written as text',
             'SELECT sum(n ORDER BY id) AS x FROM t' => 'STRING_AGG',
             'SELECT round(n, 1, 2) AS x FROM t' => 'ROUND takes 1–2',

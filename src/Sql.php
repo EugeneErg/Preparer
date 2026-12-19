@@ -71,6 +71,18 @@ final class Sql
         )));
     }
 
+    /** A number of months as an interval (YEAR TO MONTH): Sql::months(3), Sql::months($t->n); a fraction fails. */
+    public static function months(NumericType|int $months): \EugeneErg\Preparer\Type\MonthsType
+    {
+        return \EugeneErg\Preparer\Type\MonthsType::fromNumber($months);
+    }
+
+    /** A number of seconds, with a fraction, as a duration (DAY TO SECOND): Sql::seconds(90), Sql::seconds(0.5). */
+    public static function seconds(NumericType|int|float $seconds): \EugeneErg\Preparer\Type\DurationType
+    {
+        return \EugeneErg\Preparer\Type\DurationType::fromNumber($seconds);
+    }
+
     /** The current date and time of the database. */
     public static function now(): DateTimeType
     {
@@ -131,7 +143,8 @@ final class Sql
      * Sql::param('min', SqlType::Integer) compares with numbers, and bind() refuses a value of another kind.
      *
      * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType
-     *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : ($type is SqlType::Json ? JsonType : MixedType)))))
+     *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : ($type is SqlType::Json ? JsonType : ($type is SqlType::Months ? \EugeneErg\Preparer\Type\MonthsType
+     *     : ($type is SqlType::Duration ? \EugeneErg\Preparer\Type\DurationType : MixedType)))))))
      */
     public static function param(string $name, SqlType $type = SqlType::Unknown): AbstractType
     {
@@ -143,6 +156,8 @@ final class Sql
             SqlType::Boolean => new BooleanType($param),
             SqlType::DateTime => new DateTimeType($param),
             SqlType::Json => new JsonType($param),
+            SqlType::Months => new \EugeneErg\Preparer\Type\MonthsType($param),
+            SqlType::Duration => new \EugeneErg\Preparer\Type\DurationType($param),
             SqlType::Unknown => new MixedType($param),
         };
     }

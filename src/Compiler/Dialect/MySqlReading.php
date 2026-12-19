@@ -259,7 +259,15 @@ trait MySqlReading
                 => ColumnType::macaddr(),
             $type->kind === TypeKind::String && $type->length === null && $type->bytes === null && preg_match('/^\(?json_valid\(`[^`]+`\)\)?$/i', $check) === 1
                 => ColumnType::json(true),
+            $type->kind === TypeKind::Integer && $type->bytes === 4 && self::between($check, MySqlDialect::MONTHS) => ColumnType::months(),
+            $type->kind === TypeKind::Integer && $type->bytes === 8 && self::between($check, MySqlDialect::MICROSECONDS) => ColumnType::duration(),
             default => null,
         };
+    }
+
+    /** (`x` between -(n) and n), as MySQL writes back a CHECK of ours. */
+    private static function between(string $check, int $bound): bool
+    {
+        return preg_match('/^\(?`[^`]+` between -\(?' . $bound . '\)? and ' . $bound . '\)?$/i', trim($check)) === 1;
     }
 }
