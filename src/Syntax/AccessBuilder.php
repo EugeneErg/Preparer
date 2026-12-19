@@ -146,9 +146,15 @@ final class AccessBuilder
                 $b->canonical($option, 'CONNECTION LIMIT n (-1: no limit)');
             }
 
-            if ($option->name === 'limit' && (int) trim($b->token($option, 'number')->value) === 0) {
+            $number = $option->name === 'limit' ? (int) trim($b->token($option, 'number')->value) : null;
+
+            if ($number === 0) {
                 // 0 is no limit in MySQL, no connections in PostgreSQL
                 $b->canonical($option, 'CONNECTION LIMIT -1 for no limit, NOLOGIN for no connections');
+            }
+
+            if ($number !== null && $number < -1) {
+                throw $b->error($option, 'A connection limit is at least 1, or -1 for none.');
             }
 
             match ($option->name) {

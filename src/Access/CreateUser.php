@@ -23,5 +23,19 @@ final readonly class CreateUser implements AccessStatement
         public ?DateTimeInterface $validUntil = null,
         public bool $superuser = false,
     ) {
+        self::limit($connectionLimit);
+    }
+
+    /**
+     * At least 1, or null for no limit. 0 means no connections in PostgreSQL and no limit in MySQL, and a
+     * negative number is no number of connections: both are refused; no connections at all is NOLOGIN.
+     *
+     * @internal
+     */
+    public static function limit(?int $limit): ?int
+    {
+        return $limit === null || $limit >= 1
+            ? $limit
+            : throw new \InvalidArgumentException('A connection limit is at least 1, or null for none; no connections at all: canLogin(false).');
     }
 }
