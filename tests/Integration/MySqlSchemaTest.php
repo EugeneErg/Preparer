@@ -36,8 +36,8 @@ final class MySqlSchemaTest extends SchemaResultsTestCase
         self::assertSame([1, true], [$columns['flags']->type->bytes, $columns['flags']->type->unsigned]); // a mask, not a flag
         self::assertKind(TypeKind::Boolean, $table, 'is_on');
         self::assertTrue($columns['name']->type->caseInsensitive); // the server's default collation
-        self::assertKind(TypeKind::Raw, $table, 'note'); // TEXT: 64 KB, not ours
-        self::assertKind(TypeKind::Raw, $table, 'kind');
+        self::assertSame(65535, $columns['note']->type->bytes); // TEXT: a string of at most 65535 bytes
+        self::assertSame(['a', 'b'], $columns['kind']->type->values);
         self::assertSame(0, $columns['at']->type->fraction);
         self::assertCount(1, $table->getConstraints());
     }

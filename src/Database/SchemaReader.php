@@ -58,7 +58,7 @@ final class SchemaReader
         // a range CHECK of ours is part of its column's type
         foreach ($constraints as $i => $constraint) {
             foreach ($types as $column => $type) {
-                if ($constraint['kind'] === 'c' && $constraint['name'] === $name . '_' . $column . '_range') {
+                if ($constraint['kind'] === 'c' && $constraint['name'] === $name . '_' . $column . '_type') {
                     $folded = $this->dialect->readRange($type, (string) $constraint['check']);
 
                     if ($folded !== null) {

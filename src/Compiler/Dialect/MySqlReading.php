@@ -67,7 +67,7 @@ trait MySqlReading
         $type = strtolower((string) $column['type']);
         $unsigned = str_contains($type, 'unsigned');
         $size = preg_match('/\((\d+)(?:,(\d+))?\)/', $type, $m) === 1 ? [(int) $m[1], isset($m[2]) ? (int) $m[2] : null] : [null, null];
-        $base = trim((string) preg_replace('/\(.*?\)|\bunsigned\b|\bzerofill\b/', '', $type));
+        $base = trim((string) preg_replace('/\(.*\)|\bunsigned\b|\bzerofill\b/', '', $type));
 
         if ($type === 'tinyint(1)') {
             return ColumnType::boolean(); // BOOLEAN is stored so; a plain TINYINT shows no width
@@ -84,6 +84,14 @@ trait MySqlReading
             'varchar' => ColumnType::string($size[0]),
             'char' => ColumnType::string($size[0] ?? 1, true),
             'longtext' => ColumnType::string(),
+            'tinytext' => ColumnType::string(bytes: 255),
+            'text' => ColumnType::string(bytes: 65535),
+            'mediumtext' => ColumnType::string(bytes: 16777215),
+            'tinyblob' => ColumnType::bytes(255),
+            'blob' => ColumnType::bytes(65535),
+            'mediumblob' => ColumnType::bytes(16777215),
+            'year' => ColumnType::year(),
+            'enum' => ColumnType::enum(self::quoted((string) $column['type'])),
             'date' => ColumnType::date(),
             'time' => ColumnType::time($size[0] ?? 0),
             'datetime' => ColumnType::dateTime(false, $size[0] ?? 0),
@@ -95,7 +103,16 @@ trait MySqlReading
             default => ColumnType::raw((string) $column['type'], Sql::typeOf((string) $column['type'])),
         };
 
-        return $result->kind === TypeKind::String ? self::collated($result, (string) $column['collation']) : $result;
+        return in_array($result->kind, [TypeKind::String, TypeKind::Enum], true) ? self::collated($result, (string) $column['collation']) : $result;
+    }
+
+    /** @return non-empty-list<string> the values of enum('a','b''c') */
+    private static function quoted(string $type): array
+    {
+        preg_match_all("/'((?:[^']|'')*)'/", $type, $m);
+        $values = array_map(static fn (string $value): string => str_replace("''", "'", $value), $m[1]);
+
+        return $values === [] ? [''] : $values;
     }
 
     /** _as_cs, _bin: as written; _as_ci: case ignored; _ai_ci and the old _general_ci, _unicode_ci: case and accents. */
@@ -164,6 +181,9 @@ trait MySqlReading
 
     public function readRange(ColumnType $type, string $check): ?ColumnType
     {
-        return null; // every option has its own type in MySQL
+        // a limit in bytes between the TEXT sizes: (length(`x`) <= 1000)
+        return $type->kind === TypeKind::String && $type->bytes !== null && preg_match('/^\(length\(`[^`]+`\) <= (\d+)\)$/i', $check, $m) === 1
+            ? $type->limited(bytes: (int) $m[1])
+            : null;
     }
 }

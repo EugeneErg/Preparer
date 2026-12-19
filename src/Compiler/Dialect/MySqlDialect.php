@@ -149,6 +149,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Decimal => sprintf('DECIMAL(%d, %d)', $type->precision, $type->scale),
             TypeKind::Float => $type->bytes === 4 ? 'FLOAT' : 'DOUBLE',
             TypeKind::String => match (true) {
+                $type->bytes !== null => self::sized($type->bytes, 'TEXT'),
                 $type->length === null => 'LONGTEXT', // TEXT stops at 64 KB
                 $type->fixed => sprintf('CHAR(%d)', $type->length),
                 default => sprintf('VARCHAR(%d)', $type->length),
@@ -164,11 +165,34 @@ final class MySqlDialect implements Dialect
             TypeKind::Uuid => 'CHAR(36) COLLATE utf8mb4_0900_as_ci', // PostgreSQL reads 'A1…' and 'a1…' as one uuid
             TypeKind::Bytes => match (true) {
                 $type->length === null => 'LONGBLOB',
+                !$type->fixed && in_array($type->length, self::SIZES, true) => self::sized($type->length, 'BLOB'),
                 $type->fixed => sprintf('BINARY(%d)', $type->length),
                 default => sprintf('VARBINARY(%d)', $type->length),
             },
+            TypeKind::Year => 'YEAR',
+            TypeKind::Enum => 'ENUM(' . implode(', ', array_map($this->literal(...), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
         };
+    }
+
+    /** TINY…, plain, MEDIUM… and LONG… TEXT or BLOB: the bytes each holds */
+    private const SIZES = [255, 65535, 16777215];
+
+    /** The smallest TEXT / BLOB that holds $bytes; a CHECK keeps a limit between the sizes. */
+    private static function sized(int $bytes, string $family): string
+    {
+        foreach (array_combine(self::SIZES, ['TINY', '', 'MEDIUM']) as $size => $prefix) {
+            if ($bytes <= $size) {
+                return $prefix . $family;
+            }
+        }
+
+        return 'LONG' . $family;
+    }
+
+    public function enumSort(string $value, array $values): string
+    {
+        return $value; // an ENUM sorts by its list already
     }
 
     private const CASE_SENSITIVE = 'utf8mb4_0900_as_cs';
@@ -186,7 +210,10 @@ final class MySqlDialect implements Dialect
 
     public function typeCheck(ColumnType $type, string $column): ?string
     {
-        return null; // every option has its own type here
+        // TEXT holds 65535 bytes; a limit between the sizes is a CHECK
+        return $type->kind === TypeKind::String && $type->bytes !== null && !in_array($type->bytes, [...self::SIZES, 4294967295], true)
+            ? sprintf('LENGTH(%s) <= %d', $column, $type->bytes)
+            : null;
     }
 
     public function identityClause(): string
@@ -425,6 +452,8 @@ final class MySqlDialect implements Dialect
     /** LONGTEXT, LONGBLOB, JSON: no plain default, no key without a prefix. */
     private static function isBlob(ColumnType $type): bool
     {
-        return $type->kind === TypeKind::Json || (in_array($type->kind, [TypeKind::String, TypeKind::Bytes], true) && $type->length === null);
+        return $type->kind === TypeKind::Json
+            || ($type->kind === TypeKind::String && ($type->length === null || $type->bytes !== null))
+            || ($type->kind === TypeKind::Bytes && ($type->length === null || (!$type->fixed && in_array($type->length, self::SIZES, true))));
     }
 }

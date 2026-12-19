@@ -22,6 +22,10 @@ enum TypeKind
     case Bytes;
     case Json;
     case Uuid;
+    /** A year, 1901…2155 (and 0, as MySQL keeps it). */
+    case Year;
+    /** One of a list of strings; sorted in the list's order, compared as text (as MySQL does). */
+    case Enum;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }

@@ -120,7 +120,7 @@ trait PostgresReading
 
     public function readRange(ColumnType $type, string $check): ?ColumnType
     {
-        $numbers = preg_match_all('/-?\d+/', $check, $m) > 0 ? $m[0] : [];
+        $numbers = preg_match_all('/(?<!\w)-?\d+/', $check, $m) > 0 ? $m[0] : [];
 
         if (in_array($type->kind, [TypeKind::Integer, TypeKind::Decimal], true) && count($numbers) === 2) {
             foreach ([[1, false], [1, true], [2, true], [3, false], [3, true], [4, true], [8, true]] as [$bytes, $unsigned]) {
@@ -133,8 +133,22 @@ trait PostgresReading
         }
 
         if (in_array($type->kind, [TypeKind::String, TypeKind::Bytes], true)
-            && preg_match('/^\(?(?:char|octet)_length\(.*\) (<=|=) (\d+)\)?$/', $check, $l) === 1) {
-            return $type->limited(length: (int) $l[2], fixed: $l[1] === '=');
+            && preg_match('/^\(?(char|octet)_length\(.*\) (<=|=) (\d+)\)?$/', $check, $l) === 1) {
+            return $type->kind === TypeKind::String && $l[1] === 'octet'
+                ? $type->limited(bytes: (int) $l[3])
+                : $type->limited(length: (int) $l[3], fixed: $l[2] === '=');
+        }
+
+        if ($type->kind === TypeKind::Integer && $type->bytes === 2 && $numbers === ['0', '1901', '2155']) {
+            return ColumnType::year();
+        }
+
+        // x IN ('a', 'b') comes back as x = ANY (ARRAY['a'::text, 'b'::text])
+        if ($type->kind === TypeKind::String && $type->length === null && str_contains($check, 'ANY (ARRAY[')
+            && preg_match_all("/'((?:[^']|'')*)'/", $check, $v) > 0) {
+            $enum = ColumnType::enum(array_map(static fn (string $value): string => str_replace("''", "'", $value), $v[1]));
+
+            return $type->caseInsensitive ? $enum->caseInsensitive() : $enum;
         }
 
         return null;
