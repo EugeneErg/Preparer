@@ -209,6 +209,25 @@ abstract class SchemaResultsTestCase extends TestCase
         $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'c', 'mac' => 'nonsense']));
     }
 
+    #[TestDox('A table not described: values come typed by what the database says in its answer, with no query for it')]
+    public function testUndescribedTableValues(): void
+    {
+        $db = $this->db();
+        [$users] = self::tables();
+        $db->execute(new CreateTable($users));
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'a', 'balance' => 7, 'age' => 3]));
+        $row = $db->fetchOne(Sql::select('SELECT id, email, balance, active, created, age, ratio FROM s_users'));
+        self::assertNotNull($row);
+
+        self::assertIsInt($row['id']);
+        self::assertSame('a', $row['email']);
+        self::assertSame('7', rtrim(rtrim((string) $row['balance'], '0'), '.'));
+        self::assertTrue($row['active']);
+        self::assertInstanceOf(\DateTimeImmutable::class, $row['created']);
+        self::assertSame(3, $row['age']);
+        self::assertNull($row['ratio']);
+    }
+
     /** A table made by hand, in this database's own words. */
     abstract protected function handMade(): string;
 
