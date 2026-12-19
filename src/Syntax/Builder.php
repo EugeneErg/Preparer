@@ -1034,7 +1034,8 @@ final class Builder
             in_array($name, ['real', 'float', 'float4', 'float8', 'double', 'double precision'], true) => SqlType::Float,
             in_array($name, ['boolean', 'bool'], true) => SqlType::Boolean,
             in_array($name, ['date', 'timestamp', 'datetime', 'timestamptz', 'timestamp without time zone', 'timestamp with time zone'], true) => SqlType::DateTime,
-            in_array($name, ['text', 'varchar', 'char', 'character', 'character varying', 'citext', 'string', 'bpchar', 'uuid', 'json', 'jsonb', 'bytea',
+            in_array($name, ['json', 'jsonb'], true) => SqlType::Json,
+            in_array($name, ['text', 'varchar', 'char', 'character', 'character varying', 'citext', 'string', 'bpchar', 'uuid', 'bytea',
                 'time', 'time without time zone', 'time with time zone', 'timetz'], true) => SqlType::String,
             default => SqlType::Unknown,
         };

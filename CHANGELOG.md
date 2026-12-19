@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- JSON: `Column::json()` is a `JsonType`, text becomes one by `->json()`: `->get('user', 'tags', 0)`, `->number()`, `->string()`, `->bool()` (a value of another kind fails in the database, with the reason), `->kind()`, comparison as JSON, `Sql::json($phpValue)`. Read as JSON whatever the storage: docs/functions.md. `CAST(x AS json)` in the string syntax is JSON.
+
 - Typed parameters: `Sql::param('min', SqlType::Integer)` is a number in the object API (`$t->salary->greater(…)`), and `bind()` refuses a value of another kind (`'5'` for an integer) instead of converting it. Without a type the parameter stays as before.
 
 - Streaming: `$db->cursor($q)` — rows one by one from one snapshot (PostgreSQL: a server cursor in a transaction; MySQL: unbuffered), `$db->chunks($q, by: $key)` — portions by a unique key with no long transaction. While a cursor is not read to its end, another query through the connection is an error, not lost rows: docs/queries.md.

@@ -269,6 +269,67 @@ abstract class FunctionsResultsTestCase extends TestCase
         self::assertSame([['plus' => '2026-02-28 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);
     }
 
+    #[TestDox('JSON: a path by keys and indexes, the kind, numbers, strings and booleans read only when they are of that kind')]
+    public function testJson(): void
+    {
+        $t = $this->jsonTable();
+        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'kind' => $t->doc->get('user', 'age')->kind(),
+            'name' => $t->text->json('user', 'name')->kind(),
+            'tag' => $t->doc->get('user', 'tags', 1),
+            'none' => $t->doc->get('user', 'tags', 5),
+            'index of an object' => $t->doc->get('user', 0),
+            'ok' => $t->doc->get('ok')->bool(),
+            'same' => $t->text->json()->equals($t->doc),
+        ]);
+
+        self::assertSame([
+            ['kind' => 'number', 'name' => 'string', 'tag' => '"b"', 'none' => null, 'index of an object' => null, 'ok' => true, 'same' => true],
+            ['kind' => 'string', 'name' => 'number', 'tag' => null, 'none' => null, 'index of an object' => null, 'ok' => null, 'same' => true],
+            ['kind' => 'number', 'name' => null, 'tag' => null, 'none' => null, 'index of an object' => null, 'ok' => null, 'same' => true],
+        ], $this->rows($q));
+
+        $adults = (new SelectQuery())->from($t)->where($t->id->in(1, 3))
+            ->where($t->doc->get('user', 'age')->number()->greater(17))
+            ->where($t->text->json('user', 'tags')->equals(['a', 'b'])->or($t->id->equals(3)))
+            ->orderBy($t->id)->select(['id' => $t->id, 'age' => $t->doc->get('user', 'age')->number(), 'name' => $t->doc->get('user', 'name')->string()]);
+        self::assertSame([['id' => 1.0, 'age' => 18.0, 'name' => 'Ann'], ['id' => 3.0, 'age' => 30.5, 'name' => null]], $this->rows($adults));
+
+        $object = (new SelectQuery())->from($t)->where($t->id->equals(1))
+            ->select(['user' => $t->doc->get('user'), 'php' => Sql::json(['b' => 1.5, 'a' => 'é'])]);
+        self::assertSame([['user' => '{"age": 18, "name": "Ann", "tags": ["a", "b"]}', 'php' => '{"a": "é", "b": 1.5}']], $this->rows($object));
+    }
+
+    #[TestDox('JSON: a value of another kind fails in the database, with the reason')]
+    public function testJsonOfAnotherKind(): void
+    {
+        $t = $this->jsonTable();
+        $this->expectExceptionMessage('expected a JSON number, got string');
+        $this->rows((new SelectQuery())->from($t)->where($t->id->equals(2))->select(['age' => $t->doc->get('user', 'age')->number()]));
+    }
+
+    /**
+     * @return Table<array{id: Column<\EugeneErg\Preparer\Type\NumericType>, doc: Column<\EugeneErg\Preparer\Type\JsonType>,
+     *     text: Column<\EugeneErg\Preparer\Type\StringType>}>
+     */
+    private function jsonTable(): Table
+    {
+        self::assertNotNull($this->db);
+        $t = new Table('j_rows', columns: ['id' => Column::integer()->primaryKey(), 'doc' => Column::json(), 'text' => Column::text()]);
+        $this->db->execute(new DropTable([$t], ifExists: true));
+        $this->db->execute(new CreateTable($t));
+
+        foreach ([
+            1 => '{"user": {"age": 18, "name": "Ann", "tags": ["a", "b"]}, "ok": true}',
+            2 => '{"user": {"age": "18", "name": 5}, "ok": null}',
+            3 => '{"user": {"age": 30.5}}',
+        ] as $id => $json) {
+            $this->db->execute(Sql::insert("INSERT INTO j_rows (id, doc, text) VALUES (:id, :doc, :text)"), ['id' => $id, 'doc' => $json, 'text' => $json]);
+        }
+
+        return $t;
+    }
+
     /** @return list<array<string, mixed>> numbers as floats and dates as text, so both databases compare alike */
     private function rows(SelectQuery $q): array
     {
