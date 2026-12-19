@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Streaming: `$db->cursor($q)` — rows one by one from one snapshot (PostgreSQL: a server cursor in a transaction; MySQL: unbuffered), `$db->chunks($q, by: $key)` — portions by a unique key with no long transaction. While a cursor is not read to its end, another query through the connection is an error, not lost rows: docs/queries.md.
+
 - Several rows at once: an insert from `Values` is written as `INSERT … VALUES (…), (…)` (the columns by its keys when `set()` is not given), with upserts and RETURNING; `VALUES (…), (…)` in the string syntax. A cell of `Values` may be an expression that reads no source (`Sql::now()`). An expression over the row stays `INSERT … SELECT`.
 
 - Reading indexes and views: `$db->schema()->indexes('users')` (CreateIndex, or RawDdl — the database's own DDL — for GIN, FULLTEXT, prefixes, INCLUDE), `views()`, `view('name')` (columns typed as the database has them; the query parsed, or the database's text kept): docs/ddl.md.
