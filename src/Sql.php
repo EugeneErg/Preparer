@@ -144,7 +144,8 @@ final class Sql
      *
      * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType
      *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : ($type is SqlType::Json ? JsonType : ($type is SqlType::Months ? \EugeneErg\Preparer\Type\MonthsType
-     *     : ($type is SqlType::Duration ? \EugeneErg\Preparer\Type\DurationType : MixedType)))))))
+     *     : ($type is SqlType::Duration ? \EugeneErg\Preparer\Type\DurationType
+     *     : ($type is SqlType::Interval ? \EugeneErg\Preparer\Type\IntervalType : MixedType))))))))
      */
     public static function param(string $name, SqlType $type = SqlType::Unknown): AbstractType
     {
@@ -158,6 +159,7 @@ final class Sql
             SqlType::Json => new JsonType($param),
             SqlType::Months => new \EugeneErg\Preparer\Type\MonthsType($param),
             SqlType::Duration => new \EugeneErg\Preparer\Type\DurationType($param),
+            SqlType::Interval => new \EugeneErg\Preparer\Type\IntervalType($param),
             SqlType::Unknown => new MixedType($param),
         };
     }

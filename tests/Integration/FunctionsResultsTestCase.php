@@ -8,6 +8,7 @@ use DateInterval;
 use DateTimeImmutable;
 use DateTimeInterface;
 use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Database\Intervals;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\JsonShape;
@@ -21,6 +22,7 @@ use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Type\IntervalType;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -177,15 +179,20 @@ abstract class FunctionsResultsTestCase extends TestCase
         ], $this->rows($q));
     }
 
-    #[TestDox('Whole months passed: January 31 → February 28 is 1 — the month\'s last day stands for a day it lacks')]
+    #[TestDox('Whole months passed: the most months that keep the day and do not pass the date (docs/intervals.md) — January 31 → March 30 is 0')]
     public function testMonths(): void
     {
         $cases = [
-            ['2026-02-28 00:00:00', '2026-01-31 00:00:00', 1, 0, 1],
-            ['2026-02-27 00:00:00', '2026-01-31 00:00:00', 0, 0, 1],
+            ['2026-02-28 00:00:00', '2026-01-31 00:00:00', 0, 0, 1],
+            ['2026-03-03 00:00:00', '2026-01-31 00:00:00', 0, 0, 2],
+            ['2026-03-30 00:00:00', '2026-01-31 00:00:00', 0, 0, 2],
+            ['2026-03-31 00:00:00', '2026-01-31 00:00:00', 2, 0, 2],
+            ['2026-04-15 00:00:00', '2026-01-31 00:00:00', 2, 0, 3],
             ['2026-02-28 10:00:00', '2026-01-28 12:00:00', 0, 0, 1],
-            ['2025-02-28 00:00:00', '2024-02-29 00:00:00', 12, 1, 12],
-            ['2026-01-31 00:00:00', '2026-02-28 00:00:00', -1, 0, -1],
+            ['2025-02-28 00:00:00', '2024-02-29 00:00:00', 11, 0, 12],
+            ['2025-03-01 00:00:00', '2024-02-29 00:00:00', 11, 0, 13], // February 29, 2025 does not exist
+            ['2026-01-31 00:00:00', '2026-03-31 00:00:00', -2, 0, -2],
+            ['2026-01-31 00:00:00', '2026-02-28 00:00:00', 0, 0, -1],
             ['2026-02-01 00:00:00', '2026-01-31 23:59:00', 0, 0, 1],
         ];
 
@@ -364,6 +371,163 @@ abstract class FunctionsResultsTestCase extends TestCase
                 self::assertStringContainsString($reason, $e->getMessage());
             }
         }
+    }
+
+    #[TestDox('Mixed intervals (docs/intervals.md): stored, read back as DateInterval, added by parts, multiplied; months first going forward and time first going back, so it can be taken back; compared after any date, NULL when it depends on it')]
+    public function testMixedIntervals(): void
+    {
+        self::assertNotNull($this->db);
+        $t = new Table('mx_rows', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'span' => Column::interval()->nullable(),
+            'at' => Column::timestamp(),
+            'to' => Column::timestamp(),
+        ]);
+        $this->db->execute(new DropTable([$t], ifExists: true));
+        $this->db->execute(new CreateTable($t));
+        $this->db->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'span' => new DateInterval('P1M2DT3H'), 'at' => new DateTimeImmutable('2026-01-28 23:00:00'), 'to' => new DateTimeImmutable('2026-03-30 00:00:00')],
+            ['id' => 2, 'span' => Sql::months(2)->plus(Sql::seconds(-86400.5)), 'at' => new DateTimeImmutable('2026-01-31 00:00:00'), 'to' => new DateTimeImmutable('2026-03-30 00:00:00')],
+        )));
+        $at = static fn (mixed $d): string => $d instanceof DateTimeInterface ? $d->format('Y-m-d H:i:s.u') : '?';
+
+        $rows = $this->db->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'span' => $t->span, 'later' => $t->at->plus($t->span), 'back' => $t->at->plus($t->span)->minus($t->span),
+            'negated' => $t->at->plus($t->span)->plus($t->span->negate()), 'period' => $t->to->intervalSince($t->at),
+            'again' => $t->at->plus($t->to->intervalSince($t->at)), 'before' => $t->at->intervalSince($t->to), 'again before' => $t->to->plus($t->at->intervalSince($t->to)),
+            'thrice' => $t->span->times(3), 'months' => $t->span->months(), 'time' => $t->span->time(),
+            'over 27 days' => $t->span->greater(new DateInterval('P27D')), 'over 31 days' => $t->span->greater(new DateInterval('P31D')),
+            'under 70 days' => $t->span->less(new DateInterval('P70D')), 'same' => $t->span->equals(new DateInterval('P1M2DT3H')),
+        ]));
+        self::assertSame(['+P0Y1M2DT3H0M0S', '2026-03-03 02:00:00.000000', '2026-01-28 23:00:00.000000', '2026-01-28 23:00:00.000000', '+P0Y2M1DT1H0M0S',
+            '2026-03-30 00:00:00.000000', '-P0Y2M1DT1H0M0S', '2026-01-28 23:00:00.000000', '+P0Y3M6DT9H0M0S', '+P0Y1M0DT0H0M0S', '+P0Y0M2DT3H0M0S', true, null, true, true], [
+            self::interval($rows[0]['span']), $at($rows[0]['later']), $at($rows[0]['back']), $at($rows[0]['negated']), self::interval($rows[0]['period']),
+            $at($rows[0]['again']), self::interval($rows[0]['before']), $at($rows[0]['again before']), self::interval($rows[0]['thrice']),
+            self::interval($rows[0]['months']), self::interval($rows[0]['time']), $rows[0]['over 27 days'], $rows[0]['over 31 days'], $rows[0]['under 70 days'], $rows[0]['same'],
+        ]);
+        // 2 months − 1 day 0.5 s after January 31: the time first, then the months — March 29, 23:59:59.5; January 31 → March 30 is 58 days
+        self::assertSame(['2026-03-29 23:59:59.500000', '2026-01-31 00:00:00.000000', '+P0Y0M58DT0H0M0S', '2026-03-30 00:00:00.000000'], [
+            $at($rows[1]['later']), $at($rows[1]['back']), self::interval($rows[1]['period']), $at($rows[1]['again']),
+        ]);
+
+        $string = $this->db->fetchAll(Sql::select("SELECT INTERVAL '1' MONTH + INTERVAL '2' DAY AS total, INTERVAL '1' MONTH > INTERVAL '30' DAY AS depends,
+            INTERVAL '1' MONTH < INTERVAL '32' DAY AS shorter, (INTERVAL '1' MONTH + INTERVAL '2' DAY) * 2 = INTERVAL '4' DAY + INTERVAL '2' MONTH AS twice,
+            date_interval({$t}.at, {$t}.to) AS period, {$t}.at + date_interval({$t}.at, {$t}.to) AS again FROM {$t} WHERE {$t}.id = 2"))[0] ?? [];
+        self::assertSame(['+P0Y1M2DT0H0M0S', null, true, true, '+P0Y0M58DT0H0M0S', '2026-03-30 00:00:00.000000'], [
+            self::interval($string['total']), $string['depends'], $string['shorter'], $string['twice'], self::interval($string['period']), $at($string['again']),
+        ]);
+
+        $read = $this->db->schema()->table('mx_rows');
+        self::assertNotNull($read);
+        self::assertSame(TypeKind::Interval, $read->getColumns()['span']->type->kind ?? null);
+    }
+
+    #[TestDox('Mixed intervals against a reference in PHP of the rules of docs/intervals.md: sums, whole months between dates, comparisons')]
+    public function testMixedIntervalsAgainstReference(): void
+    {
+        self::assertNotNull($this->db);
+        mt_srand(11);
+        $failures = [];
+
+        for ($case = 0; $case < 24; ++$case) {
+            $from = self::randomDate();
+            $to = self::randomDate();
+            $months = mt_rand(-30, 30);
+            $micro = mt_rand(0, 3) === 0 ? mt_rand(-40, 40) * 86_400_000_000 : mt_rand(-4 * 86_400_000_000, 4 * 86_400_000_000);
+            $other = [mt_rand(-3, 3), mt_rand(-100, 100) * 86_400_000_000 + 1];
+            $span = Intervals::mixed(Intervals::code($months, $micro));
+            $value = new IntervalType(IntervalType::literal($span));
+            $q = (new SelectQuery())->select([
+                'period' => Sql::value($to)->intervalSince($from),
+                'less' => $value->less(Intervals::mixed(Intervals::code(...$other))),
+                'at most' => $value->lessOrEquals(Intervals::mixed(Intervals::code(...$other))),
+            ]);
+            $row = $this->db->fetchAll($q)[0] ?? [];
+            [$m, $s] = self::referencePeriod($from, $to);
+            $want = ['period' => Intervals::of(Intervals::mixed(Intervals::code($m, $s)))[1], 'less' => self::referenceLess($other[0] - $months, $other[1] - $micro, true),
+                'at most' => self::referenceLess($other[0] - $months, $other[1] - $micro, false)];
+            $got = ['period' => $row['period'] instanceof DateInterval ? Intervals::of($row['period'])[1] : null, 'less' => $row['less'], 'at most' => $row['at most']];
+
+            try {
+                $sum = $this->db->fetchAll((new SelectQuery())->select(['x' => Sql::value($from)->plus($span)]))[0]['x'] ?? null;
+            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+                $sum = str_contains($e->getMessage(), 'no such date') ? 'no such date' : $e->getMessage();
+            }
+
+            $expected = self::referenceAdd($from, $months, $micro);
+            $want['sum'] = $expected?->format('Y-m-d H:i:s.u') ?? 'no such date';
+            $got['sum'] = $sum instanceof DateTimeInterface ? $sum->format('Y-m-d H:i:s.u') : $sum;
+
+            if ($got != $want) {
+                $failures[] = sprintf('%s → %s, (%d, %d): %s, want %s', $from->format('c'), $to->format('c'), $months, $micro, json_encode($got), json_encode($want));
+            }
+        }
+
+        self::assertSame([], $failures);
+    }
+
+    private static function randomDate(): DateTimeImmutable
+    {
+        return (new DateTimeImmutable('2024-01-01'))->modify('+' . mt_rand(0, 1500) . ' days')
+            ->setTime(mt_rand(0, 23), mt_rand(0, 59), mt_rand(0, 59), mt_rand(0, 1) === 0 ? 0 : mt_rand(0, 999_999));
+    }
+
+    /** Months keep the day or there is no such date; time is exact. */
+    private static function referenceMonths(DateTimeImmutable $date, int $months): ?DateTimeImmutable
+    {
+        $index = (int) $date->format('Y') * 12 + (int) $date->format('n') - 1 + $months;
+        $first = $date->setDate(intdiv($index, 12), $index % 12 + 1, 1);
+
+        return (int) $date->format('j') > (int) $first->format('t') ? null : $first->setDate((int) $first->format('Y'), (int) $first->format('n'), (int) $date->format('j'));
+    }
+
+    private static function referenceAdd(DateTimeImmutable $date, int $months, int $micro): ?DateTimeImmutable
+    {
+        $time = static fn (DateTimeImmutable $d): DateTimeImmutable => $d->modify(($micro >= 0 ? '+' : '-') . abs($micro) . ' microseconds');
+
+        if ($months >= 0) {
+            $moved = self::referenceMonths($date, $months);
+
+            return $moved === null ? null : $time($moved);
+        }
+
+        return self::referenceMonths($time($date), $months);
+    }
+
+    private static function micro(DateTimeImmutable $from, DateTimeImmutable $to): int
+    {
+        return ((int) $to->format('U') - (int) $from->format('U')) * 1_000_000 + (int) $to->format('u') - (int) $from->format('u');
+    }
+
+    /** @return array{int, int} */
+    private static function referencePeriod(DateTimeImmutable $from, DateTimeImmutable $to): array
+    {
+        $back = $to < $from;
+        [$lo, $hi] = $back ? [$to, $from] : [$from, $to];
+        $offset = static fn (DateTimeImmutable $d): int => self::micro($d->setDate((int) $d->format('Y'), (int) $d->format('n'), 1)->setTime(0, 0), $d);
+        $months = ((int) $hi->format('Y') * 12 + (int) $hi->format('n')) - ((int) $lo->format('Y') * 12 + (int) $lo->format('n')) - ($offset($hi) < $offset($lo) ? 1 : 0);
+        $months -= self::referenceMonths($lo, $months) === null ? 1 : 0;
+        $micro = self::micro(self::referenceMonths($lo, $months) ?? $lo, $hi);
+
+        return $back ? [-$months, -$micro] : [$months, $micro];
+    }
+
+    /** Is a difference of (months, time) above zero after every date (TRUE), after none (FALSE), or it depends (NULL)? */
+    private static function referenceLess(int $months, int $micro, bool $strict): ?bool
+    {
+        $days = [];
+
+        for ($year = 1600; $year < 2000; ++$year) {
+            for ($month = 1; $month <= 12; ++$month) {
+                $start = new DateTimeImmutable(sprintf('%04d-%02d-01', $year, $month));
+                $days[] = intdiv((int) $start->modify('+' . abs($months) . ' months')->format('U') - (int) $start->format('U'), 86400);
+            }
+        }
+
+        $low = $micro + ($months >= 0 ? min($days) : -max($days)) * 86_400_000_000;
+        $high = $micro + ($months >= 0 ? max($days) : -min($days)) * 86_400_000_000;
+
+        return $strict ? ($low > 0 ? true : ($high <= 0 ? false : null)) : ($low >= 0 ? true : ($high < 0 ? false : null));
     }
 
     private static function interval(mixed $value): string

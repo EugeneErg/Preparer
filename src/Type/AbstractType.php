@@ -119,6 +119,7 @@ abstract readonly class AbstractType
             SqlType::Json => new JsonType($expression),
             SqlType::Months => new MonthsType($expression),
             SqlType::Duration => new DurationType($expression),
+            SqlType::Interval => new IntervalType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

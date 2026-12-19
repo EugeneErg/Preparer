@@ -30,14 +30,29 @@ use InvalidArgumentException;
  */
 final readonly class DurationType extends AbstractType
 {
-    public function plus(self|DateInterval $value): self
+    /**
+     * Of the same family: the sum; with the other family or a mixed interval: a mixed interval (docs/intervals.md).
+     *
+     * @return ($value is self ? self : ($value is MonthsType|IntervalType ? IntervalType : self|IntervalType))
+     */
+    public function plus(self|MonthsType|IntervalType|DateInterval $value): self|IntervalType
     {
-        return new self(new Plus($this->expression, $this->operand($value)));
+        return $this->sameFamily($value)
+            ? new self(new Plus($this->expression, $this->operand($value)))
+            : new IntervalType(new Plus(IntervalType::code($this), IntervalType::code($value)));
     }
 
-    public function minus(self|DateInterval $value): self
+    /** @return ($value is self ? self : ($value is MonthsType|IntervalType ? IntervalType : self|IntervalType)) */
+    public function minus(self|MonthsType|IntervalType|DateInterval $value): self|IntervalType
     {
-        return new self(new Minus($this->expression, $this->operand($value)));
+        return $this->sameFamily($value)
+            ? new self(new Minus($this->expression, $this->operand($value)))
+            : new IntervalType(new Minus(IntervalType::code($this), IntervalType::code($value)));
+    }
+
+    private function sameFamily(self|MonthsType|IntervalType|DateInterval $value): bool
+    {
+        return $value instanceof self || ($value instanceof DateInterval && (new Literal($value))->type === SqlType::Duration);
     }
 
     public function negate(): self

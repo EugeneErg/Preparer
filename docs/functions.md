@@ -87,38 +87,56 @@ never true. Columns are NOT NULL by default, which is where this trap usually en
 | `->truncate(TimeUnit::Month)` | `date_trunc('month', d)` | second … year; weeks start on Monday |
 | `->plus(1, TimeUnit::Month)`, `->minus(2, TimeUnit::Day)`, `->plus($interval)` | `d + INTERVAL '1' MONTH`, `d - INTERVAL '2' DAY` (and ours: `WEEK`, `QUARTER`, `INTERVAL (n) DAY`) | months keep the day, as the standard: a day the month lacks (January 31 + 1 month) **fails** — so minus() of the same always gives the date back |
 | `->since($other)` | `d - other` | a duration, exact: `$other->plus($d->since($other))` is `$d` |
-| `->diff($other, TimeUnit::Month)` | `date_diff('month', other, d)` | whole units passed: the most n with the date n units after $other ≤ d, where the month's last day stands for a day it lacks; any unit |
+| `->intervalSince($other)` | `date_interval(other, d)` (ours) | months and time: whole months, then the time left; `$other->plus($d->intervalSince($other))` is `$d` |
+| `->diff($other, TimeUnit::Month)` | `date_diff('month', other, d)` | whole units passed; for months: the most months that keep the day and do not pass d (docs/intervals.md); any unit |
 | `->calendarDiff($other, TimeUnit::Day)` | `date_diff('day', date_trunc('day', other), date_trunc('day', d))` | unit boundaries crossed: for reports by period |
 | `->dayOfWeek()` | `extract(isodow from d)` | 1 Monday … 7 Sunday |
 | `->toString()` | `CAST(d AS text)` | `Y-m-d H:i:s` |
 
-`diff()` counts whole units: January 31 → February 28 is 1 month, to February 27 is 0 (PHP's `DateTime::diff`
-would say 0 months 28 days; both databases would say 0). It counts and does not add: `plus()` of January 31 by
-a month fails.
+`diff()` counts whole months as they are added: a month counts when the date it lands on exists and is not past
+d. January 31 → March 30 is 0 months (February 31 and March 31 do not exist or are past), → March 31 is 2;
+February 29, 2024 → February 28, 2025 is 11. Backwards, the same with a minus. So `plus()` of what it counts
+always works.
 
 `calendarDiff()` counts boundaries: January 31 → February 1 is 1 month, 23:59 → 00:01 is 1 day.
 
 ## Intervals
 
-Two families, as in the SQL standard, which do not mix: months (`Column::months()`, INTERVAL YEAR TO MONTH)
-and durations (`Column::duration()`, INTERVAL DAY TO SECOND, a day of 24 hours, to the microsecond). In PHP both
-are `DateInterval` — of years and months, or of days and time; one with both is neither and is refused (add
-them to a date one after the other). In queries they are numbers in both databases — months, microseconds —
-so the same arithmetic gives the same answer.
+Three types (the math: docs/intervals.md). Months (`Column::months()`, INTERVAL YEAR TO MONTH) and durations
+(`Column::duration()`, INTERVAL DAY TO SECOND, a day of 24 hours, to the microsecond) are the two families of the
+SQL standard; a mixed interval (`Column::interval()`, `IntervalType`) holds both — the sum of months and a
+duration. In PHP all are `DateInterval`: of years and months, of days and time, or of both. In queries they
+are numbers in both databases — months, microseconds, months · 10²⁰ + microseconds — so the same arithmetic
+gives the same answer.
 
 | Object | String | Note |
 |---|---|---|
 | `Sql::months(14)`, `new DateInterval('P1Y2M')` | `INTERVAL '14' MONTH`, `INTERVAL '1-2' YEAR TO MONTH` | |
 | `Sql::seconds(90.5)`, `new DateInterval('PT1M30S')` | `INTERVAL '90.5' SECOND`, `INTERVAL '3 04:05:06.5' DAY TO SECOND`, `INTERVAL '2' DAY` | |
-| `->plus($b)`, `->minus($b)`, `->negate()` | `a + b`, `a - b`, `-a` | of the same family only |
+| `->plus($b)`, `->minus($b)`, `->negate()` | `a + b`, `a - b`, `-a` | of the same family; months and a duration make a mixed interval |
 | `->times(3)`, `->divide(2)` | `a * 3`, `a / 2` | months by whole numbers, and divided only when it comes out whole; durations by any number, to the microsecond |
 | `->divide($other)` | `a / b` | how many times $other fits: a number |
 | `->greater($b)`, `->equals($b)`… | `a > b`, `a = b` | within a family |
 | `->toMonths()`, `->toSeconds()` | | the number |
 | `$date->plus($interval)`, `$date->minus(…)`, `$a->since($b)` | `d + a`, `d - a`, `d1 - d2` | a day the month lacks fails; a duration is exact; both give the date back when taken away |
 
-Stored as `interval year to month` / `interval day to second(6)` in PostgreSQL; MySQL has no interval type —
-INT months / BIGINT microseconds with a CHECK of ours (`<table>_<column>_type`), read back as the interval.
+A mixed interval (`IntervalType`):
+
+| Object | String | Note |
+|---|---|---|
+| `Sql::months(1)->plus(Sql::seconds(86400))`, `new DateInterval('P1M1D')` | `INTERVAL '1' MONTH + INTERVAL '1' DAY` | |
+| `->plus($b)`, `->minus($b)`, `->negate()`, `->times(2)` | `a + b`, `a - b`, `-a`, `a * 2` | by parts; multiplied by whole numbers; not divided (half of 1 month 1 day has no answer) |
+| `->months()`, `->time()` | | its parts: months, a duration |
+| `->equals($b)` | `a = b` | when both parts are equal |
+| `->greater($b)`, `->less($b)`… | `a > b`, `a < b`… | TRUE when so after any date, FALSE when after none, **NULL** when it depends on the date: 1 month > 30 days is NULL, 1 month > 27 days is TRUE |
+| `$date->plus($interval)`, `$date->minus(…)` | `d + a`, `d - a` | months first going forward, time first going back — so minus() of the same always gives the date back |
+| `$d->intervalSince($other)` | `date_interval(other, d)` | whole months (as `diff()` counts them), then the time left: January 31 → March 30 is 0 months 58 days |
+
+Stored as `interval year to month` / `interval day to second(6)` / `interval` in PostgreSQL; MySQL has no
+interval type — INT months / BIGINT microseconds with a CHECK of ours (`<table>_<column>_type`), and a mixed one
+as text `'<months> <seconds.micro>'` (VARCHAR(48) with a CHECK of its form), read back as the interval.
+PostgreSQL's `interval` keeps days apart from time; ours does not (a day is 24 hours, as in DAY TO SECOND), so a
+value written by others with days and hours is read as time.
 
 ## Aggregates
 

@@ -51,6 +51,11 @@ enum Func: string
     case DayOfWeek = 'day_of_week';
     /** The number itself when it is whole, else a failure: months times or divided by a number. */
     case Whole = 'whole';
+    // a mixed interval, months · 10²⁰ + microseconds (docs/intervals.md)
+    case IntervalOf = 'interval_of';
+    case IntervalMonths = 'interval_months';
+    case IntervalTime = 'interval_time';
+    case IntervalCompare = 'interval_compare';
     // JSON: the value is read as JSON whatever its storage; a value of another kind fails
     case JsonGet = 'json_get';
     case JsonNumber = 'json_number';

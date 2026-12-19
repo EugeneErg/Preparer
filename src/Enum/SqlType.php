@@ -19,6 +19,8 @@ enum SqlType: string
     case Months = 'months';
     /** An interval of the day-time family: microseconds in queries (a day is 24 hours), a DateInterval (d, h, i, s, f) in PHP. */
     case Duration = 'duration';
+    /** Months and time at once (docs/intervals.md): months · 10²⁰ + microseconds in queries, a DateInterval in PHP. */
+    case Interval = 'interval';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 

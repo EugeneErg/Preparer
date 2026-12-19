@@ -411,6 +411,7 @@ final class DdlBuilder
             'timestamptz', 'timestamp with time zone' => ColumnType::dateTime(true, $sizes[0] ?? 6),
             'year' => ColumnType::year(),
             'interval year to month' => ColumnType::months(),
+            'interval' => ColumnType::interval(), // PostgreSQL's: months and time (the standard has no such type)
             'interval day to second' => ($sizes[0] ?? 6) === 6 ? ColumnType::duration() : throw $b->error($node, 'A duration keeps microseconds: interval day to second, or (6).'),
             'enum' => ColumnType::enum($values !== [] ? $values : throw $b->error($node, "ENUM needs its values: ENUM('a', 'b').")),
             'jsonb' => ColumnType::json(),
