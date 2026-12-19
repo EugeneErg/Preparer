@@ -174,6 +174,17 @@ final class Sql
     }
 
     /**
+     * A query as the database wrote it back (a view's definition): not a string of the program, so it holds
+     * no program values — the reason Sql::select() wants its SQL in place does not apply.
+     *
+     * @internal
+     */
+    public static function readBack(string $sql): SelectQuery
+    {
+        return self::expect(self::statement($sql), SelectQuery::class);
+    }
+
+    /**
      * How values of a type named in SQL behave, in either database's spelling.
      *
      * @internal

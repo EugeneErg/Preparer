@@ -89,6 +89,32 @@ final class DdlSyntaxTest extends TestCase
         );
     }
 
+    #[TestDox('CREATE INDEX with descending parts; a partial index (WHERE) is PostgreSQL\'s, E15 in MySQL')]
+    public function testIndexOptions(): void
+    {
+        $this->assertSame2(
+            static function (): Statement {
+                $t = new Table('t');
+
+                return new CreateIndex('t_recent', $t, [$t->getBoolean('active'), new \EugeneErg\Preparer\Query\Order($t->getDateTime('created')->expression, true)]);
+            },
+            static fn (): Statement => Sql::statement('CREATE INDEX t_recent ON t (active ASC, created DESC)'),
+        );
+
+        $objects = static function (): Statement {
+            $t = new Table('t');
+
+            return new CreateIndex('t_live', $t, [$t->getString('email')], where: $t->getBoolean('active')->equals(true));
+        };
+        $string = Sql::statement('CREATE INDEX t_live ON t (email) WHERE active = true');
+        self::assertSame((new PostgresCompiler())->compile($objects())->sql, (new PostgresCompiler())->compile($string)->sql);
+        self::assertSame('CREATE INDEX "t_live" ON "t" ("email") WHERE "active" = TRUE', (new PostgresCompiler())->compile($string)->sql);
+
+        $this->expectException(\EugeneErg\Preparer\Exception\PlacementException::class);
+        $this->expectExceptionMessage('[E15]');
+        (new MySqlCompiler('8.0.46'))->compile($string);
+    }
+
     #[TestDox('CREATE TABLE … AS, a table object with its columns, CREATE INDEX on expressions, views, schemas')]
     public function testOthers(): void
     {

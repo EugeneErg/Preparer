@@ -59,7 +59,60 @@ trait MySqlReading
             LEFT JOIN information_schema.CHECK_CONSTRAINTS cc
                 ON tc.CONSTRAINT_TYPE = 'CHECK' AND cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
             WHERE tc.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND tc.TABLE_NAME = ?
+                AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS st WHERE st.TABLE_SCHEMA = tc.TABLE_SCHEMA
+                    AND st.TABLE_NAME = tc.TABLE_NAME AND st.INDEX_NAME = tc.CONSTRAINT_NAME AND st.EXPRESSION IS NOT NULL)
             ORDER BY tc.CONSTRAINT_NAME";
+    }
+
+    public function indexesSql(): string
+    {
+        return "SELECT s.INDEX_NAME AS name, MAX(s.NON_UNIQUE) = 0 AS `unique`,
+                CONCAT('[', GROUP_CONCAT(JSON_OBJECT('expr', s.EXPRESSION, 'column', s.COLUMN_NAME, 'desc', s.COLLATION = 'D',
+                    'prefix', s.SUB_PART) ORDER BY s.SEQ_IN_INDEX), ']') AS parts,
+                NULL AS `where`, MAX(s.INDEX_TYPE) AS method
+            FROM information_schema.STATISTICS s
+            WHERE s.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND s.TABLE_NAME = ? AND s.INDEX_NAME <> 'PRIMARY'
+                AND (s.INDEX_NAME NOT IN (SELECT tc.CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS tc
+                    WHERE tc.TABLE_SCHEMA = s.TABLE_SCHEMA AND tc.TABLE_NAME = s.TABLE_NAME)
+                    OR s.INDEX_NAME IN (SELECT st.INDEX_NAME FROM information_schema.STATISTICS st WHERE st.TABLE_SCHEMA = s.TABLE_SCHEMA
+                        AND st.TABLE_NAME = s.TABLE_NAME AND st.EXPRESSION IS NOT NULL))
+            GROUP BY s.INDEX_NAME
+            ORDER BY s.INDEX_NAME";
+    }
+
+    public function rawIndex(array $index, string $table): ?string
+    {
+        $parts = json_decode((string) $index['parts'], true);
+        $parts = is_array($parts) ? $parts : [];
+        $prefixed = array_filter($parts, static fn (mixed $p): bool => is_array($p) && $p['prefix'] !== null);
+        $kind = in_array($index['method'], ['FULLTEXT', 'SPATIAL'], true) ? $index['method'] . ' ' : '';
+
+        if ($prefixed === [] && $kind === '') {
+            return null;
+        }
+
+        return 'CREATE ' . ($kind !== '' ? $kind : ((bool) $index['unique'] ? 'UNIQUE ' : '')) . 'INDEX ' . $this->quote((string) $index['name'])
+            . ' ON ' . $table . ' (' . implode(', ', array_map(fn (array $p): string => is_string($p['column'])
+                ? $this->quote($p['column']) . ($p['prefix'] !== null ? '(' . (int) $p['prefix'] . ')' : '') . ((bool) $p['desc'] ? ' DESC' : '')
+                : '(' . (string) $p['expr'] . ')' . ((bool) $p['desc'] ? ' DESC' : ''), array_values(array_filter($parts, 'is_array')))) . ')';
+    }
+
+    public function viewsSql(): string
+    {
+        return 'SELECT TABLE_NAME AS name, 0 AS materialized FROM information_schema.VIEWS
+            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) ORDER BY TABLE_NAME';
+    }
+
+    public function viewSql(): string
+    {
+        return 'SELECT VIEW_DEFINITION AS definition, 0 AS materialized, TABLE_SCHEMA AS `schema` FROM information_schema.VIEWS
+            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ?';
+    }
+
+    public function viewText(array $view): string
+    {
+        // `db`.`t` for every table of the view's own database: the name alone means the same there
+        return str_replace($this->quote((string) $view['schema']) . '.', '', (string) $view['definition']);
     }
 
     public function readType(array $column): ColumnType

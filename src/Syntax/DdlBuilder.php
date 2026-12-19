@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Ddl\AlterTable;
@@ -317,12 +318,28 @@ final class DdlBuilder
         $table = $this->table($b->first($node, 'ddlTarget'));
         $scope = new Scope(new SelectQuery());
         $scope->add($table, $table->getName());
-        $parts = array_map(
-            fn (Node $e): AbstractType => AbstractType::of($b->expr($e, $scope)),
-            array_values(array_filter($b->nodes($node), static fn (Node $n): bool => $n->name !== 'ddlTarget')),
-        );
+        $parts = [];
 
-        return new CreateIndex($this->name($node), $table, $this->nonEmpty($parts, $node), $node->get('unique') !== null, $node->get('ifNotExists') !== null);
+        foreach ($b->nodes($node) as $part) {
+            if ($part->name !== 'indexPart') {
+                continue;
+            }
+
+            $value = $b->expr($b->nodes($part)[0], $scope);
+            $direction = $part->get('direction');
+            $parts[] = $direction instanceof Token && strtolower($direction->value) === 'desc' ? new Order($value, true) : AbstractType::of($value);
+        }
+
+        $where = $b->first($node, 'indexWhere', false);
+
+        return new CreateIndex(
+            $this->name($node),
+            $table,
+            $parts !== [] ? $parts : throw $b->error($node, 'An index needs a column or an expression.'),
+            $node->get('unique') !== null,
+            $node->get('ifNotExists') !== null,
+            $where === null ? null : new BooleanType($b->expr($b->nodes($where)[0], $scope)),
+        );
     }
 
     private function createView(Node $node): CreateView

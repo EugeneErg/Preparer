@@ -9,6 +9,8 @@ use EugeneErg\Preparer\Compiler\Dialect\Dialect;
 use EugeneErg\Preparer\Compiler\Placement\Compilation;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Ddl\RawDdl;
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
@@ -78,6 +80,9 @@ final class DdlRenderer
             $statement instanceof DropView => $this->dropView($statement),
             $statement instanceof RefreshMaterializedView => $this->need(DdlFeature::MaterializedViews)
                 . 'REFRESH MATERIALIZED VIEW ' . $this->name($statement->view),
+            $statement instanceof RawDdl => $statement->family === $this->dialect->family()
+                ? $statement->sql
+                : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('DDL of %s read from the database: %s', $statement->family, $statement->sql)),
             $statement instanceof CreateSchema => 'CREATE SCHEMA ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
                 . $this->dialect->quote($statement->name),
             $statement instanceof DropSchema => $this->dropSchema($statement),
@@ -290,34 +295,44 @@ final class DdlRenderer
         $parts = [];
 
         foreach ($statement->parts as $part) {
-            $expression = $part->expression;
+            $descending = $part instanceof Order && $part->descending;
+            $expression = $part instanceof Order ? $part->value : $part->expression;
+            $parts[] = $this->indexPart($statement, $expression) . ($descending ? ' DESC' : '');
+        }
 
-            if ($expression instanceof Field && $expression->source === $statement->table) {
-                $definition = $statement->table->getColumns()[$expression->name] ?? null;
-
-                if ($definition !== null) {
-                    $this->dialect->checkKeyType($definition->type, $expression->name);
-                }
-
-                $parts[] = $this->dialect->quote($expression->name);
-            } else {
-                // A string-valued expression over a TEXT/BLOB/JSON column is no key in MySQL either.
-                if (in_array($expression->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
-                    foreach ($this->fieldsOf($expression) as $field) {
-                        $definition = $statement->table->getColumns()[$field->name] ?? null;
-
-                        if ($definition !== null && $field->source === $statement->table) {
-                            $this->dialect->checkKeyType($definition->type, $field->name);
-                        }
-                    }
-                }
-
-                $parts[] = '(' . $this->expression($expression, $statement->table) . ')';
-            }
+        if ($statement->where !== null) {
+            $this->need(DdlFeature::PartialIndexes);
         }
 
         return 'CREATE ' . ($statement->unique ? 'UNIQUE ' : '') . 'INDEX ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
-            . $this->dialect->quote($statement->name) . ' ON ' . $this->name($statement->table) . ' (' . implode(', ', $parts) . ')';
+            . $this->dialect->quote($statement->name) . ' ON ' . $this->name($statement->table) . ' (' . implode(', ', $parts) . ')'
+            . ($statement->where === null ? '' : ' WHERE ' . $this->expression($statement->where->expression, $statement->table));
+    }
+
+    private function indexPart(CreateIndex $statement, \EugeneErg\Preparer\Expression\Expression $expression): string
+    {
+        if ($expression instanceof Field && $expression->source === $statement->table) {
+            $definition = $statement->table->getColumns()[$expression->name] ?? null;
+
+            if ($definition !== null) {
+                $this->dialect->checkKeyType($definition->type, $expression->name);
+            }
+
+            return $this->dialect->quote($expression->name);
+        }
+
+        // A string-valued expression over a TEXT/BLOB/JSON column is no key in MySQL either.
+        if (in_array($expression->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
+            foreach ($this->fieldsOf($expression) as $field) {
+                $definition = $statement->table->getColumns()[$field->name] ?? null;
+
+                if ($definition !== null && $field->source === $statement->table) {
+                    $this->dialect->checkKeyType($definition->type, $field->name);
+                }
+            }
+        }
+
+        return '(' . $this->expression($expression, $statement->table) . ')';
     }
 
     private function dropTable(DropTable $statement): string
@@ -343,7 +358,7 @@ final class DdlRenderer
         }
 
         return 'CREATE ' . ($statement->orReplace ? 'OR REPLACE ' : '') . ($materialized ? 'MATERIALIZED ' : '')
-            . 'VIEW ' . $this->name($statement->view) . ' AS ' . $this->select($statement->view->getQuery());
+            . 'VIEW ' . $this->name($statement->view) . ' AS ' . $this->viewQuery($statement->view->getQuery());
     }
 
     private function dropView(DropView $statement): string
@@ -409,6 +424,17 @@ final class DdlRenderer
     private function columns(array $columns): string
     {
         return implode(', ', array_map($this->dialect->quote(...), $columns));
+    }
+
+    private function viewQuery(\EugeneErg\Preparer\Query\SelectQuery|\EugeneErg\Preparer\Expression\RawSql $query): string
+    {
+        if ($query instanceof \EugeneErg\Preparer\Query\SelectQuery) {
+            return $this->select($query);
+        }
+
+        return $query->family === $this->dialect->family()
+            ? rtrim(trim($query->sql), ';')
+            : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('A view of %s SQL read from the database.', $query->family));
     }
 
     private function select(\EugeneErg\Preparer\Query\SelectQuery $query): string

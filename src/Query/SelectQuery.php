@@ -146,7 +146,7 @@ final class SelectQuery implements Source, Statement
     {
         return match (true) {
             $source instanceof Table => $source->copy(),
-            $source instanceof View => new View($source->getName(), $source->getQuery(), $source->getSchema(), $source->isMaterialized()),
+            $source instanceof View => new View($source->getName(), $source->getQuery(), $source->getSchema(), $source->isMaterialized(), $source->getColumns()),
             $source instanceof Values => new Values(...$source->rows),
             $source instanceof Union => $source->twin(),
             $source instanceof Recursive => $source->reuse(),
