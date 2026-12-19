@@ -380,7 +380,7 @@ final class DdlBuilder
             'datetime' => ColumnType::dateTime(false, $sizes[0] ?? 0), // MySQL's: seconds unless told
             'timestamptz', 'timestamp with time zone' => ColumnType::dateTime(true, $sizes[0] ?? 6),
             'year' => ColumnType::year(),
-            'enum' => $values === [] ? throw $b->error($node, "ENUM needs its values: ENUM('a', 'b').") : ColumnType::enum($values),
+            'enum' => ColumnType::enum($values !== [] ? $values : throw $b->error($node, "ENUM needs its values: ENUM('a', 'b').")),
             'jsonb' => ColumnType::json(),
             'json' => ColumnType::json(true),
             'uuid' => ColumnType::uuid(),

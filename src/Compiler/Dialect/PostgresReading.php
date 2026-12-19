@@ -163,7 +163,13 @@ trait PostgresReading
         // x IN ('a', 'b') comes back as x = ANY (ARRAY['a'::text, 'b'::text])
         if ($type->kind === TypeKind::String && $type->length === null && str_contains($check, 'ANY (ARRAY[')
             && preg_match_all("/'((?:[^']|'')*)'/", $check, $v) > 0) {
-            $enum = ColumnType::enum(array_map(static fn (string $value): string => str_replace("''", "'", $value), $v[1]));
+            $values = array_values(array_map(static fn (string $value): string => str_replace("''", "'", $value), $v[1]));
+
+            if ($values === []) {
+                return null;
+            }
+
+            $enum = ColumnType::enum($values);
 
             return $type->caseInsensitive ? $enum->caseInsensitive() : $enum;
         }
