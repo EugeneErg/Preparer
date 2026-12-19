@@ -79,6 +79,22 @@ final class AccessTest extends TestCase
         );
     }
 
+    #[TestDox('A connection limit is at least 1 or none: 0 means no connections in PostgreSQL and no limit in MySQL')]
+    public function testConnectionLimit(): void
+    {
+        foreach ([0, -1] as $limit) {
+            try {
+                (new AlterUser($this->bob))->connectionLimit($limit);
+                self::fail('Accepted ' . $limit);
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString('canLogin(false)', $e->getMessage());
+            }
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        new CreateUser($this->bob, connectionLimit: 0);
+    }
+
     #[TestDox('ALTER: password, no connection limit, cannot log in (NOLOGIN / ACCOUNT LOCK)')]
     public function testAlter(): void
     {

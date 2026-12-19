@@ -31,10 +31,10 @@ final class AlterUser implements AccessStatement
         return $this;
     }
 
-    /** null: no limit */
+    /** At most $limit connections at a time; null: no limit. No connections at all is canLogin(false). */
     public function connectionLimit(?int $limit): self
     {
-        $this->connectionLimit = [$limit];
+        $this->connectionLimit = [CreateUser::limit($limit)];
 
         return $this;
     }

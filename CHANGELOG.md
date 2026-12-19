@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: `connectionLimit(0)` meant no connections in PostgreSQL and no limit in MySQL. A limit is now at least 1 or null (none); 0 and negative numbers are refused — no connections at all is `canLogin(false)`.
+
 - **The string syntax has one spelling per operation** (docs/syntax.md, C5): the standard's, else PostgreSQL's, else ours. New: `OFFSET n ROWS FETCH FIRST n ROWS ONLY`, `LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)`, `EVERY` / `SOME`, `LIKE_REGEX … FLAG`, `SUBSTRING_REGEX`, `TRANSLATE_REGEX`, `TRIM(LEADING | TRAILING FROM x)`, `INTERVAL '1' DAY`, `date_diff('unit', from, to)`, `SET DATA TYPE`. Refused with the spelling to write: `LIMIT`, `!=`, `::`, `~`, `REGEXP`, `string_agg`, `group_concat`, `bool_and`, `length`, `substr`, `now()`, `rand()`, `datediff`, `timestampdiff`, `INTERVAL 1 DAY`, backticks, type synonyms (`int`, `bool`, `timestamptz`, `datetime`…), `AUTO_INCREMENT`, `IDENTIFIED BY`, `ACCOUNT LOCK`, `RENAME USER`. Text a database wrote (a view read back, a DEFAULT, a CHECK) keeps its own spellings.
 
 - JSON paths of the standard in objects by steps, not a string: `->path('user', 'age')->value(SqlType::Integer)`, `->path(…)->exists()`, `->path(…)->strict()`; the string `'$.user.age'` stays in `JSON_VALUE(…)` of the string syntax.
