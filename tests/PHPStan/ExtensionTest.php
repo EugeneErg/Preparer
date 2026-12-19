@@ -20,6 +20,7 @@ final class ExtensionTest extends TestCase
         return [
             'only Preparer objects may be interpolated into Sql::*()' => ['interpolation.php'],
             'columns of a table with a schema are typed, unknown ones reported' => ['columns.php'],
+            'a parameter is typed by the type it is declared with' => ['params.php'],
         ];
     }
 
