@@ -297,7 +297,14 @@ final class DdlRenderer
         foreach ($statement->parts as $part) {
             $descending = $part instanceof Order && $part->descending;
             $expression = $part instanceof Order ? $part->value : $part->expression;
-            $parts[] = $this->indexPart($statement, $expression) . ($descending ? ' DESC' : '');
+            $nulls = $part instanceof Order ? $part->nulls : null;
+
+            // an index keeps the database's own order of NULLs unless one is asked: it changes plans, not rows
+            if ($nulls !== null) {
+                $this->need(DdlFeature::IndexNullsOrder);
+            }
+
+            $parts[] = $this->indexPart($statement, $expression) . ($descending ? ' DESC' : '') . ($nulls === null ? '' : ' NULLS ' . strtoupper($nulls->value));
         }
 
         if ($statement->where !== null) {

@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\JsonShape;
+use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Query\SelectQuery;
@@ -269,6 +270,25 @@ abstract class FunctionsResultsTestCase extends TestCase
         $rows = $this->rows(Sql::select("SELECT d + INTERVAL '1' MONTH AS plus, d - INTERVAL '2' DAY AS minus, date_trunc('week', d) AS week,
             extract(isodow from d) AS dow, date_diff('hour', CAST('2026-01-01 23:00:00' AS timestamp), d) AS hours FROM f_rows WHERE id = 1"));
         self::assertSame([['plus' => '2026-02-28 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);
+    }
+
+    #[TestDox('NULLs in an order: greater than any value unless said (last ascending, first descending), NULLS FIRST / LAST — the same in both')]
+    public function testNullsOrder(): void
+    {
+        $t = self::table();
+        $ids = fn (SelectQuery $q): array => array_column($this->rows($q), 'id');
+        $order = static fn (bool $desc, ?Nulls $nulls): SelectQuery => (new SelectQuery())->from($t)->orderBy($t->n, $desc, $nulls)->select(['id' => $t->id]);
+
+        self::assertSame([2.0, 1.0, 3.0], $ids($order(false, null)));
+        self::assertSame([3.0, 1.0, 2.0], $ids($order(true, null)));
+        self::assertSame([3.0, 2.0, 1.0], $ids($order(false, Nulls::First)));
+        self::assertSame([1.0, 2.0, 3.0], $ids($order(true, Nulls::Last)));
+        self::assertSame([3.0, 2.0, 1.0], $ids(Sql::select('SELECT id FROM f_rows ORDER BY n NULLS FIRST')));
+        self::assertSame([2.0, 1.0, 3.0], $ids(Sql::select('SELECT id FROM f_rows ORDER BY n ASC')));
+
+        $q = (new SelectQuery())->from($t);
+        $rank = $q->window()->orderBy($t->n, true)->rowNumber();
+        self::assertSame([3.0, 1.0, 2.0], $ids($q->select(['id' => $t->id])->orderBy($rank)));
     }
 
     #[TestDox('JSON as PostgreSQL reads it: -> by keys and indexes, jsonb_typeof, ::numeric and ::boolean of a value of that kind')]

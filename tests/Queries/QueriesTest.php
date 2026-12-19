@@ -63,7 +63,7 @@ final class QueriesTest extends TestCase
     {
         $this->assertBoth(
             'SELECT "t1"."id" AS "id", "t1"."c1" AS "previous", "t1"."c2" AS "average" FROM (SELECT "t2"."id" AS "id", LAG("t2"."total", 1, $1) OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC) AS "c1", AVG("t2"."total") OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS "c2", ROW_NUMBER() OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC) AS "c3" FROM "orders" AS "t2") AS "t1" WHERE "t1"."c3" <= $2',
-            'SELECT `t1`.`id` AS `id`, `t1`.`c1` AS `previous`, `t1`.`c2` AS `average` FROM (SELECT `t2`.`id` AS `id`, LAG(`t2`.`total`, 1, ?) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` DESC) AS `c1`, AVG(`t2`.`total`) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS `c2`, ROW_NUMBER() OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` DESC) AS `c3` FROM `orders` AS `t2`) AS `t1` WHERE `t1`.`c3` <= ?',
+            'SELECT `t1`.`id` AS `id`, `t1`.`c1` AS `previous`, `t1`.`c2` AS `average` FROM (SELECT `t2`.`id` AS `id`, LAG(`t2`.`total`, 1, ?) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC) AS `c1`, AVG(`t2`.`total`) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS `c2`, ROW_NUMBER() OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC) AS `c3` FROM `orders` AS `t2`) AS `t1` WHERE `t1`.`c3` <= ?',
             [0, 3],
             Cases::window(...),
         );
