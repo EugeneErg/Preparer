@@ -18,6 +18,9 @@ use EugeneErg\Preparer\Enum\SqlType;
  */
 interface Dialect extends SchemaReading
 {
+    /** A number written in a JSON string, as JSON_VALUE takes it (no backslashes: MySQL's literals would eat them). */
+    public const JSON_NUMBER = '^[[:space:]]*[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$';
+
     /** 'postgres' or 'mysql': for statements whose whole shape differs (users and rights). */
     public function family(): string;
 

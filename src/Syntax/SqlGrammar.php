@@ -514,10 +514,17 @@ final class SqlGrammar
             'not' => Peg::node('not', Peg::many(Peg::token('negate', self::kw('not'))), Peg::ref('compare')),
             'compare' => Peg::node(
                 'compare',
-                Peg::ref('sum'),
+                Peg::ref('access'),
                 Peg::optional(Peg::choice(
-                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('sum')),
+                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
+                    // IS JSON [VALUE | OBJECT | ARRAY | SCALAR] of the standard
+                    Peg::seq(
+                        self::kw('is'),
+                        Peg::optional(Peg::token('isNot', self::kw('not'))),
+                        Peg::token('isJson', self::kw('json')),
+                        Peg::optional(self::ws(Peg::token('shape', Peg::pattern('(?:value|object|array|scalar)\b', 'i')))),
+                    ),
                     Peg::seq(
                         Peg::optional(Peg::token('notOp', self::kw('not'))),
                         Peg::choice(
@@ -534,6 +541,8 @@ final class SqlGrammar
                     ),
                 )),
             ),
+            // json -> 'key' -> 0: PostgreSQL's operator, looser than + and - as there; ->>, #>, #>> are refused with a hint
+            'access' => Peg::node('access', Peg::ref('sum'), Peg::many(Peg::node('arrow', self::ws(Peg::token('arrow', Peg::pattern('->>|->|#>>|#>'))), Peg::ref('sum')))),
             'sum' => Peg::node('sum', Peg::ref('product'), Peg::many(self::ws(Peg::token('op', Peg::pattern('\|\||[+-]'))), Peg::ref('product'))),
             'product' => Peg::node('product', Peg::ref('unary'), Peg::many(self::ws(Peg::token('op', Peg::pattern('[*\/]'))), Peg::ref('unary'))),
             'unary' => Peg::node(
@@ -567,6 +576,37 @@ final class SqlGrammar
                     self::sym(')'),
                     Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
                 ),
+                // JSON_VALUE(json, 'path' [RETURNING type] [NULL ON EMPTY] ERROR | NULL ON ERROR), JSON_EXISTS(json, 'path' [FALSE ON ERROR])
+                Peg::node(
+                    'jsonValue',
+                    self::ws(Peg::token('function', Peg::pattern('json_value(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::ref('expr'),
+                    self::sym(','),
+                    self::ws(Peg::token('path', Peg::pattern("'(?<value>(?:[^']|'')*+)'"))),
+                    Peg::optional(self::kw('returning'), self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|double\\s+precision|float|real|boolean|bool)\\b', 'i')))),
+                    Peg::optional(self::ws(Peg::token('onEmpty', Peg::pattern('(?:null|error|default\\b.*?)\\s+on\\s+empty\\b', 'i')))),
+                    Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:null|error|default\\b.*?)\\s+on\\s+error\\b', 'i')))),
+                    self::sym(')'),
+                ),
+                Peg::node(
+                    'jsonExists',
+                    self::ws(Peg::token('function', Peg::pattern('json_exists(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::ref('expr'),
+                    self::sym(','),
+                    self::ws(Peg::token('path', Peg::pattern("'(?<value>(?:[^']|'')*+)'"))),
+                    Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:true|false|unknown|error)\\s+on\\s+error\\b', 'i')))),
+                    self::sym(')'),
+                ),
+                // MySQL's and other spellings of JSON: refused with the standard's or PostgreSQL's
+                Peg::node(
+                    'jsonRefused',
+                    self::ws(Peg::token('function', Peg::pattern('(?:json_extract|json_unquote|json_query|json_contains|jsonb?_extract_path(?:_text)?)(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
+                    self::sym(')'),
+                ),
                 // CAST(x AS type)
                 Peg::node(
                     'cast',
@@ -574,7 +614,7 @@ final class SqlGrammar
                     self::sym('('),
                     Peg::ref('expr'),
                     self::kw('as'),
-                    self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?)\\b', 'i'))),
+                    self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?|jsonb|json)\\b', 'i'))),
                     self::sym(')'),
                 ),
                 // POSITION(needle IN text), SUBSTRING(x FROM a [FOR b]) — the standard spellings
@@ -639,7 +679,7 @@ final class SqlGrammar
                     'function',
                     self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign'
                         . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|nullif|greatest|least|grouping'
-                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr)(?=\s*\()', 'i'))),
+                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),
