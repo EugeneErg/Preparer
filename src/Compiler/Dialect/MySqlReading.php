@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Dialect;
+
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\RawSql;
+use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+
+/**
+ * How MySQL answers about its schema: information_schema, COLUMN_TYPE, collations, CHECK_CLAUSE.
+ *
+ * @internal part of MySqlDialect
+ */
+trait MySqlReading
+{
+    public function tablesSql(): string
+    {
+        return "SELECT TABLE_NAME AS name FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME";
+    }
+
+    public function schemasSql(): string
+    {
+        return "SELECT SCHEMA_NAME AS name FROM information_schema.SCHEMATA
+            WHERE SCHEMA_NAME NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys') ORDER BY SCHEMA_NAME";
+    }
+
+    public function columnsSql(): string
+    {
+        return "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE = 'YES' AS nullable,
+                COLUMN_DEFAULT AS `default`, EXTRA AS extra, EXTRA LIKE '%auto_increment%' AS identity, COLLATION_NAME AS collation
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
+    }
+
+    public function constraintsSql(): string
+    {
+        $keys = static fn (string $what): string => "(SELECT JSON_EXTRACT(CONCAT('[', GROUP_CONCAT(JSON_QUOTE(k.$what) ORDER BY k.ORDINAL_POSITION), ']'), '$')
+            FROM information_schema.KEY_COLUMN_USAGE k
+            WHERE k.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND k.TABLE_NAME = tc.TABLE_NAME AND k.CONSTRAINT_NAME = tc.CONSTRAINT_NAME)";
+
+        return "SELECT NULLIF(tc.CONSTRAINT_NAME, 'PRIMARY') AS name,
+                CASE tc.CONSTRAINT_TYPE WHEN 'PRIMARY KEY' THEN 'p' WHEN 'UNIQUE' THEN 'u' WHEN 'FOREIGN KEY' THEN 'f' ELSE 'c' END AS kind,
+                " . $keys('COLUMN_NAME') . ' AS columns, ' . $keys('REFERENCED_COLUMN_NAME') . " AS ref_columns,
+                NULLIF(rc.UNIQUE_CONSTRAINT_SCHEMA, tc.TABLE_SCHEMA) AS ref_schema, rc.REFERENCED_TABLE_NAME AS ref_table,
+                rc.DELETE_RULE AS on_delete, rc.UPDATE_RULE AS on_update, cc.CHECK_CLAUSE AS `check`
+            FROM information_schema.TABLE_CONSTRAINTS tc
+            LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS rc
+                ON rc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND rc.TABLE_NAME = tc.TABLE_NAME AND rc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+            LEFT JOIN information_schema.CHECK_CONSTRAINTS cc
+                ON tc.CONSTRAINT_TYPE = 'CHECK' AND cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+            WHERE tc.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND tc.TABLE_NAME = ?
+            ORDER BY tc.CONSTRAINT_NAME";
+    }
+
+    public function readType(array $column): ColumnType
+    {
+        $type = strtolower((string) $column['type']);
+        $unsigned = str_contains($type, 'unsigned');
+        $size = preg_match('/\((\d+)(?:,(\d+))?\)/', $type, $m) === 1 ? [(int) $m[1], isset($m[2]) ? (int) $m[2] : null] : [null, null];
+        $base = trim((string) preg_replace('/\(.*\)|\bunsigned\b|\bzerofill\b/', '', $type));
+
+        if ($type === 'tinyint(1)') {
+            return ColumnType::boolean(); // BOOLEAN is stored so; a plain TINYINT shows no width
+        }
+
+        $result = match ($base) {
+            'tinyint', 'smallint', 'mediumint', 'int', 'bigint' => ColumnType::integer(
+                ['tinyint' => 1, 'smallint' => 2, 'mediumint' => 3, 'int' => 4, 'bigint' => 8][$base],
+                $unsigned,
+            ),
+            'decimal' => ColumnType::decimal($size[0] ?? 10, $size[1] ?? 0),
+            'float' => ColumnType::float(4),
+            'double' => ColumnType::float(8),
+            'varchar' => ColumnType::string($size[0]),
+            'char' => ColumnType::string($size[0] ?? 1, true),
+            'longtext' => ColumnType::string(),
+            'tinytext' => ColumnType::string(bytes: 255),
+            'text' => ColumnType::string(bytes: 65535),
+            'mediumtext' => ColumnType::string(bytes: 16777215),
+            'tinyblob' => ColumnType::bytes(255),
+            'blob' => ColumnType::bytes(65535),
+            'mediumblob' => ColumnType::bytes(16777215),
+            'year' => ColumnType::year(),
+            'bit' => ColumnType::bits($size[0] ?? 1),
+            'enum' => ColumnType::enum(self::quoted((string) $column['type'])),
+            'date' => ColumnType::date(),
+            'time' => ColumnType::time($size[0] ?? 0),
+            'datetime' => ColumnType::dateTime(false, $size[0] ?? 0),
+            'timestamp' => ColumnType::dateTime(true, $size[0] ?? 0),
+            'json' => ColumnType::json(),
+            'longblob' => ColumnType::bytes(),
+            'varbinary' => ColumnType::bytes($size[0]),
+            'binary' => ColumnType::bytes($size[0] ?? 1, true),
+            default => ColumnType::raw((string) $column['type'], Sql::typeOf((string) $column['type'])),
+        };
+
+        return in_array($result->kind, [TypeKind::String, TypeKind::Enum], true) ? self::collated($result, (string) $column['collation']) : $result;
+    }
+
+    /** @return non-empty-list<string> the values of enum('a','b''c') */
+    private static function quoted(string $type): array
+    {
+        preg_match_all("/'((?:[^']|'')*)'/", $type, $m);
+        $values = array_map(static fn (string $value): string => str_replace("''", "'", $value), $m[1]);
+
+        return $values === [] ? [''] : $values;
+    }
+
+    /** _as_cs, _bin: as written; _as_ci: case ignored; _ai_ci and the old _general_ci, _unicode_ci: case and accents. */
+    private static function collated(ColumnType $type, string $collation): ColumnType
+    {
+        return match (true) {
+            str_ends_with($collation, '_as_ci') => $type->caseInsensitive(),
+            str_ends_with($collation, '_ci') => $type->caseInsensitive()->accentInsensitive(),
+            default => $type,
+        };
+    }
+
+    public function resultType(array $meta): SqlType
+    {
+        $type = $meta['native_type'] ?? null;
+
+        return match (true) {
+            $type === 'TINY' && ($meta['len'] ?? null) === 1 => SqlType::Boolean, // TINYINT(1), as the schema reads it
+            in_array($type, ['TINY', 'SHORT', 'INT24', 'LONG', 'LONGLONG', 'YEAR'], true) => SqlType::Integer,
+            $type === 'NEWDECIMAL' => SqlType::Numeric,
+            in_array($type, ['FLOAT', 'DOUBLE'], true) => SqlType::Float,
+            in_array($type, ['DATE', 'DATETIME', 'TIMESTAMP'], true) => SqlType::DateTime,
+            in_array($type, ['VAR_STRING', 'STRING'], true) => SqlType::String,
+            default => SqlType::Unknown, // BLOB is text or bytes, BIT is bytes: as the driver gave them
+        };
+    }
+
+    public function readDefault(array $column, ColumnType $type, Table $table): ?Expression
+    {
+        $text = $column['default'];
+
+        if (!is_string($text)) {
+            return null;
+        }
+
+        if (!str_contains(strtoupper((string) $column['extra']), 'DEFAULT_GENERATED')) {
+            // a literal, written without quotes
+            return match ($type->kind) {
+                TypeKind::Boolean => new Literal($text !== '0'),
+                TypeKind::Integer => new Literal((int) $text),
+                TypeKind::Float => new Literal((float) $text),
+                TypeKind::Decimal => new Literal(self::number($text), SqlType::Numeric),
+                default => new Literal($text, $type->sqlType()),
+            };
+        }
+
+        return preg_match('/^current_timestamp(\(\d\))?$/i', $text) === 1 ? new Now() : $this->readCondition($text, $table);
+    }
+
+    /** '0.00' → 0, '12.50' → 12.5: the number as one would write it, the scale is the column's */
+    private static function number(string $text): int|float|string
+    {
+        if (!is_numeric($text)) {
+            return $text;
+        }
+
+        $trimmed = str_contains($text, '.') ? rtrim(rtrim($text, '0'), '.') : $text;
+
+        return match (true) {
+            preg_match('/^-?\d+$/', $trimmed) === 1 && (string) (int) $trimmed === $trimmed => (int) $trimmed,
+            (string) (float) $trimmed === $trimmed => (float) $trimmed,
+            default => $trimmed,
+        };
+    }
+
+    public function readCondition(string $sql, Table $table): Expression
+    {
+        // _utf8mb4'a' — the character set of a literal; \' — a quote inside one
+        $plain = (string) preg_replace_callback(
+            "/_[a-z0-9]+\\\\'((?:[^\\\\]|\\\\.)*?)\\\\'|_[a-z0-9]+'((?:[^']|'')*)'/i",
+            static fn (array $m): string => "'" . str_replace(["\\\\'", "'"], ["'", "''"], $m[1] !== '' ? $m[1] : ($m[2] ?? '')) . "'",
+            $sql,
+        );
+
+        try {
+            return Sql::exprOver($plain, $table)->expression;
+        } catch (SyntaxException) {
+            return new RawSql($sql, 'mysql');
+        }
+    }
+
+    public function readRange(ColumnType $type, string $check): ?ColumnType
+    {
+        return match (true) {
+            // a limit in bytes between the TEXT sizes: (length(`x`) <= 1000)
+            $type->kind === TypeKind::String && $type->bytes !== null && preg_match('/^\(length\(`[^`]+`\) <= (\d+)\)$/i', $check, $m) === 1
+                => $type->limited(bytes: (int) $m[1]),
+            $type->kind === TypeKind::String && $type->length === 17 && $type->fixed && stripos($check, 'regexp_like(') !== false
+                => ColumnType::macaddr(),
+            $type->kind === TypeKind::String && $type->length === null && $type->bytes === null && preg_match('/^\(?json_valid\(`[^`]+`\)\)?$/i', $check) === 1
+                => ColumnType::json(true),
+            default => null,
+        };
+    }
+}

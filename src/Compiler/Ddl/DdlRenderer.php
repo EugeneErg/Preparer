@@ -155,6 +155,12 @@ final class DdlRenderer
             $parts[] = $this->dialect->identityClause();
         }
 
+        $range = $this->dialect->typeCheck($column->type, $this->dialect->quote($name));
+
+        if ($range !== null) {
+            $parts[] = 'CONSTRAINT ' . $this->dialect->quote($table->getName() . '_' . $name . '_type') . ' CHECK (' . $range . ')';
+        }
+
         return implode(' ', $parts);
     }
 

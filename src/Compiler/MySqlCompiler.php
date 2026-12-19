@@ -20,6 +20,11 @@ final class MySqlCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
-        return (new Compilation(new MySqlDialect($this->version)))->compile($statement);
+        return (new Compilation($this->dialect()))->compile($statement);
+    }
+
+    public function dialect(): MySqlDialect
+    {
+        return new MySqlDialect($this->version);
     }
 }

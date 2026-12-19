@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Dialect;
+
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Source\Table;
+
+/**
+ * The reading half of a dialect: how to ask the database about its schema and how to understand the
+ * answer. The questions return rows of one shape for every dialect (see each method); Database\SchemaReader
+ * puts them together into Table objects and knows no database.
+ */
+interface SchemaReading
+{
+    /** Rows {name}: the base tables of a schema. Parameters: schema (null — the current one). */
+    public function tablesSql(): string;
+
+    /**
+     * Rows {name, type, nullable, default, identity, collation}, in column order.
+     * Parameters: schema, table.
+     */
+    public function columnsSql(): string;
+
+    /**
+     * Rows {name, kind: p|u|f|c, columns: JSON list, ref_schema (null — the table's), ref_table,
+     * ref_columns: JSON list, on_delete, on_update: a ReferenceAction value, check: the condition as written}.
+     * name is null where the database does not keep one (MySQL's PRIMARY). Parameters: schema, table.
+     */
+    public function constraintsSql(): string;
+
+    /** Rows {name}: the schemas (MySQL: databases) one may read, without the system ones. */
+    public function schemasSql(): string;
+
+    /** @param array<string, mixed> $column a row of columnsSql() */
+    public function readType(array $column): ColumnType;
+
+    /**
+     * The column's default as our expression, or null for none.
+     *
+     * @param array<string, mixed> $column
+     */
+    public function readDefault(array $column, ColumnType $type, Table $table): ?Expression;
+
+    /** A CHECK as the database wrote it, over the columns of $table; RawSql where the syntax does not take it. */
+    public function readCondition(string $sql, Table $table): Expression;
+
+    /**
+     * How a column of a result behaves, by what the driver says of it (PDOStatement::getColumnMeta());
+     * Unknown where it does not say enough — the value then comes as the driver gave it.
+     *
+     * @param array<string, mixed> $meta
+     */
+    public function resultType(array $meta): \EugeneErg\Preparer\Enum\SqlType;
+
+    /** The type with a range CHECK (typeCheck()) folded back into it, or null when the check is not one of ours. */
+    public function readRange(ColumnType $type, string $check): ?ColumnType;
+}

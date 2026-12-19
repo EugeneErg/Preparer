@@ -20,6 +20,8 @@ use EugeneErg\Preparer\Schema\TypeKind;
 
 final class PostgresDialect implements Dialect
 {
+    use PostgresReading;
+
     /**
      * @param bool $questionMarks "?" instead of $1, $2…: PDO takes only "?" and numbers them itself
      * @param string $version the server's, for what came later (WITH INHERIT FALSE from 16)
@@ -126,24 +128,87 @@ final class PostgresDialect implements Dialect
     public function columnType(ColumnType $type): string
     {
         return match ($type->kind) {
-            TypeKind::SmallInt => 'smallint',
-            TypeKind::Integer => 'integer',
-            TypeKind::BigInt => 'bigint',
+            TypeKind::Integer => match (true) {
+                // the nearest type that holds the range; typeCheck() keeps the rest
+                $type->bytes === 8 && $type->unsigned => 'numeric(20, 0)',
+                $type->bytes === 8 || ($type->bytes === 4 && $type->unsigned) => 'bigint',
+                $type->bytes <= 2 && !($type->bytes === 2 && $type->unsigned) => 'smallint',
+                default => 'integer',
+            },
             TypeKind::Decimal => sprintf('numeric(%d, %d)', $type->precision, $type->scale),
-            TypeKind::Real => 'real',
-            TypeKind::Double => 'double precision',
-            TypeKind::Varchar => sprintf('varchar(%d)', $type->length),
-            TypeKind::Char => sprintf('char(%d)', $type->length),
-            TypeKind::Text => 'text',
+            TypeKind::Float => $type->bytes === 4 ? 'real' : 'double precision',
+            TypeKind::String => $this->stringType($type),
             TypeKind::Boolean => 'boolean',
             TypeKind::Date => 'date',
-            TypeKind::Time => 'time',
-            TypeKind::Timestamp => 'timestamp',
-            TypeKind::TimestampTz => 'timestamptz',
-            TypeKind::Json => 'jsonb',
+            TypeKind::Time => ($type->fraction === 6 ? 'time' : sprintf('time(%d)', $type->fraction)) . ($type->timeZone ? ' with time zone' : ''),
+            TypeKind::DateTime => match (true) {
+                $type->fraction === 6 => $type->timeZone ? 'timestamptz' : 'timestamp',
+                default => sprintf('timestamp(%d)', $type->fraction) . ($type->timeZone ? ' with time zone' : ''),
+            },
+            TypeKind::Json => $type->verbatim ? 'json' : 'jsonb',
             TypeKind::Uuid => 'uuid',
-            TypeKind::Binary => 'bytea',
+            TypeKind::Bytes => 'bytea',
+            TypeKind::Year => 'smallint',
+            TypeKind::Bits => sprintf('bit(%d)', $type->length),
+            TypeKind::Money => 'money',
+            TypeKind::Macaddr => 'macaddr',
+            TypeKind::Enum => $type->caseInsensitive ? 'citext' : 'text', // the list is a CHECK; the order, array_position()
             TypeKind::Raw => (string) $type->raw,
+        };
+    }
+
+    /** citext for a case-insensitive string (the extension must be there); accents have no such type. */
+    private function stringType(ColumnType $type): string
+    {
+        if ($type->accentInsensitive) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'A string without regard to accents: PostgreSQL has no such type.');
+        }
+
+        return match (true) {
+            $type->caseInsensitive => 'citext',
+            $type->length === null => 'text', // a limit in bytes is a CHECK
+            $type->fixed => sprintf('char(%d)', $type->length),
+            default => sprintf('varchar(%d)', $type->length),
+        };
+    }
+
+    public function readColumn(ColumnType $type, string $sql): string
+    {
+        return match ($type->kind) {
+            TypeKind::Bits => "CAST($sql AS bigint)",
+            TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
+            default => $sql,
+        };
+    }
+
+    public function writeColumn(ColumnType $type, string $sql): string
+    {
+        return match ($type->kind) {
+            TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
+            TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
+            default => $sql,
+        };
+    }
+
+    /** An enum sorts in its list's order: the position in the list. */
+    public function enumSort(string $value, array $values): string
+    {
+        return sprintf('array_position(ARRAY[%s]::text[], (%s)::text)', implode(', ', array_map($this->literal(...), $values)), $value);
+    }
+
+    public function typeCheck(ColumnType $type, string $column): ?string
+    {
+        return match (true) {
+            $type->kind === TypeKind::Integer && !in_array([$type->bytes, $type->unsigned], [[2, false], [4, false], [8, false]], true)
+                => sprintf('%s BETWEEN %s AND %s', $column, ...$type->range()),
+            $type->kind === TypeKind::String && $type->bytes !== null => sprintf('octet_length(%s) <= %d', $column, $type->bytes),
+            $type->kind === TypeKind::String && $type->caseInsensitive && $type->length !== null
+                => sprintf('char_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
+            $type->kind === TypeKind::Year => sprintf('%1$s = 0 OR %1$s BETWEEN 1901 AND 2155', $column),
+            $type->kind === TypeKind::Enum => sprintf('%s IN (%s)', $column, implode(', ', array_map($this->literal(...), $type->values))),
+            $type->kind === TypeKind::Bytes && $type->length !== null
+                => sprintf('octet_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
+            default => null,
         };
     }
 
@@ -261,7 +326,9 @@ final class PostgresDialect implements Dialect
             Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",
             // SUBSTRING … FROM gives the first group: the whole pattern is made that group
             Func::RegexSubstr => "SUBSTRING($a FROM " . ($option === 'i' ? "'(?i)(' || " : "'(' || ") . "$b || ')')",
-            Func::Cast => 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
+            Func::Cast => ($types[0] ?? null) === SqlType::DateTime && $option === SqlType::String->value
+                ? "TO_CHAR($a, 'YYYY-MM-DD HH24:MI:SS')" // Y-m-d H:i:s whatever fractions the column keeps
+                : 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
             // SUBSTRING(text, ?, ?) with untyped parameters is the regular-expression form: FROM … FOR … is not

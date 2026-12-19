@@ -60,21 +60,25 @@ use EugeneErg\Preparer\Expression\Function\Operator;
 use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\ColumnValue;
 use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\OnConflict;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
@@ -648,10 +652,20 @@ final class Compilation
             $body = ' ' . $this->renderQuery($this->tree($insert->source));
         } elseif ($insert->source === null) {
             $scope = $this->tree(new SelectQuery());
-            $values = array_map(fn ($v): string => $this->ref($scope, $v->expression), array_values($insert->getSet()));
+            $values = array_map(
+                fn (string $column, $v): string => $this->ref($scope, $this->into($insert->into, $column, $v->expression)),
+                $names,
+                array_values($insert->getSet()),
+            );
             $body = ' VALUES (' . implode(', ', $values) . ')';
         } else {
-            $body = ' ' . $this->renderQuery($this->tree((new SelectQuery())->from($insert->source)->select($insert->getSet())));
+            $set = [];
+
+            foreach ($insert->getSet() as $column => $value) {
+                $set[$column] = AbstractType::of($this->into($insert->into, (string) $column, $value->expression));
+            }
+
+            $body = ' ' . $this->renderQuery($this->tree((new SelectQuery())->from($insert->source)->select($set)));
         }
 
         $returning = [];
@@ -730,7 +744,7 @@ final class Compilation
         $assignments = [];
 
         foreach ($this->assignmentOrder($conflict->set, $into, $conflict->where) as $column => $value) {
-            $sql = $child->ref($scope, $value->expression);
+            $sql = $child->ref($scope, $this->into($insert->into, (string) $column, $value->expression));
 
             if ($condition !== null) {
                 $sql = 'CASE WHEN ' . $condition . ' THEN ' . $sql . ' ELSE ' . $quotedTable . '.' . $this->dialect->quote($column) . ' END';
@@ -923,7 +937,7 @@ final class Compilation
 
         if ($statement instanceof UpdateQuery) {
             foreach ($this->assignmentOrder($statement->getSet(), $statement->target) as $column => $value) {
-                $set[] = $this->dialect->quote($column) . ' = ' . $this->ref($scope, $value->expression);
+                $set[] = $this->dialect->quote($column) . ' = ' . $this->ref($scope, $this->into($statement->target, (string) $column, $value->expression));
             }
         }
 
@@ -1166,6 +1180,9 @@ final class Compilation
 
         return match (true) {
             $expression instanceof Literal => $this->param($expression->value, $expression->secret),
+            $expression instanceof RawSql => $expression->family === $this->dialect->family()
+                ? $expression->sql
+                : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('SQL of %s read from the database: %s', $expression->family, $expression->sql)),
             $expression instanceof Param => $this->param($expression),
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),
@@ -1190,7 +1207,15 @@ final class Compilation
         $owner = $node->parent ?? throw new LogicException('A field of the root query.');
 
         if ($owner === $q) {
-            return $node->isUnion() ? $this->refUnionField($node, $field) : $this->column($node, $field->name);
+            if ($node->isUnion()) {
+                return $this->refUnionField($node, $field);
+            }
+
+            $type = $field->source instanceof Table ? ($field->source->getColumns()[$field->name] ?? null)?->type : null;
+            $sql = $this->column($node, $field->name);
+
+            // a column kept in another form is read as what its type says (bit(n) as a number…)
+            return $type === null ? $sql : $this->dialect->readColumn($type, $sql);
         }
 
         return $this->refElsewhere($q, $owner, $field);
@@ -1231,7 +1256,7 @@ final class Compilation
 
         if ($window->order !== []) {
             $over[] = 'ORDER BY ' . implode(', ', array_map(
-                fn (Order $o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+                fn (Order $o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
                 $window->order,
             ));
         }
@@ -1383,7 +1408,7 @@ final class Compilation
             $root = $this->root ?? $this;
             $root->longConcat = true;
             $order = array_map(
-                fn (Order $o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+                fn (Order $o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
                 $aggregate->order,
             );
             $sql = $this->dialect->stringAgg($distinct . (string) $value, $this->dialect->literal($aggregate->separator), $order);
@@ -1971,7 +1996,7 @@ final class Compilation
         }
 
         $orderBy = array_map(
-            fn ($o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+            fn ($o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
             $query->getOrderBy(),
         );
 
@@ -2080,6 +2105,24 @@ final class Compilation
         }
 
         return $result;
+    }
+
+    /** A value written into $column: wrapped where the dialect keeps that type in another form. */
+    private function into(Table $table, string $column, Expression $value): Expression
+    {
+        $type = ($table->getColumns()[$column] ?? null)?->type;
+
+        return $type === null || $this->dialect->writeColumn($type, '') === '' ? $value : new ColumnValue($type, $value);
+    }
+
+    /** What a value sorts by: an enum column in its list's order in every dialect (docs/ddl.md). */
+    private function sortKey(Node $q, Expression $value): string
+    {
+        $type = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null)?->type : null;
+
+        return $type !== null && $type->kind === TypeKind::Enum
+            ? $this->dialect->enumSort($this->ref($q, $value), $type->values)
+            : $this->ref($q, $value);
     }
 
     /** @param list<Source> $of */
@@ -2246,6 +2289,10 @@ final class Compilation
 
     private function renderFunction(Node $q, FunctionCall $call): string
     {
+        if ($call instanceof ColumnValue) {
+            return $this->dialect->writeColumn($call->column, $this->ref($q, $call->arguments->toArray()[0]));
+        }
+
         $raw = array_map(fn (Expression $a): string => $this->ref($q, $a), $call->arguments->toArray());
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
         $args = array_map(

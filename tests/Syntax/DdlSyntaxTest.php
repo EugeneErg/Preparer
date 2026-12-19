@@ -67,6 +67,28 @@ final class DdlSyntaxTest extends TestCase
         );
     }
 
+    #[TestDox('Types of either database by their own names: sizes, UNSIGNED, ENUM values, COLLATE, BIT, YEAR')]
+    public function testTypes(): void
+    {
+        $this->assertSame2(
+            static fn (): Statement => new CreateTable(new Table('t', columns: [
+                'a' => Column::integer(1, true),
+                'b' => Column::enum(['x', "y's"]),
+                'c' => Column::string(10)->caseInsensitive()->nullable(),
+                'd' => Column::bits(5)->nullable(),
+                'e' => Column::dateTime(false, 3)->nullable(),
+                'f' => Column::string(bytes: 16777215)->nullable(),
+                'g' => Column::year()->nullable(),
+                'h' => Column::json(verbatim: true)->nullable(),
+                'i' => Column::bytes(16, true)->nullable(),
+                'j' => Column::dateTime(false, 0)->nullable(),
+            ])),
+            static fn (): Statement => Sql::statement("CREATE TABLE t (a TINYINT UNSIGNED NOT NULL, b ENUM('x', 'y''s') NOT NULL,
+                c VARCHAR(10) COLLATE utf8mb4_0900_as_ci NULL, d BIT(5) NULL, e TIMESTAMP(3) NULL, f MEDIUMTEXT NULL, g YEAR NULL,
+                h JSON NULL, i BINARY(16) NULL, j DATETIME NULL)"),
+        );
+    }
+
     #[TestDox('CREATE TABLE … AS, a table object with its columns, CREATE INDEX on expressions, views, schemas')]
     public function testOthers(): void
     {
