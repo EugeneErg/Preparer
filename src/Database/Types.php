@@ -11,7 +11,8 @@ use EugeneErg\Preparer\Enum\SqlType;
  * Values from the driver to PHP by the column's type, the same for every database
  * (drivers give strings, ints, floats or booleans as they like):
  * integer → int, numeric → string (no float rounding: it is usually money), float → float, boolean → bool,
- * date-time → DateTimeImmutable, string → string, unknown → as the driver gave it. NULL stays null.
+ * date-time → DateTimeImmutable, interval → DateInterval, string → string, unknown → as the driver gave it.
+ * NULL stays null.
  *
  * @internal
  */
@@ -45,6 +46,8 @@ final class Types
             SqlType::String, SqlType::Json => (string) $value,
             SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,
             SqlType::DateTime => new DateTimeImmutable((string) $value),
+            SqlType::Months => Intervals::months((int) $value),
+            SqlType::Duration => Intervals::duration((int) $value),
             SqlType::Unknown => $value,
         };
     }

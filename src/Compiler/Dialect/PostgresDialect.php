@@ -65,6 +65,8 @@ final class PostgresDialect implements Dialect
             SqlType::Boolean => 'boolean',
             SqlType::DateTime => 'timestamp',
             SqlType::Json => 'jsonb',
+            SqlType::Months => 'integer',
+            SqlType::Duration => 'bigint',
         };
     }
 
@@ -148,6 +150,8 @@ final class PostgresDialect implements Dialect
                 default => sprintf('timestamp(%d)', $type->fraction) . ($type->timeZone ? ' with time zone' : ''),
             },
             TypeKind::Json => $type->verbatim ? 'json' : 'jsonb',
+            TypeKind::Months => 'interval year to month',
+            TypeKind::Duration => 'interval day to second(6)',
             TypeKind::Uuid => 'uuid',
             TypeKind::Bytes => 'bytea',
             TypeKind::Year => 'smallint',
@@ -179,6 +183,9 @@ final class PostgresDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
+            // an interval is a number in queries, as in MySQL: months, microseconds
+            TypeKind::Months => "CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS integer)",
+            TypeKind::Duration => "CAST(EXTRACT(EPOCH FROM $sql) * 1000000 AS bigint)",
             default => $sql,
         };
     }
@@ -188,6 +195,8 @@ final class PostgresDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
+            TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
+            TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
             default => $sql,
         };
     }
@@ -347,10 +356,8 @@ final class PostgresDialect implements Dialect
             // SUBSTRING(text, ?, ?) with untyped parameters is the regular-expression form: FROM … FOR … is not
             Func::Substring => "SUBSTRING($a FROM CAST($b AS integer)" . (isset($args[2]) ? ' FOR CAST(' . $args[2] . ' AS integer)' : '') . ')',
             Func::DateTrunc => "DATE_TRUNC('" . $option . "', $a)",
-            Func::AddInterval => '(' . $a . ' + ' . $b . " * INTERVAL '" . match ($option) {
-                'quarter' => '3 month',
-                default => '1 ' . $option,
-            } . "')",
+            Func::AddInterval => self::addInterval($a, $b, (string) $option),
+            Func::Whole => "CASE WHEN CAST($a AS numeric) = TRUNC(CAST($a AS numeric)) THEN CAST($a AS bigint) ELSE CAST('not a whole number of months: ' || CAST($a AS text) AS bigint) END",
             Func::Diff => match ($option) {
                 'month', 'quarter', 'year' => WholeMonths::sql(
                     "CAST((EXTRACT(YEAR FROM $a) * 12 + EXTRACT(MONTH FROM $a)) - (EXTRACT(YEAR FROM $b) * 12 + EXTRACT(MONTH FROM $b)) AS integer)",
@@ -360,6 +367,7 @@ final class PostgresDialect implements Dialect
                     (string) $option,
                     '/',
                 ),
+                'microsecond' => "CAST(EXTRACT(EPOCH FROM ($a - $b)) * 1000000 AS bigint)",
                 default => "CAST(TRUNC(EXTRACT(EPOCH FROM ($a - $b)) / " . ['second' => 1, 'minute' => 60, 'hour' => 3600, 'day' => 86400, 'week' => 604800][$option ?? 'second'] . ') AS bigint)',
             },
             Func::DayOfWeek => "CAST(EXTRACT(ISODOW FROM $a) AS integer)",
@@ -403,6 +411,25 @@ final class PostgresDialect implements Dialect
     public function typedValue(string $sql, SqlType $type): string
     {
         return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;
+    }
+
+    /**
+     * A date later by a number of units. Months keep the day, as the standard does: a day the month lacks
+     * (January 31 + 1 month) fails instead of moving, so taking the months away again gives the date back.
+     */
+    private static function addInterval(string $date, string $amount, string $unit): string
+    {
+        $result = "($date + $amount * INTERVAL '" . match ($unit) {
+            'quarter' => '3 month',
+            default => '1 ' . $unit,
+        } . "')";
+
+        if (!in_array($unit, ['month', 'quarter', 'year'], true)) {
+            return $result;
+        }
+
+        return "CASE WHEN EXTRACT(DAY FROM $result) = EXTRACT(DAY FROM $date) THEN $result"
+            . " ELSE CAST('no such date: ' || to_char($date, 'YYYY-MM-DD') || ' + ' || CAST($amount AS text) || ' $unit' AS timestamp) END";
     }
 
     /**

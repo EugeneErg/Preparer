@@ -410,6 +410,8 @@ final class DdlBuilder
             'datetime' => ColumnType::dateTime(false, $sizes[0] ?? 0), // MySQL's: seconds unless told
             'timestamptz', 'timestamp with time zone' => ColumnType::dateTime(true, $sizes[0] ?? 6),
             'year' => ColumnType::year(),
+            'interval year to month' => ColumnType::months(),
+            'interval day to second' => ($sizes[0] ?? 6) === 6 ? ColumnType::duration() : throw $b->error($node, 'A duration keeps microseconds: interval day to second, or (6).'),
             'enum' => ColumnType::enum($values !== [] ? $values : throw $b->error($node, "ENUM needs its values: ENUM('a', 'b').")),
             'jsonb' => ColumnType::json(),
             'json' => ColumnType::json(true),

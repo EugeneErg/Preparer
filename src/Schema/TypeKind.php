@@ -21,6 +21,10 @@ enum TypeKind
     case DateTime;
     case Bytes;
     case Json;
+    /** An interval of whole months (the standard's YEAR TO MONTH). */
+    case Months;
+    /** An interval of microseconds, a day of 24 hours (the standard's DAY TO SECOND). */
+    case Duration;
     case Uuid;
     /** A year, 1901…2155 (and 0, as MySQL keeps it). */
     case Year;

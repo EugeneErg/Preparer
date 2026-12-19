@@ -90,7 +90,8 @@ final class SqlGrammar
             'type' => Peg::node(
                 'type',
                 self::ws(Peg::token('typeName', Peg::pattern(
-                    '(?:double\s+precision|character\s+varying|timestamp\s+with(?:out)?\s+time\s+zone|time\s+with(?:out)?\s+time\s+zone|[A-Za-z_]\w*)',
+                    '(?:double\s+precision|character\s+varying|timestamp\s+with(?:out)?\s+time\s+zone|time\s+with(?:out)?\s+time\s+zone'
+                    . '|interval\s+year\s+to\s+month|interval\s+day\s+to\s+second|[A-Za-z_]\w*)',
                     'i',
                 ))),
                 Peg::optional(self::sym('('), Peg::choice(
@@ -697,7 +698,12 @@ final class SqlGrammar
                     self::kw('interval'),
                     Peg::choice(
                         self::ws(Peg::token('text', Peg::pattern("'\\s*(?<amount>-?\\d+)\\s+(?<unit>second|minute|hour|day|week|month|quarter|year)s?\\s*'", 'i'))),
-                        Peg::seq(Peg::ref('unary'), self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week|month|quarter|year)s?\\b', 'i')))),
+                        // INTERVAL '1-2' YEAR TO MONTH, INTERVAL '3 04:05:06' DAY TO SECOND of the standard
+                        Peg::seq(
+                            Peg::ref('unary'),
+                            self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week|month|quarter|year)s?\\b', 'i'))),
+                            Peg::optional(self::kw('to'), self::ws(Peg::token('toUnit', Peg::pattern('(?:month|hour|minute|second)\\b', 'i')))),
+                        ),
                     ),
                 ),
                 // x = ANY (query), x > ALL (query)

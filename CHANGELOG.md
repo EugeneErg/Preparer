@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Intervals of the SQL standard**: `Column::months()` (YEAR TO MONTH) and `Column::duration()` (DAY TO SECOND, a day of 24 hours), `DateInterval` in PHP both ways; compared, added, multiplied and divided within a family (months stay whole); `Sql::months()`, `Sql::seconds()`; `$date->plus($interval)`, `$date->since($other)` (an exact duration). In the string syntax `INTERVAL '1-2' YEAR TO MONTH`, `INTERVAL '3 04:05:06' DAY TO SECOND`, `d1 - d2`, `interval * n`. Stored as PostgreSQL's intervals, in MySQL as numbers with a CHECK of ours: docs/functions.md.
+- **Changed:** adding months keeps the day, as the standard does: a day the month lacks (January 31 + 1 month) fails instead of giving February 28, so taking the months away always gives the date back. `diff()` counts as before; its description no longer claims to be PHP's.
+
 - **NULLs sort the same in both databases**: greater than any value, as in PostgreSQL — last ascending, first descending (MySQL put them first); `NULLS FIRST / LAST` of the standard in `ORDER BY`, windows, `LISTAGG`, indexes, and `orderBy(…, nulls: Nulls::First)` in objects. MySQL gets `x IS NULL, x` where its own order differs; a key without NULLs (a NOT NULL column) is left as it is: docs/queries.md §8.
 
 - Fixed: `connectionLimit(0)` meant no connections in PostgreSQL and no limit in MySQL. A limit is now at least 1 or null (none); 0 and negative numbers are refused — no connections at all is `canLogin(false)`. In the string syntax a limit is taken off by `ALTER USER … CONNECTION LIMIT NULL`, as null in objects (PostgreSQL's -1 is refused with a hint); a new user has none unless given one, so `CREATE USER … CONNECTION LIMIT NULL` is refused.

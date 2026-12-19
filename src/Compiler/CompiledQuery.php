@@ -79,7 +79,7 @@ final readonly class CompiledQuery
         return $this->statements === [] ? [$this->sql] : $this->statements;
     }
 
-    /** @param array<string, int|float|string|bool|null> $values name => value */
+    /** @param array<string, int|float|string|bool|\DateInterval|null> $values name => value; an interval as its months or microseconds */
     public function bind(array $values): self
     {
         $missing = [];
@@ -104,14 +104,25 @@ final readonly class CompiledQuery
     }
 
     /** A value of the kind its parameter was declared with (Sql::param('n', SqlType::Integer)): not converted, refused. */
-    private static function checked(Param $param, int|float|string|bool|null $value): int|float|string|bool|null
+    private static function checked(Param $param, int|float|string|bool|\DateInterval|null $value): int|float|string|bool|null
     {
+        if ($value instanceof \DateInterval) {
+            [$family, $value] = \EugeneErg\Preparer\Database\Intervals::of($value);
+
+            if (!in_array($param->type, [$family, SqlType::Unknown], true)) {
+                throw new LogicException(sprintf('Parameter :%s is %s, given an interval of %s.', $param->name, strtolower($param->type->name), strtolower($family->name)));
+            }
+
+            return $value;
+        }
+
         $fits = $value === null || match ($param->type) {
             SqlType::Integer => is_int($value),
             SqlType::Numeric => is_int($value) || is_float($value) || (is_string($value) && is_numeric($value)),
             SqlType::Float => is_int($value) || is_float($value),
             SqlType::Boolean => is_bool($value),
             SqlType::String, SqlType::DateTime, SqlType::Json => is_string($value),
+            SqlType::Months, SqlType::Duration => is_int($value),
             SqlType::Unknown => true,
         };
 

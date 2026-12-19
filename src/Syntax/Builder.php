@@ -76,7 +76,12 @@ use EugeneErg\Preparer\Source\View;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\JsonPath;
+use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\JsonType;
+use EugeneErg\Preparer\Type\MonthsType;
+use EugeneErg\Preparer\Type\DurationType;
+use EugeneErg\Preparer\Type\DateTimeType;
+use EugeneErg\Preparer\Type\NumericType;
 
 /**
  * Turns the parse tree of SqlGrammar into the same objects the API builds by hand.
@@ -809,7 +814,7 @@ final class Builder
                 strtoupper($this->token($node, 'quantifier')->value),
             )),
             'subqueryCall' => $this->subqueryCall($node, $scope),
-            'interval' => throw $this->error($node, 'An INTERVAL is added to or taken from a date: x + INTERVAL 1 DAY.'),
+            'interval' => $this->intervalValue($node, $scope)->expression,
             'array' => throw $this->error($node, 'ARRAY[…] is read only in x = ANY (ARRAY[…]): write x IN (…).'),
             'case' => $this->caseWhen($node, $scope),
             'function' => $this->function($node, $scope),
@@ -1244,6 +1249,7 @@ final class Builder
             SqlType::Json, SqlType::Unknown => $value,
             SqlType::String => new Call(Func::Cast, SqlType::String, SqlType::String->value, $value),
             SqlType::DateTime => throw $this->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
+            SqlType::Months, SqlType::Duration => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
         };
     }
 
@@ -1411,6 +1417,133 @@ final class Builder
         return [$amount, TimeUnit::from(rtrim(strtolower($unit), 's'))];
     }
 
+    /**
+     * Arithmetic of intervals: date ± interval, date − date (a duration), interval ± interval, interval × or ÷ a
+     * number — by the types' own methods, so months stay whole and durations exact. Null for other values.
+     */
+    private function intervalArithmetic(Node $at, Expression $left, string $op, Expression $right): ?Expression
+    {
+        $a = AbstractType::of($left);
+        $b = AbstractType::of($right);
+
+        try {
+            if ($a instanceof DateTimeType && ($b instanceof MonthsType || $b instanceof DurationType) && in_array($op, ['+', '-'], true)) {
+                return ($op === '+' ? $a->plus($b) : $a->minus($b))->expression;
+            }
+
+            if (($a instanceof MonthsType || $a instanceof DurationType) && $b instanceof DateTimeType && $op === '+') {
+                return $b->plus($a)->expression;
+            }
+
+            if ($a instanceof DateTimeType && $b instanceof DateTimeType && $op === '-') {
+                return $a->since($b)->expression;
+            }
+
+            if ($a instanceof MonthsType) {
+                return match (true) {
+                    $b instanceof MonthsType && $op === '+' => $a->plus($b)->expression,
+                    $b instanceof MonthsType && $op === '-' => $a->minus($b)->expression,
+                    $b instanceof MonthsType && $op === '/' => $a->divide($b)->expression,
+                    $b instanceof NumericType && $op === '*' => $a->times($b)->expression,
+                    $b instanceof NumericType && $op === '/' => $a->divide($b)->expression,
+                    default => throw $this->intervalMistake($at, $a, $op, $b),
+                };
+            }
+
+            if ($a instanceof DurationType) {
+                return match (true) {
+                    $b instanceof DurationType && $op === '+' => $a->plus($b)->expression,
+                    $b instanceof DurationType && $op === '-' => $a->minus($b)->expression,
+                    $b instanceof DurationType && $op === '/' => $a->divide($b)->expression,
+                    $b instanceof NumericType && $op === '*' => $a->times($b)->expression,
+                    $b instanceof NumericType && $op === '/' => $a->divide($b)->expression,
+                    default => throw $this->intervalMistake($at, $a, $op, $b),
+                };
+            }
+
+            if ($a instanceof NumericType && ($b instanceof MonthsType || $b instanceof DurationType) && $op === '*') {
+                return $b->times($a)->expression;
+            }
+
+            if ($b instanceof MonthsType || $b instanceof DurationType) {
+                throw $this->intervalMistake($at, $a, $op, $b);
+            }
+
+            return null;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($at, $e->getMessage());
+        }
+    }
+
+    private function intervalMistake(Node $at, AbstractType $a, string $op, AbstractType $b): SyntaxException
+    {
+        return $this->error($at, sprintf('%s %s %s: intervals are added to dates and intervals of their family, multiplied and divided by numbers.', self::typeName($a), $op, self::typeName($b)));
+    }
+
+    private static function typeName(AbstractType $type): string
+    {
+        return strtolower(str_replace('Type', '', (new \ReflectionClass($type))->getShortName()));
+    }
+
+    private function intervalAmountIsFraction(Node $interval): bool
+    {
+        $amount = $this->nodes($interval)[0] ?? null;
+
+        return $amount !== null && preg_match("/^\\s*'\\s*-?\\d+\\s*'\\s*$/", $amount->text) !== 1 && str_contains($amount->text, "'");
+    }
+
+    /**
+     * An INTERVAL of the standard as a value: '2' MONTH, '1-2' YEAR TO MONTH — months; '3' DAY, '1.5' SECOND,
+     * '3 04:05:06' DAY TO SECOND — a duration (WEEK and QUARTER are ours); (n) DAY — of an expression.
+     */
+    private function intervalValue(Node $node, Scope $scope): MonthsType|DurationType
+    {
+        if (($text = $node->get('text')) instanceof Token) {
+            $this->canonical($text, "INTERVAL '1' DAY");
+        }
+
+        $unit = strtolower(rtrim($this->token($node, 'unit')->value, 'sS'));
+        $to = $node->get('toUnit');
+        $to = $to instanceof Token ? strtolower($to->value) : null;
+        $amount = $this->expr($this->nodes($node)[0], $scope);
+        $months = ['year' => 12, 'quarter' => 3, 'month' => 1];
+        $seconds = ['week' => 604800, 'day' => 86400, 'hour' => 3600, 'minute' => 60, 'second' => 1];
+
+        if (!$amount instanceof Literal || !is_string($amount->value)) {
+            if ($to !== null) {
+                throw $this->error($node, "An interval of several fields is written as text: INTERVAL '1-2' YEAR TO MONTH.");
+            }
+
+            $number = AbstractType::of($amount);
+
+            if (!$number instanceof NumericType) {
+                throw $this->error($node, 'INTERVAL (n) DAY takes a number.');
+            }
+
+            return isset($months[$unit]) ? MonthsType::fromNumber($number->times($months[$unit])) : DurationType::fromNumber($number->times($seconds[$unit]));
+        }
+
+        $text = trim($amount->value);
+        $negative = str_starts_with($text, '-');
+        $text = ltrim($text, '+-');
+        $field = static fn (string $pattern) => preg_match('/^' . $pattern . '$/', $text, $m) === 1 ? $m : null;
+
+        $value = match (true) {
+            $to === null && isset($months[$unit]) && ($m = $field('(\\d+)')) !== null => Sql::months((int) $m[1] * $months[$unit]),
+            $to === null && isset($seconds[$unit]) && ($m = $field('(\\d+(?:\\.\\d{1,6})?)')) !== null => Sql::seconds($unit === 'second' ? (float) $m[1] : (int) $m[1] * $seconds[$unit]),
+            $unit === 'year' && $to === 'month' && ($m = $field('(\\d+)-(\\d+)')) !== null => Sql::months((int) $m[1] * 12 + (int) $m[2]),
+            $unit === 'day' && $to !== null && $to !== 'month' && ($m = $field('(\\d+) (\\d+)(?::(\\d+))?(?::(\\d+(?:\\.\\d{1,6})?))?')) !== null
+                => Sql::seconds(((int) $m[1] * 86400 + (int) $m[2] * 3600 + (int) ($m[3] ?? 0) * 60) + (float) ($m[4] ?? 0)),
+            $unit === 'hour' && $to !== null && $to !== 'month' && ($m = $field('(\\d+):(\\d+)(?::(\\d+(?:\\.\\d{1,6})?))?')) !== null
+                => Sql::seconds((int) $m[1] * 3600 + (int) $m[2] * 60 + (float) ($m[3] ?? 0)),
+            $unit === 'minute' && $to === 'second' && ($m = $field('(\\d+):(\\d+(?:\\.\\d{1,6})?)')) !== null
+                => Sql::seconds((int) $m[1] * 60 + (float) $m[2]),
+            default => throw $this->error($node, "Not an interval of the standard: INTERVAL '2' MONTH, '1-2' YEAR TO MONTH, '3' DAY, '3 04:05:06.5' DAY TO SECOND."),
+        };
+
+        return $negative ? $value->negate() : $value;
+    }
+
     private function arithmetic(Node $node, Scope $scope): Expression
     {
         $result = null;
@@ -1424,18 +1557,19 @@ final class Builder
 
             $interval = $this->intervalOf($child);
 
-            if ($interval !== null) {
-                if ($result === null || !in_array($op, ['+', '-'], true)) {
-                    throw $this->error($child, 'An INTERVAL is added to or taken from a date: x + INTERVAL 1 DAY.');
-                }
+            // INTERVAL '2' DAY next to a date: a number of that unit; other intervals are values, below
+            if ($interval !== null && ($result === null || !in_array($op, ['+', '-'], true) || $interval->get('toUnit') !== null || $this->intervalAmountIsFraction($interval))) {
+                $interval = null;
+            }
 
+            if ($interval !== null) {
                 [$amount, $unit] = $this->interval($interval, $scope, $op === '-');
                 $result = new Call(Func::AddInterval, SqlType::DateTime, $unit->value, $result, $amount);
                 continue;
             }
 
             $value = $this->expr($child, $scope);
-            $result = $result === null ? $value : match ($op) {
+            $result = $result === null ? $value : $this->intervalArithmetic($child, $result, (string) $op, $value) ?? match ($op) {
                 '||' => new Concat($result, $value),
                 '+' => new Plus($result, $value),
                 '-' => new Minus($result, $value),

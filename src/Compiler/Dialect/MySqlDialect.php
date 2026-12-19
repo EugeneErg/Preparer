@@ -61,6 +61,7 @@ final class MySqlDialect implements Dialect
             SqlType::String => 'CHAR',
             SqlType::DateTime => 'DATETIME',
             SqlType::Json => 'JSON',
+            SqlType::Months, SqlType::Duration => 'SIGNED',
         };
     }
 
@@ -164,6 +165,9 @@ final class MySqlDialect implements Dialect
             // TIMESTAMP keeps a moment (UTC inside, the session's zone outside); DATETIME a wall-clock time
             TypeKind::DateTime => ($type->timeZone ? 'TIMESTAMP' : 'DATETIME') . ($type->fraction === 0 ? '' : sprintf('(%d)', $type->fraction)),
             TypeKind::Json => $type->verbatim ? 'LONGTEXT COLLATE utf8mb4_bin' : 'JSON', // JSON would normalize the text
+            // no interval type: a number, and a CHECK of ours that says which (read back into the type)
+            TypeKind::Months => 'INT',
+            TypeKind::Duration => 'BIGINT',
             TypeKind::Uuid => 'CHAR(36) COLLATE utf8mb4_0900_as_ci', // PostgreSQL reads 'A1…' and 'a1…' as one uuid
             TypeKind::Bytes => match (true) {
                 $type->length === null => 'LONGBLOB',
@@ -182,6 +186,11 @@ final class MySqlDialect implements Dialect
 
     /** TINY…, plain, MEDIUM… and LONG… TEXT or BLOB: the bytes each holds */
     private const SIZES = [255, 65535, 16777215];
+
+    /** The bounds of an interval column, which mark it as one (the standard's YEAR(4) TO MONTH, DAY(8) TO SECOND(6)). */
+    public const MONTHS = 119999;
+
+    public const MICROSECONDS = 8639999999999999999;
 
     /** The smallest TEXT / BLOB that holds $bytes; a CHECK keeps a limit between the sizes. */
     private static function sized(int $bytes, string $family): string
@@ -241,6 +250,9 @@ final class MySqlDialect implements Dialect
                 => sprintf('LENGTH(%s) <= %d', $column, $type->bytes),
             $type->kind === TypeKind::Macaddr => sprintf("REGEXP_LIKE(%s, '^([0-9a-f]{2}:){5}[0-9a-f]{2}$', 'c')", $column),
             $type->kind === TypeKind::Json && $type->verbatim => sprintf('JSON_VALID(%s)', $column),
+            // the standard's bounds: 9999 years of months; 99999999 days of microseconds
+            $type->kind === TypeKind::Months => sprintf('%s BETWEEN %d AND %d', $column, -self::MONTHS, self::MONTHS),
+            $type->kind === TypeKind::Duration => sprintf('%s BETWEEN %d AND %d', $column, -self::MICROSECONDS, self::MICROSECONDS),
             default => null,
         };
     }
@@ -443,7 +455,8 @@ final class MySqlDialect implements Dialect
                     'year' => '%Y-01-01 00:00:00',
                 ][$option ?? 'day'] . "') AS DATETIME)",
             },
-            Func::AddInterval => '(' . $a . ' + INTERVAL ' . $b . ' ' . strtoupper((string) $option) . ')',
+            Func::AddInterval => self::addInterval($a, $b, (string) $option),
+            Func::Whole => "CASE WHEN $a = TRUNCATE($a, 0) THEN CAST($a AS SIGNED) ELSE CAST(UUID_TO_BIN(CONCAT('not a whole number of months: ', $a)) AS SIGNED) END",
             Func::Diff => match ($option) {
                 'month', 'quarter', 'year' => WholeMonths::sql(
                     "((YEAR($a) * 12 + MONTH($a)) - (YEAR($b) * 12 + MONTH($b)))",
@@ -453,7 +466,7 @@ final class MySqlDialect implements Dialect
                     (string) $option,
                     'DIV',
                 ),
-                default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed
+                default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed; MICROSECOND: exact
             },
             Func::DayOfWeek => "(WEEKDAY($a) + 1)",
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
@@ -507,6 +520,22 @@ final class MySqlDialect implements Dialect
         return "CASE JSON_TYPE($json) WHEN 'OBJECT' THEN 'object' WHEN 'ARRAY' THEN 'array' WHEN 'STRING' THEN 'string'"
             . " WHEN 'BOOLEAN' THEN 'boolean' WHEN 'NULL' THEN 'null' WHEN 'INTEGER' THEN 'number' WHEN 'UNSIGNED INTEGER' THEN 'number'"
             . " WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER(JSON_TYPE($json)) END";
+    }
+
+    /**
+     * A date later by a number of units. Months keep the day, as the standard does: a day the month lacks
+     * (January 31 + 1 month) fails instead of moving to the last day, so taking the months away gives the date back.
+     */
+    private static function addInterval(string $date, string $amount, string $unit): string
+    {
+        $result = "($date + INTERVAL $amount " . strtoupper($unit) . ')';
+
+        if (!in_array($unit, ['month', 'quarter', 'year'], true)) {
+            return $result;
+        }
+
+        return "CASE WHEN DAY($result) = DAY($date) THEN $result ELSE "
+            . "CAST(UUID_TO_BIN(CONCAT('no such date: ', DATE_FORMAT($date, '%Y-%m-%d'), ' + ', $amount, ' $unit')) AS DATETIME) END";
     }
 
     /**

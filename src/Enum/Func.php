@@ -49,6 +49,8 @@ enum Func: string
     case AddInterval = 'add_interval';
     case Diff = 'diff';
     case DayOfWeek = 'day_of_week';
+    /** The number itself when it is whole, else a failure: months times or divided by a number. */
+    case Whole = 'whole';
     // JSON: the value is read as JSON whatever its storage; a value of another kind fails
     case JsonGet = 'json_get';
     case JsonNumber = 'json_number';

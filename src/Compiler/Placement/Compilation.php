@@ -2346,6 +2346,8 @@ final class Compilation
             $cells = [];
 
             foreach ($row as $value) {
+                // a date, an interval: a value of its type, as anywhere else
+                $value = $value instanceof \DateTimeInterface || $value instanceof \DateInterval ? AbstractType::of(new Literal($value)) : $value;
                 $sql = $value instanceof AbstractType ? $this->cell($value) : $this->param($value);
                 $type = match (true) {
                     $value instanceof AbstractType => $value->expression->sqlType(),
