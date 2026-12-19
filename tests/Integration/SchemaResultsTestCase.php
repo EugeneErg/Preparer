@@ -79,6 +79,10 @@ abstract class SchemaResultsTestCase extends TestCase
             'year' => Column::year()->nullable(),
             'level' => Column::enum(['low', 'mid', 'high'])->default('low'),
             'picture' => Column::bytes(65535)->nullable(),
+            'mask' => Column::bits(10)->nullable(),
+            'price' => Column::money()->nullable(),
+            'mac' => Column::macaddr()->nullable(),
+            'doc' => Column::json(verbatim: true)->nullable(),
         ]);
         $users->check($users->balance->greaterOrEquals(0));
         $users->check($users->status->in('new', 'paid', 'gone'));
@@ -176,6 +180,33 @@ abstract class SchemaResultsTestCase extends TestCase
 
         $this->expectException(\EugeneErg\Preparer\Database\QueryException::class); // not in the list
         $db->execute(Sql::insert("INSERT INTO s_users (email, level) VALUES ('d', 'none')"));
+    }
+
+    #[TestDox('Bits, money, a MAC address and JSON kept as written: the same values in and out of both databases')]
+    public function testSpecialValues(): void
+    {
+        $db = $this->db();
+        [$users] = self::tables();
+        $db->execute(new CreateTable($users));
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set([
+            'email' => 'a', 'mask' => 5, 'price' => '12.5', 'mac' => '08-00-2B-01-02-0A', 'doc' => '{"b":1,  "a":2, "a":3}',
+        ]));
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'b', 'mac' => '0800.2b01.0203']));
+        $q = (new \EugeneErg\Preparer\Query\SelectQuery())->from($users)->orderBy($users->email)->select([
+            'mask' => $users->mask, 'masked' => $users->mask->equals(5), 'price' => $users->price, 'mac' => $users->mac, 'doc' => $users->doc,
+        ]);
+        $rows = $db->fetchAll($q);
+
+        self::assertSame(5, (int) $rows[0]['mask']);
+        self::assertTrue((bool) $rows[0]['masked']);
+        self::assertSame('12.50', number_format((float) $rows[0]['price'], 2, '.', ''));
+        self::assertSame('08:00:2b:01:02:0a', $rows[0]['mac']);
+        self::assertSame('{"b":1,  "a":2, "a":3}', $rows[0]['doc']);
+        self::assertSame('08:00:2b:01:02:03', $rows[1]['mac']);
+        self::assertNull($rows[1]['mask']);
+
+        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'c', 'mac' => 'nonsense']));
     }
 
     /** A table made by hand, in this database's own words. */

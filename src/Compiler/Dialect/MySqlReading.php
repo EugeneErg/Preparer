@@ -91,6 +91,7 @@ trait MySqlReading
             'blob' => ColumnType::bytes(65535),
             'mediumblob' => ColumnType::bytes(16777215),
             'year' => ColumnType::year(),
+            'bit' => ColumnType::bits($size[0] ?? 1),
             'enum' => ColumnType::enum(self::quoted((string) $column['type'])),
             'date' => ColumnType::date(),
             'time' => ColumnType::time($size[0] ?? 0),
@@ -181,9 +182,15 @@ trait MySqlReading
 
     public function readRange(ColumnType $type, string $check): ?ColumnType
     {
-        // a limit in bytes between the TEXT sizes: (length(`x`) <= 1000)
-        return $type->kind === TypeKind::String && $type->bytes !== null && preg_match('/^\(length\(`[^`]+`\) <= (\d+)\)$/i', $check, $m) === 1
-            ? $type->limited(bytes: (int) $m[1])
-            : null;
+        return match (true) {
+            // a limit in bytes between the TEXT sizes: (length(`x`) <= 1000)
+            $type->kind === TypeKind::String && $type->bytes !== null && preg_match('/^\(length\(`[^`]+`\) <= (\d+)\)$/i', $check, $m) === 1
+                => $type->limited(bytes: (int) $m[1]),
+            $type->kind === TypeKind::String && $type->length === 17 && $type->fixed && stripos($check, 'regexp_like(') !== false
+                => ColumnType::macaddr(),
+            $type->kind === TypeKind::String && $type->length === null && $type->bytes === null && preg_match('/^\(?json_valid\(`[^`]+`\)\)?$/i', $check) === 1
+                => ColumnType::json(true),
+            default => null,
+        };
     }
 }

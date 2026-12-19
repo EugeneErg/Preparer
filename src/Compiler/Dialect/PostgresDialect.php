@@ -145,10 +145,13 @@ final class PostgresDialect implements Dialect
                 $type->fraction === 6 => $type->timeZone ? 'timestamptz' : 'timestamp',
                 default => sprintf('timestamp(%d)', $type->fraction) . ($type->timeZone ? ' with time zone' : ''),
             },
-            TypeKind::Json => 'jsonb',
+            TypeKind::Json => $type->verbatim ? 'json' : 'jsonb',
             TypeKind::Uuid => 'uuid',
             TypeKind::Bytes => 'bytea',
             TypeKind::Year => 'smallint',
+            TypeKind::Bits => sprintf('bit(%d)', $type->length),
+            TypeKind::Money => 'money',
+            TypeKind::Macaddr => 'macaddr',
             TypeKind::Enum => $type->caseInsensitive ? 'citext' : 'text', // the list is a CHECK; the order, array_position()
             TypeKind::Raw => (string) $type->raw,
         };
@@ -166,6 +169,24 @@ final class PostgresDialect implements Dialect
             $type->length === null => 'text', // a limit in bytes is a CHECK
             $type->fixed => sprintf('char(%d)', $type->length),
             default => sprintf('varchar(%d)', $type->length),
+        };
+    }
+
+    public function readColumn(ColumnType $type, string $sql): string
+    {
+        return match ($type->kind) {
+            TypeKind::Bits => "CAST($sql AS bigint)",
+            TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
+            default => $sql,
+        };
+    }
+
+    public function writeColumn(ColumnType $type, string $sql): string
+    {
+        return match ($type->kind) {
+            TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
+            TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
+            default => $sql,
         };
     }
 

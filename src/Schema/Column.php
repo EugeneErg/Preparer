@@ -84,6 +84,27 @@ final readonly class Column
         return new self(ColumnType::string($length, $fixed, $bytes));
     }
 
+    /** @return self<NumericType> $length bits, an integer */
+    public static function bits(int $length): self
+    {
+        /** @var self<NumericType> */
+        return new self(ColumnType::bits($length));
+    }
+
+    /** @return self<NumericType> an amount with 2 decimals */
+    public static function money(): self
+    {
+        /** @var self<NumericType> */
+        return new self(ColumnType::money());
+    }
+
+    /** @return self<StringType> */
+    public static function macaddr(): self
+    {
+        /** @var self<StringType> */
+        return new self(ColumnType::macaddr());
+    }
+
     /** @return self<NumericType> 1901…2155 */
     public static function year(): self
     {
@@ -206,10 +227,10 @@ final readonly class Column
     }
 
     /** @return self<StringType> */
-    public static function json(): self
+    public static function json(bool $verbatim = false): self
     {
         /** @var self<StringType> */
-        return new self(ColumnType::json());
+        return new self(ColumnType::json($verbatim));
     }
 
     /** @return self<StringType> */
