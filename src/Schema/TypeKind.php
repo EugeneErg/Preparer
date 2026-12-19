@@ -26,6 +26,12 @@ enum TypeKind
     case Year;
     /** One of a list of strings; sorted in the list's order, compared as text (as MySQL does). */
     case Enum;
+    /** Up to 64 bits, an integer in PHP and in queries. */
+    case Bits;
+    /** An amount with 2 decimals: PostgreSQL's money, MySQL's DECIMAL(19, 2). */
+    case Money;
+    /** A MAC address, written 08:00:2b:01:02:03 in both. */
+    case Macaddr;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }

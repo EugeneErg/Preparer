@@ -161,7 +161,7 @@ final class MySqlDialect implements Dialect
                 : 'TIME' . ($type->fraction === 0 ? '' : sprintf('(%d)', $type->fraction)),
             // TIMESTAMP keeps a moment (UTC inside, the session's zone outside); DATETIME a wall-clock time
             TypeKind::DateTime => ($type->timeZone ? 'TIMESTAMP' : 'DATETIME') . ($type->fraction === 0 ? '' : sprintf('(%d)', $type->fraction)),
-            TypeKind::Json => 'JSON',
+            TypeKind::Json => $type->verbatim ? 'LONGTEXT COLLATE utf8mb4_bin' : 'JSON', // JSON would normalize the text
             TypeKind::Uuid => 'CHAR(36) COLLATE utf8mb4_0900_as_ci', // PostgreSQL reads 'A1…' and 'a1…' as one uuid
             TypeKind::Bytes => match (true) {
                 $type->length === null => 'LONGBLOB',
@@ -170,6 +170,9 @@ final class MySqlDialect implements Dialect
                 default => sprintf('VARBINARY(%d)', $type->length),
             },
             TypeKind::Year => 'YEAR',
+            TypeKind::Bits => sprintf('BIT(%d)', $type->length),
+            TypeKind::Money => 'DECIMAL(19, 2)',
+            TypeKind::Macaddr => 'CHAR(17) COLLATE utf8mb4_bin', // one spelling, kept by writeColumn and a CHECK
             TypeKind::Enum => 'ENUM(' . implode(', ', array_map($this->literal(...), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
         };
@@ -188,6 +191,26 @@ final class MySqlDialect implements Dialect
         }
 
         return 'LONG' . $family;
+    }
+
+    public function readColumn(ColumnType $type, string $sql): string
+    {
+        return $type->kind === TypeKind::Bits ? "($sql + 0)" : $sql; // BIT comes as bytes otherwise
+    }
+
+    public function writeColumn(ColumnType $type, string $sql): string
+    {
+        if ($type->kind !== TypeKind::Macaddr) {
+            return $sql;
+        }
+
+        // PostgreSQL takes 08-00-2B-01-02-03, 0800.2b01.0203, 08002b010203…: the hex digits, then 08:00:2b:01:02:03
+        $hex = "LOWER(REGEXP_REPLACE($sql, '[^0-9A-Fa-f]', ''))";
+
+        return "IF($sql IS NULL, NULL, CONCAT_WS(':', " . implode(', ', array_map(
+            static fn (int $i): string => "SUBSTR($hex, $i, 2)",
+            [1, 3, 5, 7, 9, 11],
+        )) . '))';
     }
 
     public function enumSort(string $value, array $values): string
@@ -210,10 +233,14 @@ final class MySqlDialect implements Dialect
 
     public function typeCheck(ColumnType $type, string $column): ?string
     {
-        // TEXT holds 65535 bytes; a limit between the sizes is a CHECK
-        return $type->kind === TypeKind::String && $type->bytes !== null && !in_array($type->bytes, [...self::SIZES, 4294967295], true)
-            ? sprintf('LENGTH(%s) <= %d', $column, $type->bytes)
-            : null;
+        return match (true) {
+            // TEXT holds 65535 bytes; a limit between the sizes is a CHECK
+            $type->kind === TypeKind::String && $type->bytes !== null && !in_array($type->bytes, [...self::SIZES, 4294967295], true)
+                => sprintf('LENGTH(%s) <= %d', $column, $type->bytes),
+            $type->kind === TypeKind::Macaddr => sprintf("REGEXP_LIKE(%s, '^([0-9a-f]{2}:){5}[0-9a-f]{2}$', 'c')", $column),
+            $type->kind === TypeKind::Json && $type->verbatim => sprintf('JSON_VALID(%s)', $column),
+            default => null,
+        };
     }
 
     public function identityClause(): string

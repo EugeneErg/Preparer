@@ -41,6 +41,8 @@ final readonly class ColumnType
         public SqlType $rawSqlType = SqlType::Unknown,
         /** @var list<string> Enum: the values, in their order */
         public array $values = [],
+        /** Json: the text kept as written — spaces, key order, repeated keys (PostgreSQL's json). */
+        public bool $verbatim = false,
     ) {
     }
 
@@ -190,9 +192,28 @@ final readonly class ColumnType
         return new self(TypeKind::Enum, values: $values);
     }
 
-    public static function json(): self
+    /** JSON, normalized (jsonb, MySQL's JSON); $verbatim keeps the text as written (json, MySQL LONGTEXT + CHECK). */
+    public static function json(bool $verbatim = false): self
     {
-        return new self(TypeKind::Json);
+        return new self(TypeKind::Json, verbatim: $verbatim);
+    }
+
+    /** $length bits, 1…64: an integer in PHP and in queries. */
+    public static function bits(int $length): self
+    {
+        return $length >= 1 && $length <= 64 ? new self(TypeKind::Bits, length: $length) : throw new InvalidArgumentException('From 1 to 64 bits.');
+    }
+
+    /** An amount with 2 decimals; a numeric string in PHP, as decimal(19, 2) is. */
+    public static function money(): self
+    {
+        return new self(TypeKind::Money);
+    }
+
+    /** A MAC address; any of PostgreSQL's spellings goes in, 08:00:2b:01:02:03 comes out. */
+    public static function macaddr(): self
+    {
+        return new self(TypeKind::Macaddr);
     }
 
     public static function uuid(): self
@@ -242,7 +263,9 @@ final readonly class ColumnType
             TypeKind::Decimal => SqlType::Numeric,
             TypeKind::Float => SqlType::Float,
             TypeKind::String, TypeKind::Json, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
-            TypeKind::Year => SqlType::Integer,
+            TypeKind::Year, TypeKind::Bits => SqlType::Integer,
+            TypeKind::Money => SqlType::Numeric,
+            TypeKind::Macaddr => SqlType::String,
             TypeKind::Boolean => SqlType::Boolean,
             TypeKind::Date, TypeKind::DateTime => SqlType::DateTime,
             TypeKind::Raw => $this->rawSqlType,

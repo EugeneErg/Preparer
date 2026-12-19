@@ -78,6 +78,12 @@ interface Dialect extends SchemaReading
      */
     public function enumSort(string $value, array $values): string;
 
+    /** A column read where this dialect keeps it in another form: bit(n) as a number, money as numeric. */
+    public function readColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
+
+    /** A value written into such a column: a number into bit(n), a MAC address in one spelling. */
+    public function writeColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
+
     public function identityClause(): string;
 
     /** "DEFAULT …" for a column of this type. */

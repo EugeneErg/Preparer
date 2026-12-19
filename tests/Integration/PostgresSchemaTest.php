@@ -40,7 +40,7 @@ final class PostgresSchemaTest extends SchemaResultsTestCase
         self::assertNull($columns['name']->type->length);
         self::assertKind(TypeKind::Raw, $table, 'price'); // numeric without precision
         self::assertKind(TypeKind::Raw, $table, 'tags');
-        self::assertKind(TypeKind::Raw, $table, 'doc'); // json keeps the text as written; jsonb is our Json
+        self::assertTrue($columns['doc']->type->verbatim); // json keeps the text as written
         self::assertTrue($columns['at']->type->timeZone);
         self::assertCount(1, $table->getConstraints());
     }
