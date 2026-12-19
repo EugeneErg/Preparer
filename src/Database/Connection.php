@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Database;
 
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
@@ -40,6 +41,12 @@ final class Connection
         $this->compiler = $compiler ?? self::compilerFor($pdo);
     }
 
+    /** The schema as the database has it: tables(), table('users') as a Table, schemas(). */
+    public function schema(): SchemaReader
+    {
+        return new SchemaReader($this->pdo, $this->compiler->dialect());
+    }
+
     public function compile(Statement $statement): CompiledQuery
     {
         return $this->compiler->compile($statement);
@@ -56,14 +63,40 @@ final class Connection
         $compiled = $this->prepare($statement, $bind);
         $result = $this->run($compiled);
         $rows = [];
+        $columns = $this->resultTypes($result, $compiled->columns);
 
         while (($row = $result->fetch(PDO::FETCH_ASSOC)) !== false) {
             /** @var array<string, mixed> $row */
-            $typed = Types::row($row, $compiled->columns);
+            $typed = Types::row($row, $columns);
             $rows[] = $class === null ? $typed : $this->map($typed, $class);
         }
 
         return $rows;
+    }
+
+    /**
+     * The types of the result's columns: ours where the query knows them, otherwise the type the database
+     * names in its answer (a column of a table not described: new Table('users')). No query is made for it.
+     *
+     * @param array<string, SqlType> $known
+     * @return array<string, SqlType>
+     */
+    private function resultTypes(\PDOStatement $result, array $known): array
+    {
+        $types = $known;
+        $dialect = $this->compiler->dialect();
+
+        for ($i = 0, $n = $result->columnCount(); $i < $n; $i++) {
+            $meta = $result->getColumnMeta($i);
+
+            if ($meta === false || ($types[(string) $meta['name']] ?? SqlType::Unknown) !== SqlType::Unknown) {
+                continue;
+            }
+
+            $types[(string) $meta['name']] = $dialect->resultType($meta);
+        }
+
+        return $types;
     }
 
     /**

@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array';
 
     private static ?Grammar $statement = null;
 
@@ -93,7 +93,13 @@ final class SqlGrammar
                     '(?:double\s+precision|character\s+varying|timestamp\s+with(?:out)?\s+time\s+zone|time\s+with(?:out)?\s+time\s+zone|[A-Za-z_]\w*)',
                     'i',
                 ))),
-                Peg::optional(self::sym('('), self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+')))), self::sym(')')),
+                Peg::optional(self::sym('('), Peg::choice(
+                    Peg::seq(self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
+                    // ENUM('a', 'b')
+                    Peg::seq(self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))), Peg::many(self::sym(','), self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))))),
+                ), self::sym(')')),
+                Peg::optional(Peg::token('unsigned', self::kw('unsigned'))),
+                Peg::optional(self::kw('collate'), self::ws(Peg::token('collation', Peg::pattern('[A-Za-z_]\w*')))),
             ),
             'columnOption' => Peg::choice(
                 Peg::token('notNull', Peg::seq(self::kw('not'), self::kw('null'))),
@@ -526,7 +532,17 @@ final class SqlGrammar
             ),
             'sum' => Peg::node('sum', Peg::ref('product'), Peg::many(self::ws(Peg::token('op', Peg::pattern('\|\||[+-]'))), Peg::ref('product'))),
             'product' => Peg::node('product', Peg::ref('unary'), Peg::many(self::ws(Peg::token('op', Peg::pattern('[*\/]'))), Peg::ref('unary'))),
-            'unary' => Peg::node('unary', Peg::optional(Peg::token('minus', self::sym('-'))), Peg::ref('primary')),
+            'unary' => Peg::node(
+                'unary',
+                Peg::optional(Peg::token('minus', self::sym('-'))),
+                Peg::ref('primary'),
+                // x::type, PostgreSQL's cast — also how it writes back defaults and checks
+                Peg::many(Peg::node('pgCast', self::sym('::'), self::ws(Peg::token('type', Peg::pattern(
+                    '(?:character\\s+varying|double\\s+precision|(?:timestamp|time)(?:\\(\\d\\))?\\s+with(?:out)?\\s+time\\s+zone|[A-Za-z_]\\w*)'
+                    . '(?:\\(\\d+(?:\\s*,\\s*\\d+)?\\))?(?:\\[\\])*',
+                    'i',
+                ))))),
+            ),
             'primary' => Peg::choice(
                 Peg::ref('window'),
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')))),
@@ -594,8 +610,10 @@ final class SqlGrammar
                 Peg::node(
                     'quantified',
                     self::ws(Peg::token('quantifier', Peg::pattern('(?:any|some|all)(?=\\s*[({])', 'i'))),
-                    Peg::choice(Peg::ref('object'), Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')'))),
+                    Peg::choice(Peg::ref('object'), Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')), Peg::seq(self::sym('('), Peg::ref('expr'), self::sym(')'))),
                 ),
+                // ARRAY[…]: only as PostgreSQL writes an IN list back — x = ANY (ARRAY['a', 'b'])
+                Peg::node('array', self::kw('array'), self::sym('['), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(']')),
                 Peg::node(
                     'case',
                     self::kw('case'),

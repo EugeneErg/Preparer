@@ -124,10 +124,17 @@ final class Builder
         return $result;
     }
 
-    public function fragment(Node $root): AbstractType
+    /** An expression alone; with $table, bare names are its columns (a CHECK or DEFAULT read from the database). */
+    public function fragment(Node $root, ?Table $table = null): AbstractType
     {
         $node = $this->nodes($root)[0] ?? throw $this->error($root, 'Empty expression.');
-        $result = AbstractType::of($this->expr($node, new Scope()));
+        $scope = new Scope($table === null ? null : new SelectQuery());
+
+        if ($table !== null) {
+            $scope->add($table, $table->getName());
+        }
+
+        $result = AbstractType::of($this->expr($node, $scope));
         $this->checkBindings($root);
 
         return $result;
@@ -696,9 +703,7 @@ final class Builder
             'not' => count($this->tokens($node, 'negate')) % 2 === 1 ? new Not($this->expr($parts[0], $scope)) : $this->expr($parts[0], $scope),
             'compare' => $this->compare($node, $scope),
             'sum', 'product' => $this->arithmetic($node, $scope),
-            'unary' => $node->get('minus') !== null
-                ? new Minus(new Literal(0), $this->expr($parts[0], $scope))
-                : $this->expr($parts[0], $scope),
+            'unary' => $this->unary($node, $parts, $scope),
             'paren' => $this->expr($parts[0], $scope),
             'exists' => $this->exists($node, $scope),
             'window' => $this->window($node, $scope),
@@ -713,6 +718,7 @@ final class Builder
             )),
             'subqueryCall' => $this->subqueryCall($node, $scope),
             'interval' => throw $this->error($node, 'An INTERVAL is added to or taken from a date: x + INTERVAL 1 DAY.'),
+            'array' => throw $this->error($node, 'ARRAY[…] is read only in x = ANY (ARRAY[…]): write x IN (…).'),
             'case' => $this->caseWhen($node, $scope),
             'function' => $this->function($node, $scope),
             'extract' => strtolower($this->token($node, 'part')->value) === 'isodow'
@@ -764,6 +770,19 @@ final class Builder
 
         if (!$op instanceof Token) {
             return $left;
+        }
+
+        $list = $this->arrayOf($parts[1]);
+
+        if ($list !== null) {
+            // x = ANY (ARRAY[…]) is IN, x <> ALL (ARRAY[…]) NOT IN: how PostgreSQL writes them back
+            $quantifier = strtolower($this->token($this->unwrap($parts[1]), 'quantifier')->value);
+
+            return match (true) {
+                $op->value === '=' && $quantifier !== 'all' => new In($left, ...$this->each($list, $scope)),
+                in_array($op->value, ['<>', '!='], true) && $quantifier === 'all' => new Not(new In($left, ...$this->each($list, $scope))),
+                default => throw $this->error($node, 'ANY / ALL of a list: only = ANY (IN) and <> ALL (NOT IN).'),
+            };
         }
 
         $right = $this->expr($parts[1], $scope);
@@ -926,6 +945,74 @@ final class Builder
         return $unit ?? throw $this->error($node, "The unit is written as text: 'second', 'minute', 'hour', 'day', 'week', 'month', 'quarter' or 'year'.");
     }
 
+    /** @param list<Node> $parts */
+    private function unary(Node $node, array $parts, Scope $scope): Expression
+    {
+        $value = $this->expr($parts[0], $scope);
+
+        foreach (array_slice($parts, 1) as $cast) {
+            $value = $this->pgCast($value, self::typeOfName($this->token($cast, 'type')->value));
+        }
+
+        return $node->get('minus') !== null ? self::negate($value) : $value;
+    }
+
+    /**
+     * x::type. A literal takes the type (PostgreSQL writes defaults and checks so: (0)::numeric,
+     * 'a'::character varying); a cast to the type the value has already is dropped; others are casts.
+     */
+    private function pgCast(Expression $value, SqlType $type): Expression
+    {
+        if ($value instanceof Literal && !$value->secret) {
+            return match (true) {
+                $type === SqlType::Unknown || $value->value === null => $value,
+                in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true) && is_numeric($value->value)
+                    => new Literal(match ($type) {
+                        SqlType::Integer => (int) $value->value,
+                        SqlType::Float => (float) $value->value,
+                        default => is_int($value->value) || is_float($value->value) ? $value->value : $value->value + 0, // numeric: as written
+                    }, $type),
+                $type === SqlType::Boolean && is_string($value->value) => new Literal(in_array(strtolower($value->value), ['t', 'true', 'y', 'yes', 'on', '1'], true)),
+                default => new Literal($value->value, $type),
+            };
+        }
+
+        return $type === SqlType::Unknown || $value->sqlType() === $type || ($value->sqlType() === SqlType::Unknown && $value instanceof Field)
+            ? $value
+            : new Call(Func::Cast, $type, $type->value, $value);
+    }
+
+    private static function negate(Expression $value): Expression
+    {
+        if ($value instanceof Literal && (is_int($value->value) || is_float($value->value))) {
+            return new Literal(-$value->value, $value->type);
+        }
+
+        if ($value instanceof Literal && is_string($value->value) && is_numeric($value->value)) {
+            return new Literal(str_starts_with($value->value, '-') ? substr($value->value, 1) : '-' . $value->value, $value->type);
+        }
+
+        return new Minus(new Literal(0), $value);
+    }
+
+    /** The behaviour of a type named in SQL, either database's spelling. */
+    public static function typeOfName(string $name): SqlType
+    {
+        $name = strtolower((string) preg_replace('/\s+/', ' ', trim((string) preg_replace('/\(.*?\)/', '', $name))));
+
+        return match (true) {
+            str_ends_with($name, '[]') => SqlType::Unknown,
+            in_array($name, ['smallint', 'integer', 'int', 'bigint', 'int2', 'int4', 'int8', 'tinyint', 'mediumint', 'signed', 'unsigned'], true) => SqlType::Integer,
+            in_array($name, ['numeric', 'decimal'], true) => SqlType::Numeric,
+            in_array($name, ['real', 'float', 'float4', 'float8', 'double', 'double precision'], true) => SqlType::Float,
+            in_array($name, ['boolean', 'bool'], true) => SqlType::Boolean,
+            in_array($name, ['date', 'timestamp', 'datetime', 'timestamptz', 'timestamp without time zone', 'timestamp with time zone'], true) => SqlType::DateTime,
+            in_array($name, ['text', 'varchar', 'char', 'character', 'character varying', 'citext', 'string', 'bpchar', 'uuid', 'json', 'jsonb', 'bytea',
+                'time', 'time without time zone', 'time with time zone', 'timetz'], true) => SqlType::String,
+            default => SqlType::Unknown,
+        };
+    }
+
     private function castType(Node $node): SqlType
     {
         $type = strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($node, 'type')->value)));
@@ -938,6 +1025,33 @@ final class Builder
             'timestamp', 'datetime', 'date' => SqlType::DateTime,
             default => SqlType::String,
         };
+    }
+
+    /** The node itself under single-child wrappers (a term of a sum or product, a unary without minus). */
+    private function unwrap(Node $node): Node
+    {
+        while (in_array($node->name, ['or', 'and', 'not', 'compare', 'sum', 'product', 'unary', 'paren'], true)
+            && count($this->nodes($node)) >= 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null
+            && ($node->name === 'unary' || count($this->nodes($node)) === 1)) {
+            $node = $this->nodes($node)[0];
+        }
+
+        return $node;
+    }
+
+    /** @return list<Node>|null the items of ANY (ARRAY[…]) on the right of a comparison */
+    private function arrayOf(Node $node): ?array
+    {
+        $quantified = $this->unwrap($node);
+
+        if ($quantified->name !== 'quantified') {
+            return null;
+        }
+
+        $inner = $this->nodes($quantified)[0] ?? null;
+        $inner = $inner === null ? null : $this->unwrap($inner);
+
+        return $inner !== null && $inner->name === 'array' ? $this->nodes($inner) : null;
     }
 
     /** The INTERVAL under a term of + or -, when the term is just one. */

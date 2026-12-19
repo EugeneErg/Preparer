@@ -350,10 +350,18 @@ final class DdlBuilder
         $sizes = array_map(static fn (Token $t): int => (int) $t->value, $b->tokens($node, 'size'));
         $size = fn (string $what): int => $sizes[0] ?? throw $b->error($node, sprintf('%s needs its %s: %s(…).', strtoupper($name), $what, $name));
 
-        return match ($name) {
-            'smallint', 'int2' => ColumnType::smallInt(),
-            'integer', 'int', 'int4' => ColumnType::integer(),
-            'bigint', 'int8' => ColumnType::bigInt(),
+        $unsigned = $node->get('unsigned') !== null;
+        $values = array_map(static fn (Token $t): string => str_replace("''", "'", substr($t->value, 1, -1)), $b->tokens($node, 'value'));
+        $collationToken = $node->get('collation');
+        $collation = $collationToken instanceof Token ? strtolower($collationToken->value) : '';
+
+        // a name both databases use means what PostgreSQL means by it (text: no limit, timestamp: no zone, json: as written)
+        $type = match ($name) {
+            'tinyint' => ColumnType::integer(1, $unsigned),
+            'smallint', 'int2' => ColumnType::integer(2, $unsigned),
+            'mediumint' => ColumnType::integer(3, $unsigned),
+            'integer', 'int', 'int4' => ColumnType::integer(4, $unsigned),
+            'bigint', 'int8' => ColumnType::integer(8, $unsigned),
             'decimal', 'numeric' => ColumnType::decimal($size('precision'), $sizes[1] ?? 0),
             'real', 'float4' => ColumnType::real(),
             'double precision', 'double', 'float8' => ColumnType::double(),
@@ -361,17 +369,43 @@ final class DdlBuilder
             'varchar', 'character varying' => ColumnType::varchar($size('length')),
             'char', 'character' => ColumnType::char($size('length')),
             'text', 'longtext' => ColumnType::text(),
+            'tinytext' => ColumnType::string(bytes: 255),
+            'mediumtext' => ColumnType::string(bytes: 16777215),
+            'citext' => ColumnType::text()->caseInsensitive(),
             'boolean', 'bool' => ColumnType::boolean(),
             'date' => ColumnType::date(),
-            'time', 'time without time zone' => ColumnType::time(),
-            'timestamp', 'timestamp without time zone', 'datetime' => ColumnType::timestamp(),
-            'timestamptz', 'timestamp with time zone' => ColumnType::timestampTz(),
-            'json', 'jsonb' => ColumnType::json(),
+            'time', 'time without time zone' => ColumnType::time($sizes[0] ?? 0),
+            'timetz', 'time with time zone' => ColumnType::time($sizes[0] ?? 0, true),
+            'timestamp', 'timestamp without time zone' => ColumnType::dateTime(false, $sizes[0] ?? 6),
+            'datetime' => ColumnType::dateTime(false, $sizes[0] ?? 0), // MySQL's: seconds unless told
+            'timestamptz', 'timestamp with time zone' => ColumnType::dateTime(true, $sizes[0] ?? 6),
+            'year' => ColumnType::year(),
+            'enum' => ColumnType::enum($values !== [] ? $values : throw $b->error($node, "ENUM needs its values: ENUM('a', 'b').")),
+            'jsonb' => ColumnType::json(),
+            'json' => ColumnType::json(true),
             'uuid' => ColumnType::uuid(),
-            'bytea', 'blob', 'longblob', 'binary' => ColumnType::binary(),
+            'bytea', 'longblob' => ColumnType::bytes(),
+            'tinyblob' => ColumnType::bytes(255),
+            'blob' => ColumnType::bytes(65535),
+            'mediumblob' => ColumnType::bytes(16777215),
+            'binary' => ColumnType::bytes($size('length'), true),
+            'varbinary' => ColumnType::bytes($size('length')),
+            'bit' => ColumnType::bits($sizes[0] ?? 1),
+            'money' => ColumnType::money(),
+            'macaddr' => ColumnType::macaddr(),
             // not a type we know: as written, the dialect's own (ColumnType::raw)
             default => ColumnType::raw($written . ($sizes === [] ? '' : '(' . implode(', ', $sizes) . ')'), SqlType::Unknown),
         };
+
+        if ($collation !== '' && $type->kind === \EugeneErg\Preparer\Schema\TypeKind::String) {
+            $type = match (true) {
+                str_ends_with($collation, '_as_ci') => $type->caseInsensitive(),
+                str_ends_with($collation, '_ci') => $type->caseInsensitive()->accentInsensitive(),
+                default => $type,
+            };
+        }
+
+        return $type;
     }
 
     private function table(Node $target): Table
