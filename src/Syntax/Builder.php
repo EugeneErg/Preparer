@@ -74,6 +74,7 @@ use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Source\View;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\JsonPath;
 use EugeneErg\Preparer\Type\JsonType;
 
 /**
@@ -1112,11 +1113,10 @@ final class Builder
         $typeToken = $node->get('type');
         $type = $typeToken instanceof Token ? self::typeOfName($typeToken->value) : SqlType::String;
 
-        return $this->pathOf($node, $scope, fn (JsonType $json, string $path): AbstractType => $json->value(
-            $path,
+        return $this->pathOf($node, $scope)->value(
             $type === SqlType::Unknown ? SqlType::String : $type,
             nullOnError: str_starts_with(strtolower(trim($onError->value)), 'null'),
-        ));
+        )->expression;
     }
 
     /** JSON_EXISTS, FALSE ON ERROR — the standard's default, the only one supported. */
@@ -1128,19 +1128,20 @@ final class Builder
             throw $this->error($node, 'Only FALSE ON ERROR (the default) is supported in JSON_EXISTS.');
         }
 
-        return $this->pathOf($node, $scope, fn (JsonType $json, string $path): AbstractType => $json->exists($path));
+        return $this->pathOf($node, $scope)->exists()->expression;
     }
 
-    /** @param callable(JsonType, string): AbstractType $read */
-    private function pathOf(Node $node, Scope $scope, callable $read): Expression
+    /** The path of JSON_VALUE / JSON_EXISTS, a string of the standard's path language. */
+    private function pathOf(Node $node, Scope $scope): JsonPath
     {
-        $path = str_replace("''", "'", $this->token($node, 'path')->groups['value'] ?? '');
-
         try {
-            return $read(new JsonType($this->json($node, $this->expr($this->nodes($node)[0], $scope))), $path)->expression;
+            [$strict, $steps] = JsonPath::parse(str_replace("''", "'", $this->token($node, 'path')->groups['value'] ?? ''));
+            $path = (new JsonType($this->json($node, $this->expr($this->nodes($node)[0], $scope))))->path(...$steps);
         } catch (\InvalidArgumentException $e) {
             throw $this->error($node, $e->getMessage());
         }
+
+        return $strict ? $path->strict() : $path;
     }
 
     private static function negate(Expression $value): Expression

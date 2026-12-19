@@ -315,13 +315,13 @@ abstract class FunctionsResultsTestCase extends TestCase
     {
         $t = $this->jsonTable();
         $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
-            'age' => $t->doc->value('$.user.age', SqlType::Integer),
-            'name' => $t->text->json()->value('$.user.name', SqlType::String),
-            'first tag' => $t->doc->value('$.user.tags[0]', SqlType::String),
-            'tag of a scalar' => $t->doc->value('$.user.age[0]', SqlType::Numeric),
-            'two tags' => $t->doc->value('$.user.tags', SqlType::String, nullOnError: true),
-            'ok' => $t->doc->value('$.ok', SqlType::Boolean),
-            'has tags' => $t->doc->exists('$.user.tags'),
+            'age' => $t->doc->path('user', 'age')->value(SqlType::Integer),
+            'name' => $t->text->json()->path('user', 'name')->value(SqlType::String),
+            'first tag' => $t->doc->path('user', 'tags', 0)->value(SqlType::String),
+            'tag of a scalar' => $t->doc->path('user', 'age', 0)->value(SqlType::Numeric),
+            'two tags' => $t->doc->path('user', 'tags')->value(SqlType::String, nullOnError: true),
+            'ok' => $t->doc->path('ok')->value(SqlType::Boolean),
+            'has tags' => $t->doc->path('user', 'tags')->exists(),
             'is json' => $t->text->isJson(JsonShape::Object),
         ]);
 
@@ -332,7 +332,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         ], $this->rows($q));
 
         $this->expectExceptionMessage('JSON_VALUE: an array is not a scalar');
-        $this->rows((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['tags' => $t->doc->value('$.user.tags', SqlType::String)]));
+        $this->rows((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['tags' => $t->doc->path('user', 'tags')->value(SqlType::String)]));
     }
 
     #[TestDox('JSON in the string syntax: -> and casts as in PostgreSQL, JSON_VALUE / JSON_EXISTS / IS JSON of the standard')]

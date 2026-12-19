@@ -17,11 +17,11 @@ function json(): void
     ]);
 
     $docs->doc->get('user', 'age')->number()->greater(17);
-    $docs->text->json()->value('$.user.name', SqlType::String)->lower();
-    $docs->doc->value('$.age', SqlType::Integer)->greater(17);
-    $docs->doc->value('$.ok', SqlType::Boolean)->and($docs->doc->exists('$.tags'));
+    $docs->text->json()->path('user', 'name')->value(SqlType::String)->lower();
+    $docs->doc->path('age')->strict()->value(SqlType::Integer)->greater(17);
+    $docs->doc->path('ok')->value(SqlType::Boolean)->and($docs->doc->path('tags')->exists());
     $docs->doc->get('tags')->equals(Sql::json(['a', 'b']));
     $docs->doc->greater(1); // error
     $docs->doc->get('user', 'age')->number()->lower(); // error
-    $docs->doc->value('$.age', SqlType::Integer)->lower(); // error
+    $docs->doc->path('age')->value(SqlType::Integer)->lower(); // error
 }
