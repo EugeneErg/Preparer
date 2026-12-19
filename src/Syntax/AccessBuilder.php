@@ -77,7 +77,12 @@ final class AccessBuilder
         }
 
         if (isset($options['login']) || isset($options['locked'])) {
-            throw $b->error($node, 'A new user can log in; lock it with ALTER USER … ACCOUNT LOCK / NOLOGIN.');
+            throw $b->error($node, 'A new user can log in; lock it with ALTER USER … NOLOGIN.');
+        }
+
+        if (array_key_exists('limit', $options) && $options['limit'] === null) {
+            // a new user has no limit unless told: CONNECTION LIMIT NULL would be a second spelling of nothing
+            $b->canonical($node, 'no CONNECTION LIMIT: a new user has none unless given one');
         }
 
         $user = $this->account($account, true);
@@ -125,6 +130,10 @@ final class AccessBuilder
 
         foreach ($node->children as $option) {
             if ($option instanceof Token) {
+                if (in_array($option->name, ['lock', 'unlock'], true)) {
+                    $b->canonical($option, $option->name === 'lock' ? 'NOLOGIN' : 'LOGIN');
+                }
+
                 match ($option->name) {
                     'superuser' => $options['superuser'] = true,
                     'login', 'unlock' => $options['login'] = true,
@@ -134,10 +143,29 @@ final class AccessBuilder
                 continue;
             }
 
+            if ($option->name === 'password' && preg_match('/^\s*identified\b/i', $option->text)) {
+                $b->canonical($option, "PASSWORD '…'");
+            }
+
+            if ($option->name === 'limit' && preg_match('/^\s*max_user_connections\b/i', $option->text)) {
+                $b->canonical($option, 'CONNECTION LIMIT n (-1: no limit)');
+            }
+
+            $number = $option->name === 'limit' && $option->get('noLimit') === null ? (int) trim($b->token($option, 'number')->value) : null;
+
+            if ($number === 0 || $number === -1) {
+                // 0 is no limit in MySQL and no connections in PostgreSQL, -1 no limit in PostgreSQL: magic numbers
+                $b->canonical($option, 'CONNECTION LIMIT NULL for no limit, NOLOGIN for no connections');
+            }
+
+            if ($number !== null && $number < -1) {
+                throw $b->error($option, 'A connection limit is at least 1, or NULL for none.');
+            }
+
             match ($option->name) {
                 'password' => $options['password'] = $this->secret($option),
-                // -1 (PostgreSQL) and 0 (MySQL) both mean no limit
-                'limit' => $options['limit'] = ($n = (int) trim($b->token($option, 'number')->value)) <= 0 ? null : $n,
+                // NULL is no limit, as null in objects; -1 and 0 only in a database's own text
+                'limit' => $options['limit'] = $number === null || $number <= 0 ? null : $number,
                 'validUntil' => $options['until'] = new DateTimeImmutable($this->text($b->first($option, 'string'))),
                 default => null,
             };
@@ -162,6 +190,10 @@ final class AccessBuilder
 
     private function rename(Node $node): RenameUser
     {
+        if (preg_match('/^\s*rename\b/i', $node->text)) {
+            $this->builder->canonical($node, 'ALTER USER name RENAME TO new_name');
+        }
+
         $accounts = $this->builder->all($node, 'account');
         $who = $this->account($accounts[0], $this->isUser($node));
         $new = $this->account($accounts[1], $this->isUser($node));
@@ -181,6 +213,10 @@ final class AccessBuilder
             ($options = $b->first($node, 'withOptions', false)) === null ? [] : $options->children,
             static fn ($c): bool => $c instanceof Token,
         )));
+
+        if (preg_match('/\badmin\s+true\b/i', $node->text)) {
+            $b->canonical($node, 'WITH ADMIN OPTION');
+        }
 
         if (($roles = $b->first($node, 'roles', false)) !== null) {
             if (in_array('grantOption', $with, true)) {

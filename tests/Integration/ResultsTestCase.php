@@ -266,7 +266,7 @@ abstract class ResultsTestCase extends TestCase
             SELECT {$users}.name, {$oi}.product_id AS product
             FROM {$users}
             JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
-            JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC LIMIT 1)
+            JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC FETCH FIRST 1 ROWS ONLY)
         ")));
 
         self::assertSame([['Ann']], $this->rows(Sql::select(
@@ -295,7 +295,7 @@ abstract class ResultsTestCase extends TestCase
             [['10', 'small', 'Ann!', '3'], ['11', 'big', 'Ann!', '3'], ['12', 'big', 'Ann!', '3'], ['20', 'small', 'Bob!', '3']],
             $this->rows(Sql::select("
                 SELECT {$orders}.id, CASE WHEN {$orders}.total > 6 THEN 'big' ELSE 'small' END AS size,
-                       {$users}.name || '!' AS who, LENGTH({$users}.name) AS len
+                       {$users}.name || '!' AS who, CHAR_LENGTH({$users}.name) AS len
                 FROM {$orders} JOIN {$users} ON {$users}.id = {$orders}.user_id
             ")),
         );

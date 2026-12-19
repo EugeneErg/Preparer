@@ -76,7 +76,7 @@ final class SyntaxTest extends TestCase
             Sql::select("
                 SELECT {$u}.name, {$o}.id AS last
                 FROM {$u}
-                JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC LIMIT 1)
+                JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC FETCH FIRST 1 ROWS ONLY)
             "),
         );
     }
@@ -89,7 +89,7 @@ final class SyntaxTest extends TestCase
             SELECT {$u}.name, {$oi}.product_id AS product
             FROM {$u}
             JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$o}.id)
-            JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC LIMIT 1)
+            JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC FETCH FIRST 1 ROWS ONLY)
         ");
 
         $this->assertSql(

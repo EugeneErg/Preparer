@@ -130,7 +130,7 @@ final class QueriesSyntaxTest extends TestCase
                     ->orderBy(Sql::random())->select(['id' => $jobs->getInteger('id')])
                     ->lock(LockMode::Update, LockWait::SkipLocked, $jobs);
             },
-            static fn (): Statement => Sql::statement("SELECT j.id FROM jobs j WHERE j.state = 'new' ORDER BY random() LIMIT 10 FOR UPDATE OF j SKIP LOCKED"),
+            static fn (): Statement => Sql::statement("SELECT j.id FROM jobs j WHERE j.state = 'new' ORDER BY random() FETCH FIRST 10 ROWS ONLY FOR UPDATE OF j SKIP LOCKED"),
         );
         $this->assertSame2(
             static function (): Statement {
@@ -222,7 +222,7 @@ final class QueriesSyntaxTest extends TestCase
             static function () use ($table): Statement {
                 $t = $table();
 
-                return Sql::insert("INSERT INTO {$t} (name, at) VALUES ('a', now()), ('b', NULL) ON CONFLICT (name) DO NOTHING");
+                return Sql::insert("INSERT INTO {$t} (name, at) VALUES ('a', CURRENT_TIMESTAMP), ('b', NULL) ON CONFLICT (name) DO NOTHING");
             },
         );
     }

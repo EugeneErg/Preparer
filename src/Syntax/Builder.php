@@ -98,11 +98,27 @@ final class Builder
     /** While ON CONFLICT … DO UPDATE is built: the insert whose excluded.col is meant. */
     private ?InsertQuery $conflicting = null;
 
-    /** @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret> $bindings */
+    /**
+     * @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret> $bindings
+     * @param bool $native the text a database wrote (a view, a default): its own spellings are read too;
+     *     a program's string has one spelling per operation (docs/syntax.md, C5)
+     */
     public function __construct(
         private readonly string $subject,
         private readonly array $bindings,
+        private readonly bool $native = false,
     ) {
+    }
+
+    /**
+     * One spelling per operation (C5): the standard's, else PostgreSQL's, else ours. Another one — a database's
+     * own or a synonym — is refused with the one to write, unless the text is a database's (a view read back).
+     */
+    public function canonical(Node|Token|null $at, string $write): void
+    {
+        if (!$this->native) {
+            throw $this->error($at, 'Write ' . $write . ' (one spelling per operation: docs/syntax.md, C5).');
+        }
     }
 
     public function statement(Node $root): Statement
@@ -206,12 +222,38 @@ final class Builder
         };
     }
 
+    /** OFFSET n ROWS FETCH FIRST n ROWS ONLY: the standard's one spelling; LIMIT and a bare OFFSET are refused. */
+    private function paging(Node $node): void
+    {
+        $word = $node->get('limitWord');
+        $limits = $this->tokens($node, 'limit');
+
+        if ($word instanceof Token) {
+            $this->canonical($word, 'OFFSET n ROWS FETCH FIRST n ROWS ONLY');
+        }
+
+        if (count($limits) > 1) {
+            throw $this->error($node, 'LIMIT and FETCH FIRST are the same: write FETCH FIRST n ROWS ONLY.');
+        }
+
+        $offset = $node->get('offset');
+        $rows = array_map(static fn (Token $t): string => strtolower($t->value), $this->tokens($node, 'rows'));
+        $first = $node->get('first');
+
+        if (($offset instanceof Token && count($rows) < ($first instanceof Token ? 2 : 1))
+            || in_array('row', $rows, true)
+            || ($first instanceof Token && strtolower($first->value) === 'next')) {
+            $this->canonical($offset ?? $first, 'OFFSET n ROWS FETCH FIRST n ROWS ONLY');
+        }
+    }
+
     /**
      * @param list<array{AbstractType, ?string}>|null $items receives the select list instead of select() (INSERT … SELECT)
      * @param-out list<array{AbstractType, ?string}>|null $items
      */
     private function select(Node $node, ?Scope $outer, ?array &$items = null): SelectQuery
     {
+        $this->paging($node);
         $query = new SelectQuery(
             $node->get('distinct') !== null,
             ($limit = $node->get('limit')) instanceof Token ? (int) $limit->value : null,
@@ -734,6 +776,8 @@ final class Builder
             'access' => $this->access($node, $scope),
             'sum', 'product' => $this->arithmetic($node, $scope),
             'jsonValue' => $this->jsonValue($node, $scope),
+            'trimFrom' => $this->trimFrom($node, $scope),
+            'regexFunction' => $this->regexFunction($node, $scope),
             'jsonExists' => $this->jsonExists($node, $scope),
             'jsonRefused' => throw $this->error($node, match (strtolower($this->token($node, 'function')->value)) {
                 'json_query' => 'JSON_QUERY is not supported yet: read a part of JSON by ->, a scalar by JSON_VALUE.',
@@ -745,11 +789,11 @@ final class Builder
             'exists' => $this->exists($node, $scope),
             'window' => $this->window($node, $scope),
             'call' => $this->call($node, $scope),
-            'cast' => $this->jsonCast($node, $this->expr($parts[0], $scope), $this->castType($node))
-                ?? new Call(Func::Cast, $this->castType($node), $this->castType($node)->value, $this->expr($parts[0], $scope)),
+            'cast' => $this->cast($node, $scope),
             'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->each($parts, $scope)),
             'substringFrom' => new Call(Func::Substring, SqlType::String, null, ...$this->each($parts, $scope)),
-            'timestampdiff' => $this->diff($node, strtolower($this->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope)),
+            'timestampdiff' => $this->native ? $this->diff($node, strtolower($this->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope))
+                : throw $this->error($node, "Write date_diff('unit', from, to) (one spelling per operation: docs/syntax.md, C5)."),
             'quantified' => throw $this->error($node, sprintf(
                 '%s (…) is not supported: write (SELECT …).every(x < col) or .some(x = col) — there NULL means no, not unknown.',
                 strtoupper($this->token($node, 'quantifier')->value),
@@ -801,7 +845,7 @@ final class Builder
             return $node->get('isNot') !== null ? new Not($isJson) : $isJson;
         }
 
-        foreach (['in', 'like', 'ilike', 'regexp', 'between'] as $name) {
+        foreach (['in', 'like', 'ilike', 'regexp', 'likeRegex', 'between'] as $name) {
             $predicate = $this->first($node, $name, false);
 
             if ($predicate !== null) {
@@ -821,6 +865,7 @@ final class Builder
 
         if ($list !== null) {
             // x = ANY (ARRAY[…]) is IN, x <> ALL (ARRAY[…]) NOT IN: how PostgreSQL writes them back
+            $this->canonical($node, 'x IN (…)');
             $quantifier = strtolower($this->token($this->unwrap($parts[1]), 'quantifier')->value);
 
             return match (true) {
@@ -831,6 +876,14 @@ final class Builder
         }
 
         $right = $this->expr($parts[1], $scope);
+
+        if ($op->value === '!=') {
+            $this->canonical($op, '<>');
+        }
+
+        if (str_contains($op->value, '~')) {
+            $this->canonical($op, "x LIKE_REGEX 'pattern' [FLAG 'i'], or NOT (…)");
+        }
 
         return match ($op->value) {
             '~', '~*' => new Call(Func::RegexMatch, SqlType::Boolean, $op->value === '~' ? 'c' : 'i', $left, $right),
@@ -851,7 +904,15 @@ final class Builder
         return match ($node->name) {
             'like' => new Like($left, $this->expr($operands[0], $scope)),
             'ilike' => new Call(Func::Ilike, SqlType::Boolean, null, $left, $this->expr($operands[0], $scope)),
-            'regexp' => new Call(Func::RegexMatch, SqlType::Boolean, 'c', $left, $this->expr($operands[0], $scope)),
+            'regexp' => $this->native ? new Call(Func::RegexMatch, SqlType::Boolean, 'c', $left, $this->expr($operands[0], $scope))
+                : throw $this->error($node, "Write x LIKE_REGEX 'pattern' (one spelling per operation: docs/syntax.md, C5)."),
+            'likeRegex' => new Call(
+                Func::RegexMatch,
+                SqlType::Boolean,
+                $this->caseFlag($node, ($flag = $this->first($node, 'flag', false)) === null ? null : $this->expr($this->nodes($flag)[0], $scope)),
+                $left,
+                $this->expr($operands[0], $scope),
+            ),
             'between' => new Between($left, $this->expr($operands[0], $scope), $this->expr($operands[1], $scope)),
             default => $this->in($node, $left, $scope),
         };
@@ -905,7 +966,24 @@ final class Builder
 
     private function function(Node $node, Scope $scope): Expression
     {
-        $name = strtolower($this->token($node, 'function')->value);
+        $token = $this->token($node, 'function');
+        $name = strtolower($token->value);
+        $standard = [
+            'ceiling' => 'CEIL(x)', 'pow' => 'POWER(x, y)', 'substr' => 'SUBSTRING(x FROM a FOR b)', 'substring' => 'SUBSTRING(x FROM a FOR b)',
+            'length' => 'CHAR_LENGTH(x)', 'ltrim' => 'TRIM(LEADING FROM x)', 'rtrim' => 'TRIM(TRAILING FROM x)', 'now' => 'CURRENT_TIMESTAMP',
+            'rand' => 'random()', 'datediff' => "date_diff('day', from, to)", 'regexp_like' => "x LIKE_REGEX 'pattern' [FLAG 'i']",
+            'regexp_substr' => "SUBSTRING_REGEX('pattern' IN x)", 'regexp_replace' => "TRANSLATE_REGEX('pattern' IN x WITH 'replacement')",
+            'json_typeof' => 'jsonb_typeof(x)',
+        ][$name] ?? null;
+
+        if ($standard !== null) {
+            $this->canonical($token, $standard);
+        }
+
+        if (in_array($name, ['current_date', 'current_timestamp'], true) && str_contains($node->text, '(')) {
+            $this->canonical($token, strtoupper($name));
+        }
+
         $name = ['ceiling' => 'ceil', 'pow' => 'power', 'substr' => 'substring'][$name] ?? $name;
         $arguments = $this->each($this->nodes($node), $scope);
         $arity = [
@@ -915,7 +993,7 @@ final class Builder
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
-            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1],
+            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -944,6 +1022,7 @@ final class Builder
             'power', 'sqrt' => $call(Func::from($name), SqlType::Float, ...$arguments),
             'sign', 'grouping' => $call(Func::from($name), SqlType::Integer, ...$arguments),
             'date_trunc' => new Call(Func::DateTrunc, SqlType::DateTime, $this->unit($node, $first)->value, $arguments[1]),
+            'date_diff' => $this->diff($node, $this->unit($node, $first)->value, $arguments[2], $arguments[1]),
             'jsonb_typeof', 'json_typeof' => (new JsonType($this->json($node, $first)))->kind()->expression,
             'regexp_like' => new Call(Func::RegexMatch, SqlType::Boolean, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
             'regexp_substr' => new Call(Func::RegexSubstr, SqlType::String, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
@@ -997,6 +1076,7 @@ final class Builder
         $value = $this->expr($parts[0], $scope);
 
         foreach (array_slice($parts, 1) as $cast) {
+            $this->canonical($cast, 'CAST(x AS type)');
             $type = self::typeOfName($this->token($cast, 'type')->value);
             $value = $this->jsonCast($cast, $value, $type) ?? $this->pgCast($value, $type);
         }
@@ -1027,6 +1107,68 @@ final class Builder
         return $type === SqlType::Unknown || $value->sqlType() === $type || ($value->sqlType() === SqlType::Unknown && $value instanceof Field)
             ? $value
             : new Call(Func::Cast, $type, $type->value, $value);
+    }
+
+    /** CAST(x AS type) by the type's one name; of JSON, as PostgreSQL casts jsonb. */
+    private function cast(Node $node, Scope $scope): Expression
+    {
+        $this->castName($node);
+        $value = $this->expr($this->nodes($node)[0], $scope);
+        $type = $this->castType($node);
+
+        return $this->jsonCast($node, $value, $type) ?? new Call(Func::Cast, $type, $type->value, $value);
+    }
+
+    /** Refuses a synonym of a type in CAST(x AS type). */
+    private function castName(Node $node): void
+    {
+        $written = strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($node, 'type')->value)));
+        $one = ['int' => 'integer', 'decimal' => 'numeric', 'float' => 'double precision', 'real' => 'double precision',
+            'double' => 'double precision', 'string' => 'varchar', 'bool' => 'boolean', 'datetime' => 'timestamp'][$written] ?? null;
+
+        if ($one !== null) {
+            $this->canonical($node, "CAST(x AS $one)");
+        }
+    }
+
+    /** TRIM([LEADING | TRAILING | BOTH] FROM x): spaces from the start, the end or both. */
+    private function trimFrom(Node $node, Scope $scope): Expression
+    {
+        $side = $node->get('side');
+        $fn = match ($side instanceof Token ? strtolower($side->value) : 'both') {
+            'leading' => Func::Ltrim,
+            'trailing' => Func::Rtrim,
+            default => Func::Trim,
+        };
+
+        return new Call($fn, SqlType::String, null, $this->expr($this->nodes($node)[0], $scope));
+    }
+
+    /** SUBSTRING_REGEX(pattern [FLAG f] IN x): the first match; TRANSLATE_REGEX(… IN x [WITH r]): every match replaced. */
+    private function regexFunction(Node $node, Scope $scope): Expression
+    {
+        $parts = array_values(array_filter($this->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['flag', 'with'], true)));
+        $pattern = $this->expr($parts[0], $scope);
+        $subject = $this->expr($parts[1], $scope);
+        $flagNode = $this->first($node, 'flag', false);
+        $flag = $this->caseFlag($node, $flagNode === null ? null : $this->expr($this->nodes($flagNode)[0], $scope));
+
+        if (strtolower($this->token($node, 'function')->value) === 'substring_regex') {
+            return new Call(Func::RegexSubstr, SqlType::String, $flag, $subject, $pattern);
+        }
+
+        $with = $this->first($node, 'with', false);
+        $replacement = $with === null ? new Literal('') : $this->expr($this->nodes($with)[0], $scope);
+
+        return new Call(
+            Func::RegexReplace,
+            SqlType::String,
+            $flag . ($replacement instanceof Literal && is_string($replacement->value)
+                ? $replacement->value
+                : throw $this->error($node, 'TRANSLATE_REGEX takes its replacement as text: $1 is a group, $0 the match.')),
+            $subject,
+            $pattern,
+        );
     }
 
     /**
@@ -1234,12 +1376,26 @@ final class Builder
         $text = $node->get('text');
 
         if ($text instanceof Token) {
+            $this->canonical($text, "INTERVAL '1' DAY");
             $amount = new Literal(($negative ? -1 : 1) * (int) $text->groups['amount']);
             $unit = $text->groups['unit'];
         } else {
             $amount = $this->expr($this->nodes($node)[0], $scope);
-            $amount = $negative ? new Minus(new Literal(0), $amount) : $amount;
-            $unit = $this->token($node, 'unit')->value;
+            $unitToken = $this->token($node, 'unit');
+            $unit = $unitToken->value;
+
+            // INTERVAL '1' DAY of the standard (WEEK and QUARTER are ours); an expression in parentheses is ours too
+            if ($amount instanceof Literal && is_string($amount->value) && preg_match('/^\s*-?\d+\s*$/', $amount->value)) {
+                $amount = new Literal((int) $amount->value);
+            } elseif ($amount instanceof Literal) {
+                $this->canonical($node, "INTERVAL '1' DAY");
+            }
+
+            if (str_ends_with(strtolower($unit), 's')) {
+                $this->canonical($unitToken, "INTERVAL '2' " . strtoupper(rtrim($unit, 'sS')));
+            }
+
+            $amount = $negative ? ($amount instanceof Literal && is_int($amount->value) ? new Literal(-$amount->value) : new Minus(new Literal(0), $amount)) : $amount;
         }
 
         return [$amount, TimeUnit::from(rtrim(strtolower($unit), 's'))];
@@ -1382,11 +1538,45 @@ final class Builder
     {
         $query = $scope->query ?? throw $this->error($node, 'An aggregate without a query here: write {$query}.count(), {$query}.sum(…).');
         $function = strtolower($this->token($node, 'function')->value);
-        $argument = array_values(array_filter($this->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['separator', 'order', 'filter'], true)))[0] ?? null;
+        $argument = array_values(array_filter($this->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['separator', 'order', 'filter', 'withinGroup'], true)))[0] ?? null;
         $filter = $this->first($node, 'filter', false);
         $filter = $filter === null ? null : $this->expr($this->nodes($filter)[0], $scope);
         $value = $argument === null ? null : $this->expr($argument, $scope);
         $distinct = $node->get('distinct') !== null;
+
+        $standard = ['string_agg' => "LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)", 'group_concat' => "LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)",
+            'bool_and' => 'EVERY(x)', 'bool_or' => 'SOME(x)', 'stddev' => 'STDDEV_SAMP(x)', 'variance' => 'VAR_SAMP(x)'][$function] ?? null;
+
+        if ($standard !== null) {
+            $this->canonical($node, $standard);
+        }
+
+        $within = $this->first($node, 'withinGroup', false);
+
+        if ($within !== null && $function !== 'listagg') {
+            throw $this->error($within, 'WITHIN GROUP is for LISTAGG.');
+        }
+
+        if ($function === 'listagg') {
+            if ($this->first($node, 'order', false) !== null || $node->get('separatorWord') !== null) {
+                throw $this->error($node, "LISTAGG takes its order after it: LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …).");
+            }
+
+            $separator = $this->first($node, 'separator', false);
+            $text = $separator === null ? new Literal('') : $this->expr($this->nodes($separator)[0], $scope);
+
+            if (!$text instanceof Literal || !is_string($text->value)) {
+                throw $this->error($node, "LISTAGG takes its separator as text: LISTAGG(x, ', ').");
+            }
+
+            $order = array_map(function (Node $item) use ($scope): Order {
+                $direction = $item->get('direction');
+
+                return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc');
+            }, $within === null ? [] : $this->all($this->first($within, 'order', false), 'orderItem'));
+
+            return new StringAgg($query, $value ?? throw $this->error($node, 'LISTAGG needs a value.'), $text->value, $order, $distinct, $filter);
+        }
 
         if (in_array($function, ['string_agg', 'group_concat'], true)) {
             $separator = $this->first($node, 'separator', false);
@@ -1430,7 +1620,7 @@ final class Builder
             'min' => new Min($query, $value, false, $filter),
             'max' => new Max($query, $value, false, $filter),
             'bool_and', 'every' => new BoolAnd($query, $value, false, $filter),
-            'bool_or' => new BoolOr($query, $value, false, $filter),
+            'bool_or', 'some' => new BoolOr($query, $value, false, $filter),
             'stddev', 'stddev_samp' => new StdDev($query, $value, false, $filter),
             'variance', 'var_samp' => new Variance($query, $value, false, $filter),
             default => throw $this->error($node, 'Unknown aggregate ' . $function . '.'),
@@ -1673,6 +1863,10 @@ final class Builder
     public function unquote(string $name): string
     {
         $first = $name[0] ?? '';
+
+        if ($first === '`') {
+            $this->canonical(null, '"name" for a quoted name');
+        }
 
         return $first === '"' || $first === '`'
             ? str_replace($first . $first, $first, substr($name, 1, -1))
