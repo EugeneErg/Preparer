@@ -249,6 +249,82 @@ abstract class QueriesResultsTestCase extends TestCase
         );
     }
 
+    #[TestDox('cursor(): rows one by one from one snapshot; leaving the loop frees the connection; a query inside is an error')]
+    public function testCursor(): void
+    {
+        $staff = self::staff();
+        $q = \EugeneErg\Preparer\Sql::select("SELECT name, salary FROM {$staff} WHERE salary > :min ORDER BY id");
+        $rows = iterator_to_array($this->db()->cursor($q, ['min' => 15], batch: 2), false);
+        self::assertSame([['name' => 'Boss', 'salary' => 50], ['name' => 'Dev', 'salary' => 30], ['name' => 'Ops', 'salary' => 30], ['name' => 'QA', 'salary' => 20]], $rows);
+
+        foreach ($this->db()->cursor($q, ['min' => 0], batch: 2) as $row) {
+            break;
+        }
+
+        self::assertFalse($this->db()->inTransaction());
+        self::assertCount(5, $this->db()->fetchAll($q, ['min' => 0]));
+
+        // inside a transaction of one's own the cursor reads in it
+        $this->db()->transaction(function () use ($q): void {
+            self::assertCount(5, iterator_to_array($this->db()->cursor($q, ['min' => 0], batch: 3), false));
+            self::assertTrue($this->db()->inTransaction());
+        });
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('not read to its end');
+
+        foreach ($this->db()->cursor($q, ['min' => 0]) as $row) {
+            $this->db()->fetchAll($q, ['min' => 0]);
+        }
+    }
+
+    #[TestDox('cursor() keeps memory flat where fetchAll() holds every row')]
+    public function testCursorMemory(): void
+    {
+        $staff = self::staff();
+        $rows = new \EugeneErg\Preparer\Source\Values(...array_map(
+            static fn (int $i): array => ['name' => 'p' . $i, 'team' => str_repeat('x', 5), 'salary' => $i],
+            range(1, 3000),
+        ));
+        $this->db()->execute(new InsertQuery($staff, $rows));
+        $q = (new SelectQuery())->from($staff)->select(['name' => $staff->name, 'salary' => $staff->salary, 'id' => $staff->id]);
+        gc_collect_cycles();
+        $base = memory_get_usage();
+        $most = 0;
+        $count = 0;
+
+        foreach ($this->db()->cursor($q, batch: 100) as $row) {
+            $most = max($most, memory_get_usage() - $base);
+            $count++;
+        }
+
+        $all = $this->db()->fetchAll($q);
+        $held = memory_get_usage() - $base;
+        self::assertSame(3005, $count);
+        self::assertCount(3005, $all);
+        self::assertLessThan($held / 4, $most);
+    }
+
+    #[TestDox('chunks(): portions by a unique key, no long transaction; any other column is refused')]
+    public function testChunks(): void
+    {
+        $staff = self::staff();
+        $q = (new SelectQuery())->from($staff)->where($staff->team->equals(\EugeneErg\Preparer\Sql::param('team')))
+            ->select(['name' => $staff->name, 'salary' => $staff->salary]);
+        $seen = [];
+
+        foreach ($this->db()->chunks($q, $staff->id, 1, ['team' => 'a']) as $row) {
+            self::assertFalse($this->db()->inTransaction());
+            $this->db()->fetchAll($q, ['team' => 'b']); // the connection is free between portions
+            $seen[] = $row;
+        }
+
+        self::assertSame([['name' => 'Boss', 'salary' => 50], ['name' => 'Dev', 'salary' => 30], ['name' => 'Jr', 'salary' => 10]], $seen);
+
+        $this->expectException(\LogicException::class);
+        iterator_to_array($this->db()->chunks($q, $staff->salary, 2, ['team' => 'a']));
+    }
+
     #[TestDox('Transactions: a failed inner one rolls back only itself; FOR UPDATE SKIP LOCKED')]
     public function testTransactions(): void
     {
