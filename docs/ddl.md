@@ -45,7 +45,7 @@ E15. Опции, которые только ограничивают (байт�
 | `time(fraction, timeZone)` | time / time with time zone | TIME; с поясом — E15 | строка |
 | `year` | smallint + CHECK (0, 1901…2155) | YEAR | `int` |
 | `enum(['low', 'mid', 'high'])` | text + CHECK IN | ENUM(…) | строка; сортируется по списку, сравнивается как текст (как в MySQL) |
-| `json()`, `json(verbatim: true)` | jsonb / json | JSON / LONGTEXT + CHECK JSON_VALID | строка |
+| `json()`, `json(verbatim: true)` | jsonb / json | JSON / LONGTEXT + CHECK JSON_VALID | строка; в запросах — JSON (docs/functions.md) |
 | `uuid` | uuid | CHAR(36) …_as_ci | строка |
 | `bytes(n)`, `bytes(n, fixed: true)`, `bytes()`; `binary` | bytea (+ CHECK длины) | VARBINARY(n) / BINARY(n) / LONGBLOB; 255, 65535, 16777215 — TINY/BLOB/MEDIUMBLOB | строка |
 | `bits(n ≤ 64)` | bit(n), читается как bigint | BIT(n), читается как число | `int` |

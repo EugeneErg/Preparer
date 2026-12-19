@@ -190,6 +190,7 @@ trait MySqlReading
             in_array($type, ['FLOAT', 'DOUBLE'], true) => SqlType::Float,
             in_array($type, ['DATE', 'DATETIME', 'TIMESTAMP'], true) => SqlType::DateTime,
             in_array($type, ['VAR_STRING', 'STRING'], true) => SqlType::String,
+            $type === 'JSON' => SqlType::Json,
             default => SqlType::Unknown, // BLOB is text or bytes, BIT is bytes: as the driver gave them
         };
     }

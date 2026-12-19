@@ -49,4 +49,10 @@ enum Func: string
     case AddInterval = 'add_interval';
     case Diff = 'diff';
     case DayOfWeek = 'day_of_week';
+    // JSON: the value is read as JSON whatever its storage; a value of another kind fails
+    case JsonGet = 'json_get';
+    case JsonNumber = 'json_number';
+    case JsonString = 'json_string';
+    case JsonBool = 'json_bool';
+    case JsonKind = 'json_kind';
 }

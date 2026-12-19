@@ -63,6 +63,7 @@ final class PostgresDialect implements Dialect
             SqlType::String => 'text',
             SqlType::Boolean => 'boolean',
             SqlType::DateTime => 'timestamp',
+            SqlType::Json => 'jsonb',
         };
     }
 
@@ -316,6 +317,15 @@ final class PostgresDialect implements Dialect
         $b = $args[1] ?? '';
 
         return match ($fn) {
+            Func::JsonGet => '(' . $a . implode('', array_map(
+                static fn (string $step, SqlType $type): string => ' -> CAST(' . $step . ($type === SqlType::Integer ? ' AS integer)' : ' AS text)'),
+                array_slice($args, 1),
+                array_slice($types, 1),
+            )) . ')',
+            Func::JsonNumber => self::jsonScalar($a, 'number', "CAST($a AS numeric)", 'numeric'),
+            Func::JsonString => self::jsonScalar($a, 'string', "$a #>> '{}'", 'numeric', 'text'),
+            Func::JsonBool => self::jsonScalar($a, 'boolean', "CAST($a AS boolean)", 'boolean'),
+            Func::JsonKind => "jsonb_typeof($a)",
             // round(double, n) does not exist: by numeric, which rounds halves away from zero as MySQL's DECIMAL does
             Func::Round => count($args) === 1 ? "ROUND($a)" : "ROUND(CAST($a AS numeric), $b)",
             Func::IsNotTrue => "($a) IS NOT TRUE",
@@ -382,6 +392,18 @@ final class PostgresDialect implements Dialect
     public function typedValue(string $sql, SqlType $type): string
     {
         return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;
+    }
+
+    /**
+     * The value when it is of $kind, NULL for JSON null; otherwise a cast that fails with the reason in its text
+     * (it reads the value, so it is not folded ahead of the WHEN that skips it).
+     */
+    private static function jsonScalar(string $json, string $kind, string $value, string $failingCast, ?string $type = null): string
+    {
+        $fail = "CAST('expected a JSON $kind, got ' || jsonb_typeof($json) AS $failingCast)";
+
+        return "CASE jsonb_typeof($json) WHEN '$kind' THEN $value WHEN 'null' THEN NULL ELSE "
+            . ($type === null ? $fail : "CAST($fail AS $type)") . ' END';
     }
 
     /** $1 / $0 / \$ / \\ (ICU, as in MySQL) into PostgreSQL's \1 / \& / $ / \\. */
