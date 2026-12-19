@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- JSON by the SQL standard: `->value('$.user.age', SqlType::Integer)` / `JSON_VALUE(… RETURNING integer ERROR ON ERROR)`, `->exists()` / `JSON_EXISTS`, `->isJson()` / `IS JSON [OBJECT | ARRAY | SCALAR]`, lax and strict paths. In the string syntax PostgreSQL's `->`, `::numeric`, `::boolean`, `jsonb_typeof`; `->>`, `JSON_EXTRACT` and the like are refused with a hint. **Changed:** `->number()` and `->bool()` mean `::numeric` / `::boolean` of PostgreSQL (JSON null fails), `->string()` is gone (`->value('$', SqlType::String)`). The string syntax is ours: the standard, then PostgreSQL, then our names (docs/syntax.md, C5).
+- JSON paths of the standard in objects by steps, not a string: `->path('user', 'age')->value(SqlType::Integer)`, `->path(…)->exists()`, `->path(…)->strict()`; the string `'$.user.age'` stays in `JSON_VALUE(…)` of the string syntax.
+
+- JSON by the SQL standard: `JSON_VALUE(… RETURNING integer ERROR ON ERROR)`, `JSON_EXISTS`, `->isJson()` / `IS JSON [OBJECT | ARRAY | SCALAR]`, lax and strict paths. In the string syntax PostgreSQL's `->`, `::numeric`, `::boolean`, `jsonb_typeof`; `->>`, `JSON_EXTRACT` and the like are refused with a hint. **Changed:** `->number()` and `->bool()` mean `::numeric` / `::boolean` of PostgreSQL (JSON null fails), `->string()` is gone (`->path()->value(SqlType::String)`). The string syntax is ours: the standard, then PostgreSQL, then our names (docs/syntax.md, C5).
 
 - JSON: `Column::json()` is a `JsonType`, text becomes one by `->json()`: `->get('user', 'tags', 0)`, `->number()`, `->string()`, `->bool()` (a value of another kind fails in the database, with the reason), `->kind()`, comparison as JSON, `Sql::json($phpValue)`. Read as JSON whatever the storage: docs/functions.md. `CAST(x AS json)` in the string syntax is JSON.
 
