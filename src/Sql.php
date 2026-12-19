@@ -200,7 +200,7 @@ final class Sql
      */
     public static function exprOver(string $sql, \EugeneErg\Preparer\Source\Table $table): AbstractType
     {
-        return (new Builder($sql, []))->fragment(self::parse($sql, SqlGrammar::expression()), $table);
+        return (new Builder($sql, [], native: true))->fragment(self::parse($sql, SqlGrammar::expression()), $table);
     }
 
     /**
@@ -211,7 +211,7 @@ final class Sql
      */
     public static function readBack(string $sql): SelectQuery
     {
-        return self::expect(self::statement($sql), SelectQuery::class);
+        return self::expect((new Builder($sql, [], native: true))->statement(self::parse($sql, SqlGrammar::statement())), SelectQuery::class);
     }
 
     /**
