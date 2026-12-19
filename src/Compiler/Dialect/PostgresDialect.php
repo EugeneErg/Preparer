@@ -322,9 +322,11 @@ final class PostgresDialect implements Dialect
                 array_slice($args, 1),
                 array_slice($types, 1),
             )) . ')',
-            Func::JsonNumber => self::jsonScalar($a, 'number', "CAST($a AS numeric)", 'numeric'),
-            Func::JsonString => self::jsonScalar($a, 'string', "$a #>> '{}'", 'numeric', 'text'),
-            Func::JsonBool => self::jsonScalar($a, 'boolean', "CAST($a AS boolean)", 'boolean'),
+            Func::JsonNumber => "CAST($a AS numeric)",
+            Func::JsonBool => "CAST($a AS boolean)",
+            Func::JsonValue => $this->jsonValue($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
+            Func::JsonExists => $this->jsonExists($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
+            Func::IsJson => "$a IS JSON " . strtoupper((string) $option),
             Func::JsonKind => "jsonb_typeof($a)",
             // round(double, n) does not exist: by numeric, which rounds halves away from zero as MySQL's DECIMAL does
             Func::Round => count($args) === 1 ? "ROUND($a)" : "ROUND(CAST($a AS numeric), $b)",
@@ -395,15 +397,89 @@ final class PostgresDialect implements Dialect
     }
 
     /**
-     * The value when it is of $kind, NULL for JSON null; otherwise a cast that fails with the reason in its text
-     * (it reads the value, so it is not folded ahead of the WHEN that skips it).
+     * The items the path finds, as a jsonb array: jsonpath of PostgreSQL is the standard's. Steps come as
+     * parameters, so the path is put together in SQL; silent — errors of a strict path give no items.
+     *
+     * @param list<string> $steps
+     * @param list<SqlType> $types
      */
-    private static function jsonScalar(string $json, string $kind, string $value, string $failingCast, ?string $type = null): string
+    private static function jsonItems(string $json, array $steps, array $types, bool $strict, bool $silent): string
     {
-        $fail = "CAST('expected a JSON $kind, got ' || jsonb_typeof($json) AS $failingCast)";
+        $path = "'" . ($strict ? 'strict' : 'lax') . " \$'" . implode('', array_map(
+            static fn (string $step, SqlType $type): string => $type === SqlType::Integer
+                ? " || '[' || CAST($step AS integer) || ']'"
+                : " || '.' || CAST(to_json(CAST($step AS text)) AS text)",
+            $steps,
+            $types,
+        ));
 
-        return "CASE jsonb_typeof($json) WHEN '$kind' THEN $value WHEN 'null' THEN NULL ELSE "
-            . ($type === null ? $fail : "CAST($fail AS $type)") . ' END';
+        return "jsonb_path_query_array($json, CAST($path AS jsonpath)" . ($silent ? ", '{}', true)" : ')');
+    }
+
+    /**
+     * JSON_VALUE: one scalar, converted as the standard casts it; anything else fails, or is NULL ON ERROR.
+     * A subquery reads the items once; each reason to fail reads the value, so it is not folded ahead of its WHEN.
+     *
+     * @param list<string> $steps
+     * @param list<SqlType> $types
+     * @param array{strict: bool, type?: string, null?: bool} $option
+     */
+    private function jsonValue(string $json, array $steps, array $types, array $option): string
+    {
+        $type = SqlType::from((string) ($option['type'] ?? 'string'));
+        $null = (bool) ($option['null'] ?? false);
+        $items = 'json.items'; // computed once, in the subquery below
+        $item = "($items -> 0)";
+        $kind = "jsonb_typeof($items -> 0)";
+        $text = "($items ->> 0)";
+        $count = "jsonb_array_length($items)";
+        $fail = static fn (string $reason): string => $null ? 'NULL' : match ($type) {
+            SqlType::Boolean => "CAST($reason AS boolean)",
+            SqlType::String => "CAST(CAST($reason AS numeric) AS text)",
+            default => "CAST($reason AS numeric)",
+        };
+        $number = "CASE $kind WHEN 'number' THEN ROUND(CAST($item AS numeric), 30)"
+            . " WHEN 'string' THEN CASE WHEN $text ~ '" . self::JSON_NUMBER . "' THEN ROUND(CAST($text AS numeric), 30) END END";
+        $numeric = "CASE WHEN ABS($number) < 1e35 THEN $number ELSE " . $fail("'JSON_VALUE: not a number in range: a ' || $kind") . ' END';
+        $scalar = match ($type) {
+            SqlType::Integer => "CAST(ROUND($numeric) AS bigint)",
+            SqlType::Float => "CAST($numeric AS double precision)",
+            SqlType::Numeric => $numeric,
+            SqlType::String => "CASE WHEN $kind <> 'number' THEN $text WHEN ABS(CAST($item AS numeric)) < 1e35 THEN "
+                . self::trimmed("CAST(ROUND(CAST($item AS numeric), 30) AS text)") . ' ELSE ' . $fail("'JSON_VALUE: not a number in range: a ' || $kind") . ' END',
+            default => "CASE WHEN $kind = 'boolean' THEN CAST($item AS boolean) WHEN $kind = 'string' AND lower(trim($text)) IN ('true', 'false')"
+                . " THEN lower(trim($text)) = 'true' ELSE " . $fail("'JSON_VALUE: a ' || $kind || ' is not a boolean'") . ' END',
+        };
+
+        return "(SELECT CASE WHEN $count IS NULL OR $count = 0 OR $kind = 'null' THEN NULL"
+            . " WHEN $count > 1 THEN " . $fail("'JSON_VALUE: ' || $count || ' items, one expected'")
+            . " WHEN $kind IN ('object', 'array') THEN " . $fail("'JSON_VALUE: an ' || $kind || ' is not a scalar'")
+            . " ELSE $scalar END FROM (SELECT " . self::jsonItems($json, $steps, $types, $option['strict'], $null) . ' AS items) AS json)';
+    }
+
+    /**
+     * JSON_EXISTS, FALSE ON ERROR; NULL for NULL.
+     *
+     * @param list<string> $steps
+     * @param list<SqlType> $types
+     * @param array{strict: bool} $option
+     */
+    private function jsonExists(string $json, array $steps, array $types, array $option): string
+    {
+        return "jsonb_array_length(" . self::jsonItems($json, $steps, $types, $option['strict'], true) . ') > 0';
+    }
+
+    /** @return array{strict: bool, type?: string, null?: bool} */
+    private static function jsonOption(?string $option): array
+    {
+        /** @var array{strict: bool, type?: string, null?: bool} */
+        return json_decode((string) $option, true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** A decimal's text without the zeros after the point: 18.500 is 18.5, 18.000 is 18. */
+    private static function trimmed(string $text): string
+    {
+        return "CASE WHEN $text LIKE '%.%' THEN rtrim(rtrim($text, '0'), '.') ELSE $text END";
     }
 
     /** $1 / $0 / \$ / \\ (ICU, as in MySQL) into PostgreSQL's \1 / \& / $ / \\. */

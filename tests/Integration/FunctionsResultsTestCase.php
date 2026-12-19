@@ -9,6 +9,8 @@ use DateTimeInterface;
 use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\JsonShape;
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
@@ -269,7 +271,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         self::assertSame([['plus' => '2026-02-28 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);
     }
 
-    #[TestDox('JSON: a path by keys and indexes, the kind, numbers, strings and booleans read only when they are of that kind')]
+    #[TestDox('JSON as PostgreSQL reads it: -> by keys and indexes, jsonb_typeof, ::numeric and ::boolean of a value of that kind')]
     public function testJson(): void
     {
         $t = $this->jsonTable();
@@ -279,33 +281,73 @@ abstract class FunctionsResultsTestCase extends TestCase
             'tag' => $t->doc->get('user', 'tags', 1),
             'none' => $t->doc->get('user', 'tags', 5),
             'index of an object' => $t->doc->get('user', 0),
-            'ok' => $t->doc->get('ok')->bool(),
+            'ok' => $t->doc->get('ok')->kind(),
             'same' => $t->text->json()->equals($t->doc),
         ]);
 
         self::assertSame([
-            ['kind' => 'number', 'name' => 'string', 'tag' => '"b"', 'none' => null, 'index of an object' => null, 'ok' => true, 'same' => true],
-            ['kind' => 'string', 'name' => 'number', 'tag' => null, 'none' => null, 'index of an object' => null, 'ok' => null, 'same' => true],
+            ['kind' => 'number', 'name' => 'string', 'tag' => '"b"', 'none' => null, 'index of an object' => null, 'ok' => 'boolean', 'same' => true],
+            ['kind' => 'string', 'name' => 'number', 'tag' => null, 'none' => null, 'index of an object' => null, 'ok' => 'null', 'same' => true],
             ['kind' => 'number', 'name' => null, 'tag' => null, 'none' => null, 'index of an object' => null, 'ok' => null, 'same' => true],
         ], $this->rows($q));
 
         $adults = (new SelectQuery())->from($t)->where($t->id->in(1, 3))
             ->where($t->doc->get('user', 'age')->number()->greater(17))
             ->where($t->text->json('user', 'tags')->equals(['a', 'b'])->or($t->id->equals(3)))
-            ->orderBy($t->id)->select(['id' => $t->id, 'age' => $t->doc->get('user', 'age')->number(), 'name' => $t->doc->get('user', 'name')->string()]);
-        self::assertSame([['id' => 1.0, 'age' => 18.0, 'name' => 'Ann'], ['id' => 3.0, 'age' => 30.5, 'name' => null]], $this->rows($adults));
+            ->orderBy($t->id)->select(['id' => $t->id, 'age' => $t->doc->get('user', 'age')->number(), 'ok' => $t->doc->get('ok')->bool()]);
+        self::assertSame([['id' => 1.0, 'age' => 18.0, 'ok' => true], ['id' => 3.0, 'age' => 30.5, 'ok' => null]], $this->rows($adults));
 
         $object = (new SelectQuery())->from($t)->where($t->id->equals(1))
             ->select(['user' => $t->doc->get('user'), 'php' => Sql::json(['b' => 1.5, 'a' => 'é'])]);
         self::assertSame([['user' => '{"age": 18, "name": "Ann", "tags": ["a", "b"]}', 'php' => '{"a": "é", "b": 1.5}']], $this->rows($object));
     }
 
-    #[TestDox('JSON: a value of another kind fails in the database, with the reason')]
+    #[TestDox('JSON: ::numeric of a value of another kind fails in the database, as in PostgreSQL')]
     public function testJsonOfAnotherKind(): void
     {
         $t = $this->jsonTable();
-        $this->expectExceptionMessage('expected a JSON number, got string');
+        $this->expectExceptionMessage('cannot cast jsonb string to type numeric');
         $this->rows((new SelectQuery())->from($t)->where($t->id->equals(2))->select(['age' => $t->doc->get('user', 'age')->number()]));
+    }
+
+    #[TestDox('SQL/JSON: JSON_VALUE converts as the standard (a string of digits is a number), a lax path reads members of array elements, JSON_EXISTS, IS JSON')]
+    public function testJsonStandard(): void
+    {
+        $t = $this->jsonTable();
+        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'age' => $t->doc->value('$.user.age', SqlType::Integer),
+            'name' => $t->text->json()->value('$.user.name', SqlType::String),
+            'first tag' => $t->doc->value('$.user.tags[0]', SqlType::String),
+            'tag of a scalar' => $t->doc->value('$.user.age[0]', SqlType::Numeric),
+            'two tags' => $t->doc->value('$.user.tags', SqlType::String, nullOnError: true),
+            'ok' => $t->doc->value('$.ok', SqlType::Boolean),
+            'has tags' => $t->doc->exists('$.user.tags'),
+            'is json' => $t->text->isJson(JsonShape::Object),
+        ]);
+
+        self::assertSame([
+            ['age' => 18.0, 'name' => 'Ann', 'first tag' => 'a', 'tag of a scalar' => 18.0, 'two tags' => null, 'ok' => true, 'has tags' => true, 'is json' => true],
+            ['age' => 18.0, 'name' => 5.0, 'first tag' => null, 'tag of a scalar' => 18.0, 'two tags' => null, 'ok' => null, 'has tags' => false, 'is json' => true],
+            ['age' => 31.0, 'name' => null, 'first tag' => null, 'tag of a scalar' => 30.5, 'two tags' => null, 'ok' => null, 'has tags' => false, 'is json' => true],
+        ], $this->rows($q));
+
+        $this->expectExceptionMessage('JSON_VALUE: an array is not a scalar');
+        $this->rows((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['tags' => $t->doc->value('$.user.tags', SqlType::String)]));
+    }
+
+    #[TestDox('JSON in the string syntax: -> and casts as in PostgreSQL, JSON_VALUE / JSON_EXISTS / IS JSON of the standard')]
+    public function testJsonStringSyntax(): void
+    {
+        $this->jsonTable();
+        $rows = $this->rows(Sql::select("SELECT id, (doc -> 'user' -> 'age')::numeric AS age, jsonb_typeof(CAST(text AS jsonb) -> 'ok') AS ok,
+            JSON_VALUE(text, '$.user.tags[1]' RETURNING text ERROR ON ERROR) AS tag,
+            JSON_VALUE(doc, 'lax $.user.age' RETURNING integer NULL ON ERROR) AS rounded
+            FROM j_rows WHERE JSON_EXISTS(doc, '$.user.age') AND text IS JSON OBJECT AND id <> 2 ORDER BY id"));
+
+        self::assertSame([
+            ['id' => 1.0, 'age' => 18.0, 'ok' => 'boolean', 'tag' => 'b', 'rounded' => 18.0],
+            ['id' => 3.0, 'age' => 30.5, 'ok' => null, 'tag' => null, 'rounded' => 31.0],
+        ], $rows);
     }
 
     /**
