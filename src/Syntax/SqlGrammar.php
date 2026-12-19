@@ -455,12 +455,14 @@ final class SqlGrammar
                 Peg::many(self::sym(','), Peg::ref('name')),
                 self::sym(')'),
                 Peg::choice(
-                    Peg::node('values', self::kw('values'), self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
+                    // VALUES (…)[, (…)…]: several rows are an insert from Values
+                    Peg::node('values', self::kw('values'), Peg::ref('valuesRow'), Peg::many(self::sym(','), Peg::ref('valuesRow'))),
                     Peg::ref('query'),
                 ),
                 Peg::optional(Peg::ref('conflict')),
                 Peg::optional(Peg::ref('returning')),
             ),
+            'valuesRow' => Peg::node('row', self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
             // ON CONFLICT [(key)] DO NOTHING | ON CONFLICT (key) DO UPDATE SET … [WHERE …]; the new row is excluded.col
             'conflict' => Peg::node(
                 'conflict',
