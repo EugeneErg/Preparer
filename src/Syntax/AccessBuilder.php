@@ -146,21 +146,21 @@ final class AccessBuilder
                 $b->canonical($option, 'CONNECTION LIMIT n (-1: no limit)');
             }
 
-            $number = $option->name === 'limit' ? (int) trim($b->token($option, 'number')->value) : null;
+            $number = $option->name === 'limit' && $option->get('noLimit') === null ? (int) trim($b->token($option, 'number')->value) : null;
 
-            if ($number === 0) {
-                // 0 is no limit in MySQL, no connections in PostgreSQL
-                $b->canonical($option, 'CONNECTION LIMIT -1 for no limit, NOLOGIN for no connections');
+            if ($number === 0 || $number === -1) {
+                // 0 is no limit in MySQL and no connections in PostgreSQL, -1 no limit in PostgreSQL: magic numbers
+                $b->canonical($option, 'CONNECTION LIMIT NULL for no limit, NOLOGIN for no connections');
             }
 
             if ($number !== null && $number < -1) {
-                throw $b->error($option, 'A connection limit is at least 1, or -1 for none.');
+                throw $b->error($option, 'A connection limit is at least 1, or NULL for none.');
             }
 
             match ($option->name) {
                 'password' => $options['password'] = $this->secret($option),
-                // -1 is no limit (PostgreSQL); 0 only in a database's own text (MySQL's no limit)
-                'limit' => $options['limit'] = ($n = (int) trim($b->token($option, 'number')->value)) <= 0 ? null : $n,
+                // NULL is no limit, as null in objects; -1 and 0 only in a database's own text
+                'limit' => $options['limit'] = $number === null || $number <= 0 ? null : $number,
                 'validUntil' => $options['until'] = new DateTimeImmutable($this->text($b->first($option, 'string'))),
                 default => null,
             };

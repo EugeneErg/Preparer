@@ -264,7 +264,7 @@ final class SqlGrammar
             ),
             'userOption' => Peg::choice(
                 Peg::node('password', Peg::choice(self::kw('password'), Peg::seq(self::kw('identified'), self::kw('by'))), Peg::choice(Peg::ref('param'), Peg::ref('string'))),
-                Peg::node('limit', Peg::choice(Peg::seq(self::kw('connection'), self::kw('limit')), self::kw('max_user_connections')), self::ws(Peg::token('number', Peg::pattern('-?\d+')))),
+                Peg::node('limit', Peg::choice(Peg::seq(self::kw('connection'), self::kw('limit')), self::kw('max_user_connections')), Peg::choice(Peg::token('noLimit', self::kw('null')), self::ws(Peg::token('number', Peg::pattern('-?\d+'))))),
                 Peg::node('validUntil', self::kw('valid'), self::kw('until'), Peg::ref('string')),
                 Peg::token('superuser', self::kw('superuser')),
                 Peg::token('login', self::kw('login')),
