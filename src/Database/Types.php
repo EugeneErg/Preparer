@@ -42,7 +42,7 @@ final class Types
             SqlType::Integer => (int) $value,
             SqlType::Numeric => is_float($value) ? self::decimal($value) : (string) $value,
             SqlType::Float => (float) $value,
-            SqlType::String => (string) $value,
+            SqlType::String, SqlType::Json => (string) $value,
             SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,
             SqlType::DateTime => new DateTimeImmutable((string) $value),
             SqlType::Unknown => $value,

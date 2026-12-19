@@ -152,8 +152,9 @@ trait PostgresReading
             'numeric' => SqlType::Numeric,
             'float4', 'float8' => SqlType::Float,
             'bool' => SqlType::Boolean,
+            'json', 'jsonb' => SqlType::Json,
             'date', 'timestamp', 'timestamptz' => SqlType::DateTime,
-            'text', 'varchar', 'bpchar', 'name', 'uuid', 'json', 'jsonb', 'citext', 'macaddr', 'inet', 'time', 'timetz' => SqlType::String,
+            'text', 'varchar', 'bpchar', 'name', 'uuid', 'citext', 'macaddr', 'inet', 'time', 'timetz' => SqlType::String,
             default => SqlType::Unknown, // arrays, intervals, ranges, money: their own types, later
         };
     }

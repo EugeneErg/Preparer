@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\DateTimeType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
@@ -226,10 +227,10 @@ final readonly class Column
         return new self(ColumnType::timestampTz());
     }
 
-    /** @return self<StringType> */
+    /** @return self<JsonType> */
     public static function json(bool $verbatim = false): self
     {
-        /** @var self<StringType> */
+        /** @var self<JsonType> */
         return new self(ColumnType::json($verbatim));
     }
 

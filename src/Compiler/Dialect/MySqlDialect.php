@@ -59,6 +59,7 @@ final class MySqlDialect implements Dialect
             SqlType::Float => 'DOUBLE',
             SqlType::String => 'CHAR',
             SqlType::DateTime => 'DATETIME',
+            SqlType::Json => 'JSON',
         };
     }
 
@@ -413,6 +414,18 @@ final class MySqlDialect implements Dialect
                     => "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')", // Y-m-d H:i:s whatever fractions the column keeps
                 default => 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
             },
+            Func::JsonGet => array_reduce(
+                array_keys(array_slice($args, 1)),
+                static fn (string $json, int $i): string => ($types[$i + 1] ?? null) === SqlType::Integer
+                    // $[0] of what is not an array is the value itself in MySQL: NULL, as in PostgreSQL
+                    ? "IF(JSON_TYPE($json) = 'ARRAY', JSON_EXTRACT($json, CONCAT('\$[', {$args[$i + 1]}, ']')), NULL)"
+                    : "JSON_EXTRACT($json, CONCAT('\$.', JSON_QUOTE({$args[$i + 1]})))",
+                $a,
+            ),
+            Func::JsonNumber => self::jsonScalar($a, 'number', "CAST($a AS DECIMAL(65, 30))", 'DECIMAL(65, 30)'),
+            Func::JsonString => self::jsonScalar($a, 'string', "JSON_UNQUOTE($a)", 'CHAR'),
+            Func::JsonBool => self::jsonScalar($a, 'boolean', "$a = CAST('true' AS JSON)", 'SIGNED'),
+            Func::JsonKind => self::jsonKind($a),
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
             Func::DateTrunc => match ($option) {
@@ -474,6 +487,29 @@ final class MySqlDialect implements Dialect
     public function typedValue(string $sql, SqlType $type): string
     {
         return $sql;
+    }
+
+    /** JSON_TYPE as PostgreSQL's jsonb_typeof names it: INTEGER, DOUBLE, DECIMAL are 'number'. */
+    private static function jsonKind(string $json): string
+    {
+        return "CASE JSON_TYPE($json) WHEN 'OBJECT' THEN 'object' WHEN 'ARRAY' THEN 'array' WHEN 'STRING' THEN 'string'"
+            . " WHEN 'BOOLEAN' THEN 'boolean' WHEN 'NULL' THEN 'null' WHEN 'INTEGER' THEN 'number' WHEN 'UNSIGNED INTEGER' THEN 'number'"
+            . " WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER(JSON_TYPE($json)) END";
+    }
+
+    /**
+     * The value when it is of $kind, NULL for JSON null; otherwise UUID_TO_BIN of the reason, which fails
+     * with the reason in its text — MySQL has no other way to fail inside an expression.
+     */
+    private static function jsonScalar(string $json, string $kind, string $value, string $type): string
+    {
+        $types = match ($kind) {
+            'number' => "'INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL'",
+            default => "'" . strtoupper($kind) . "'",
+        };
+
+        return "CASE WHEN JSON_TYPE($json) IN ($types) THEN $value WHEN JSON_TYPE($json) = 'NULL' THEN NULL"
+            . " ELSE CAST(UUID_TO_BIN(CONCAT('expected a JSON $kind, got ', " . self::jsonKind($json) . ")) AS $type) END";
     }
 
     /** LONGTEXT, LONGBLOB, JSON: no plain default, no key without a prefix. */

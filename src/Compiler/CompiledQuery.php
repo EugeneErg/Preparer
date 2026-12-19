@@ -111,7 +111,7 @@ final readonly class CompiledQuery
             SqlType::Numeric => is_int($value) || is_float($value) || (is_string($value) && is_numeric($value)),
             SqlType::Float => is_int($value) || is_float($value),
             SqlType::Boolean => is_bool($value),
-            SqlType::String, SqlType::DateTime => is_string($value),
+            SqlType::String, SqlType::DateTime, SqlType::Json => is_string($value),
             SqlType::Unknown => true,
         };
 
