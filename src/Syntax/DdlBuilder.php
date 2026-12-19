@@ -326,7 +326,9 @@ final class DdlBuilder
 
             $value = $b->expr($b->nodes($part)[0], $scope);
             $direction = $part->get('direction');
-            $parts[] = $direction instanceof Token && strtolower($direction->value) === 'desc' ? new Order($value, true) : AbstractType::of($value);
+            $descending = $direction instanceof Token && strtolower($direction->value) === 'desc';
+            $nulls = $b->nulls($part);
+            $parts[] = $descending || $nulls !== null ? new Order($value, $descending, $nulls) : AbstractType::of($value);
         }
 
         $where = $b->first($node, 'indexWhere', false);

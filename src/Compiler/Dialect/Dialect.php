@@ -163,6 +163,9 @@ interface Dialect extends SchemaReading
      */
     public function call(Func $fn, ?string $option, array $args, array $types): string;
 
+    /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
+    public function orderItem(string $key, bool $descending, \EugeneErg\Preparer\Enum\Nulls $nulls, bool $nullable): string;
+
     /** AGG(…) FILTER (WHERE …) (PostgreSQL); otherwise a CASE inside the aggregate. */
     public function supportsAggregateFilter(): bool;
 

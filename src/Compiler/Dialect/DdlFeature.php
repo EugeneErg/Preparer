@@ -16,5 +16,6 @@ enum DdlFeature: string
     case DropSchemaRestrict = 'DROP SCHEMA without CASCADE';
     case DropConstraintByName = 'DROP CONSTRAINT by name alone';
     case PartialIndexes = 'partial indexes (CREATE INDEX … WHERE)';
+    case IndexNullsOrder = 'NULLS FIRST / LAST in an index';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }
