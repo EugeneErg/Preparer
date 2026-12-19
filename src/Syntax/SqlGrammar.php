@@ -101,6 +101,9 @@ final class SqlGrammar
                 ), self::sym(')')),
                 Peg::optional(Peg::token('unsigned', self::kw('unsigned'))),
                 Peg::optional(self::kw('collate'), self::ws(Peg::token('collation', Peg::pattern('[A-Za-z_]\w*')))),
+                // T ARRAY[n] of the standard; T[] is PostgreSQL's spelling of it
+                Peg::optional(Peg::node('arrayOf', self::kw('array'), Peg::optional(self::sym('['), self::ws(Peg::token('max', Peg::pattern('\d+'))), self::sym(']')))),
+                Peg::optional(Peg::token('brackets', Peg::seq(self::sym('['), self::sym(']')))),
             ),
             'columnOption' => Peg::choice(
                 Peg::token('notNull', Peg::seq(self::kw('not'), self::kw('null'))),
@@ -535,7 +538,7 @@ final class SqlGrammar
                 'compare',
                 Peg::ref('access'),
                 Peg::optional(Peg::choice(
-                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
+                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('@>|&&|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
                     // IS JSON [VALUE | OBJECT | ARRAY | SCALAR] of the standard
                     Peg::seq(
@@ -569,6 +572,8 @@ final class SqlGrammar
                 'unary',
                 Peg::optional(Peg::token('minus', self::sym('-'))),
                 Peg::ref('primary'),
+                // a[i]: an element of an array, from 1
+                Peg::many(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))),
                 // x::type, PostgreSQL's cast — also how it writes back defaults and checks
                 Peg::many(Peg::node('pgCast', self::sym('::'), self::ws(Peg::token('type', Peg::pattern(
                     '(?:character\\s+varying|double\\s+precision|(?:timestamp|time)(?:\\(\\d\\))?\\s+with(?:out)?\\s+time\\s+zone|[A-Za-z_]\\w*)'
@@ -581,7 +586,7 @@ final class SqlGrammar
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')))),
                 Peg::node(
                     'call',
-                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|listagg|string_agg|group_concat|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|listagg|string_agg|group_concat|array_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::choice(
                         Peg::token('star', self::sym('*')),
@@ -666,6 +671,7 @@ final class SqlGrammar
                     Peg::ref('expr'),
                     self::kw('as'),
                     self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?|jsonb|json)\\b', 'i'))),
+                    Peg::optional(Peg::token('arrayOf', self::kw('array'))),
                     self::sym(')'),
                 ),
                 // POSITION(needle IN text), SUBSTRING(x FROM a [FOR b]) — the standard spellings
@@ -712,8 +718,9 @@ final class SqlGrammar
                     self::ws(Peg::token('quantifier', Peg::pattern('(?:any|some|all)(?=\\s*[({])', 'i'))),
                     Peg::choice(Peg::ref('object'), Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')), Peg::seq(self::sym('('), Peg::ref('expr'), self::sym(')'))),
                 ),
-                // ARRAY[…]: only as PostgreSQL writes an IN list back — x = ANY (ARRAY['a', 'b'])
-                Peg::node('array', self::kw('array'), self::sym('['), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(']')),
+                // ARRAY(SELECT x … ORDER BY …), ARRAY[a, b] of the standard
+                Peg::node('arrayQuery', self::kw('array'), self::sym('('), Peg::ref('query'), self::sym(')')),
+                Peg::node('array', self::kw('array'), self::sym('['), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(']')),
                 Peg::node(
                     'case',
                     self::kw('case'),
@@ -735,7 +742,8 @@ final class SqlGrammar
                     'function',
                     self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign'
                         . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|nullif|greatest|least|grouping'
-                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval)(?=\s*\()', 'i'))),
+                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
+                        . '|cardinality|array_max_cardinality|trim_array|array_length|array_upper|array_lower|array_ndims|array_append|array_prepend|array_cat|array_position)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),

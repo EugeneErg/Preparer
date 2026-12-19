@@ -44,7 +44,9 @@ final class PostgresSchemaTest extends SchemaResultsTestCase
         self::assertNotNull($columns['id']->default); // serial: nextval of its own sequence, kept as written
         self::assertNull($columns['name']->type->length);
         self::assertKind(TypeKind::Raw, $table, 'price'); // numeric without precision
-        self::assertKind(TypeKind::Raw, $table, 'tags');
+        self::assertKind(TypeKind::Array, $table, 'tags'); // text[] made by hand: an array of text, without a limit
+        self::assertSame(TypeKind::String, $columns['tags']->type->element?->kind);
+        self::assertNull($columns['tags']->type->length);
         self::assertTrue($columns['doc']->type->verbatim); // json keeps the text as written
         self::assertTrue($columns['at']->type->timeZone);
         self::assertCount(1, $table->getConstraints());

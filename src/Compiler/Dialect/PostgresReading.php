@@ -115,6 +115,17 @@ trait PostgresReading
 
     public function readType(array $column): ColumnType
     {
+        // integer[]: an array of what is before the brackets, when we hold such an array (docs/arrays.md)
+        if (str_ends_with((string) $column['type'], '[]')) {
+            $element = $this->readType(['type' => substr((string) $column['type'], 0, -2)] + $column);
+
+            try {
+                return ColumnType::array($element);
+            } catch (\InvalidArgumentException) {
+                return ColumnType::raw((string) $column['type']);
+            }
+        }
+
         $type = strtolower((string) $column['type']);
         $size = preg_match('/\((\d+)(?:,(\d+))?\)/', $type, $m) === 1 ? [(int) $m[1], isset($m[2]) ? (int) $m[2] : null] : [null, null];
         $base = trim((string) preg_replace('/\(.*?\)/', '', $type));
@@ -205,6 +216,11 @@ trait PostgresReading
             return $type->kind === TypeKind::String && $l[1] === 'octet'
                 ? $type->limited(bytes: (int) $l[3])
                 : $type->limited(length: (int) $l[3], fixed: $l[2] === '=');
+        }
+
+        // (array_ndims(x) <= 1) AND (cardinality(x) <= 5): an array of ours, and its most elements
+        if ($type->kind === TypeKind::Array && $type->element !== null && str_contains($check, 'array_ndims(')) {
+            return ColumnType::array($type->element, preg_match('/cardinality\(.*\) <= (\d+)/', $check, $c) === 1 ? (int) $c[1] : null);
         }
 
         if ($type->kind === TypeKind::Integer && $type->bytes === 2 && $numbers === ['0', '1901', '2155']) {

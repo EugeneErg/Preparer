@@ -83,6 +83,11 @@ use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\ArrayType;
+use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\Function\ArrayValue;
+use EugeneErg\Preparer\Expression\Aggregate\ArrayAgg;
+use EugeneErg\Preparer\Schema\ColumnType;
 
 /**
  * Turns the parse tree of SqlGrammar into the same objects the API builds by hand.
@@ -816,7 +821,8 @@ final class Builder
             )),
             'subqueryCall' => $this->subqueryCall($node, $scope),
             'interval' => $this->intervalValue($node, $scope)->expression,
-            'array' => throw $this->error($node, 'ARRAY[…] is read only in x = ANY (ARRAY[…]): write x IN (…).'),
+            'array' => $this->arrayValue($node, $scope),
+            'arrayQuery' => $this->arrayQuery($node, $scope),
             'case' => $this->caseWhen($node, $scope),
             'function' => $this->function($node, $scope),
             'extract' => strtolower($this->token($node, 'part')->value) === 'isodow'
@@ -891,7 +897,34 @@ final class Builder
             };
         }
 
+        $quantified = $this->unwrap($parts[1]);
+
+        // x = ANY (a), x <> ALL (a): whether an array has x, as IN
+        if ($quantified->name === 'quantified' && ($inner = $this->nodes($quantified)[0] ?? null) !== null && $inner->name !== 'query') {
+            $quantifier = strtolower($this->token($quantified, 'quantifier')->value);
+            $has = $this->array($quantified, $this->expr($inner, $scope))->has(AbstractType::of($left));
+
+            return match (true) {
+                $op->value === '=' && $quantifier !== 'all' => $has->expression,
+                in_array($op->value, ['<>', '!='], true) && $quantifier === 'all' => new Not($has->expression),
+                default => throw $this->error($node, 'ANY / ALL of an array: = ANY (a) and <> ALL (a).'),
+            };
+        }
+
         $right = $this->expr($parts[1], $scope);
+
+        if (in_array($op->value, ['@>', '&&'], true)) {
+            $array = $this->array($node, $left);
+            $other = $this->array($node, $right);
+
+            return ($op->value === '@>' ? $array->contains($other) : $array->overlaps($other))->expression;
+        }
+
+        if ($left->sqlType() === SqlType::Array && in_array($op->value, ['=', '<>', '!='], true)) {
+            $equals = $this->array($node, $left)->equals(AbstractType::of($right));
+
+            return $op->value === '=' ? $equals->expression : new Not($equals->expression);
+        }
 
         if ($op->value === '!=') {
             $this->canonical($op, '<>');
@@ -1024,6 +1057,15 @@ final class Builder
             'json_typeof' => 'jsonb_typeof(x)',
         ][$name] ?? null;
 
+        // PostgreSQL's array functions: other meanings (array_length of {} is NULL) or other spellings
+        $arrays = ['array_length' => 'CARDINALITY(a)', 'array_upper' => 'CARDINALITY(a)', 'array_lower' => 'a[1] (arrays count from 1)',
+            'array_ndims' => 'an array of arrays (docs/arrays.md)', 'array_append' => 'a || ARRAY[x]', 'array_prepend' => 'ARRAY[x] || a',
+            'array_cat' => 'a || b', 'array_position' => 'x = ANY (a)'][$name] ?? null;
+
+        if ($arrays !== null) {
+            throw $this->error($node, "Write $arrays (one spelling per operation: docs/syntax.md, C5).");
+        }
+
         if ($standard !== null) {
             $this->canonical($token, $standard);
         }
@@ -1042,6 +1084,7 @@ final class Builder
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
             'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
+            'cardinality' => [1, 1], 'array_max_cardinality' => [1, 1], 'trim_array' => [2, 2],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1074,6 +1117,9 @@ final class Builder
             // ours: to − from as months and time (docs/intervals.md); not PostgreSQL's age(), which counts otherwise
             'date_interval' => new Call(Func::Diff, SqlType::Interval, 'interval', $arguments[1], $arguments[0]),
             'jsonb_typeof', 'json_typeof' => (new JsonType($this->json($node, $first)))->kind()->expression,
+            'cardinality' => $this->array($node, $first)->count()->expression,
+            'array_max_cardinality' => $this->array($node, $first)->maxCount()->expression,
+            'trim_array' => $this->array($node, $first)->trim(new NumericType($arguments[1]))->expression,
             'regexp_like' => new Call(Func::RegexMatch, SqlType::Boolean, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
             'regexp_substr' => new Call(Func::RegexSubstr, SqlType::String, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
             'regexp_replace' => new Call(
@@ -1126,6 +1172,11 @@ final class Builder
         $value = $this->expr($parts[0], $scope);
 
         foreach (array_slice($parts, 1) as $cast) {
+            if ($cast->name === 'subscript') {
+                $value = $this->array($cast, $value)->at(new NumericType($this->expr($this->nodes($cast)[0], $scope)))->expression;
+                continue;
+            }
+
             $this->canonical($cast, 'CAST(x AS type)');
             $type = self::typeOfName($this->token($cast, 'type')->value);
             $value = $this->jsonCast($cast, $value, $type) ?? $this->pgCast($value, $type);
@@ -1165,6 +1216,22 @@ final class Builder
         $this->castName($node);
         $value = $this->expr($this->nodes($node)[0], $scope);
         $type = $this->castType($node);
+
+        if ($node->get('arrayOf') !== null) {
+            $element = match (strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($node, 'type')->value)))) {
+                'smallint' => ColumnType::smallInt(),
+                'integer', 'int' => ColumnType::integer(),
+                'bigint' => ColumnType::bigInt(),
+                'numeric', 'decimal' => ColumnType::decimal(65, 30),
+                'real' => ColumnType::real(),
+                'double precision', 'double', 'float' => ColumnType::double(),
+                'text', 'varchar', 'char', 'string' => ColumnType::text(),
+                'boolean', 'bool' => ColumnType::boolean(),
+                default => throw $this->error($node, 'An array holds, for now, numbers, strings and booleans (docs/arrays.md).'),
+            };
+
+            return $this->array($node, $value)->cast($element)->expression;
+        }
 
         return $this->jsonCast($node, $value, $type) ?? new Call(Func::Cast, $type, $type->value, $value);
     }
@@ -1285,6 +1352,7 @@ final class Builder
             SqlType::String => new Call(Func::Cast, SqlType::String, SqlType::String->value, $value),
             SqlType::DateTime => throw $this->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
             SqlType::Months, SqlType::Duration, SqlType::Interval => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
+            SqlType::Array => throw $this->error($node, 'JSON to an array: not yet (docs/arrays.md).'),
         };
     }
 
@@ -1382,6 +1450,60 @@ final class Builder
             'json', 'jsonb' => SqlType::Json,
             default => SqlType::String,
         };
+    }
+
+    /** An array, or a refusal that names where one was wanted. */
+    private function array(Node $node, Expression $value): ArrayType
+    {
+        $type = AbstractType::of($value);
+
+        return $type instanceof ArrayType ? $type : throw $this->error($node, 'An array is wanted here (docs/arrays.md).');
+    }
+
+    /** ARRAY[a, b, …]: of the type of its first typed element, else of its values; ARRAY[] — of text, until cast. */
+    private function arrayValue(Node $node, Scope $scope): Expression
+    {
+        $elements = $this->each($this->nodes($node), $scope);
+        $typed = array_values(array_filter($elements, static fn (Expression $e): bool => !in_array($e->sqlType(), [SqlType::Unknown, SqlType::String], true) || !$e instanceof Literal));
+
+        if (array_filter($elements, static fn (Expression $e): bool => $e->sqlType() === SqlType::Array) !== []) {
+            throw $this->error($node, 'An array of arrays: not yet (docs/arrays.md).');
+        }
+
+        try {
+            $of = $typed === [] || $typed[0]->sqlType() === SqlType::Unknown
+                ? ArrayOf::ofValues(array_map(static fn (Expression $e): mixed => $e instanceof Literal ? $e->value : null, $elements))
+                : ArrayOf::ofElement($typed[0]);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+
+        return new ArrayValue($of->unlimited(), ...array_map(
+            static fn (Expression $e): Expression => $e instanceof Literal && !$e->secret ? new Literal($e->value, $of->elementType()) : $e,
+            $elements,
+        ));
+    }
+
+    /** ARRAY(SELECT x … ORDER BY …): its rows' values in its order; an empty array when there are none. */
+    private function arrayQuery(Node $node, Scope $scope): Expression
+    {
+        $query = $this->query($this->nodes($node)[0], $scope);
+
+        if (!$query instanceof SelectQuery || count($query->getSelect()) !== 1) {
+            throw $this->error($node, 'ARRAY(SELECT …) selects one value.');
+        }
+
+        $value = array_values($query->getSelect())[0];
+        $outer = (new SelectQuery())->from($query);
+        $order = array_map(static fn (Order $o): array => $o->nulls === null ? [AbstractType::of($o->value), $o->descending] : [AbstractType::of($o->value), $o->descending, $o->nulls], $query->getOrderBy());
+
+        try {
+            $array = $outer->arrayAgg($value, $order);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+
+        return new \EugeneErg\Preparer\Expression\ArrayQuery($outer->select(['a' => $array]), $array->elements());
     }
 
     /** The node itself under single-child wrappers (a term of a sum or product, a unary without minus). */
@@ -1630,6 +1752,11 @@ final class Builder
             }
 
             $value = $this->expr($child, $scope);
+            if ($result !== null && $op === '||' && ($result->sqlType() === SqlType::Array || $value->sqlType() === SqlType::Array)) {
+                $result = $this->array($child, $result)->concat($this->array($child, $value))->expression;
+                continue;
+            }
+
             $result = $result === null ? $value : $this->intervalArithmetic($child, $result, (string) $op, $value) ?? match ($op) {
                 '||' => new Concat($result, $value),
                 '+' => new Plus($result, $value),
@@ -1781,6 +1908,21 @@ final class Builder
             }, $within === null ? [] : $this->all($this->first($within, 'order', false), 'orderItem'));
 
             return new StringAgg($query, $value ?? throw $this->error($node, 'LISTAGG needs a value.'), $text->value, $order, $distinct, $filter);
+        }
+
+        if ($function === 'array_agg') {
+            $order = array_map(function (Node $item) use ($scope): Order {
+                $direction = $item->get('direction');
+
+                return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->nulls($item));
+            }, $this->all($this->first($node, 'order', false), 'orderItem'));
+            $value ?? throw $this->error($node, 'ARRAY_AGG needs a value.');
+
+            try {
+                return new ArrayAgg($query, $value, ArrayOf::ofElement($value), $order, $distinct, $filter);
+            } catch (\InvalidArgumentException $e) {
+                throw $this->error($node, $e->getMessage());
+            }
         }
 
         if (in_array($function, ['string_agg', 'group_concat'], true)) {

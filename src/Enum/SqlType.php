@@ -21,6 +21,8 @@ enum SqlType: string
     case Duration = 'duration';
     /** Months and time at once (docs/intervals.md): months · 10²⁰ + microseconds in queries, a DateInterval in PHP. */
     case Interval = 'interval';
+    /** A list of values of one type (docs/arrays.md); the element type travels as ArrayOf. A PHP list. */
+    case Array = 'array';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 

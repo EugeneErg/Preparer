@@ -138,6 +138,31 @@ as text `'<months> <seconds.micro>'` (VARCHAR(48) with a CHECK of its form), rea
 PostgreSQL's `interval` keeps days apart from time; ours does not (a day is 24 hours, as in DAY TO SECOND), so a
 value written by others with days and hours is read as time.
 
+## Arrays
+
+The standard's arrays (docs/arrays.md): `Column::array(Column::varchar(20), max: 5)` — `varchar(20)[]` in
+PostgreSQL, a JSON array with a CHECK of its elements in MySQL; a PHP list both ways. Elements count from 1;
+reading outside the array fails (the standard's array element error), as does trimming more than there is.
+For now the elements are integers, decimals, floats, booleans and strings.
+
+| Object | String | Note |
+|---|---|---|
+| `Sql::array(1, 2)`, `[1, 2]` as a value | `ARRAY[1, 2]` | |
+| `$query->array()` | `ARRAY(SELECT x FROM … ORDER BY …)` | an empty array when there are no rows |
+| `->at($i)` | `a[i]` | from 1; outside 1…count() fails |
+| `->count()`, `->maxCount()` | `CARDINALITY(a)`, `ARRAY_MAX_CARDINALITY(a)` | maxCount: the type's limit, NULL without one |
+| `->trim($n)` | `TRIM_ARRAY(a, n)` | without the last n |
+| `->concat($b)` | `a \|\| b` | NULL with NULL, as any operation (PostgreSQL would give the other array) |
+| `->cast(ColumnType::text())` | `CAST(a AS text ARRAY)` | element by element |
+| `->equals($b)` | `a = b` | the standard's: [1, NULL] = [1, NULL] is NULL (PostgreSQL and MySQL say TRUE); same() takes NULL as a value |
+| `->has($x)` | `x = ANY (a)`, `x <> ALL (a)` | as IN: NULL when x is in none but one is NULL |
+| `->contains($b)`, `->overlaps($b)` | `a @> b`, `a && b` | every / some element of b, each as has() |
+| `$query->arrayAgg($x, [$order])` | `ARRAY_AGG(x ORDER BY …)` | NULLs among the elements; NULL over no rows |
+
+PostgreSQL's other spellings — `integer[]`, `array_length`, `array_append`, `array_cat`… — are refused with the
+one to write (docs/syntax.md, C5). A hand-made `text[]` is read as an array; one holding a matrix fails rather
+than counting all its cells.
+
 ## Aggregates
 
 Every aggregate takes `filter:`, `FILTER (WHERE …)` in the string. PostgreSQL writes FILTER; MySQL gets

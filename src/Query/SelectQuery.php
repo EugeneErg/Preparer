@@ -349,6 +349,49 @@ final class SelectQuery implements Source, Statement
         return new StringType(new StringAgg($this, $value->expression, $separator, $order, $distinct, $filter?->expression));
     }
 
+    /**
+     * ARRAY_AGG of the standard (docs/arrays.md): the values as an array, in the order given by $orderBy
+     * (as stringAgg() takes it); NULLs among them, NULL over no rows.
+     *
+     * @template E of AbstractType
+     * @param E $value
+     * @param list<AbstractType|array{AbstractType, bool}|array{AbstractType, bool, Nulls}> $orderBy
+     * @return \EugeneErg\Preparer\Type\ArrayType<E>
+     */
+    public function arrayAgg(AbstractType $value, array $orderBy = [], bool $distinct = false, ?BooleanType $filter = null): \EugeneErg\Preparer\Type\ArrayType
+    {
+        $order = array_map(
+            static fn (AbstractType|array $o): Order => is_array($o) ? new Order($o[0]->expression, $o[1], $o[2] ?? null) : new Order($o->expression),
+            $orderBy,
+        );
+        $of = \EugeneErg\Preparer\Expression\ArrayOf::ofElement($value->expression);
+
+        /** @var \EugeneErg\Preparer\Type\ArrayType<E> */
+        return new \EugeneErg\Preparer\Type\ArrayType(new \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg($this, $value->expression, $of, $order, $distinct, $filter?->expression));
+    }
+
+    /**
+     * ARRAY(SELECT …) of the standard: the one value this query selects, of each of its rows, in its order;
+     * an empty array when there are none. Like exists(), it may refer to the query that uses it.
+     *
+     * @return \EugeneErg\Preparer\Type\ArrayType<AbstractType>
+     */
+    public function array(): \EugeneErg\Preparer\Type\ArrayType
+    {
+        if (count($this->select) !== 1) {
+            throw new \InvalidArgumentException('ARRAY(SELECT …) selects one value.');
+        }
+
+        $outer = (new self())->from($this);
+        $order = array_map(
+            static fn (Order $o): array => $o->nulls === null ? [AbstractType::of($o->value), $o->descending] : [AbstractType::of($o->value), $o->descending, $o->nulls],
+            $this->getOrderBy(),
+        );
+        $array = $outer->arrayAgg(array_values($this->select)[0], $order);
+
+        return new \EugeneErg\Preparer\Type\ArrayType(new \EugeneErg\Preparer\Expression\ArrayQuery($outer->select(['a' => $array]), $array->elements()));
+    }
+
     /** TRUE when the condition holds in every row; NULL over no rows. */
     public function boolAnd(BooleanType $value, ?BooleanType $filter = null): BooleanType
     {

@@ -230,6 +230,21 @@ final readonly class Column
         return new self(ColumnType::timestampTz());
     }
 
+    /**
+     * A list of values of the element column's type, at most $max of them (docs/arrays.md):
+     * Column::array(Column::integer()), Column::array(Column::varchar(50), max: 10).
+     * Only the element's type is taken: elements may be NULL.
+     *
+     * @template E of AbstractType
+     * @param self<E> $element
+     * @return self<\EugeneErg\Preparer\Type\ArrayType<E>>
+     */
+    public static function array(self $element, ?int $max = null): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\ArrayType<E>> */
+        return new self(ColumnType::array($element->type, $max));
+    }
+
     /** @return self<MonthsType> an interval of whole months: INTERVAL YEAR TO MONTH */
     public static function months(): self
     {

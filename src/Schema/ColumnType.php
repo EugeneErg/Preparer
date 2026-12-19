@@ -43,6 +43,8 @@ final readonly class ColumnType
         public array $values = [],
         /** Json: the text kept as written — spaces, key order, repeated keys (PostgreSQL's json). */
         public bool $verbatim = false,
+        /** Array: the type of its elements; $length is then the most elements, null — no limit. */
+        public ?ColumnType $element = null,
     ) {
     }
 
@@ -216,6 +218,31 @@ final readonly class ColumnType
         return new self(TypeKind::Interval);
     }
 
+    /**
+     * A list of values of $element, at most $max of them (the standard's T ARRAY[n], docs/arrays.md):
+     * T[] in PostgreSQL, JSON in MySQL; a PHP list. For now the elements are integers, decimals, floats,
+     * booleans and strings without options.
+     */
+    public static function array(self $element, ?int $max = null): self
+    {
+        $supported = match ($element->kind) {
+            TypeKind::Integer => in_array($element->bytes, [2, 4, 8], true) && !$element->unsigned,
+            TypeKind::Decimal, TypeKind::Float, TypeKind::Boolean => true,
+            TypeKind::String => !$element->fixed && $element->bytes === null && !$element->caseInsensitive && !$element->accentInsensitive,
+            default => false,
+        };
+
+        if (!$supported) {
+            throw new InvalidArgumentException('An array holds, for now, integers of 2, 4 or 8 bytes, decimals, floats, booleans and strings without options (docs/arrays.md).');
+        }
+
+        if ($max !== null && $max < 0) {
+            throw new InvalidArgumentException('An array holds at least 0 elements.');
+        }
+
+        return new self(TypeKind::Array, length: $max, element: $element);
+    }
+
     /** $length bits, 1…64: an integer in PHP and in queries. */
     public static function bits(int $length): self
     {
@@ -284,6 +311,7 @@ final readonly class ColumnType
             TypeKind::Months => SqlType::Months,
             TypeKind::Duration => SqlType::Duration,
             TypeKind::Interval => SqlType::Interval,
+            TypeKind::Array => SqlType::Array,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,

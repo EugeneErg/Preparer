@@ -22,13 +22,13 @@ final class Values implements Source
     use HasFields;
     use Embeddable;
 
-    /** @var list<array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType>> */
+    /** @var list<array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType>> a list given is an array */
     public readonly array $rows;
 
     /** @var list<string> */
     public readonly array $columns;
 
-    /** @param array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType> ...$rows */
+    /** @param array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType|list<mixed>> ...$rows */
     public function __construct(array ...$rows)
     {
         if ($rows === []) {
@@ -44,7 +44,11 @@ final class Values implements Source
             }
         }
 
-        $this->rows = $rows;
+        // a PHP list is an array (docs/arrays.md)
+        $this->rows = array_map(
+            static fn (array $row): array => array_map(static fn (mixed $cell): mixed => is_array($cell) ? AbstractType::ofValue($cell) : $cell, $row),
+            $rows,
+        );
         $this->columns = array_map('strval', $columns);
     }
 

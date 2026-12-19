@@ -111,7 +111,7 @@ final class Compilation
     /** @var list<int|float|string|bool|null|Param> */
     private array $params = [];
 
-    /** @var array<string, SqlType> result columns: alias => type */
+    /** @var array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf> result columns: alias => type */
     private array $columns = [];
 
     /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
@@ -1203,6 +1203,9 @@ final class Compilation
             $expression instanceof Field => $this->refField($q, $expression),
             $expression instanceof Aggregate => $this->refAggregate($q, $expression),
             $expression instanceof InQuery => $this->renderInQuery($q, $expression),
+            $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery => 'COALESCE((' . $this->renderQuery(
+                $this->find($q, $expression->query) ?? throw new LogicException('ARRAY of an unknown query.'),
+            ) . '), ' . $this->dialect->arrayValue([], $expression->of) . ')',
             $expression instanceof Exists => 'EXISTS (' . $this->renderQuery(
                 $this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.'),
                 ['1'],
@@ -1413,6 +1416,20 @@ final class Compilation
         $filter = $aggregate->filter === null ? null : $this->ref($q, $aggregate->filter);
         $native = $filter !== null && $this->dialect->supportsAggregateFilter();
         $value = $aggregate->value === null ? null : $this->ref($q, $aggregate->value);
+
+        if ($aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg) {
+            // NULLs are elements: a row filtered out is not one, so the filter goes to the dialect as it is
+            $root = $this->root ?? $this;
+            $root->longConcat = true;
+            $sql = $this->dialect->arrayAgg(
+                ($aggregate->distinct ? 'DISTINCT ' : '') . (string) $value,
+                array_map(fn (Order $o): string => $this->orderItem($q, $o), $aggregate->order),
+                $aggregate->of,
+                $native ? null : $filter,
+            );
+
+            return $native ? $sql . ' FILTER (WHERE ' . $filter . ')' : $sql;
+        }
 
         if ($filter !== null && !$native) {
             $value = 'CASE WHEN ' . $filter . ' THEN ' . ($value ?? '1') . ' END';
@@ -2170,6 +2187,15 @@ final class Compilation
     private function into(Table $table, string $column, Expression $value): Expression
     {
         $type = ($table->getColumns()[$column] ?? null)?->type;
+        $of = $type === null ? null : \EugeneErg\Preparer\Expression\ArrayOf::ofColumn($type);
+
+        // an array of PHP values takes the column's element type: numbers into decimals stay exact
+        if ($of !== null && $value instanceof \EugeneErg\Preparer\Expression\Function\ArrayValue) {
+            $value = new \EugeneErg\Preparer\Expression\Function\ArrayValue($of, ...array_map(
+                static fn (Expression $e): Expression => $e instanceof Literal ? new Literal($e->value, $of->elementType()) : $e,
+                $value->arguments->toArray(),
+            ));
+        }
 
         return $type === null || $this->dialect->writeColumn($type, '') === '' ? $value : new ColumnValue($type, $value);
     }
@@ -2354,7 +2380,11 @@ final class Compilation
                     $value === null => SqlType::String,
                     default => SqlType::ofValue($value),
                 };
-                $cells[] = $i === 0 && $type !== SqlType::Unknown ? 'CAST(' . $sql . ' AS ' . $this->dialect->castType($type) . ')' : $sql;
+                $cast = match (true) {
+                    $type === SqlType::Array && $value instanceof AbstractType => $this->dialect->arrayType(\EugeneErg\Preparer\Expression\ArrayOf::of($value->expression) ?? throw new LogicException('An array of unknown elements in Values.')),
+                    default => $type === SqlType::Unknown ? null : $this->dialect->castType($type),
+                };
+                $cells[] = $i === 0 && $cast !== null ? 'CAST(' . $sql . ' AS ' . $cast . ')' : $sql;
             }
 
             $rows[] = $cells;
@@ -2419,6 +2449,13 @@ final class Compilation
             $call instanceof Concat => $this->dialect->concat($args),
             $call instanceof Now => 'NOW()',
             $call instanceof Random => $this->dialect->random(),
+            $call instanceof \EugeneErg\Preparer\Expression\Function\ArrayValue => $this->dialect->arrayValue($raw, $call->of),
+            $call instanceof \EugeneErg\Preparer\Expression\Function\ArrayCall => $this->dialect->call(
+                $call->fn,
+                $call->option,
+                $raw,
+                array_map(static fn (Expression $e): SqlType => $e->sqlType(), $call->arguments->toArray()),
+            ),
             $call instanceof Call => $this->dialect->call(
                 $call->fn,
                 $call->option,
@@ -2490,7 +2527,7 @@ final class Compilation
     }
 
     /** Placeholders are numbered in text order, whatever order they were created in. */
-    /** @return array<string, SqlType> the columns a statement returns: its select list or RETURNING */
+    /** @return array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf> the columns a statement returns: its select list or RETURNING */
     private static function resultColumns(Statement $statement): array
     {
         $values = match (true) {
@@ -2499,7 +2536,10 @@ final class Compilation
             default => [],
         };
 
-        return array_map(static fn ($v): SqlType => $v->expression->sqlType(), $values);
+        return array_map(
+            static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression) ?? $v->expression->sqlType(),
+            $values,
+        );
     }
 
     private function finish(string $sql): CompiledQuery
