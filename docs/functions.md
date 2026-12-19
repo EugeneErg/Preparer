@@ -145,3 +145,30 @@ counted once per set it is in: k times the work, the same answer.
 The engines differ: PostgreSQL has its own, MySQL 8 has ICU. The common part works alike — classes
 `[a-z]`, `\d \w \s`, anchors, groups, alternation, quantifiers. Look-behind, possessive quantifiers,
 Unicode properties and back-references inside a pattern differ; they are passed as written.
+
+## JSON
+
+A column of `Column::json()` is a `JsonType`; text with JSON in it (a `text` column, a column of an
+undescribed table) becomes one by `->json()`. Whatever the storage — jsonb, json, JSON, text — it is
+read as JSON, so the operation is right for any of them; text that is not JSON fails in the database.
+
+```php
+$docs->doc->get('user', 'age')->number()->greater(17)     // a path by keys and indexes (from 0)
+$docs->raw->json('user', 'tags')->equals(['a', 'b'])      // text read as JSON, compared with a PHP value
+(new Table('docs'))->data->json('user', 'name')->string()  // a column of unknown type
+```
+
+| Object | Result | Note |
+|---|---|---|
+| `->get('a', 0, …)` | JSON | NULL when there is no such member or element; an index of what is not an array is NULL in both |
+| `->number()` | number | only of a JSON number; JSON null and a missing value are NULL |
+| `->string()` | string, unquoted | only of a JSON string: a number has no one text (PostgreSQL keeps `1.50`, MySQL writes `1.5`) |
+| `->bool()` | boolean | only of `true` / `false` |
+| `->kind()` | `'object'`, `'array'`, `'string'`, `'number'`, `'boolean'`, `'null'` | MySQL's INTEGER, DOUBLE, DECIMAL are `'number'` |
+| `->equals($json)`, `->in(…)`, `->same(…)` | boolean | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
+| `Sql::json($phpValue)` | JSON | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
+
+A value of another kind is not converted: `->number()` of `"18"` fails in the database with
+"expected a JSON number, got string". A number kept as a string is read as one: `->string()->toNumeric()`.
+JSON values have no order (`between()`, `greater()` are not offered): compare what is read out of them.
+A JSON value comes back to PHP as its text, the same in both databases (keys sorted, `", "` and `": "`).

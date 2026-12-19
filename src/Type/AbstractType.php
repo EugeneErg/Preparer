@@ -116,6 +116,7 @@ abstract readonly class AbstractType
             SqlType::String => new StringType($expression),
             SqlType::Boolean => new BooleanType($expression),
             SqlType::DateTime => new DateTimeType($expression),
+            SqlType::Json => new JsonType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

@@ -18,6 +18,7 @@ use EugeneErg\Preparer\Syntax\Builder;
 use EugeneErg\Preparer\Syntax\SqlGrammar;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -55,6 +56,19 @@ final class Sql
     public static function value(int|float|string|bool|\DateTimeInterface|null $value): AbstractType
     {
         return AbstractType::of(new Literal($value));
+    }
+
+    /**
+     * A PHP value as JSON: Sql::json(['a' => 1]), Sql::json('a') is the string "a", Sql::json(null) is JSON null.
+     *
+     * @param array<mixed>|int|float|string|bool|null $value
+     */
+    public static function json(array|int|float|string|bool|null $value): JsonType
+    {
+        return new JsonType(new Call(Func::Cast, SqlType::Json, SqlType::Json->value, new Literal(
+            json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION),
+            SqlType::String,
+        )));
     }
 
     /** The current date and time of the database. */
@@ -117,7 +131,7 @@ final class Sql
      * Sql::param('min', SqlType::Integer) compares with numbers, and bind() refuses a value of another kind.
      *
      * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType
-     *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : MixedType))))
+     *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : ($type is SqlType::Json ? JsonType : MixedType)))))
      */
     public static function param(string $name, SqlType $type = SqlType::Unknown): AbstractType
     {
@@ -128,6 +142,7 @@ final class Sql
             SqlType::String => new StringType($param),
             SqlType::Boolean => new BooleanType($param),
             SqlType::DateTime => new DateTimeType($param),
+            SqlType::Json => new JsonType($param),
             SqlType::Unknown => new MixedType($param),
         };
     }

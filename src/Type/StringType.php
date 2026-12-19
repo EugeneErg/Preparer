@@ -160,6 +160,15 @@ final readonly class StringType extends AbstractType
         return new DateTimeType(new Call(Func::Cast, SqlType::DateTime, SqlType::DateTime->value, $this->expression));
     }
 
+    /**
+     * This text read as JSON, and the value at $path in it: ->json('user', 'age')->number().
+     * Text that is not JSON fails in the database.
+     */
+    public function json(string|int ...$path): JsonType
+    {
+        return (new JsonType(new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $this->expression)))->get(...$path);
+    }
+
     private function number(NumericType|int $value): \EugeneErg\Preparer\Expression\Expression
     {
         return $value instanceof NumericType ? $value->expression : new Literal($value);

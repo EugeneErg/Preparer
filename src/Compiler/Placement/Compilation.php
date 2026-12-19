@@ -2365,7 +2365,13 @@ final class Compilation
             return $this->dialect->writeColumn($call->column, $this->ref($q, $call->arguments->toArray()[0]));
         }
 
-        $raw = array_map(fn (Expression $a): string => $this->ref($q, $a), $call->arguments->toArray());
+        // A column or value of JSON is read as JSON whatever it is kept as (json, text): an operation on it means JSON.
+        $raw = array_map(
+            fn (Expression $a): string => $a->sqlType() === SqlType::Json && !$a instanceof Call
+                ? 'CAST(' . $this->ref($q, $a) . ' AS ' . $this->dialect->castType(SqlType::Json) . ')'
+                : $this->ref($q, $a),
+            $call->arguments->toArray(),
+        );
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
         $args = array_map(
             static fn (Expression $a, string $sql): string => $a instanceof Operator ? '(' . $sql . ')' : $sql,
