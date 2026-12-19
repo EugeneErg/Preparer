@@ -89,7 +89,7 @@ final readonly class CompiledQuery
             if (!$param instanceof Param) {
                 $params[] = $param;
             } elseif (array_key_exists($param->name, $values)) {
-                $params[] = $values[$param->name];
+                $params[] = self::checked($param, $values[$param->name]);
             } else {
                 $params[] = $param;
                 $missing[$param->name] = $param->name;
@@ -101,6 +101,26 @@ final readonly class CompiledQuery
         }
 
         return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal);
+    }
+
+    /** A value of the kind its parameter was declared with (Sql::param('n', SqlType::Integer)): not converted, refused. */
+    private static function checked(Param $param, int|float|string|bool|null $value): int|float|string|bool|null
+    {
+        $fits = $value === null || match ($param->type) {
+            SqlType::Integer => is_int($value),
+            SqlType::Numeric => is_int($value) || is_float($value) || (is_string($value) && is_numeric($value)),
+            SqlType::Float => is_int($value) || is_float($value),
+            SqlType::Boolean => is_bool($value),
+            SqlType::String, SqlType::DateTime => is_string($value),
+            SqlType::Unknown => true,
+        };
+
+        return $fits ? $value : throw new LogicException(sprintf(
+            'Parameter :%s is %s, given %s.',
+            $param->name,
+            strtolower($param->type->name),
+            get_debug_type($value),
+        ));
     }
 
     /** @return list<string> names still waiting for bind() */
