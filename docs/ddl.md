@@ -74,6 +74,19 @@ $db->schema()->schemas();         // схемы (базы MySQL)
 $users = $db->schema()->table('users');   // Table — колонки, ключи, CHECK; null, если таблицы нет
 ```
 
+```php
+$db->schema()->indexes('users');  // CreateIndex — или RawDdl, где объекты индекс не держат
+$db->schema()->views();           // имена представлений (и материализованных)
+$db->schema()->view('active');    // View: типы колонок как в базе, запрос — наш или текст базы
+```
+
+Индексы — те, что не ключи и не ограничения (их читает `table()`). Части по колонкам и выражениям,
+`DESC`, частичный индекс (`WHERE`, PostgreSQL). GIN/GiST, FULLTEXT/SPATIAL, префиксы и `INCLUDE` объекты не
+держат: такой индекс читается как `RawDdl` — DDL этой базы как она его пишет; в той же базе он создаётся
+снова как был, в другой — E15. Представление читается с колонками, типизированными по базе, и годится
+источником запросов; его текст разбирается нашим синтаксисом (MySQL — без имени своей базы перед
+таблицами), а не разобранный остаётся сырым SQL этой базы.
+
 Что спросить у базы и как понять ответ — дело диалекта; собирает `Table` общий код. Таблица, созданная из
 объектов, читается обратно в такую же (проверено на обеих базах). CHECK и DEFAULT становятся нашими
 выражениями — и `'a'::character varying`, и `x = ANY (ARRAY[…])` PostgreSQL; то, что синтаксис не берёт,
@@ -92,8 +105,8 @@ $users = $db->schema()->table('users');   // Table — колонки, ключ�
 | `CreateTableAs($table, $query, ifNotExists)` | таблица из запроса; значения запроса пишутся в текст литералами |
 | `AlterTable($table)` | `addColumn`, `dropColumn`, `renameColumn`, `alterColumn`, `addConstraint`, `dropConstraint` |
 | `RenameTable`, `TruncateTable`, `DropTable` | `DropTable` берёт несколько таблиц сразу |
-| `CreateIndex($name, $table, [$users->email->lower()], unique)`, `DropIndex` | индекс по колонкам и выражениям |
-| `CreateView(new View('name', $query, materialized: …), orReplace)`, `DropView`, `RefreshMaterializedView` | представление — источник: `from($view)`, `$view->email` |
+| `CreateIndex($name, $table, [$users->email->lower(), new Order($users->created->expression, true)], unique, where: …)`, `DropIndex` | индекс по колонкам и выражениям, `DESC`; частичный (`where`) — PostgreSQL |
+| `CreateView(new View('name', $query, materialized: …), orReplace)`, `DropView`, `RefreshMaterializedView`; `RawDdl` — DDL одной базы, прочитанный из неё | представление — источник: `from($view)`, `$view->email` |
 | `CreateSchema`, `DropSchema` | схема PG / база MySQL |
 
 Всё компилируется тем же `compile()` и выполняется `Connection::execute()`.
@@ -109,7 +122,7 @@ $users = $db->schema()->table('users');   // Table — колонки, ключ�
 Отказ, E15 (MySQL):
 - `CASCADE` у `DROP TABLE`/`DROP VIEW`; `DROP SCHEMA` без `cascade: true` — MySQL удаляет базу вместе со всем, а PG без CASCADE отказал бы;
 - `TRUNCATE` без сброса счётчика — MySQL сбрасывает всегда;
-- `DROP INDEX IF EXISTS`; материализованные представления; `CHECK` до 8.0.16; `DROP CONSTRAINT` по имени до 8.0.19; `ON DELETE SET DEFAULT`;
+- `DROP INDEX IF EXISTS`; частичные индексы (`WHERE`); материализованные представления; `CHECK` до 8.0.16; `DROP CONSTRAINT` по имени до 8.0.19; `ON DELETE SET DEFAULT`;
 - ключ или индекс по TEXT/JSON/BLOB (в том числе выражение над ними) — MySQL требует длину префикса, а префикс меняет смысл уникальности.
 
 E16 — параметр в DDL: базы не принимают параметры в определениях, значения пишутся литералами; пользовательский `:name` здесь — ошибка.

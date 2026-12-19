@@ -31,6 +31,34 @@ interface SchemaReading
      */
     public function constraintsSql(): string;
 
+    /**
+     * Rows {name, unique, parts: JSON list of {expr, column, desc, prefix}, where, …} of the table's indexes
+     * that are not a key or constraint of their own. Parameters: schema, table.
+     */
+    public function indexesSql(): string;
+
+    /**
+     * The index as this database writes it where our objects do not hold it (GIN, FULLTEXT, a prefix,
+     * INCLUDE…), null where they do.
+     *
+     * @param array<string, mixed> $index a row of indexesSql()
+     */
+    public function rawIndex(array $index, string $table): ?string;
+
+    /** Rows {name, materialized}: the views of a schema. Parameter: schema. */
+    public function viewsSql(): string;
+
+    /** Rows {definition, materialized, …}: the view's query as the database keeps it. Parameters: schema, view. */
+    public function viewSql(): string;
+
+    /**
+     * The view's query as text our syntax may take: without what the database adds that the query does not
+     * need (MySQL names every table with its database).
+     *
+     * @param array<string, mixed> $view a row of viewSql()
+     */
+    public function viewText(array $view): string;
+
     /** Rows {name}: the schemas (MySQL: databases) one may read, without the system ones. */
     public function schemasSql(): string;
 

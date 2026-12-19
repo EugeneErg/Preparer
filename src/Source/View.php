@@ -6,6 +6,8 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\RawSql;
+use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -22,18 +24,38 @@ final class View implements Source
 
     private readonly string $viewName;
 
-    private readonly SelectQuery $viewQuery;
+    private readonly SelectQuery|RawSql $viewQuery;
+
+    /** @var array<string, ColumnType> the columns as the database has them (a view read back) */
+    private readonly array $viewColumns;
 
     private readonly ?string $viewSchema;
 
     private readonly bool $viewMaterialized;
 
-    public function __construct(string $name, SelectQuery $query, ?string $schema = null, bool $materialized = false)
+    /**
+     * A view read from the database carries its columns' types; its query is ours where the syntax takes
+     * it, the database's own SQL (RawSql) otherwise.
+     *
+     * @param array<string, ColumnType> $columns
+     */
+    public function __construct(string $name, SelectQuery|RawSql $query, ?string $schema = null, bool $materialized = false, array $columns = [])
     {
+        if ($query instanceof RawSql && $columns === []) {
+            throw new InvalidArgumentException(sprintf('View "%s" of raw SQL needs its columns.', $name));
+        }
+
         $this->viewName = $name;
         $this->viewQuery = $query;
         $this->viewSchema = $schema;
         $this->viewMaterialized = $materialized;
+        $this->viewColumns = $columns;
+    }
+
+    /** @return array<string, ColumnType> the columns' types where the view was read from the database */
+    public function getColumns(): array
+    {
+        return $this->viewColumns;
     }
 
     public function getName(): string
@@ -46,7 +68,7 @@ final class View implements Source
         return $this->viewSchema;
     }
 
-    public function getQuery(): SelectQuery
+    public function getQuery(): SelectQuery|RawSql
     {
         return $this->viewQuery;
     }
@@ -59,20 +81,27 @@ final class View implements Source
 
     public function __get(string $column): AbstractType
     {
-        $value = $this->viewQuery->getSelect()[$column]
-            ?? throw new InvalidArgumentException(sprintf('View "%s" has no column "%s".', $this->viewName, $column));
-
-        return AbstractType::of(new Field($this, $column, $value->expression->sqlType()));
+        return AbstractType::of(new Field($this, $column, $this->typeOf($column)
+            ?? throw new InvalidArgumentException(sprintf('View "%s" has no column "%s".', $this->viewName, $column))));
     }
 
     public function __isset(string $column): bool
     {
-        return isset($this->viewQuery->getSelect()[$column]);
+        return $this->typeOf($column) !== null;
+    }
+
+    private function typeOf(string $column): ?SqlType
+    {
+        if ($this->viewColumns !== []) {
+            return ($this->viewColumns[$column] ?? null)?->sqlType();
+        }
+
+        return $this->viewQuery instanceof SelectQuery ? ($this->viewQuery->getSelect()[$column] ?? null)?->expression->sqlType() : null;
     }
 
     protected function field(string $name, SqlType $type): Field
     {
-        if (!isset($this->viewQuery->getSelect()[$name])) {
+        if ($this->typeOf($name) === null) {
             throw new InvalidArgumentException(sprintf('View "%s" has no column "%s".', $this->viewName, $name));
         }
 

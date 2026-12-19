@@ -65,7 +65,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `ALTER TABLE t ADD [COLUMN] …, DROP [COLUMN] c, RENAME [COLUMN] a TO b, MODIFY [COLUMN] c <всё определение>, ADD CONSTRAINT …, DROP CONSTRAINT n` | `AlterTable` |
 | `ALTER TABLE {$t} ALTER [COLUMN] c TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное из схемы объекта; по имени таблицы без схемы — ошибка (пишите `MODIFY`) | `alterColumn($c, $column->withType(…))` |
 | `ALTER TABLE t RENAME TO u`, `DROP TABLE [IF EXISTS] a, b [CASCADE]`, `TRUNCATE [TABLE] t [CONTINUE IDENTITY]` (по умолчанию счётчик сбрасывается, как в объектах) | `RenameTable`, `DropTable`, `TruncateTable` |
-| `CREATE [UNIQUE] INDEX n ON t (lower(email), …)`, `DROP INDEX n ON t` | `CreateIndex`, `DropIndex` |
+| `CREATE [UNIQUE] INDEX n ON t (lower(email), created DESC, …) [WHERE …]`, `DROP INDEX n ON t` | `CreateIndex` (WHERE — PostgreSQL), `DropIndex` |
 | `CREATE [OR REPLACE] [MATERIALIZED] VIEW v AS SELECT …`, `DROP VIEW`, `REFRESH MATERIALIZED VIEW`, `CREATE / DROP SCHEMA` | `CreateView`… |
 | `CREATE USER [IF NOT EXISTS] bob [WITH] PASSWORD :pw / IDENTIFIED BY '…' [CONNECTION LIMIT n]`; `'bob'@'host'`; `CREATE ROLE app` | `CreateUser`, `CreateRole`; пароль всегда `Secret` |
 | `ALTER USER bob [WITH] PASSWORD … / CONNECTION LIMIT n / LOGIN / NOLOGIN / ACCOUNT LOCK / UNLOCK`; `DROP USER / ROLE`; `RENAME USER a TO b` | `AlterUser`, `DropUser`, `RenameUser` |

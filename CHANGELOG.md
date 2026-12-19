@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reading indexes and views: `$db->schema()->indexes('users')` (CreateIndex, or RawDdl — the database's own DDL — for GIN, FULLTEXT, prefixes, INCLUDE), `views()`, `view('name')` (columns typed as the database has them; the query parsed, or the database's text kept): docs/ddl.md.
+- `CreateIndex`: descending parts (`new Order(…, true)`, `DESC` in the string syntax) and partial indexes (`where:`, `WHERE …`; PostgreSQL, E15 in MySQL).
+- Fixed: a MySQL unique index on an expression was read as a unique constraint without columns.
+
 - Functions with one meaning in both databases: numbers (`round` halves away from zero, `mod`, `power`, casts), strings (`ilike`, `substring`, `trim`, `replace`, `position`, padding…), `nullIf`, `Sql::greatest/least` (NULLs skipped), dates (`truncate`, `plus/minus` by `TimeUnit`, `diff` in whole units as PHP counts them — the inverse of `plus` — and `calendarDiff` by boundaries, `dayOfWeek`, `Sql::currentDate()`); regular expressions (`matches`, `replaceMatches`, `firstMatch`); `same()` — equality with NULL as a value: docs/functions.md.
 - `$query->every($condition)` / `some($condition)`: TRUE or FALSE, never unknown — instead of SQL's ANY / ALL, which the string syntax refuses with a hint.
 - Aggregates: `filter:` on every one (FILTER, or CASE in MySQL), `stringAgg` with order and separator (MySQL's GROUP_CONCAT limit lifted for the statement), `boolAnd`, `boolOr`, `stdDev`, `variance`.
