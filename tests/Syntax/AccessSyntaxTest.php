@@ -43,7 +43,7 @@ final class AccessSyntaxTest extends TestCase
         );
         $this->assertSame2(
             new CreateUser(new User('bob', 'localhost'), Secret::of('pw')),
-            Sql::statement("CREATE USER 'bob'@'localhost' IDENTIFIED BY 'pw'"),
+            Sql::statement("CREATE USER 'bob'@'localhost' PASSWORD 'pw'"),
             postgres: false,
         );
         $this->assertSame2(new CreateRole(new Role('app')), Sql::statement('CREATE ROLE app'));
@@ -51,10 +51,10 @@ final class AccessSyntaxTest extends TestCase
             (new AlterUser($bob))->password(Secret::of('x'))->canLogin(false)->connectionLimit(null),
             Sql::statement("ALTER USER bob WITH PASSWORD 'x' NOLOGIN CONNECTION LIMIT -1"),
         );
-        $this->assertSame2((new AlterUser($bob))->canLogin(false), Sql::statement('ALTER USER bob ACCOUNT LOCK'));
+        $this->assertSame2((new AlterUser($bob))->canLogin(false), Sql::statement('ALTER USER bob NOLOGIN'));
         $this->assertSame2(new DropUser([$bob, new Role('app')], ifExists: true), Sql::statement('DROP USER IF EXISTS bob, app'));
-        $this->assertSame2(new RenameUser($bob, 'robert'), Sql::statement('RENAME USER bob TO robert'));
-        self::assertSame("CREATE USER 'bob'@'%' IDENTIFIED BY '***'", (new MySqlCompiler('8.0.46'))->compile(Sql::statement("CREATE USER bob IDENTIFIED BY 'hunter2'"))->printable());
+        $this->assertSame2(new RenameUser($bob, 'robert'), Sql::statement('ALTER USER bob RENAME TO robert'));
+        self::assertSame("CREATE USER 'bob'@'%' IDENTIFIED BY '***'", (new MySqlCompiler('8.0.46'))->compile(Sql::statement("CREATE USER bob PASSWORD 'hunter2'"))->printable());
     }
 
     #[TestDox('Rights: tables, columns, ALL, schemas now (ALL TABLES IN SCHEMA) and always (s.* FOR ROLE), revoke')]
@@ -97,8 +97,13 @@ final class AccessSyntaxTest extends TestCase
         foreach ([
             'same columns for every right' => 'GRANT SELECT (a), UPDATE (b) ON t TO app',
             'WITH ADMIN OPTION, rights WITH GRANT OPTION' => 'GRANT app TO bob WITH GRANT OPTION',
-            'keeps the host' => "RENAME USER 'bob'@'a' TO 'bob'@'b'",
+            'keeps the host' => "ALTER USER 'bob'@'a' RENAME TO 'bob'@'b'",
             'No value for :pw' => 'CREATE USER bob PASSWORD :pw',
+            "Write PASSWORD '…'" => "CREATE USER bob IDENTIFIED BY 'x'",
+            'Write NOLOGIN' => 'ALTER USER bob ACCOUNT LOCK',
+            'Write CONNECTION LIMIT n' => 'ALTER USER bob MAX_USER_CONNECTIONS 5',
+            'NOLOGIN for no connections' => 'ALTER USER bob CONNECTION LIMIT 0',
+            'Write ALTER USER name RENAME TO new_name' => 'RENAME USER bob TO robert',
         ] as $message => $sql) {
             try {
                 Sql::statement($sql);

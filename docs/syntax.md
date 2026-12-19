@@ -51,7 +51,7 @@ $q = Sql::select("
 | `f(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS/RANGE …])` | окно над строками запроса, в котором стоит; `row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, first_value, last_value, nth_value, count, sum, avg, min, max`; рамка `BETWEEN … AND …` или одна граница (`ROWS 2 PRECEDING`) | `$q->window()` |
 | `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
-| `random()` / `rand()` | случайное число | `Sql::random()` |
+| `random()` | случайное число | `Sql::random()` |
 | `x.col` как целый элемент списка | колонка называется `col`, как в SQL | — |
 
 Одно имя для двух источников одного запроса — ошибка: различайте их через `AS`.
@@ -63,21 +63,21 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `CREATE TABLE [IF NOT EXISTS] t (col тип NOT NULL / NULL (обязательно; не нужно у PRIMARY KEY и identity) [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
 | `CREATE TABLE t AS SELECT …` | `CreateTableAs` |
 | `ALTER TABLE t ADD [COLUMN] …, DROP [COLUMN] c, RENAME [COLUMN] a TO b, MODIFY [COLUMN] c <всё определение>, ADD CONSTRAINT …, DROP CONSTRAINT n` | `AlterTable` |
-| `ALTER TABLE {$t} ALTER [COLUMN] c TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное из схемы объекта; по имени таблицы без схемы — ошибка (пишите `MODIFY`) | `alterColumn($c, $column->withType(…))` |
-| `ALTER TABLE t RENAME TO u`, `DROP TABLE [IF EXISTS] a, b [CASCADE]`, `TRUNCATE [TABLE] t [CONTINUE IDENTITY]` (по умолчанию счётчик сбрасывается, как в объектах) | `RenameTable`, `DropTable`, `TruncateTable` |
+| `ALTER TABLE {$t} ALTER [COLUMN] c SET DATA TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное из схемы объекта; по имени таблицы без схемы — ошибка (пишите `MODIFY`) | `alterColumn($c, $column->withType(…))` |
+| `ALTER TABLE t RENAME TO u`, `DROP TABLE [IF EXISTS] a, b [CASCADE]`, `TRUNCATE TABLE t [CONTINUE IDENTITY]` (по умолчанию счётчик сбрасывается, как в объектах) | `RenameTable`, `DropTable`, `TruncateTable` |
 | `CREATE [UNIQUE] INDEX n ON t (lower(email), created DESC, …) [WHERE …]`, `DROP INDEX n ON t` | `CreateIndex` (WHERE — PostgreSQL), `DropIndex` |
 | `CREATE [OR REPLACE] [MATERIALIZED] VIEW v AS SELECT …`, `DROP VIEW`, `REFRESH MATERIALIZED VIEW`, `CREATE / DROP SCHEMA` | `CreateView`… |
-| `CREATE USER [IF NOT EXISTS] bob [WITH] PASSWORD :pw / IDENTIFIED BY '…' [CONNECTION LIMIT n]`; `'bob'@'host'`; `CREATE ROLE app` | `CreateUser`, `CreateRole`; пароль всегда `Secret` |
-| `ALTER USER bob [WITH] PASSWORD … / CONNECTION LIMIT n / LOGIN / NOLOGIN / ACCOUNT LOCK / UNLOCK`; `DROP USER / ROLE`; `RENAME USER a TO b` | `AlterUser`, `DropUser`, `RenameUser` |
+| `CREATE USER [IF NOT EXISTS] bob [WITH] PASSWORD :pw [CONNECTION LIMIT n]` (-1 — без ограничения); `'bob'@'host'`; `CREATE ROLE app` | `CreateUser`, `CreateRole`; пароль всегда `Secret` |
+| `ALTER USER bob [WITH] PASSWORD … / CONNECTION LIMIT n / LOGIN / NOLOGIN`; `DROP USER / ROLE`; `ALTER USER a RENAME TO b` | `AlterUser`, `DropUser`, `RenameUser` |
 | `GRANT SELECT, UPDATE (a, b) ON [TABLE] t TO app [WITH GRANT OPTION]`; `ALL [PRIVILEGES]` | `Grant` |
 | `… ON ALL TABLES IN SCHEMA s` (те, что есть) / `… ON s.* [FOR ROLE создатели]` (и будущие) | `TablesOf::existing()` / `always()` |
 | `REVOKE [IF EXISTS] [GRANT OPTION FOR] … FROM … [CASCADE]` | `Revoke` |
 | `GRANT app TO bob [WITH ADMIN OPTION] [, INHERIT FALSE]`, `REVOKE [ADMIN OPTION FOR] app FROM bob` | `GrantRole`, `RevokeRole` |
 | `ALTER TABLE / VIEW / SCHEMA x OWNER TO r` | `ChangeOwner` |
 
-Типы колонок — имена обеих баз: `tinyint`…`bigint` с `UNSIGNED`, `numeric(p, s)`, `real`, `double precision`, `varchar(n)`, `char(n)`, `text`, `tinytext`/`mediumtext`, `citext`, `boolean`, `date`, `time(f)`, `timestamp(f)`, `timestamptz`, `datetime(f)`, `year`, `ENUM('a', 'b')`, `json`/`jsonb`, `uuid`, `bytea`, `binary(n)`/`varbinary(n)`, `tinyblob`…`longblob`, `bit(n)`, `money`, `macaddr`; `COLLATE …_ci` делает строку нечувствительной к регистру (`…_ai_ci` — и к ударениям). Имя, которое есть в обеих базах, значит то же, что в PostgreSQL: `text` без предела, `timestamp` без пояса и с микросекундами, `json` — текст как написан (`jsonb` — нормализованный); `datetime` — по MySQL, без долей секунды. Незнакомое имя пишется как есть (`ColumnType::raw`). `FLOAT` — ошибка: в MySQL это одинарная точность, в PostgreSQL двойная.
+Типы колонок — одно имя на тип (С5): `smallint`, `integer`, `bigint`, свои `tinyint` и `mediumint`, у целых `UNSIGNED`; `numeric(p, s)`, `real`, `double precision`, `varchar(n)`, `char(n)`, `text`, `tinytext`/`mediumtext` (предел в байтах), `boolean`, `date`, `time(f) [with time zone]`, `timestamp(f) [with time zone]`, `year`, `ENUM('a', 'b')`, `json`/`jsonb`, `uuid`, `bytea`, `binary(n)`/`varbinary(n)`, `bit(n)`, `money`, `macaddr`; `COLLATE …_as_ci` делает строку нечувствительной к регистру (`…_ai_ci` — и к ударениям); `GENERATED BY DEFAULT AS IDENTITY`. Синоним (`int`, `bool`, `timestamptz`, `datetime`, `longblob`, `AUTO_INCREMENT`…) — ошибка с подсказкой. Имя значит то же, что в PostgreSQL: `text` без предела, `timestamp` без пояса и с микросекундами, `json` — текст как написан (`jsonb` — нормализованный); без долей секунды — `timestamp(0)`. Незнакомое имя пишется как есть (`ColumnType::raw`). `FLOAT` — ошибка: в MySQL это одинарная точность, в PostgreSQL двойная.
 
-Всё остальное — как в SQL: `SELECT [DISTINCT] … FROM … [INNER|LEFT|RIGHT|FULL] JOIN … ON … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT … OFFSET …`, `UNION/INTERSECT/EXCEPT [ALL]`, `INSERT INTO … (…) VALUES (…)[, (…)…] | SELECT …` (несколько строк — вставка из `Values`), `UPDATE … SET … [FROM …] WHERE …`, `DELETE FROM … WHERE …`, операторы, `AND/OR/NOT`, `IS NULL`, скобки, строки и числа.
+Всё остальное — как в SQL: `SELECT [DISTINCT] … FROM … [INNER|LEFT|RIGHT|FULL] JOIN … ON … WHERE … GROUP BY … HAVING … ORDER BY … [OFFSET n ROWS] [FETCH FIRST n ROWS ONLY]`, `UNION/INTERSECT/EXCEPT [ALL]`, `INSERT INTO … (…) VALUES (…)[, (…)…] | SELECT …` (несколько строк — вставка из `Values`), `UPDATE … SET … [FROM …] WHERE …`, `DELETE FROM … WHERE …`, операторы, `AND/OR/NOT`, `IS NULL`, скобки, строки и числа.
 
 ## 4. Примеры: строка → то же, что объекты → SQL
 
@@ -106,7 +106,7 @@ $q = Sql::select("
     SELECT {$users}.name, {$oi}.product_id AS product
     FROM {$users}
     JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
-    JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC LIMIT 1)
+    JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC FETCH FIRST 1 ROWS ONLY)
 ");
 ```
 
@@ -159,5 +159,5 @@ $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Corre
 
 **Защита от сырых подстановок** — правило PHPStan `preparer.rawInterpolation` / `preparer.sqlNotLiteral` (`extension.neon`, подключается само через phpstan/extension-installer): в строке для `Sql::*` можно интерполировать только источники, значения (`AbstractType`, в том числе `$q($v)`) и части юниона; SQL, собранный в другом месте, — ошибка анализа.
 
-**С5. Чей это синтаксис.** Решено 2026-12-19: свой, с одной записью на операцию. Основа — стандарт SQL; где в стандарте нет, — запись PostgreSQL; где нет и её, — наше имя. Запись значит то же, что в источнике: знакомая на вид запись с другим смыслом — ловушка, поэтому такая запись отклоняется с подсказкой (`->>` даёт текст любого значения — пишите `JSON_VALUE`). Отвергнуто: принимать записи обеих баз (`REGEXP` рядом с `~`) — две записи на одну операцию и пересечения (`->'$.a'` — ключ в PostgreSQL и путь в MySQL). Сделано для JSON; остальная строковая форма переводится на это правило отдельно (roadmap). Имена типов в DDL — названия данных, не операций: остаются имена обеих баз.
+**С5. Чей это синтаксис.** Решено 2026-12-19: свой, с одной записью на операцию. Основа — стандарт SQL; где в стандарте нет, — запись PostgreSQL; где нет и её, — наше имя. Запись значит то же, что в источнике: знакомая на вид запись с другим смыслом — ловушка, поэтому такая запись отклоняется с подсказкой (`->>` даёт текст любого значения — пишите `JSON_VALUE`). Отвергнуто: принимать записи обеих баз (`REGEXP` рядом с `~`) — две записи на одну операцию и пересечения (`->'$.a'` — ключ в PostgreSQL и путь в MySQL). Синонимы (2026-12-19): если у стандарта и у PostgreSQL разные записи одного смысла, остаётся стандартная — `FETCH FIRST`, не `LIMIT`; `LISTAGG`, не `string_agg`; `<>`, не `!=`; `CAST`, не `::`; `LIKE_REGEX`, не `~`; имена типов тоже по одному. Запись базы (`REGEXP`, `group_concat`, `INTERVAL 1 DAY`, обратные кавычки, `IDENTIFIED BY`…) — ошибка с подсказкой, что писать. Текст, который написала сама база (определение представления, DEFAULT, CHECK), читается со всеми её записями: это не строка программы.
 

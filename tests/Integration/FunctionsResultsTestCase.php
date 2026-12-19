@@ -152,7 +152,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['g' => 'b', 'agg' => null, 'all' => null, 'any' => null, 'pos' => 0.0, 'neg' => null],
         ], $this->rows($q));
 
-        $string = Sql::select("SELECT g, string_agg(s, '|' ORDER BY id DESC) AS agg, bool_and(b) AS all_, bool_or(b) AS any_,
+        $string = Sql::select("SELECT g, LISTAGG(s, '|') WITHIN GROUP (ORDER BY id DESC) AS agg, EVERY(b) AS all_, SOME(b) AS any_,
             count(*) FILTER (WHERE n > 0) AS pos, sum(n) FILTER (WHERE n < 0) AS neg FROM f_rows GROUP BY g ORDER BY g");
         self::assertSame(array_map('array_values', $this->rows($q)), array_map('array_values', $this->rows($string)));
     }
@@ -266,8 +266,8 @@ abstract class FunctionsResultsTestCase extends TestCase
     #[TestDox('INTERVAL and date functions in the string syntax')]
     public function testDateStringSyntax(): void
     {
-        $rows = $this->rows(Sql::select("SELECT d + INTERVAL 1 MONTH AS plus, d - INTERVAL '2 days' AS minus, date_trunc('week', d) AS week,
-            extract(isodow from d) AS dow, timestampdiff(hour, CAST('2026-01-01 23:00:00' AS timestamp), d) AS hours FROM f_rows WHERE id = 1"));
+        $rows = $this->rows(Sql::select("SELECT d + INTERVAL '1' MONTH AS plus, d - INTERVAL '2' DAY AS minus, date_trunc('week', d) AS week,
+            extract(isodow from d) AS dow, date_diff('hour', CAST('2026-01-01 23:00:00' AS timestamp), d) AS hours FROM f_rows WHERE id = 1"));
         self::assertSame([['plus' => '2026-02-28 13:45:10', 'minus' => '2026-01-29 13:45:10', 'week' => '2026-01-26 00:00:00', 'dow' => 6.0, 'hours' => 710.0]], $rows);
     }
 
@@ -339,7 +339,7 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testJsonStringSyntax(): void
     {
         $this->jsonTable();
-        $rows = $this->rows(Sql::select("SELECT id, (doc -> 'user' -> 'age')::numeric AS age, jsonb_typeof(CAST(text AS jsonb) -> 'ok') AS ok,
+        $rows = $this->rows(Sql::select("SELECT id, CAST(doc -> 'user' -> 'age' AS numeric) AS age, jsonb_typeof(CAST(text AS jsonb) -> 'ok') AS ok,
             JSON_VALUE(text, '$.user.tags[1]' RETURNING text ERROR ON ERROR) AS tag,
             JSON_VALUE(doc, 'lax $.user.age' RETURNING integer NULL ON ERROR) AS rounded
             FROM j_rows WHERE JSON_EXISTS(doc, '$.user.age') AND text IS JSON OBJECT AND id <> 2 ORDER BY id"));

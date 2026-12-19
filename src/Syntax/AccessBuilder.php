@@ -125,6 +125,10 @@ final class AccessBuilder
 
         foreach ($node->children as $option) {
             if ($option instanceof Token) {
+                if (in_array($option->name, ['lock', 'unlock'], true)) {
+                    $b->canonical($option, $option->name === 'lock' ? 'NOLOGIN' : 'LOGIN');
+                }
+
                 match ($option->name) {
                     'superuser' => $options['superuser'] = true,
                     'login', 'unlock' => $options['login'] = true,
@@ -134,9 +138,22 @@ final class AccessBuilder
                 continue;
             }
 
+            if ($option->name === 'password' && preg_match('/^\s*identified\b/i', $option->text)) {
+                $b->canonical($option, "PASSWORD '…'");
+            }
+
+            if ($option->name === 'limit' && preg_match('/^\s*max_user_connections\b/i', $option->text)) {
+                $b->canonical($option, 'CONNECTION LIMIT n (-1: no limit)');
+            }
+
+            if ($option->name === 'limit' && (int) trim($b->token($option, 'number')->value) === 0) {
+                // 0 is no limit in MySQL, no connections in PostgreSQL
+                $b->canonical($option, 'CONNECTION LIMIT -1 for no limit, NOLOGIN for no connections');
+            }
+
             match ($option->name) {
                 'password' => $options['password'] = $this->secret($option),
-                // -1 (PostgreSQL) and 0 (MySQL) both mean no limit
+                // -1 is no limit (PostgreSQL); 0 only in a database's own text (MySQL's no limit)
                 'limit' => $options['limit'] = ($n = (int) trim($b->token($option, 'number')->value)) <= 0 ? null : $n,
                 'validUntil' => $options['until'] = new DateTimeImmutable($this->text($b->first($option, 'string'))),
                 default => null,
@@ -162,6 +179,10 @@ final class AccessBuilder
 
     private function rename(Node $node): RenameUser
     {
+        if (preg_match('/^\s*rename\b/i', $node->text)) {
+            $this->builder->canonical($node, 'ALTER USER name RENAME TO new_name');
+        }
+
         $accounts = $this->builder->all($node, 'account');
         $who = $this->account($accounts[0], $this->isUser($node));
         $new = $this->account($accounts[1], $this->isUser($node));
@@ -181,6 +202,10 @@ final class AccessBuilder
             ($options = $b->first($node, 'withOptions', false)) === null ? [] : $options->children,
             static fn ($c): bool => $c instanceof Token,
         )));
+
+        if (preg_match('/\badmin\s+true\b/i', $node->text)) {
+            $b->canonical($node, 'WITH ADMIN OPTION');
+        }
 
         if (($roles = $b->first($node, 'roles', false)) !== null) {
             if (in_array('grantOption', $with, true)) {

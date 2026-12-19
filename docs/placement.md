@@ -363,9 +363,9 @@ JOIN employees b ON b.id = e.boss_id
 | `Sql::case()->when(c, v)->else(e)` | `CASE WHEN … THEN … ELSE … END`, `CASE x WHEN v THEN …` | `CASE` | `CASE` |
 | `->coalesce(…)` | `COALESCE(…)` | `COALESCE` | `COALESCE` |
 | `->lower()`, `->upper()` | `LOWER()`, `UPPER()` | | |
-| `->length()` — символы | `LENGTH()`, `CHAR_LENGTH()` | `LENGTH` | `CHAR_LENGTH` (`LENGTH` в MySQL — байты) |
-| `->concat(…)` — NULL, если любая часть NULL | `a \|\| b`, `CONCAT(…)` | `\|\|` | `CONCAT()` (в PG `CONCAT` пропускал бы NULL — другой смысл) |
-| `Sql::now()` | `NOW()`, `CURRENT_TIMESTAMP` | `NOW()` | `NOW()` |
+| `->length()` — символы | `CHAR_LENGTH()` | `LENGTH` | `CHAR_LENGTH` (`LENGTH` в MySQL — байты) |
+| `->concat(…)` — NULL, если любая часть NULL | `a \|\| b` (`CONCAT(…)` пропускает NULL — другой смысл) | `\|\|` | `CONCAT()` (в PG `CONCAT` пропускал бы NULL — другой смысл) |
+| `Sql::now()` | `CURRENT_TIMESTAMP` | `NOW()` | `NOW()` |
 | `->year()`…`->second()`, `->extract(DatePart)` — целое | `EXTRACT(YEAR FROM x)` | `CAST(FLOOR(EXTRACT(…)) AS integer)` | `EXTRACT(…)` |
 
 Тип «дата-время»: `$t->getDateTime('at')`, PHP-даты (`DateTimeInterface`) уходят параметром `'Y-m-d H:i:s'`.

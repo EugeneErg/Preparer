@@ -4,7 +4,8 @@ Every function means the same in PostgreSQL and in MySQL. Where a database spell
 behaves differently, the compiler writes what keeps the meaning; where nothing keeps it, the function is
 refused (E15) or not offered at all. Each is checked on both databases (tests/Integration/*FunctionsTest).
 
-Objects and the string syntax give the same SQL:
+Objects and the string syntax give the same SQL. The string syntax has one spelling per operation — the
+standard's, else PostgreSQL's, else ours (docs/syntax.md, C5):
 
 ```php
 $q = (new SelectQuery())->from($orders);
@@ -14,7 +15,7 @@ $q->groupBy($orders->status)->select([
     'big'    => $q->count(filter: $orders->total->greater(100)),
 ]);
 
-Sql::select("SELECT status, string_agg(code, ', ' ORDER BY id DESC) AS items,
+Sql::select("SELECT status, LISTAGG(code, ', ') WITHIN GROUP (ORDER BY id DESC) AS items,
     count(*) FILTER (WHERE total > 100) AS big FROM orders GROUP BY status");
 ```
 
@@ -23,8 +24,8 @@ Sql::select("SELECT status, string_agg(code, ', ' ORDER BY id DESC) AS items,
 | Object | String | Note |
 |---|---|---|
 | `->round()`, `->round(2)` | `round(x)`, `round(x, 2)` | halves away from zero in both (PostgreSQL rounds a double to even: it is rounded as numeric) |
-| `->abs()`, `->floor()`, `->ceil()`, `->sign()`, `->sqrt()` | `abs`, `floor`, `ceil` / `ceiling`, `sign`, `sqrt` | |
-| `->mod(3)`, `->power(2)` | `mod(x, 3)`, `power(x, 2)` / `pow` | the remainder has the sign of x |
+| `->abs()`, `->floor()`, `->ceil()`, `->sign()`, `->sqrt()` | `abs`, `floor`, `ceil`, `sign`, `sqrt` | |
+| `->mod(3)`, `->power(2)` | `mod(x, 3)`, `power(x, 2)` | the remainder has the sign of x |
 | `->toInteger()`, `->toString()` | `CAST(x AS integer)`, `CAST(x AS text)` | a fraction is rounded, halves away from zero |
 
 ## Strings
@@ -32,8 +33,8 @@ Sql::select("SELECT status, string_agg(code, ', ' ORDER BY id DESC) AS items,
 | Object | String | Note |
 |---|---|---|
 | `->ilike('%a%')` | `s ILIKE '%a%'` | without regard to case in both; MySQL gets `LOWER(s) LIKE LOWER(…)` |
-| `->substring(2, 3)` | `substring(s FROM 2 FOR 3)`, `substring(s, 2, 3)`, `substr` | 1-based |
-| `->trim()`, `->trimLeft()`, `->trimRight()` | `trim`, `ltrim`, `rtrim` | spaces |
+| `->substring(2, 3)` | `SUBSTRING(s FROM 2 FOR 3)` | 1-based |
+| `->trim()`, `->trimLeft()`, `->trimRight()` | `TRIM(s)`, `TRIM(LEADING FROM s)`, `TRIM(TRAILING FROM s)` | spaces |
 | `->replace('a', 'b')` | `replace(s, 'a', 'b')` | every occurrence |
 | `->position('c')` | `position('c' IN s)` | 0 when absent |
 | `->left(3)`, `->right(3)`, `->padLeft(5, '0')`, `->padRight(5)`, `->reverse()` | `left`, `right`, `lpad`, `rpad`, `reverse` | |
@@ -82,11 +83,11 @@ never true. Columns are NOT NULL by default, which is where this trap usually en
 
 | Object | String | Note |
 |---|---|---|
-| `Sql::currentDate()` | `current_date` | |
+| `Sql::currentDate()` | `CURRENT_DATE` | |
 | `->truncate(TimeUnit::Month)` | `date_trunc('month', d)` | second … year; weeks start on Monday |
-| `->plus(1, TimeUnit::Month)`, `->minus(2, TimeUnit::Day)` | `d + INTERVAL 1 MONTH`, `d - INTERVAL '2 days'` | a month after January 31 is the last day of February, in both |
-| `->diff($other, TimeUnit::Month)` | `timestampdiff(month, other, d)` | whole units passed, as PHP's `DateTime::diff` counts: the most n with `$other->plus(n, unit) ≤ d`; any unit |
-| `->calendarDiff($other, TimeUnit::Day)` | `datediff(d, other)` (days) | unit boundaries crossed: for reports by period |
+| `->plus(1, TimeUnit::Month)`, `->minus(2, TimeUnit::Day)` | `d + INTERVAL '1' MONTH`, `d - INTERVAL '2' DAY` (and ours: `WEEK`, `QUARTER`, `INTERVAL (n) DAY`) | a month after January 31 is the last day of February, in both |
+| `->diff($other, TimeUnit::Month)` | `date_diff('month', other, d)` | whole units passed, as PHP's `DateTime::diff` counts: the most n with `$other->plus(n, unit) ≤ d`; any unit |
+| `->calendarDiff($other, TimeUnit::Day)` | `date_diff('day', date_trunc('day', other), date_trunc('day', d))` | unit boundaries crossed: for reports by period |
 | `->dayOfWeek()` | `extract(isodow from d)` | 1 Monday … 7 Sunday |
 | `->toString()` | `CAST(d AS text)` | `Y-m-d H:i:s` |
 
@@ -105,9 +106,9 @@ Every aggregate takes `filter:`, `FILTER (WHERE …)` in the string. PostgreSQL 
 | Object | String | Note |
 |---|---|---|
 | `count()`, `sum()`, `avg()`, `min()`, `max()` | the same | |
-| `stringAgg($s, ', ', [[$t->id, true]], distinct: …)` | `string_agg(s, ', ' ORDER BY id DESC)`, `group_concat(s ORDER BY id SEPARATOR ', ')` | NULLs skipped, NULL over no rows. MySQL's 1024-byte cut of GROUP_CONCAT is lifted for the statement (`SET_VAR` hint), so nothing is cut silently |
-| `boolAnd()`, `boolOr()` | `bool_and`, `every`, `bool_or` | MySQL: MIN / MAX of the booleans |
-| `stdDev()`, `variance()` | `stddev`, `stddev_samp`, `variance`, `var_samp` | the sample forms |
+| `stringAgg($s, ', ', [[$t->id, true]], distinct: …)` | `LISTAGG(s, ', ') WITHIN GROUP (ORDER BY id DESC)` | NULLs skipped, NULL over no rows. MySQL's 1024-byte cut of GROUP_CONCAT is lifted for the statement (`SET_VAR` hint), so nothing is cut silently |
+| `boolAnd()`, `boolOr()` | `EVERY(b)`, `SOME(b)` | MySQL: MIN / MAX of the booleans |
+| `stdDev()`, `variance()` | `STDDEV_SAMP`, `VAR_SAMP` | the sample forms |
 
 ## Grouping
 
@@ -138,9 +139,9 @@ counted once per set it is in: k times the work, the same answer.
 
 | Object | String | Note |
 |---|---|---|
-| `->matches('^a\\d', ignoreCase: false)` | `s ~ '^a\d'`, `s ~* …`, `s !~ …`, `s REGEXP …`, `regexp_like(s, p, 'i')` | the case by the flag in both (MySQL would follow the collation) |
-| `->replaceMatches('a(\\d)', '<$1>')` | `regexp_replace(s, p, '<$1>', 'i')` | every match (PostgreSQL alone would replace the first); `$1` a group, `$0` the match, `\$` and `\\` themselves |
-| `->firstMatch('o(r)der')` | `regexp_substr(s, p)` | the whole first match (PostgreSQL's SUBSTRING … FROM would give the group); NULL when none |
+| `->matches('^a\\d', ignoreCase: false)` | `s LIKE_REGEX '^a\d' [FLAG 'i']`, `NOT s LIKE_REGEX …` | the case by the flag in both (MySQL would follow the collation) |
+| `->replaceMatches('a(\\d)', '<$1>')` | `TRANSLATE_REGEX(p FLAG 'i' IN s WITH '<$1>')` | every match (PostgreSQL alone would replace the first); `$1` a group, `$0` the match, `\$` and `\\` themselves |
+| `->firstMatch('o(r)der')` | `SUBSTRING_REGEX(p IN s)` | the whole first match (PostgreSQL's SUBSTRING … FROM would give the group); NULL when none |
 
 The engines differ: PostgreSQL has its own, MySQL 8 has ICU. The common part works alike — classes
 `[a-z]`, `\d \w \s`, anchors, groups, alternation, quantifiers. Look-behind, possessive quantifiers,
@@ -159,8 +160,8 @@ Two families, each meaning what it means at its source:
 | Object | String | Result |
 |---|---|---|
 | `->get('user', 0)` | `doc -> 'user' -> 0` | JSON; NULL when there is no such member or element (an index of what is not an array too) |
-| `->number()` | `(doc -> 'age')::numeric`, `::integer`, `::float` | a JSON number; another kind of value — JSON null too — fails: "cannot cast jsonb string to type numeric" |
-| `->bool()` | `(doc -> 'ok')::boolean` | `true` / `false`; another kind fails |
+| `->number()` | `CAST(doc -> 'age' AS numeric)`, `AS integer`, `AS double precision` | a JSON number; another kind of value — JSON null too — fails: "cannot cast jsonb string to type numeric" |
+| `->bool()` | `CAST(doc -> 'ok' AS boolean)` | `true` / `false`; another kind fails |
 | `->kind()` | `jsonb_typeof(doc)` | `'object'`, `'array'`, `'string'`, `'number'`, `'boolean'`, `'null'` |
 | `->equals($json)`, `->in(…)`, `->same(…)` | `doc -> 'tags' = CAST('["a"]' AS jsonb)` | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
 | `Sql::json($phpValue)` | `CAST('…' AS jsonb)` | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
