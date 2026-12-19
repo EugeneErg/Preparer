@@ -43,6 +43,8 @@ abstract class SchemaResultsTestCase extends TestCase
         $this->pdo = $pdo;
         $this->db = new Connection($pdo);
 
+        $pdo->exec('DROP VIEW IF EXISTS s_active');
+
         foreach (['s_lines', 's_orders', 's_users', 's_hand'] as $name) {
             $this->db->execute(new DropTable([new Table($name)], ifExists: true));
         }
@@ -226,6 +228,70 @@ abstract class SchemaResultsTestCase extends TestCase
         self::assertInstanceOf(\DateTimeImmutable::class, $row['created']);
         self::assertSame(3, $row['age']);
         self::assertNull($row['ratio']);
+    }
+
+    #[TestDox('Indexes read back: on columns and expressions, descending parts; what objects do not hold is the database\'s own DDL')]
+    public function testIndexes(): void
+    {
+        $db = $this->db();
+        [$users] = self::tables();
+        $db->execute(new CreateTable($users));
+        $made = [
+            new \EugeneErg\Preparer\Ddl\CreateIndex('s_users_email_lower', $users, [$users->getString('email')->lower()], unique: true),
+            new \EugeneErg\Preparer\Ddl\CreateIndex('s_users_recent', $users, [$users->active, new \EugeneErg\Preparer\Query\Order($users->created->expression, true)]),
+        ];
+
+        foreach ($made as $index) {
+            $db->execute($index);
+        }
+
+        $this->pdo()->exec($this->otherIndex());
+        $read = $db->schema()->indexes('s_users');
+        $objects = array_values(array_filter($read, static fn ($i): bool => $i instanceof \EugeneErg\Preparer\Ddl\CreateIndex));
+        $raw = array_values(array_filter($read, static fn ($i): bool => $i instanceof \EugeneErg\Preparer\Ddl\RawDdl));
+
+        self::assertSame(
+            array_map(fn ($i): string => $db->compile($i)->sql, $made),
+            array_map(fn ($i): string => $db->compile($i)->sql, $objects),
+        );
+        self::assertCount(1, $raw);
+
+        // the raw one is this database's own: it is created again as it was
+        $this->pdo()->exec('DROP INDEX s_users_other' . ($this instanceof MySqlSchemaTest ? ' ON s_users' : ''));
+        $db->execute($raw[0]);
+        self::assertCount(3, $db->schema()->indexes('s_users'));
+    }
+
+    /** An index our objects do not hold, named s_users_other (GIN, FULLTEXT…). */
+    abstract protected function otherIndex(): string;
+
+    #[TestDox('A view read back: typed columns, a source for queries, created again the same')]
+    public function testView(): void
+    {
+        $db = $this->db();
+        [$users] = self::tables();
+        $db->execute(new CreateTable($users));
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'A@x', 'active' => true]));
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'B@x', 'active' => false]));
+        $query = (new \EugeneErg\Preparer\Query\SelectQuery())->from($users)->where($users->getBoolean('active'))
+            ->select(['id' => $users->id, 'mail' => $users->getString('email')->lower()]);
+        $db->execute(new \EugeneErg\Preparer\Ddl\CreateView(new \EugeneErg\Preparer\Source\View('s_active', $query)));
+
+        self::assertContains('s_active', $db->schema()->views());
+        $view = $db->schema()->view('s_active');
+        self::assertNotNull($view);
+        self::assertSame(SqlType::String, $view->mail->expression->sqlType());
+
+        $rows = static fn (\EugeneErg\Preparer\Source\View $v): array => $db->fetchAll(
+            (new \EugeneErg\Preparer\Query\SelectQuery())->from($v)->select(['id' => $v->id, 'mail' => $v->mail]),
+        );
+        $before = $rows($view);
+        self::assertSame([['id' => 1, 'mail' => 'a@x']], $before);
+
+        $db->execute(new \EugeneErg\Preparer\Ddl\DropView($view));
+        $db->execute(new \EugeneErg\Preparer\Ddl\CreateView($view));
+        self::assertSame($before, $rows($view));
+        self::assertNull($db->schema()->view('s_none'));
     }
 
     /** A table made by hand, in this database's own words. */

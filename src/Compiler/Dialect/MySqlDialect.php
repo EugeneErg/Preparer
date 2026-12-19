@@ -277,7 +277,7 @@ final class MySqlDialect implements Dialect
             DdlFeature::CheckConstraints => version_compare($this->version, '8.0.16', '>='),
             DdlFeature::DropConstraintByName => version_compare($this->version, '8.0.19', '>='),
             DdlFeature::RenameWithOtherChanges => true,
-            DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists,
+            DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists, DdlFeature::PartialIndexes,
             DdlFeature::ReplaceMaterializedView, DdlFeature::SetDefaultAction, DdlFeature::DropSchemaRestrict => false,
         };
     }

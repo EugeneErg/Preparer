@@ -66,6 +66,53 @@ trait PostgresReading
             ORDER BY con.conname";
     }
 
+    public function indexesSql(): string
+    {
+        return "SELECT i.relname AS name, ix.indisunique AS \"unique\",
+                (SELECT json_agg(json_build_object(
+                        'expr', pg_get_indexdef(ix.indexrelid, k.i, true),
+                        'column', a.attname,
+                        'desc', (ix.indoption[k.i - 1] & 1) = 1,
+                        'prefix', NULL
+                    ) ORDER BY k.i)
+                    FROM generate_series(1, ix.indnkeyatts) AS k(i)
+                    LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND ix.indkey[k.i - 1] <> 0 AND a.attnum = ix.indkey[k.i - 1]) AS parts,
+                pg_get_expr(ix.indpred, ix.indrelid) AS \"where\",
+                CASE WHEN am.amname <> 'btree' OR ix.indnatts <> ix.indnkeyatts THEN pg_get_indexdef(ix.indexrelid) END AS raw
+            FROM pg_index ix
+            JOIN pg_class i ON i.oid = ix.indexrelid
+            JOIN pg_class t ON t.oid = ix.indrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_am am ON am.oid = i.relam
+            WHERE n.nspname = COALESCE(?, current_schema()) AND t.relname = ?
+                AND NOT EXISTS (SELECT 1 FROM pg_constraint c
+                    WHERE c.conrelid = ix.indrelid AND c.conindid = ix.indexrelid AND c.contype IN ('p', 'u', 'x'))
+            ORDER BY i.relname";
+    }
+
+    public function rawIndex(array $index, string $table): ?string
+    {
+        return is_string($index['raw'] ?? null) ? $index['raw'] : null;
+    }
+
+    public function viewsSql(): string
+    {
+        return "SELECT c.relname AS name, c.relkind = 'm' AS materialized FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relkind IN ('v', 'm') AND n.nspname = COALESCE(?, current_schema()) ORDER BY c.relname";
+    }
+
+    public function viewSql(): string
+    {
+        return "SELECT pg_get_viewdef(c.oid, true) AS definition, c.relkind = 'm' AS materialized
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE c.relkind IN ('v', 'm') AND n.nspname = COALESCE(?, current_schema()) AND c.relname = ?";
+    }
+
+    public function viewText(array $view): string
+    {
+        return (string) $view['definition'];
+    }
+
     public function readType(array $column): ColumnType
     {
         $type = strtolower((string) $column['type']);

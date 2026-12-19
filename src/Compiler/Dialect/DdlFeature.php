@@ -15,5 +15,6 @@ enum DdlFeature: string
     case SetDefaultAction = 'ON DELETE/UPDATE SET DEFAULT';
     case DropSchemaRestrict = 'DROP SCHEMA without CASCADE';
     case DropConstraintByName = 'DROP CONSTRAINT by name alone';
+    case PartialIndexes = 'partial indexes (CREATE INDEX … WHERE)';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }
