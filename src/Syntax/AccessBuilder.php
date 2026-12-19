@@ -77,7 +77,12 @@ final class AccessBuilder
         }
 
         if (isset($options['login']) || isset($options['locked'])) {
-            throw $b->error($node, 'A new user can log in; lock it with ALTER USER … ACCOUNT LOCK / NOLOGIN.');
+            throw $b->error($node, 'A new user can log in; lock it with ALTER USER … NOLOGIN.');
+        }
+
+        if (array_key_exists('limit', $options) && $options['limit'] === null) {
+            // a new user has no limit unless told: CONNECTION LIMIT NULL would be a second spelling of nothing
+            $b->canonical($node, 'no CONNECTION LIMIT: a new user has none unless given one');
         }
 
         $user = $this->account($account, true);
