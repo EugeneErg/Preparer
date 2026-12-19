@@ -14,6 +14,7 @@ abstract readonly class Arithmetic extends FunctionCall
         $types = $this->arguments->map(static fn ($a): SqlType => $a->sqlType())->toArray();
 
         return match (true) {
+            in_array(SqlType::Interval, $types, true) => SqlType::Interval,
             in_array(SqlType::Duration, $types, true) => SqlType::Duration,
             in_array(SqlType::Months, $types, true) => SqlType::Months,
             in_array(SqlType::Float, $types, true) => SqlType::Float,

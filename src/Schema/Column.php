@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\MonthsType;
 use EugeneErg\Preparer\Type\DurationType;
+use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
@@ -241,6 +242,13 @@ final readonly class Column
     {
         /** @var self<DurationType> */
         return new self(ColumnType::duration());
+    }
+
+    /** @return self<IntervalType> months and time at once (docs/intervals.md) */
+    public static function interval(): self
+    {
+        /** @var self<IntervalType> */
+        return new self(ColumnType::interval());
     }
 
     /** @return self<JsonType> */

@@ -210,6 +210,12 @@ final readonly class ColumnType
         return new self(TypeKind::Duration);
     }
 
+    /** Months and time at once (docs/intervals.md): any DateInterval in PHP. */
+    public static function interval(): self
+    {
+        return new self(TypeKind::Interval);
+    }
+
     /** $length bits, 1…64: an integer in PHP and in queries. */
     public static function bits(int $length): self
     {
@@ -277,6 +283,7 @@ final readonly class ColumnType
             TypeKind::Json => SqlType::Json,
             TypeKind::Months => SqlType::Months,
             TypeKind::Duration => SqlType::Duration,
+            TypeKind::Interval => SqlType::Interval,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,

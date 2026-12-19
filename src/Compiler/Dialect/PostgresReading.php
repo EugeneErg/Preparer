@@ -136,6 +136,7 @@ trait PostgresReading
             'timestamp without time zone', 'timestamp with time zone' => ColumnType::dateTime(str_contains($base, 'with time'), $size[0] ?? 6),
             'interval year to month' => ColumnType::months(),
             'interval day to second' => ColumnType::duration(),
+            'interval' => ColumnType::interval(),
             'jsonb' => ColumnType::json(),
             'json' => ColumnType::json(true),
             'bit' => ColumnType::bits($size[0] ?? 1),

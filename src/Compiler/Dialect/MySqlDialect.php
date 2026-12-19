@@ -62,6 +62,7 @@ final class MySqlDialect implements Dialect
             SqlType::DateTime => 'DATETIME',
             SqlType::Json => 'JSON',
             SqlType::Months, SqlType::Duration => 'SIGNED',
+            SqlType::Interval => 'DECIMAL(65, 0)',
         };
     }
 
@@ -168,6 +169,7 @@ final class MySqlDialect implements Dialect
             // no interval type: a number, and a CHECK of ours that says which (read back into the type)
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
+            TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
             TypeKind::Uuid => 'CHAR(36) COLLATE utf8mb4_0900_as_ci', // PostgreSQL reads 'A1…' and 'a1…' as one uuid
             TypeKind::Bytes => match (true) {
                 $type->length === null => 'LONGBLOB',
@@ -192,6 +194,11 @@ final class MySqlDialect implements Dialect
 
     public const MICROSECONDS = 8639999999999999999;
 
+    /** A mixed interval's text: months, then seconds to the microsecond. */
+    public const INTERVAL_TEXT = '^-?[0-9]+ -?[0-9]+[.][0-9]{6}$';
+
+    private const SHIFT = '100000000000000000000';
+
     /** The smallest TEXT / BLOB that holds $bytes; a CHECK keeps a limit between the sizes. */
     private static function sized(int $bytes, string $family): string
     {
@@ -206,11 +213,20 @@ final class MySqlDialect implements Dialect
 
     public function readColumn(ColumnType $type, string $sql): string
     {
-        return $type->kind === TypeKind::Bits ? "($sql + 0)" : $sql; // BIT comes as bytes otherwise
+        return match ($type->kind) {
+            TypeKind::Bits => "($sql + 0)", // BIT comes as bytes otherwise
+            TypeKind::Interval => "(CAST(SUBSTRING_INDEX($sql, ' ', 1) AS DECIMAL(65, 0)) * " . self::SHIFT
+                . " + CAST(ROUND(CAST(SUBSTRING_INDEX($sql, ' ', -1) AS DECIMAL(30, 6)) * 1000000) AS DECIMAL(65, 0)))",
+            default => $sql,
+        };
     }
 
     public function writeColumn(ColumnType $type, string $sql): string
     {
+        if ($type->kind === TypeKind::Interval) {
+            return "CONCAT(" . self::intervalMonths($sql) . ", ' ', CAST(" . self::intervalTime($sql) . ' / 1000000 AS DECIMAL(30, 6)))';
+        }
+
         if ($type->kind !== TypeKind::Macaddr) {
             return $sql;
         }
@@ -253,6 +269,7 @@ final class MySqlDialect implements Dialect
             // the standard's bounds: 9999 years of months; 99999999 days of microseconds
             $type->kind === TypeKind::Months => sprintf('%s BETWEEN %d AND %d', $column, -self::MONTHS, self::MONTHS),
             $type->kind === TypeKind::Duration => sprintf('%s BETWEEN %d AND %d', $column, -self::MICROSECONDS, self::MICROSECONDS),
+            $type->kind === TypeKind::Interval => sprintf("REGEXP_LIKE(%s, '%s')", $column, self::INTERVAL_TEXT),
             default => null,
         };
     }
@@ -455,17 +472,16 @@ final class MySqlDialect implements Dialect
                     'year' => '%Y-01-01 00:00:00',
                 ][$option ?? 'day'] . "') AS DATETIME)",
             },
-            Func::AddInterval => self::addInterval($a, $b, (string) $option),
+            Func::AddInterval => $option === 'interval' ? self::addMixed($a, $b) : self::addInterval($a, $b, (string) $option),
+            Func::IntervalOf => $option === 'months' ? "(CAST($a AS DECIMAL(65, 0)) * " . self::SHIFT . ')' : "CAST($a AS DECIMAL(65, 0))",
+            Func::IntervalMonths => self::intervalMonths($a),
+            Func::IntervalTime => self::intervalTime($a),
+            Func::IntervalCompare => IntervalOrder::compare((string) $option, $a, $b, 'DECIMAL(65, 0)', self::monthDays(...)),
             Func::Whole => "CASE WHEN $a = TRUNCATE($a, 0) THEN CAST($a AS SIGNED) ELSE CAST(UUID_TO_BIN(CONCAT('not a whole number of months: ', $a)) AS SIGNED) END",
             Func::Diff => match ($option) {
-                'month', 'quarter', 'year' => WholeMonths::sql(
-                    "((YEAR($a) * 12 + MONTH($a)) - (YEAR($b) * 12 + MONTH($b)))",
-                    $a,
-                    $b,
-                    static fn (string $from, string $months): string => "($from + INTERVAL $months MONTH)",
-                    (string) $option,
-                    'DIV',
-                ),
+                'month', 'quarter', 'year' => WholeMonths::diff(self::months($b, $a), (string) $option, 'DIV'),
+                'interval' => IntervalOrder::period($b, $a, self::months(...), static fn (string $later, string $earlier, string $months): string
+                    => "TIMESTAMPDIFF(MICROSECOND, ($earlier + INTERVAL $months MONTH), $later)", 'DECIMAL(65, 0)'),
                 default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed; MICROSECOND: exact
             },
             Func::DayOfWeek => "(WEEKDAY($a) + 1)",
@@ -520,6 +536,48 @@ final class MySqlDialect implements Dialect
         return "CASE JSON_TYPE($json) WHEN 'OBJECT' THEN 'object' WHEN 'ARRAY' THEN 'array' WHEN 'STRING' THEN 'string'"
             . " WHEN 'BOOLEAN' THEN 'boolean' WHEN 'NULL' THEN 'null' WHEN 'INTEGER' THEN 'number' WHEN 'UNSIGNED INTEGER' THEN 'number'"
             . " WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER(JSON_TYPE($json)) END";
+    }
+
+    /** The months of a mixed interval's number. */
+    private static function intervalMonths(string $code): string
+    {
+        // exact: a parameter would otherwise be read as a float
+        return "CAST(ROUND(CAST($code AS DECIMAL(65, 0)) / " . self::SHIFT . ') AS SIGNED)';
+    }
+
+    /** The microseconds of a mixed interval's number. */
+    private static function intervalTime(string $code): string
+    {
+        return "CAST(CAST($code AS DECIMAL(65, 0)) - ROUND(CAST($code AS DECIMAL(65, 0)) / " . self::SHIFT . ') * ' . self::SHIFT . ' AS SIGNED)';
+    }
+
+    /** date + (months, time): months first going forward, time first going back — so it can be taken back (docs/intervals.md). */
+    private static function addMixed(string $date, string $code): string
+    {
+        $time = static fn (string $d): string => "($d + INTERVAL iv.s MICROSECOND)";
+
+        return '(SELECT CASE WHEN iv.m >= 0 THEN ' . $time(self::addInterval($date, 'iv.m', 'month'))
+            . ' ELSE ' . self::addInterval($time($date), 'iv.m', 'month') . ' END'
+            . ' FROM (SELECT ' . self::intervalMonths($code) . ' AS m, ' . self::intervalTime($code) . ' AS s) AS iv)';
+    }
+
+    /** Days from $start to $months months after it ($months below 4800): a date written in the text. */
+    private static function monthDays(string $start, string $months): string
+    {
+        return "DATEDIFF(DATE '$start' + INTERVAL $months MONTH, DATE '$start')";
+    }
+
+    /** Whole months from $from to $to, the day kept (WholeMonths): an integer. */
+    public static function months(string $from, string $to): string
+    {
+        return WholeMonths::months(
+            $from,
+            $to,
+            static fn (string $a, string $b): string => "((YEAR($b) * 12 + MONTH($b)) - (YEAR($a) * 12 + MONTH($a)))",
+            static fn (string $d): string => "TIMESTAMPDIFF(MICROSECOND, DATE_FORMAT($d, '%Y-%m-01'), $d)",
+            static fn (string $d): string => "DAY($d)",
+            static fn (string $d, string $n): string => "($d + INTERVAL $n MONTH)",
+        );
     }
 
     /**

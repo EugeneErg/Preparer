@@ -80,6 +80,7 @@ use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\MonthsType;
 use EugeneErg\Preparer\Type\DurationType;
+use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
 
@@ -900,6 +901,12 @@ final class Builder
             $this->canonical($op, "x LIKE_REGEX 'pattern' [FLAG 'i'], or NOT (…)");
         }
 
+        $mixed = $this->mixedComparison($op->value, $left, $right);
+
+        if ($mixed !== null) {
+            return $mixed;
+        }
+
         return match ($op->value) {
             '~', '~*' => new Call(Func::RegexMatch, SqlType::Boolean, $op->value === '~' ? 'c' : 'i', $left, $right),
             '!~', '!~*' => new Not(new Call(Func::RegexMatch, SqlType::Boolean, $op->value === '!~' ? 'c' : 'i', $left, $right)),
@@ -910,6 +917,32 @@ final class Builder
             '>' => new Greater($left, $right),
             default => new GreaterOrEquals($left, $right),
         };
+    }
+
+    /**
+     * A comparison where months meet time (docs/intervals.md): equal by parts; greater or less when so after any
+     * date, NULL when it depends on the date. Null when not such a comparison.
+     */
+    private function mixedComparison(string $op, Expression $left, Expression $right): ?Expression
+    {
+        $a = AbstractType::of($left);
+        $b = AbstractType::of($right);
+
+        if (!self::isInterval($a) || !self::isInterval($b) || ($a::class === $b::class && !$a instanceof IntervalType)) {
+            return null;
+        }
+
+        $a = $a instanceof IntervalType ? $a : new IntervalType(IntervalType::code($a));
+
+        return (match ($op) {
+            '=' => $a->equals($b),
+            '<>', '!=' => $a->notEquals($b),
+            '<' => $a->less($b),
+            '<=' => $a->lessOrEquals($b),
+            '>' => $a->greater($b),
+            '>=' => $a->greaterOrEquals($b),
+            default => null,
+        })?->expression;
     }
 
     private function predicate(Node $node, Expression $left, Scope $scope): Expression
@@ -1008,7 +1041,7 @@ final class Builder
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
-            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3],
+            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1038,6 +1071,8 @@ final class Builder
             'sign', 'grouping' => $call(Func::from($name), SqlType::Integer, ...$arguments),
             'date_trunc' => new Call(Func::DateTrunc, SqlType::DateTime, $this->unit($node, $first)->value, $arguments[1]),
             'date_diff' => $this->diff($node, $this->unit($node, $first)->value, $arguments[2], $arguments[1]),
+            // ours: to − from as months and time (docs/intervals.md); not PostgreSQL's age(), which counts otherwise
+            'date_interval' => new Call(Func::Diff, SqlType::Interval, 'interval', $arguments[1], $arguments[0]),
             'jsonb_typeof', 'json_typeof' => (new JsonType($this->json($node, $first)))->kind()->expression,
             'regexp_like' => new Call(Func::RegexMatch, SqlType::Boolean, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
             'regexp_substr' => new Call(Func::RegexSubstr, SqlType::String, $this->caseFlag($node, $arguments[2] ?? null), $arguments[0], $arguments[1]),
@@ -1249,7 +1284,7 @@ final class Builder
             SqlType::Json, SqlType::Unknown => $value,
             SqlType::String => new Call(Func::Cast, SqlType::String, SqlType::String->value, $value),
             SqlType::DateTime => throw $this->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
-            SqlType::Months, SqlType::Duration => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
+            SqlType::Months, SqlType::Duration, SqlType::Interval => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
         };
     }
 
@@ -1427,12 +1462,31 @@ final class Builder
         $b = AbstractType::of($right);
 
         try {
-            if ($a instanceof DateTimeType && ($b instanceof MonthsType || $b instanceof DurationType) && in_array($op, ['+', '-'], true)) {
+            if ($a instanceof DateTimeType && ($b instanceof MonthsType || $b instanceof DurationType || $b instanceof IntervalType) && in_array($op, ['+', '-'], true)) {
                 return ($op === '+' ? $a->plus($b) : $a->minus($b))->expression;
             }
 
-            if (($a instanceof MonthsType || $a instanceof DurationType) && $b instanceof DateTimeType && $op === '+') {
+            if (($a instanceof MonthsType || $a instanceof DurationType || $a instanceof IntervalType) && $b instanceof DateTimeType && $op === '+') {
                 return $b->plus($a)->expression;
+            }
+
+            // months and time meet, or a mixed interval: a mixed interval
+            if (self::isInterval($a) && self::isInterval($b) && ($a instanceof IntervalType || $b instanceof IntervalType || $a::class !== $b::class) && in_array($op, ['+', '-'], true)) {
+                $mixed = $a instanceof IntervalType ? $a : new IntervalType(IntervalType::code($a));
+
+                return ($op === '+' ? $mixed->plus($b) : $mixed->minus($b))->expression;
+            }
+
+            if ($a instanceof IntervalType) {
+                return match (true) {
+                    $b instanceof NumericType && $op === '*' => $a->times($b)->expression,
+                    $op === '/' => throw $this->error($at, 'A mixed interval is not divided: half of 1 month 1 day has no answer.'),
+                    default => throw $this->intervalMistake($at, $a, $op, $b),
+                };
+            }
+
+            if ($a instanceof NumericType && $b instanceof IntervalType && $op === '*') {
+                return $b->times($a)->expression;
             }
 
             if ($a instanceof DateTimeType && $b instanceof DateTimeType && $op === '-') {
@@ -1465,7 +1519,7 @@ final class Builder
                 return $b->times($a)->expression;
             }
 
-            if ($b instanceof MonthsType || $b instanceof DurationType) {
+            if ($b instanceof MonthsType || $b instanceof DurationType || $b instanceof IntervalType) {
                 throw $this->intervalMistake($at, $a, $op, $b);
             }
 
@@ -1473,6 +1527,12 @@ final class Builder
         } catch (\InvalidArgumentException $e) {
             throw $this->error($at, $e->getMessage());
         }
+    }
+
+    /** @phpstan-assert-if-true MonthsType|DurationType|IntervalType $type */
+    private static function isInterval(AbstractType $type): bool
+    {
+        return $type instanceof MonthsType || $type instanceof DurationType || $type instanceof IntervalType;
     }
 
     private function intervalMistake(Node $at, AbstractType $a, string $op, AbstractType $b): SyntaxException
@@ -1558,7 +1618,8 @@ final class Builder
             $interval = $this->intervalOf($child);
 
             // INTERVAL '2' DAY next to a date: a number of that unit; other intervals are values, below
-            if ($interval !== null && ($result === null || !in_array($op, ['+', '-'], true) || $interval->get('toUnit') !== null || $this->intervalAmountIsFraction($interval))) {
+            if ($interval !== null && ($result === null || !in_array($op, ['+', '-'], true) || $interval->get('toUnit') !== null || $this->intervalAmountIsFraction($interval)
+                || in_array($result->sqlType(), [SqlType::Months, SqlType::Duration, SqlType::Interval], true))) {
                 $interval = null;
             }
 

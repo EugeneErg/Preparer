@@ -67,6 +67,7 @@ final class PostgresDialect implements Dialect
             SqlType::Json => 'jsonb',
             SqlType::Months => 'integer',
             SqlType::Duration => 'bigint',
+            SqlType::Interval => 'numeric',
         };
     }
 
@@ -152,6 +153,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Json => $type->verbatim ? 'json' : 'jsonb',
             TypeKind::Months => 'interval year to month',
             TypeKind::Duration => 'interval day to second(6)',
+            TypeKind::Interval => 'interval',
             TypeKind::Uuid => 'uuid',
             TypeKind::Bytes => 'bytea',
             TypeKind::Year => 'smallint',
@@ -186,6 +188,9 @@ final class PostgresDialect implements Dialect
             // an interval is a number in queries, as in MySQL: months, microseconds
             TypeKind::Months => "CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS integer)",
             TypeKind::Duration => "CAST(EXTRACT(EPOCH FROM $sql) * 1000000 AS bigint)",
+            // months · 10²⁰ + microseconds; a day of its own (from elsewhere) is 24 hours, as ours
+            TypeKind::Interval => "(CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS numeric) * " . self::SHIFT
+                . " + ROUND((EXTRACT(EPOCH FROM $sql) - (EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql)) * 2592000) * 1000000))",
             default => $sql,
         };
     }
@@ -197,6 +202,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
+            TypeKind::Interval => '(' . self::intervalMonths($sql) . " * INTERVAL '1 month' + " . self::intervalTime($sql) . " * INTERVAL '1 microsecond')",
             default => $sql,
         };
     }
@@ -356,18 +362,17 @@ final class PostgresDialect implements Dialect
             // SUBSTRING(text, ?, ?) with untyped parameters is the regular-expression form: FROM … FOR … is not
             Func::Substring => "SUBSTRING($a FROM CAST($b AS integer)" . (isset($args[2]) ? ' FOR CAST(' . $args[2] . ' AS integer)' : '') . ')',
             Func::DateTrunc => "DATE_TRUNC('" . $option . "', $a)",
-            Func::AddInterval => self::addInterval($a, $b, (string) $option),
+            Func::AddInterval => $option === 'interval' ? self::addMixed($a, $b) : self::addInterval($a, $b, (string) $option),
+            Func::IntervalOf => $option === 'months' ? "(CAST($a AS numeric) * " . self::SHIFT . ')' : "CAST($a AS numeric)",
+            Func::IntervalMonths => self::intervalMonths($a),
+            Func::IntervalTime => self::intervalTime($a),
+            Func::IntervalCompare => IntervalOrder::compare((string) $option, $a, $b, 'numeric', self::monthDays(...)),
             Func::Whole => "CASE WHEN CAST($a AS numeric) = TRUNC(CAST($a AS numeric)) THEN CAST($a AS bigint) ELSE CAST('not a whole number of months: ' || CAST($a AS text) AS bigint) END",
             Func::Diff => match ($option) {
-                'month', 'quarter', 'year' => WholeMonths::sql(
-                    "CAST((EXTRACT(YEAR FROM $a) * 12 + EXTRACT(MONTH FROM $a)) - (EXTRACT(YEAR FROM $b) * 12 + EXTRACT(MONTH FROM $b)) AS integer)",
-                    $a,
-                    $b,
-                    static fn (string $from, string $months): string => "($from + $months * INTERVAL '1 month')",
-                    (string) $option,
-                    '/',
-                ),
+                'month', 'quarter', 'year' => WholeMonths::diff(self::months($b, $a), (string) $option, '/'),
                 'microsecond' => "CAST(EXTRACT(EPOCH FROM ($a - $b)) * 1000000 AS bigint)",
+                'interval' => IntervalOrder::period($b, $a, self::months(...), static fn (string $later, string $earlier, string $months): string
+                    => "CAST(EXTRACT(EPOCH FROM ($later - ($earlier + $months * INTERVAL '1 month'))) * 1000000 AS bigint)", 'numeric'),
                 default => "CAST(TRUNC(EXTRACT(EPOCH FROM ($a - $b)) / " . ['second' => 1, 'minute' => 60, 'hour' => 3600, 'day' => 86400, 'week' => 604800][$option ?? 'second'] . ') AS bigint)',
             },
             Func::DayOfWeek => "CAST(EXTRACT(ISODOW FROM $a) AS integer)",
@@ -411,6 +416,49 @@ final class PostgresDialect implements Dialect
     public function typedValue(string $sql, SqlType $type): string
     {
         return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;
+    }
+
+    private const SHIFT = '100000000000000000000';
+
+    /** The months of a mixed interval's number. */
+    private static function intervalMonths(string $code): string
+    {
+        return "CAST(ROUND(CAST($code AS numeric) / " . self::SHIFT . ') AS integer)';
+    }
+
+    /** The microseconds of a mixed interval's number. */
+    private static function intervalTime(string $code): string
+    {
+        return "CAST(CAST($code AS numeric) - ROUND(CAST($code AS numeric) / " . self::SHIFT . ') * ' . self::SHIFT . ' AS bigint)';
+    }
+
+    /** date + (months, time): months first going forward, time first going back — so it can be taken back (docs/intervals.md). */
+    private static function addMixed(string $date, string $code): string
+    {
+        $time = static fn (string $d): string => "($d + iv.s * INTERVAL '1 microsecond')";
+
+        return '(SELECT CASE WHEN iv.m >= 0 THEN ' . $time(self::addInterval($date, 'iv.m', 'month'))
+            . ' ELSE ' . self::addInterval($time($date), 'iv.m', 'month') . ' END'
+            . ' FROM (SELECT ' . self::intervalMonths($code) . ' AS m, ' . self::intervalTime($code) . ' AS s) AS iv)';
+    }
+
+    /** Days from $start to $months months after it ($months below 4800): a date written in the text. */
+    private static function monthDays(string $start, string $months): string
+    {
+        return "(CAST(DATE '$start' + CAST($months AS integer) * INTERVAL '1 month' AS date) - DATE '$start')";
+    }
+
+    /** Whole months from $from to $to, the day kept (WholeMonths): an integer. */
+    public static function months(string $from, string $to): string
+    {
+        return WholeMonths::months(
+            $from,
+            $to,
+            static fn (string $a, string $b): string => "CAST((EXTRACT(YEAR FROM $b) * 12 + EXTRACT(MONTH FROM $b)) - (EXTRACT(YEAR FROM $a) * 12 + EXTRACT(MONTH FROM $a)) AS integer)",
+            static fn (string $d): string => "($d - DATE_TRUNC('month', $d))",
+            static fn (string $d): string => "EXTRACT(DAY FROM $d)",
+            static fn (string $d, string $n): string => "($d + $n * INTERVAL '1 month')",
+        );
     }
 
     /**

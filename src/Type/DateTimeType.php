@@ -90,7 +90,7 @@ final readonly class DateTimeType extends AbstractType
      * Months keep the day, as the standard does: a day the month lacks (January 31 + 1 month) fails instead of
      * moving, so minus() of the same gives the date back. A duration is exact, a day is 24 hours.
      */
-    public function plus(NumericType|MonthsType|DurationType|DateInterval|int $amount, ?TimeUnit $unit = null): self
+    public function plus(NumericType|MonthsType|DurationType|IntervalType|DateInterval|int $amount, ?TimeUnit $unit = null): self
     {
         [$count, $unit] = self::interval($amount, $unit);
 
@@ -98,13 +98,23 @@ final readonly class DateTimeType extends AbstractType
     }
 
     /** Earlier by $amount units or by an interval: the inverse of plus(). */
-    public function minus(NumericType|MonthsType|DurationType|DateInterval|int $amount, ?TimeUnit $unit = null): self
+    public function minus(NumericType|MonthsType|DurationType|IntervalType|DateInterval|int $amount, ?TimeUnit $unit = null): self
     {
         [$count, $unit] = self::interval($amount, $unit);
 
         $negative = $count instanceof Literal && is_int($count->value) ? new Literal(-$count->value, $count->type) : new Minus(new Literal(0), $count);
 
         return new self(new Call(Func::AddInterval, SqlType::DateTime, $unit, $this->expression, $negative));
+    }
+
+    /**
+     * This minus $other as months and time (docs/intervals.md): whole months that keep the day and do not pass
+     * this, then the time left; $other->plus($this->intervalSince($other)) is this. January 31 → March 30 is
+     * 0 months 58 days (no whole month from January 31 lands on a day before March 30).
+     */
+    public function intervalSince(self|DateTimeInterface $other): IntervalType
+    {
+        return new IntervalType(new Call(Func::Diff, SqlType::Interval, 'interval', $this->expression, $this->operand($other)));
     }
 
     /** This minus $other, exactly, as a duration: $other->plus($this->since($other)) is this. */
@@ -114,16 +124,21 @@ final readonly class DateTimeType extends AbstractType
     }
 
     /** @return array{Expression, string} the number and its unit (month, microsecond for intervals) */
-    private static function interval(NumericType|MonthsType|DurationType|DateInterval|int $amount, ?TimeUnit $unit): array
+    private static function interval(NumericType|MonthsType|DurationType|IntervalType|DateInterval|int $amount, ?TimeUnit $unit): array
     {
-        if ($amount instanceof MonthsType || $amount instanceof DurationType || $amount instanceof DateInterval) {
+        if ($amount instanceof MonthsType || $amount instanceof DurationType || $amount instanceof IntervalType || $amount instanceof DateInterval) {
             if ($unit !== null) {
                 throw new InvalidArgumentException('An interval has its own unit: plus($interval), without a TimeUnit.');
             }
 
             $value = $amount instanceof DateInterval ? new Literal($amount) : $amount->expression;
+            $value = $value instanceof Literal && $value->type === SqlType::Interval ? IntervalType::literal($amount instanceof DateInterval ? $amount : new DateInterval('PT0S')) : $value;
 
-            return [$value, $value->sqlType() === SqlType::Months ? 'month' : 'microsecond'];
+            return [$value, match ($value->sqlType()) {
+                SqlType::Months => 'month',
+                SqlType::Interval => 'interval',
+                default => 'microsecond',
+            }];
         }
 
         return [

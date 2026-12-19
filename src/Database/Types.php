@@ -48,6 +48,7 @@ final class Types
             SqlType::DateTime => new DateTimeImmutable((string) $value),
             SqlType::Months => Intervals::months((int) $value),
             SqlType::Duration => Intervals::duration((int) $value),
+            SqlType::Interval => Intervals::mixed(self::whole((string) $value)),
             SqlType::Unknown => $value,
         };
     }
@@ -58,5 +59,11 @@ final class Types
         $text = rtrim(rtrim(sprintf('%.15F', $value), '0'), '.');
 
         return $text === '-0' ? '0' : $text;
+    }
+
+    /** A whole number some driver wrote with a fraction (DECIMAL with a scale): its digits. */
+    private static function whole(string $value): string
+    {
+        return explode('.', $value)[0];
     }
 }

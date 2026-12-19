@@ -25,6 +25,8 @@ enum TypeKind
     case Months;
     /** An interval of microseconds, a day of 24 hours (the standard's DAY TO SECOND). */
     case Duration;
+    /** Months and time at once (docs/intervals.md). */
+    case Interval;
     case Uuid;
     /** A year, 1901…2155 (and 0, as MySQL keeps it). */
     case Year;

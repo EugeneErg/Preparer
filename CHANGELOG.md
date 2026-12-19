@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Mixed intervals** of months and time (docs/intervals.md): `Column::interval()`, `IntervalType`, a `DateInterval` with both; months plus a duration make one. Added to a date months first going forward and time first going back, so it can always be taken back; added and multiplied by parts; equal by parts; compared after any date — NULL when it depends on the date (1 month > 30 days). `$d->intervalSince($other)` / `date_interval(other, d)`: whole months, then the time left. Stored as PostgreSQL's `interval`, in MySQL as checked text.
+- **Changed:** `diff()` by months, quarters and years counts the months that keep the day and do not pass the date: January 31 → February 28 is 0 months (was 1), so `plus()` of what it counts always works.
+
 - **Intervals of the SQL standard**: `Column::months()` (YEAR TO MONTH) and `Column::duration()` (DAY TO SECOND, a day of 24 hours), `DateInterval` in PHP both ways; compared, added, multiplied and divided within a family (months stay whole); `Sql::months()`, `Sql::seconds()`; `$date->plus($interval)`, `$date->since($other)` (an exact duration). In the string syntax `INTERVAL '1-2' YEAR TO MONTH`, `INTERVAL '3 04:05:06' DAY TO SECOND`, `d1 - d2`, `interval * n`. Stored as PostgreSQL's intervals, in MySQL as numbers with a CHECK of ours: docs/functions.md.
 - **Changed:** adding months keeps the day, as the standard does: a day the month lacks (January 31 + 1 month) fails instead of giving February 28, so taking the months away always gives the date back. `diff()` counts as before; its description no longer claims to be PHP's.
 

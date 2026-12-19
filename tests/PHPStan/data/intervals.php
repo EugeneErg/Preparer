@@ -13,11 +13,15 @@ function intervals(): void
         'term' => Column::months(),
         'pause' => Column::duration(),
         'at' => Column::timestamp(),
+        'span' => Column::interval(),
     ]);
 
     $t->term->times(2)->greater(new DateInterval('P1Y'));
     $t->pause->divide(new DateInterval('PT1H'))->round(2);
     $t->at->plus($t->term)->since($t->at)->toSeconds();
-    $t->term->plus($t->pause); // error
+    $t->term->plus($t->pause)->greater(new DateInterval('P30D'))->not();
+    $t->at->plus($t->span)->intervalSince($t->at)->times(2)->months()->toMonths();
+    $t->term->plus($t->pause)->divide(2); // error
+    $t->span->lower(); // error
     $t->term->lower(); // error
 }
