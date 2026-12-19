@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The string syntax has one spelling per operation** (docs/syntax.md, C5): the standard's, else PostgreSQL's, else ours. New: `OFFSET n ROWS FETCH FIRST n ROWS ONLY`, `LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)`, `EVERY` / `SOME`, `LIKE_REGEX … FLAG`, `SUBSTRING_REGEX`, `TRANSLATE_REGEX`, `TRIM(LEADING | TRAILING FROM x)`, `INTERVAL '1' DAY`, `date_diff('unit', from, to)`, `SET DATA TYPE`. Refused with the spelling to write: `LIMIT`, `!=`, `::`, `~`, `REGEXP`, `string_agg`, `group_concat`, `bool_and`, `length`, `substr`, `now()`, `rand()`, `datediff`, `timestampdiff`, `INTERVAL 1 DAY`, backticks, type synonyms (`int`, `bool`, `timestamptz`, `datetime`…), `AUTO_INCREMENT`, `IDENTIFIED BY`, `ACCOUNT LOCK`, `RENAME USER`. Text a database wrote (a view read back, a DEFAULT, a CHECK) keeps its own spellings.
+
 - JSON paths of the standard in objects by steps, not a string: `->path('user', 'age')->value(SqlType::Integer)`, `->path(…)->exists()`, `->path(…)->strict()`; the string `'$.user.age'` stays in `JSON_VALUE(…)` of the string syntax.
 
 - JSON by the SQL standard: `JSON_VALUE(… RETURNING integer ERROR ON ERROR)`, `JSON_EXISTS`, `->isJson()` / `IS JSON [OBJECT | ARRAY | SCALAR]`, lax and strict paths. In the string syntax PostgreSQL's `->`, `::numeric`, `::boolean`, `jsonb_typeof`; `->>`, `JSON_EXTRACT` and the like are refused with a hint. **Changed:** `->number()` and `->bool()` mean `::numeric` / `::boolean` of PostgreSQL (JSON null fails), `->string()` is gone (`->path()->value(SqlType::String)`). The string syntax is ours: the standard, then PostgreSQL, then our names (docs/syntax.md, C5).

@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch';
 
     private static ?Grammar $statement = null;
 
@@ -404,8 +404,16 @@ final class SqlGrammar
                 ))),
                 Peg::optional(Peg::node('having', self::kw('having'), Peg::ref('expr'))),
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
-                Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
-                Peg::optional(self::kw('offset'), self::ws(Peg::token('offset', Peg::pattern('\d+')))),
+                Peg::optional(Peg::token('limitWord', self::kw('limit')), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
+                // OFFSET n ROWS FETCH FIRST n ROWS ONLY of the standard
+                Peg::optional(self::kw('offset'), self::ws(Peg::token('offset', Peg::pattern('\d+'))), Peg::optional(self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))))),
+                Peg::optional(
+                    self::kw('fetch'),
+                    self::ws(Peg::token('first', Peg::pattern('(?:first|next)\b', 'i'))),
+                    self::ws(Peg::token('limit', Peg::pattern('\d+'))),
+                    self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))),
+                    self::kw('only'),
+                ),
                 Peg::optional(Peg::ref('lock')),
             ),
             // FOR UPDATE | SHARE | NO KEY UPDATE | KEY SHARE [OF …] [NOWAIT | SKIP LOCKED]
@@ -536,6 +544,7 @@ final class SqlGrammar
                             Peg::node('like', self::kw('like'), Peg::ref('sum')),
                             Peg::node('ilike', self::kw('ilike'), Peg::ref('sum')),
                             Peg::node('regexp', self::ws(Peg::pattern('(?:regexp|rlike)\b', 'i')), Peg::ref('sum')),
+                            Peg::node('likeRegex', self::kw('like_regex'), Peg::ref('sum'), Peg::optional(Peg::node('flag', self::kw('flag'), Peg::ref('sum')))),
                             Peg::node('between', self::kw('between'), Peg::ref('sum'), self::kw('and'), Peg::ref('sum')),
                         ),
                     ),
@@ -561,7 +570,7 @@ final class SqlGrammar
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')))),
                 Peg::node(
                     'call',
-                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|string_agg|group_concat|bool_and|bool_or|every|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|listagg|string_agg|group_concat|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::choice(
                         Peg::token('star', self::sym('*')),
@@ -574,6 +583,15 @@ final class SqlGrammar
                         ),
                     ),
                     self::sym(')'),
+                    // LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)
+                    Peg::optional(Peg::node(
+                        'withinGroup',
+                        self::kw('within'),
+                        self::kw('group'),
+                        self::sym('('),
+                        Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem'))),
+                        self::sym(')'),
+                    )),
                     Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
                 ),
                 // JSON_VALUE(json, 'path' [RETURNING type] [NULL ON EMPTY] ERROR | NULL ON ERROR), JSON_EXISTS(json, 'path' [FALSE ON ERROR])
@@ -605,6 +623,28 @@ final class SqlGrammar
                     self::ws(Peg::token('function', Peg::pattern('(?:json_extract|json_unquote|json_query|json_contains|jsonb?_extract_path(?:_text)?)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
+                    self::sym(')'),
+                ),
+                // TRIM([LEADING | TRAILING | BOTH] FROM x): spaces, as TRIM(x)
+                Peg::node(
+                    'trimFrom',
+                    self::ws(Peg::token('function', Peg::pattern('trim(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::optional(self::ws(Peg::token('side', Peg::pattern('(?:leading|trailing|both)\\b', 'i')))),
+                    self::kw('from'),
+                    Peg::ref('expr'),
+                    self::sym(')'),
+                ),
+                // SUBSTRING_REGEX(pattern [FLAG f] IN x), TRANSLATE_REGEX(pattern [FLAG f] IN x [WITH replacement]) of the standard
+                Peg::node(
+                    'regexFunction',
+                    self::ws(Peg::token('function', Peg::pattern('(?:substring_regex|translate_regex)(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::ref('sum'),
+                    Peg::optional(Peg::node('flag', self::kw('flag'), Peg::ref('sum'))),
+                    self::kw('in'),
+                    Peg::ref('sum'),
+                    Peg::optional(Peg::node('with', self::kw('with'), Peg::ref('sum'))),
                     self::sym(')'),
                 ),
                 // CAST(x AS type)
@@ -679,7 +719,7 @@ final class SqlGrammar
                     'function',
                     self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign'
                         . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|nullif|greatest|least|grouping'
-                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof)(?=\s*\()', 'i'))),
+                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),
