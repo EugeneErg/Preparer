@@ -169,9 +169,10 @@ Two families, each meaning what it means at its source:
 
 | Object | String |
 |---|---|
-| `->value('$.user.age', SqlType::Integer)` | `JSON_VALUE(doc, '$.user.age' RETURNING integer ERROR ON ERROR)` |
-| `->value('$.user.age', SqlType::Integer, nullOnError: true)` | `… NULL ON ERROR` |
-| `->exists('$.user.tags')` | `JSON_EXISTS(doc, '$.user.tags')` (FALSE ON ERROR) |
+| `->path('user', 'age')->value(SqlType::Integer)` | `JSON_VALUE(doc, '$.user.age' RETURNING integer ERROR ON ERROR)` |
+| `->path('user', 'age')->value(SqlType::Integer, nullOnError: true)` | `… NULL ON ERROR` |
+| `->path('user', 'age')->strict()->value(…)` | `JSON_VALUE(doc, 'strict $.user.age' …)` |
+| `->path('user', 'tags')->exists()` | `JSON_EXISTS(doc, '$.user.tags')` (FALSE ON ERROR) |
 | `$t->text->isJson(JsonShape::Object)` | `text IS JSON OBJECT` (`VALUE`, `ARRAY`, `SCALAR`) |
 
 JSON_VALUE converts as the standard casts: a string of digits is a number (`"18"` → 18), `"true"` a boolean,
@@ -181,7 +182,9 @@ an object or array, a value that does not convert fails — "JSON_VALUE: an arra
 with NULL ON ERROR. ON ERROR is written in the string: the standard's default, NULL, would hide what is wrong.
 Numbers are read to 30 digits after the point and below 10^35 in absolute value — what MySQL's DECIMAL holds.
 
-Paths: `$`, members `.name` and `."any name"`, elements `[0]`; `lax` (the default) or `strict`. In a lax path
+In objects a path is its steps — keys and indexes, as in `->get()`; the string `'$.user.age'` is the standard's
+path language and lives only in the string syntax. There: `$` (the value itself), members `.name` and
+`."any name"`, elements `[0]`; `lax` (the default) or `strict`. In a lax path
 a member of an array is the member of each of its elements, `[0]` of what is not an array is that value,
 what is missing is no value. Strict paths are PostgreSQL's (E15 in MySQL: it cannot tell their errors apart).
 Wildcards, filters, `last` and item methods are refused.
