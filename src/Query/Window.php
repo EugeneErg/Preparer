@@ -48,9 +48,9 @@ final readonly class Window
         );
     }
 
-    public function orderBy(AbstractType $value, bool $desc = false): self
+    public function orderBy(AbstractType $value, bool $desc = false, ?\EugeneErg\Preparer\Enum\Nulls $nulls = null): self
     {
-        return new self($this->context, $this->partition, [...$this->order, new Order($value->expression, $desc)], $this->frame);
+        return new self($this->context, $this->partition, [...$this->order, new Order($value->expression, $desc, $nulls)], $this->frame);
     }
 
     /**
@@ -218,7 +218,7 @@ final readonly class Window
             static fn (Expression $e): string => (string) $e->identity(),
             $this->partition,
         )) . '; ' . implode(', ', array_map(
-            static fn (Order $o): string => $o->value->identity() . ($o->descending ? ' desc' : ''),
+            static fn (Order $o): string => $o->identity(),
             $this->order,
         )) . '; ' . ($this->frame === null ? '' : implode(' ', array_map(static fn ($p): string => var_export($p, true), $this->frame))) . ')';
     }

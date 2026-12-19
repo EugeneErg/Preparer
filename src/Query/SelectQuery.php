@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -252,10 +253,11 @@ final class SelectQuery implements Source, Statement
         return new NumericType(new Call(Func::Grouping, SqlType::Integer, null, $value->expression));
     }
 
-    public function orderBy(AbstractType $value, bool $desc = false): self
+    /** NULLs, unless $nulls says otherwise, are greater than any value: last ascending, first descending. */
+    public function orderBy(AbstractType $value, bool $desc = false, ?Nulls $nulls = null): self
     {
         $this->assertOwn();
-        $this->orderBy[] = new Order($value->expression, $desc);
+        $this->orderBy[] = new Order($value->expression, $desc, $nulls);
 
         return $this;
     }
@@ -335,12 +337,12 @@ final class SelectQuery implements Source, Statement
      * The values joined by $separator, in the order given by $orderBy (values, or [value, true] for
      * descending); NULLs skipped, NULL over no rows. MySQL's 1024-byte limit is lifted for the statement.
      *
-     * @param list<AbstractType|array{AbstractType, bool}> $orderBy
+     * @param list<AbstractType|array{AbstractType, bool}|array{AbstractType, bool, Nulls}> $orderBy
      */
     public function stringAgg(StringType $value, string $separator = ',', array $orderBy = [], bool $distinct = false, ?BooleanType $filter = null): StringType
     {
         $order = array_map(
-            static fn (AbstractType|array $o): Order => is_array($o) ? new Order($o[0]->expression, $o[1]) : new Order($o->expression),
+            static fn (AbstractType|array $o): Order => is_array($o) ? new Order($o[0]->expression, $o[1], $o[2] ?? null) : new Order($o->expression),
             $orderBy,
         );
 

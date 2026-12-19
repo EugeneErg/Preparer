@@ -8,6 +8,7 @@ use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
 use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
@@ -222,6 +223,14 @@ final class Builder
         };
     }
 
+    /** NULLS FIRST / NULLS LAST of an order item; null when not said. */
+    public function nulls(Node $item): ?Nulls
+    {
+        $nulls = $item->get('nulls');
+
+        return $nulls instanceof Token ? Nulls::from(strtolower((string) preg_replace('/^nulls\s+/i', '', trim($nulls->value)))) : null;
+    }
+
     /** OFFSET n ROWS FETCH FIRST n ROWS ONLY: the standard's one spelling; LIMIT and a bare OFFSET are refused. */
     private function paging(Node $node): void
     {
@@ -309,6 +318,7 @@ final class Builder
             $query->orderBy(
                 AbstractType::of($this->expr($this->nodes($order)[0], $scope)),
                 $direction instanceof Token && strtolower($direction->value) === 'desc',
+                $this->nulls($order),
             );
         }
 
@@ -1454,7 +1464,7 @@ final class Builder
                 'order' => $order = array_map(function (Node $item) use ($scope): Order {
                     $direction = $item->get('direction');
 
-                    return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc');
+                    return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->nulls($item));
                 }, $this->all($part, 'orderItem')),
                 'frame' => $frame = $this->frame($part),
                 default => $arguments[] = $part,
@@ -1572,7 +1582,7 @@ final class Builder
             $order = array_map(function (Node $item) use ($scope): Order {
                 $direction = $item->get('direction');
 
-                return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc');
+                return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->nulls($item));
             }, $within === null ? [] : $this->all($this->first($within, 'order', false), 'orderItem'));
 
             return new StringAgg($query, $value ?? throw $this->error($node, 'LISTAGG needs a value.'), $text->value, $order, $distinct, $filter);
@@ -1589,7 +1599,7 @@ final class Builder
             $order = array_map(function (Node $item) use ($scope): Order {
                 $direction = $item->get('direction');
 
-                return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc');
+                return new Order($this->expr($this->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->nulls($item));
             }, $this->all($this->first($node, 'order', false), 'orderItem'));
 
             return new StringAgg($query, $value ?? throw $this->error($node, 'STRING_AGG needs a value.'), $text->value, $order, $distinct, $filter);

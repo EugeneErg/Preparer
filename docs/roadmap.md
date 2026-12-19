@@ -14,7 +14,7 @@
 ## Отложено
 
 - **Логика NULL.** Сделать `=` NULL-безопасным везде и строгими `IN` / `NOT IN`, если ловушка `NOT IN` с NULL кого-то укусит на практике. Помнить: в PostgreSQL `IS NOT DISTINCT FROM` не использует обычный индекс. Решено 2026-12-18: пока не усложнять; есть `every()/some()` и `same()`.
-- **Порядок NULL в ORDER BY.** PostgreSQL ставит NULL в конец при ASC, MySQL — в начало: один и тот же запрос даёт разный порядок. Привести к одному (например, NULLS LAST для ASC, как в PostgreSQL; в MySQL — `x IS NULL, x`).
+- ~~Порядок NULL в ORDER BY~~ — как в PostgreSQL в обеих, `NULLS FIRST / LAST` стандарта: docs/queries.md, §8.
 
 - Права на последовательности, функции и схемы (USAGE/CREATE); на базу целиком; чтение прав (кто что может).
 
