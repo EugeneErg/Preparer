@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fixed: `connectionLimit(0)` meant no connections in PostgreSQL and no limit in MySQL. A limit is now at least 1 or null (none); 0 and negative numbers are refused — no connections at all is `canLogin(false)`. In the string syntax no limit is `CONNECTION LIMIT NULL`, as null in objects (PostgreSQL's -1 is refused with a hint).
+- Fixed: `connectionLimit(0)` meant no connections in PostgreSQL and no limit in MySQL. A limit is now at least 1 or null (none); 0 and negative numbers are refused — no connections at all is `canLogin(false)`. In the string syntax a limit is taken off by `ALTER USER … CONNECTION LIMIT NULL`, as null in objects (PostgreSQL's -1 is refused with a hint); a new user has none unless given one, so `CREATE USER … CONNECTION LIMIT NULL` is refused.
 
 - **The string syntax has one spelling per operation** (docs/syntax.md, C5): the standard's, else PostgreSQL's, else ours. New: `OFFSET n ROWS FETCH FIRST n ROWS ONLY`, `LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)`, `EVERY` / `SOME`, `LIKE_REGEX … FLAG`, `SUBSTRING_REGEX`, `TRANSLATE_REGEX`, `TRIM(LEADING | TRAILING FROM x)`, `INTERVAL '1' DAY`, `date_diff('unit', from, to)`, `SET DATA TYPE`. Refused with the spelling to write: `LIMIT`, `!=`, `::`, `~`, `REGEXP`, `string_agg`, `group_concat`, `bool_and`, `length`, `substr`, `now()`, `rand()`, `datediff`, `timestampdiff`, `INTERVAL 1 DAY`, backticks, type synonyms (`int`, `bool`, `timestamptz`, `datetime`…), `AUTO_INCREMENT`, `IDENTIFIED BY`, `ACCOUNT LOCK`, `RENAME USER`. Text a database wrote (a view read back, a DEFAULT, a CHECK) keeps its own spellings.
 

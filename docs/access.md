@@ -18,7 +18,7 @@ $db->execute(new DropUser([$bob, $app], ifExists: true));
 |---|---|---|
 | пользователь / роль | `CREATE ROLE … LOGIN` / `NOLOGIN` | `CREATE USER` / `CREATE ROLE` |
 | `ifNotExists` | блок `DO` с проверкой `pg_roles` (своего IF NOT EXISTS нет) | `IF NOT EXISTS` |
-| `connectionLimit` (от 1; null — без ограничения; 0 и меньше — ошибка: 0 в PostgreSQL запрещает вход, в MySQL снимает предел — запрет входа это `canLogin(false)`) | `CONNECTION LIMIT n` (`-1` — без ограничения; строкой у нас — `CONNECTION LIMIT NULL`) | `MAX_USER_CONNECTIONS` (`0` — без ограничения) |
+| `connectionLimit` (от 1; null — без ограничения; 0 и меньше — ошибка: 0 в PostgreSQL запрещает вход, в MySQL снимает предел — запрет входа это `canLogin(false)`) | `CONNECTION LIMIT n` (`-1` — без ограничения; строкой у нас — не указывать в `CREATE`, `CONNECTION LIMIT NULL` в `ALTER`) | `MAX_USER_CONNECTIONS` (`0` — без ограничения) |
 | `canLogin(false)` | `NOLOGIN` | `ACCOUNT LOCK` — в обоих права остаются, входить нельзя |
 | `validUntil` | `VALID UNTIL` — после даты войти нельзя | E15: истечение пароля в MySQL всё равно пускает сменить его |
 | `superuser` | `SUPERUSER` | E15 |

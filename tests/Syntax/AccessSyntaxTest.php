@@ -105,6 +105,7 @@ final class AccessSyntaxTest extends TestCase
             'NOLOGIN for no connections' => 'ALTER USER bob CONNECTION LIMIT 0',
             'at least 1, or NULL for none' => 'ALTER USER bob CONNECTION LIMIT -5',
             'Write CONNECTION LIMIT NULL' => 'ALTER USER bob CONNECTION LIMIT -1',
+            'Write no CONNECTION LIMIT' => 'CREATE USER bob CONNECTION LIMIT NULL',
             'Write ALTER USER name RENAME TO new_name' => 'RENAME USER bob TO robert',
         ] as $message => $sql) {
             try {
