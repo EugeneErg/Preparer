@@ -70,6 +70,7 @@ use EugeneErg\Preparer\Query\OnConflict;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
@@ -1235,7 +1236,7 @@ final class Compilation
 
         if ($window->order !== []) {
             $over[] = 'ORDER BY ' . implode(', ', array_map(
-                fn (Order $o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+                fn (Order $o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
                 $window->order,
             ));
         }
@@ -1387,7 +1388,7 @@ final class Compilation
             $root = $this->root ?? $this;
             $root->longConcat = true;
             $order = array_map(
-                fn (Order $o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+                fn (Order $o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
                 $aggregate->order,
             );
             $sql = $this->dialect->stringAgg($distinct . (string) $value, $this->dialect->literal($aggregate->separator), $order);
@@ -1975,7 +1976,7 @@ final class Compilation
         }
 
         $orderBy = array_map(
-            fn ($o): string => $this->ref($q, $o->value) . ($o->descending ? ' DESC' : ''),
+            fn ($o): string => $this->sortKey($q, $o->value) . ($o->descending ? ' DESC' : ''),
             $query->getOrderBy(),
         );
 
@@ -2084,6 +2085,16 @@ final class Compilation
         }
 
         return $result;
+    }
+
+    /** What a value sorts by: an enum column in its list's order in every dialect (docs/ddl.md). */
+    private function sortKey(Node $q, Expression $value): string
+    {
+        $type = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null)?->type : null;
+
+        return $type !== null && $type->kind === TypeKind::Enum
+            ? $this->dialect->enumSort($this->ref($q, $value), $type->values)
+            : $this->ref($q, $value);
     }
 
     /** @param list<Source> $of */

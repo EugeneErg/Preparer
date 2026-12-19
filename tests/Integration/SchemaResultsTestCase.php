@@ -74,6 +74,11 @@ abstract class SchemaResultsTestCase extends TestCase
             'token' => Column::uuid()->nullable(),
             'file' => Column::bytes(16, true)->nullable(),
             'blob' => Column::bytes(100)->nullable(),
+            'note' => Column::string(bytes: 65535)->nullable(),
+            'memo' => Column::string(bytes: 1000)->nullable(),
+            'year' => Column::year()->nullable(),
+            'level' => Column::enum(['low', 'mid', 'high'])->default('low'),
+            'picture' => Column::bytes(65535)->nullable(),
         ]);
         $users->check($users->balance->greaterOrEquals(0));
         $users->check($users->status->in('new', 'paid', 'gone'));
@@ -153,6 +158,24 @@ abstract class SchemaResultsTestCase extends TestCase
 
         self::assertSame(0, $db->fetchValue(Sql::select("SELECT count(*) AS n FROM s_users WHERE email = 'ann@x'")));
         self::assertSame(1, $db->fetchValue(Sql::select("SELECT count(*) AS n FROM s_users WHERE nick = 'ANN'")));
+    }
+
+    #[TestDox('An enum sorts in its list\'s order and compares as text, in both databases')]
+    public function testEnum(): void
+    {
+        $db = $this->db();
+        [$users] = self::tables();
+        $db->execute(new CreateTable($users));
+        foreach (['a' => 'high', 'b' => 'low', 'c' => 'mid'] as $email => $level) {
+            $db->execute(Sql::insert('INSERT INTO s_users (email, level) VALUES (:email, :level)', ['email' => $email, 'level' => $level]));
+        }
+        $q = (new \EugeneErg\Preparer\Query\SelectQuery())->from($users)->orderBy($users->level)->select(['level' => $users->level]);
+
+        self::assertSame(['low', 'mid', 'high'], array_column($db->fetchAll($q), 'level'));
+        self::assertSame(['high'], array_column($db->fetchAll(Sql::select("SELECT level FROM {$users} WHERE level < 'l'")), 'level'));
+
+        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class); // not in the list
+        $db->execute(Sql::insert("INSERT INTO s_users (email, level) VALUES ('d', 'none')"));
     }
 
     /** A table made by hand, in this database's own words. */

@@ -16,7 +16,7 @@ use InvalidArgumentException;
  *
  * Options that change behaviour (case, accents, sign, time zone) are made alike in every dialect, or
  * refused (E15). Options that only limit (bytes, length, fractions) take the nearest type of a dialect
- * and, where it is wider, a CHECK named <table>_<column>_range.
+ * and, where it is wider, a CHECK named <table>_<column>_type.
  */
 final readonly class ColumnType
 {
@@ -39,6 +39,8 @@ final readonly class ColumnType
         public ?int $fraction = null,
         public ?string $raw = null,
         public SqlType $rawSqlType = SqlType::Unknown,
+        /** @var list<string> Enum: the values, in their order */
+        public array $values = [],
     ) {
     }
 
@@ -87,14 +89,21 @@ final readonly class ColumnType
         return self::float(8);
     }
 
-    /** Text of at most $length characters, any length without it; $fixed: always $length (char). */
-    public static function string(?int $length = null, bool $fixed = false): self
+    /**
+     * Text of at most $length characters, any length without it; $fixed: always $length (char).
+     * $bytes: at most so many bytes instead (MySQL's TINYTEXT 255, TEXT 65535, MEDIUMTEXT 16777215).
+     */
+    public static function string(?int $length = null, bool $fixed = false, ?int $bytes = null): self
     {
         if ($fixed && $length === null) {
             throw new InvalidArgumentException('A fixed string has a length.');
         }
 
-        return new self(TypeKind::String, length: $length, fixed: $fixed);
+        if ($bytes !== null && ($length !== null || $bytes < 1)) {
+            throw new InvalidArgumentException('A string is limited in characters or in bytes, not both.');
+        }
+
+        return new self(TypeKind::String, bytes: $bytes, length: $length, fixed: $fixed);
     }
 
     public static function varchar(int $length): self
@@ -162,6 +171,25 @@ final readonly class ColumnType
         return self::bytes();
     }
 
+    public static function year(): self
+    {
+        return new self(TypeKind::Year);
+    }
+
+    /**
+     * One of $values. Sorted in their order, compared and aggregated as text, as MySQL does.
+     *
+     * @param non-empty-list<string> $values
+     */
+    public static function enum(array $values): self
+    {
+        if (count(array_unique($values)) !== count($values)) {
+            throw new InvalidArgumentException('An enum has each value once.');
+        }
+
+        return new self(TypeKind::Enum, values: $values);
+    }
+
     public static function json(): self
     {
         return new self(TypeKind::Json);
@@ -181,6 +209,10 @@ final readonly class ColumnType
     /** The same type with its limits changed — how a dialect folds a range CHECK back into the type. */
     public function limited(?int $bytes = null, ?bool $unsigned = null, ?int $length = null, ?bool $fixed = null): self
     {
+        if ($this->kind === TypeKind::String && $bytes !== null) {
+            return $this->with(bytes: $bytes, length: null, fixed: false);
+        }
+
         return $this->with(
             bytes: $bytes ?? $this->bytes,
             unsigned: $unsigned ?? $this->unsigned,
@@ -209,7 +241,8 @@ final readonly class ColumnType
             TypeKind::Integer => $this->bytes === 8 && $this->unsigned ? SqlType::Numeric : SqlType::Integer,
             TypeKind::Decimal => SqlType::Numeric,
             TypeKind::Float => SqlType::Float,
-            TypeKind::String, TypeKind::Json, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time => SqlType::String,
+            TypeKind::String, TypeKind::Json, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
+            TypeKind::Year => SqlType::Integer,
             TypeKind::Boolean => SqlType::Boolean,
             TypeKind::Date, TypeKind::DateTime => SqlType::DateTime,
             TypeKind::Raw => $this->rawSqlType,
@@ -230,7 +263,7 @@ final readonly class ColumnType
 
     private function strings(bool $value): bool
     {
-        return $this->kind === TypeKind::String ? $value : throw new InvalidArgumentException('Case and accents are options of strings.');
+        return in_array($this->kind, [TypeKind::String, TypeKind::Enum], true) ? $value : throw new InvalidArgumentException('Case and accents are options of strings.');
     }
 
     private static function fraction(int $digits): int

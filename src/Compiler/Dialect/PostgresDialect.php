@@ -148,6 +148,8 @@ final class PostgresDialect implements Dialect
             TypeKind::Json => 'jsonb',
             TypeKind::Uuid => 'uuid',
             TypeKind::Bytes => 'bytea',
+            TypeKind::Year => 'smallint',
+            TypeKind::Enum => $type->caseInsensitive ? 'citext' : 'text', // the list is a CHECK; the order, array_position()
             TypeKind::Raw => (string) $type->raw,
         };
     }
@@ -161,10 +163,16 @@ final class PostgresDialect implements Dialect
 
         return match (true) {
             $type->caseInsensitive => 'citext',
-            $type->length === null => 'text',
+            $type->length === null => 'text', // a limit in bytes is a CHECK
             $type->fixed => sprintf('char(%d)', $type->length),
             default => sprintf('varchar(%d)', $type->length),
         };
+    }
+
+    /** An enum sorts in its list's order: the position in the list. */
+    public function enumSort(string $value, array $values): string
+    {
+        return sprintf('array_position(ARRAY[%s]::text[], (%s)::text)', implode(', ', array_map($this->literal(...), $values)), $value);
     }
 
     public function typeCheck(ColumnType $type, string $column): ?string
@@ -172,8 +180,11 @@ final class PostgresDialect implements Dialect
         return match (true) {
             $type->kind === TypeKind::Integer && !in_array([$type->bytes, $type->unsigned], [[2, false], [4, false], [8, false]], true)
                 => sprintf('%s BETWEEN %s AND %s', $column, ...$type->range()),
+            $type->kind === TypeKind::String && $type->bytes !== null => sprintf('octet_length(%s) <= %d', $column, $type->bytes),
             $type->kind === TypeKind::String && $type->caseInsensitive && $type->length !== null
                 => sprintf('char_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
+            $type->kind === TypeKind::Year => sprintf('%1$s = 0 OR %1$s BETWEEN 1901 AND 2155', $column),
+            $type->kind === TypeKind::Enum => sprintf('%s IN (%s)', $column, implode(', ', array_map($this->literal(...), $type->values))),
             $type->kind === TypeKind::Bytes && $type->length !== null
                 => sprintf('octet_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
             default => null,

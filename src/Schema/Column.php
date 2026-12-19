@@ -78,10 +78,29 @@ final readonly class Column
      *
      * @return self<StringType>
      */
-    public static function string(?int $length = null, bool $fixed = false): self
+    public static function string(?int $length = null, bool $fixed = false, ?int $bytes = null): self
     {
         /** @var self<StringType> */
-        return new self(ColumnType::string($length, $fixed));
+        return new self(ColumnType::string($length, $fixed, $bytes));
+    }
+
+    /** @return self<NumericType> 1901…2155 */
+    public static function year(): self
+    {
+        /** @var self<NumericType> */
+        return new self(ColumnType::year());
+    }
+
+    /**
+     * One of $values, sorted in their order.
+     *
+     * @param non-empty-list<string> $values
+     * @return self<StringType>
+     */
+    public static function enum(array $values): self
+    {
+        /** @var self<StringType> */
+        return new self(ColumnType::enum($values));
     }
 
     /**
