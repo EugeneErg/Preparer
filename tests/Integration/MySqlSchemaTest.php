@@ -22,6 +22,11 @@ final class MySqlSchemaTest extends SchemaResultsTestCase
     {
     }
 
+    protected function otherIndex(): string
+    {
+        return "CREATE FULLTEXT INDEX s_users_other ON s_users (name)";
+    }
+
     protected function handMade(): string
     {
         return "CREATE TABLE s_hand (id INT AUTO_INCREMENT PRIMARY KEY, flags TINYINT UNSIGNED NOT NULL DEFAULT 3,

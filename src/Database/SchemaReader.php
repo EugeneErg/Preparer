@@ -5,6 +5,14 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Database;
 
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Ddl\RawDdl;
+use EugeneErg\Preparer\Expression\RawSql;
+use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Source\View;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -99,6 +107,89 @@ final class SchemaReader
         }
 
         return $table;
+    }
+
+    /**
+     * The table's indexes besides its keys and constraints: CreateIndex where our objects hold them,
+     * the database's own DDL (RawDdl) where not (GIN, FULLTEXT, a prefix…).
+     *
+     * @return list<CreateIndex|RawDdl>
+     */
+    public function indexes(string $table, ?string $schema = null): array
+    {
+        $source = $this->table($table, $schema) ?? throw new LogicException(sprintf('There is no table "%s".', $table));
+        $quoted = ($schema === null ? '' : $this->dialect->quote($schema) . '.') . $this->dialect->quote($table);
+        $indexes = [];
+
+        foreach ($this->rows($this->dialect->indexesSql(), [$schema, $table]) as $row) {
+            $raw = $this->dialect->rawIndex($row, $quoted);
+
+            if ($raw !== null) {
+                $indexes[] = new RawDdl($raw, $this->dialect->family());
+                continue;
+            }
+
+            $parts = [];
+
+            foreach (self::objects($row['parts']) as $part) {
+                $value = is_string($part['column'] ?? null)
+                    ? $source->__get($part['column'])->expression
+                    : $this->dialect->readCondition((string) $part['expr'], $source);
+                $parts[] = (bool) ($part['desc'] ?? false) ? new Order($value, true) : AbstractType::of($value);
+            }
+
+            if ($parts === []) {
+                continue;
+            }
+
+            $where = is_string($row['where']) ? new BooleanType($this->dialect->readCondition($row['where'], $source)) : null;
+            $indexes[] = new CreateIndex((string) $row['name'], $source, $parts, (bool) $row['unique'], where: $where);
+        }
+
+        return $indexes;
+    }
+
+    /** @return list<string> the views of the schema, the current one by default (materialized ones too) */
+    public function views(?string $schema = null): array
+    {
+        return $this->names($this->dialect->viewsSql(), [$schema]);
+    }
+
+    /**
+     * The view as it is, or null: its columns typed as the database has them, its query ours where the
+     * syntax takes the database's text of it, that text otherwise.
+     */
+    public function view(string $name, ?string $schema = null): ?View
+    {
+        $row = $this->rows($this->dialect->viewSql(), [$schema, $name])[0] ?? null;
+
+        if ($row === null) {
+            return null;
+        }
+
+        $columns = [];
+
+        foreach ($this->rows($this->dialect->columnsSql(), [$schema, $name]) as $column) {
+            $columns[(string) $column['name']] = $this->dialect->readType($column);
+        }
+
+        $text = rtrim(trim($this->dialect->viewText($row)), ';');
+
+        try {
+            $query = Sql::readBack($text);
+        } catch (SyntaxException|\InvalidArgumentException) {
+            $query = new RawSql($text, $this->dialect->family());
+        }
+
+        return new View($name, $query, $schema, (bool) $row['materialized'], $columns);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function objects(mixed $json): array
+    {
+        $list = is_string($json) ? json_decode($json, true) : $json;
+
+        return is_array($list) ? array_values(array_filter($list, 'is_array')) : [];
     }
 
     /**

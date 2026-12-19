@@ -25,6 +25,11 @@ final class PostgresSchemaTest extends SchemaResultsTestCase
             CREATE SCHEMA preparer_schema; SET search_path TO preparer_schema, public');
     }
 
+    protected function otherIndex(): string
+    {
+        return "CREATE INDEX s_users_other ON s_users USING gin (to_tsvector('simple', name))";
+    }
+
     protected function handMade(): string
     {
         return 'CREATE TABLE s_hand (id serial PRIMARY KEY, name varchar NOT NULL, price numeric, tags text[],
