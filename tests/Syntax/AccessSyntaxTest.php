@@ -49,7 +49,7 @@ final class AccessSyntaxTest extends TestCase
         $this->assertSame2(new CreateRole(new Role('app')), Sql::statement('CREATE ROLE app'));
         $this->assertSame2(
             (new AlterUser($bob))->password(Secret::of('x'))->canLogin(false)->connectionLimit(null),
-            Sql::statement("ALTER USER bob WITH PASSWORD 'x' NOLOGIN CONNECTION LIMIT -1"),
+            Sql::statement("ALTER USER bob WITH PASSWORD 'x' NOLOGIN CONNECTION LIMIT NULL"),
         );
         $this->assertSame2((new AlterUser($bob))->canLogin(false), Sql::statement('ALTER USER bob NOLOGIN'));
         $this->assertSame2(new DropUser([$bob, new Role('app')], ifExists: true), Sql::statement('DROP USER IF EXISTS bob, app'));
@@ -103,7 +103,8 @@ final class AccessSyntaxTest extends TestCase
             'Write NOLOGIN' => 'ALTER USER bob ACCOUNT LOCK',
             'Write CONNECTION LIMIT n' => 'ALTER USER bob MAX_USER_CONNECTIONS 5',
             'NOLOGIN for no connections' => 'ALTER USER bob CONNECTION LIMIT 0',
-            'at least 1, or -1 for none' => 'ALTER USER bob CONNECTION LIMIT -5',
+            'at least 1, or NULL for none' => 'ALTER USER bob CONNECTION LIMIT -5',
+            'Write CONNECTION LIMIT NULL' => 'ALTER USER bob CONNECTION LIMIT -1',
             'Write ALTER USER name RENAME TO new_name' => 'RENAME USER bob TO robert',
         ] as $message => $sql) {
             try {
