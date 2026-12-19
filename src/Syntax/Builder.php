@@ -472,8 +472,35 @@ final class Builder
         $columns = array_map(fn (Token $t): string => $this->unquote($t->value), $this->tokens($node, 'name'));
 
         if (($values = $this->first($node, 'values', false)) !== null) {
-            $insert = new InsertQuery($table);
-            $expressions = array_map(fn (Node $e): AbstractType => AbstractType::of($this->expr($e, new Scope())), $this->nodes($values));
+            $rows = [];
+
+            foreach ($this->nodes($values) as $row) {
+                $cells = array_map(fn (Node $e): AbstractType => AbstractType::of($this->expr($e, new Scope())), $this->nodes($row));
+
+                if (count($cells) !== count($columns)) {
+                    throw $this->error($row, sprintf('%d columns, %d values.', count($columns), count($cells)));
+                }
+
+                $rows[] = $cells;
+            }
+
+            if (count($rows) === 1) {
+                $insert = new InsertQuery($table);
+                $expressions = $rows[0];
+            } else {
+                // several rows: an insert from Values, a PHP value where the cell is one
+                $insert = new InsertQuery($table, new Values(...array_map(
+                    static fn (array $cells): array => array_combine($columns, array_map(
+                        static fn (AbstractType $cell): mixed => $cell->expression instanceof Literal && !$cell->expression->secret
+                            && ($cell->expression->value === null || $cell->expression->type === SqlType::ofValue($cell->expression->value))
+                            ? $cell->expression->value
+                            : $cell,
+                        $cells,
+                    )),
+                    $rows,
+                )));
+                $expressions = [];
+            }
         } else {
             $queryNode = $this->first($node, 'query');
 

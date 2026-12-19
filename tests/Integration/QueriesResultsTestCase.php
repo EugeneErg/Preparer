@@ -222,6 +222,33 @@ abstract class QueriesResultsTestCase extends TestCase
         ])->orderBy($staff->name)));
     }
 
+    #[TestDox('Several rows from Values: INSERT … VALUES (…), (…), with an upsert; the same from the string syntax')]
+    public function testInsertValues(): void
+    {
+        $staff = self::staff();
+        $rows = new \EugeneErg\Preparer\Source\Values(
+            ['name' => 'A', 'team' => 'c', 'salary' => 1],
+            ['name' => 'Dev', 'team' => 'c', 'salary' => 99], // a key that is there: updated
+            ['name' => 'B', 'team' => 'c', 'salary' => 2],
+        );
+        $insert = new InsertQuery($staff, $rows);
+        $insert->onConflictUpdate(['name'], ['salary' => $insert->excluded($staff->salary)]);
+        self::assertStringContainsString('VALUES (', $this->db()->compile($insert)->sql);
+        $this->db()->execute($insert);
+
+        $data = new \EugeneErg\Preparer\Source\Values(['who' => 'C', 'pay' => 3], ['who' => 'D', 'pay' => 4]);
+        $this->db()->execute((new InsertQuery($staff, $data))->set(['name' => $data->getString('who'), 'salary' => $data->getNumeric('pay'), 'team' => 'd']));
+        $this->db()->execute(\EugeneErg\Preparer\Sql::insert("INSERT INTO q_staff (name, team, salary) VALUES ('E', 'e', 5), ('F', 'e', 6)"));
+
+        $staff = self::staff();
+        self::assertSame(
+            [['name' => 'A', 'salary' => 1], ['name' => 'B', 'salary' => 2], ['name' => 'C', 'salary' => 3], ['name' => 'D', 'salary' => 4],
+                ['name' => 'Dev', 'salary' => 99], ['name' => 'E', 'salary' => 5], ['name' => 'F', 'salary' => 6]],
+            $this->db()->fetchAll((new SelectQuery())->from($staff)->where($staff->name->in('A', 'B', 'C', 'D', 'Dev', 'E', 'F'))
+                ->select(['name' => $staff->name, 'salary' => $staff->salary])->orderBy($staff->name)),
+        );
+    }
+
     #[TestDox('Transactions: a failed inner one rolls back only itself; FOR UPDATE SKIP LOCKED')]
     public function testTransactions(): void
     {

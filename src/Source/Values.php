@@ -7,21 +7,28 @@ namespace EugeneErg\Preparer\Source;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Syntax\Embeddable;
+use EugeneErg\Preparer\Type\AbstractType;
 use InvalidArgumentException;
 
-/** An array of rows used as a source (П8). Every row has the same keys, in the same order. */
+/**
+ * An array of rows used as a source (П8). Every row has the same keys, in the same order. A cell is a PHP
+ * value or an expression that reads no source (Sql::now(), Sql::param('x')…).
+ *
+ * As the source of an InsertQuery it is a multi-row insert: INSERT … VALUES (…), (…), the columns taken by
+ * its keys when set() is not given.
+ */
 final class Values implements Source
 {
     use HasFields;
     use Embeddable;
 
-    /** @var list<array<string, int|float|string|bool|null>> */
+    /** @var list<array<string, int|float|string|bool|null|AbstractType>> */
     public readonly array $rows;
 
     /** @var list<string> */
     public readonly array $columns;
 
-    /** @param array<string, int|float|string|bool|null> ...$rows */
+    /** @param array<string, int|float|string|bool|null|AbstractType> ...$rows */
     public function __construct(array ...$rows)
     {
         if ($rows === []) {

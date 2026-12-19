@@ -208,6 +208,25 @@ final class QueriesSyntaxTest extends TestCase
         }
     }
 
+    #[TestDox('INSERT … VALUES (…), (…) is an insert from Values, with constants and functions in the cells')]
+    public function testInsertSeveralRows(): void
+    {
+        $table = static fn (): Table => new Table('t', columns: [
+            'id' => Column::integer()->identity()->primaryKey(),
+            'name' => Column::string(10)->unique(),
+            'at' => Column::dateTime()->nullable(),
+        ]);
+        $this->assertSame2(
+            static fn (): Statement => (new InsertQuery($table(), new \EugeneErg\Preparer\Source\Values(['name' => 'a', 'at' => Sql::now()], ['name' => 'b', 'at' => null])))
+                ->onConflictDoNothing('name'),
+            static function () use ($table): Statement {
+                $t = $table();
+
+                return Sql::insert("INSERT INTO {$t} (name, at) VALUES ('a', now()), ('b', NULL) ON CONFLICT (name) DO NOTHING");
+            },
+        );
+    }
+
     /**
      * @param \Closure(): Statement $objects
      * @param \Closure(): Statement $string
