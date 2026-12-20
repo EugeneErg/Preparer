@@ -1167,7 +1167,7 @@ final class Compilation
             [$k, $lacking] = $mask;
 
             if ($expression instanceof Call && $expression->fn === Func::Grouping) {
-                $sets = $lacking[(string) ($expression->arguments->toArray()[0] ?? null)?->identity()] ?? [];
+                $sets = $lacking[(string) $expression->arguments->getOrNull(0)?->identity()] ?? [];
 
                 return $sets === [] ? '0' : "CASE WHEN $k IN (" . implode(', ', $sets) . ') THEN 1 ELSE 0 END';
             }

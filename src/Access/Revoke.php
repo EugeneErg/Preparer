@@ -16,18 +16,21 @@ use EugeneErg\Preparer\Type\AbstractType;
  */
 final readonly class Revoke implements AccessStatement
 {
+    public Grantees $from;
+
     /**
      * @param non-empty-list<Privilege> $privileges
      * @param Table|View|non-empty-list<AbstractType>|TablesOf $on
-     * @param non-empty-list<Grantee> $from
+     * @param Grantees|non-empty-list<Grantee> $from
      */
     public function __construct(
         public array $privileges,
         public Table|View|array|TablesOf $on,
-        public array $from,
+        Grantees|array $from,
         public bool $grantOptionOnly = false,
         public bool $cascade = false,
         public bool $ifGranted = false,
     ) {
+        $this->from = $from instanceof Grantees ? $from : Grantees::fromIterable($from);
     }
 }

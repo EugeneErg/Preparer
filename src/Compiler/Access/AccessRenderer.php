@@ -196,7 +196,7 @@ final class AccessRenderer
     /** @return non-empty-list<string> */
     private function grant(Grant $grant): array
     {
-        $to = $this->grantees($grant->to);
+        $to = $this->grantees($grant->to->toArray());
         $rights = $this->rights($grant->privileges, $grant->on);
 
         if ($grant->withGrantOption && !$this->postgres()) {
@@ -220,7 +220,7 @@ final class AccessRenderer
     /** @return non-empty-list<string> */
     private function revoke(Revoke $revoke): array
     {
-        $from = $this->grantees($revoke->from);
+        $from = $this->grantees($revoke->from->toArray());
         $rights = $this->rights($revoke->privileges, $revoke->on);
         $postgres = $this->postgres();
 

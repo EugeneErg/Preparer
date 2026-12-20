@@ -35,6 +35,7 @@ $db->execute(new Grant([Privilege::Update], [$users->email, $users->name], [$app
 $db->execute(new Revoke([Privilege::Insert], $users, [$app], ifGranted: true));
 ```
 
+- Кому — список (`[$app]`) или `Grantees::of($app, $bob)`; в `$grant->to` и `$revoke->from` всегда `Grantees`. Пустой список отвергается сразу, при создании `Grant` / `Revoke`, а не при компиляции.
 - Права: `Select`, `Insert`, `Update`, `Delete`, `Truncate`, `References`, `Trigger`; `Privilege::all()` — все права на строки, одинаковые в обеих базах. Это не SQL-ный `ALL`: он значит разное (в MySQL включает ALTER и DROP).
 - На колонки — `Select`, `Insert`, `Update`, `References`; колонки из схемы таблицы, опечатка видна в PHP.
 - `Truncate` в MySQL — E15: там очистку даёт только DROP, право удалить таблицу.
