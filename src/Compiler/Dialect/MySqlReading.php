@@ -146,6 +146,7 @@ trait MySqlReading
             'year' => ColumnType::year(),
             'bit' => ColumnType::bits($size[0] ?? 1),
             'enum' => ColumnType::enum(self::quoted((string) $column['type'])),
+            'set' => ColumnType::set(self::quoted((string) $column['type'])),
             'date' => ColumnType::date(),
             'time' => ColumnType::time($size[0] ?? 0),
             'datetime' => ColumnType::dateTime(false, $size[0] ?? 0),

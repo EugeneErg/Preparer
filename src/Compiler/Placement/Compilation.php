@@ -2233,6 +2233,20 @@ final class Compilation
             $value = self::rangeInto($value, new \EugeneErg\Preparer\Expression\RangeOf($type->element, $type->kind === TypeKind::MultiRange));
         }
 
+        // a set's values as text ('a,c') or a list (['a', 'c']) into a set column: its bits (docs/set.md)
+        if ($type !== null && $type->kind === TypeKind::Set && $value->sqlType() !== SqlType::Set) {
+            $setOf = new \EugeneErg\Preparer\Expression\SetOf($type->values);
+            $value = match (true) {
+                $value instanceof Literal && $value->value === null => $value,
+                $value instanceof Literal && is_string($value->value) => \EugeneErg\Preparer\Type\SetType::value($setOf, $value->value)->expression,
+                $value instanceof \EugeneErg\Preparer\Expression\Function\ArrayValue => \EugeneErg\Preparer\Type\SetType::value($setOf, array_map(
+                    static fn (Expression $e): string => $e instanceof Literal && is_string($e->value) ? $e->value : throw new \InvalidArgumentException('A set is written as its values: a list of strings (docs/set.md).'),
+                    $value->arguments->toArray(),
+                ))->expression,
+                default => throw new \InvalidArgumentException('A set is written as its values: text, a list, or a set (docs/set.md).'),
+            };
+        }
+
         // a JSON text into a JSON column: as JSON, its numbers as written (docs/functions.md, JSON numbers)
         if ($value instanceof Literal && is_string($value->value) && $type !== null && $type->kind === TypeKind::Json && !$type->verbatim) {
             $value = new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $value);
@@ -2273,6 +2287,7 @@ final class Compilation
             $of !== null => $this->arraySortKey($q, $value, $of),
             ($range = \EugeneErg\Preparer\Expression\RangeOf::of($value)) !== null => $this->dialect->rangeSort($this->ref($q, $value), $range),
             $value->sqlType() === SqlType::Inet => $this->dialect->inetSort($this->ref($q, $value)),
+            $value->sqlType() === SqlType::Set => $this->dialect->setSort($this->ref($q, $value)),
             default => $this->ref($q, $value),
         };
     }
@@ -2632,7 +2647,9 @@ final class Compilation
 
         return array_map(
             static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|ColumnType => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression)
-                ?? \EugeneErg\Preparer\Expression\RangeOf::of($v->expression) ?? self::unscaled($v->expression) ?? $v->expression->sqlType(),
+                ?? \EugeneErg\Preparer\Expression\RangeOf::of($v->expression) ?? self::unscaled($v->expression)
+                ?? (($set = \EugeneErg\Preparer\Expression\SetOf::of($v->expression)) !== null && $set->values !== [] && $v->expression->sqlType() === SqlType::Set ? ColumnType::set($set->values) : null)
+                ?? $v->expression->sqlType(),
             $values,
         );
     }

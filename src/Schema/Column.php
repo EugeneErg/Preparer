@@ -102,6 +102,18 @@ final readonly class Column
         return new self(ColumnType::money());
     }
 
+    /**
+     * Some of these values (docs/set.md): MySQL's SET.
+     *
+     * @param non-empty-list<string> $values
+     * @return self<\EugeneErg\Preparer\Type\SetType>
+     */
+    public static function set(array $values): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\SetType> */
+        return new self(ColumnType::set($values));
+    }
+
     /** @return self<\EugeneErg\Preparer\Type\InetType> a network address: IPv4 or IPv6, a mask or none */
     public static function inet(): self
     {

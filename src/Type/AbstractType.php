@@ -147,6 +147,7 @@ abstract readonly class AbstractType
             SqlType::Range => new RangeType($expression),
             SqlType::MultiRange => new MultiRangeType($expression),
             SqlType::Inet => new InetType($expression),
+            SqlType::Set => new SetType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

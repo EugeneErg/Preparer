@@ -1510,6 +1510,7 @@ final class Builder
             SqlType::Months, SqlType::Duration, SqlType::Interval => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
             SqlType::Array => throw $this->error($node, 'JSON to an array: not yet (docs/arrays.md).'),
             SqlType::Range, SqlType::MultiRange => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
+            SqlType::Set => throw $this->error($node, 'JSON has no sets (docs/set.md).'),
             SqlType::Inet => throw $this->error($node, "JSON has no addresses: JSON_VALUE(json, '\$.ip' RETURNING text ERROR ON ERROR), then CAST(… AS inet)."),
         };
     }

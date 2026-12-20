@@ -414,6 +414,7 @@ final class DdlBuilder
             'interval' => ColumnType::interval(), // PostgreSQL's: months and time (the standard has no such type)
             'interval day to second' => ($sizes[0] ?? 6) === 6 ? ColumnType::duration() : throw $b->error($node, 'A duration keeps microseconds: interval day to second, or (6).'),
             'enum' => ColumnType::enum($values !== [] ? $values : throw $b->error($node, "ENUM needs its values: ENUM('a', 'b').")),
+            'set' => ColumnType::set($values !== [] ? $values : throw $b->error($node, "SET needs its values: SET('a', 'b') (docs/set.md).")),
             'jsonb' => ColumnType::json(),
             'json' => ColumnType::json(true),
             'uuid' => ColumnType::uuid(),

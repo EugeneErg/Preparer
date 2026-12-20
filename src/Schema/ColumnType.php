@@ -216,7 +216,7 @@ final readonly class ColumnType
     /** The enum's type of the database by name: read from the schema, or given by its table (<table>_<column>). */
     public function named(string $name, ?string $schema = null): self
     {
-        return $this->kind === TypeKind::Enum ? $this->with(raw: $name, typeSchema: $schema) : throw new InvalidArgumentException('Only an enum has a type of its own.');
+        return in_array($this->kind, [TypeKind::Enum, TypeKind::Set], true) ? $this->with(raw: $name, typeSchema: $schema) : throw new InvalidArgumentException('Only an enum or a set has a type of its own.');
     }
 
     /** JSON, normalized (jsonb, MySQL's JSON); $verbatim keeps the text as written (json, MySQL LONGTEXT + CHECK). */
@@ -326,6 +326,21 @@ final readonly class ColumnType
     }
 
     /**
+     * Some of a list of values (docs/set.md): MySQL's SET; PostgreSQL has none — an array of its own enum
+     * (<table>_<column>[]). Each value once, in the list's order; up to 64, none with a comma.
+     *
+     * @param non-empty-list<string> $values
+     */
+    public static function set(array $values): self
+    {
+        if (count(array_unique($values)) !== count($values) || count($values) > 64 || array_filter($values, static fn (string $v): bool => str_contains($v, ',')) !== []) {
+            throw new InvalidArgumentException('A set has up to 64 values, each once, none with a comma.');
+        }
+
+        return new self(TypeKind::Set, values: $values);
+    }
+
+    /**
      * A network address (docs/inet.md): IPv4 or IPv6, with a mask or without — PostgreSQL's inet; in
      * MySQL VARBINARY(17), the address's bytes and the mask's.
      */
@@ -400,6 +415,7 @@ final readonly class ColumnType
             TypeKind::Range => SqlType::Range,
             TypeKind::MultiRange => SqlType::MultiRange,
             TypeKind::Inet, TypeKind::Cidr => SqlType::Inet,
+            TypeKind::Set => SqlType::Set,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,
