@@ -240,6 +240,16 @@ A column of `Column::json()` is a `JsonType`; text becomes one by `->json()` (`C
 of an undescribed table is read as JSON when used as JSON. Whatever the storage — jsonb, json, JSON, text —
 it is read as JSON, so the operation is right for any of them; text that is not JSON fails in the database.
 
+**JSON numbers.** PostgreSQL keeps a number of jsonb as written; MySQL reads one with a fraction or an
+exponent as a double (`1.50` is `1.5`, `3.141592653589793238462643` is `3.141592653589793`) and an integer
+past 64 bits too. A JSON text the query writes — `Sql::json(…)`, `CAST('…' AS jsonb)`, a string into a JSON
+column — keeps its numbers in MySQL as well: they are put back as DECIMAL after MySQL reads the text
+(`JSON_SET(CAST(? AS JSON), '$.a', CAST('1.50' AS DECIMAL(3, 2)))`), as PostgreSQL would keep them (`1e3` is
+`1000`). One MySQL cannot keep exactly — more than 65 digits, more than 30 after the point — fails (E15).
+What is already in a MySQL database, or text made JSON while the query runs (`CAST(t.text AS jsonb)`), MySQL
+reads as it does: the library cannot give back digits it dropped. `->number()` is read without zeros after
+the point in both databases (docs/ranges.md, «Десятичные без точности»).
+
 Two families, each meaning what it means at its source:
 
 **PostgreSQL's operators.**

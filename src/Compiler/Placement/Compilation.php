@@ -2213,6 +2213,11 @@ final class Compilation
             ));
         }
 
+        // a JSON text into a JSON column: as JSON, its numbers as written (docs/functions.md, JSON numbers)
+        if ($value instanceof Literal && is_string($value->value) && $type !== null && $type->kind === TypeKind::Json && !$type->verbatim) {
+            $value = new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $value);
+        }
+
         // a matrix into an array of arrays of the standard, or such an array into a matrix: converted
         $from = \EugeneErg\Preparer\Expression\ArrayOf::of($value);
 
@@ -2449,8 +2454,16 @@ final class Compilation
 
     private function renderFunction(Node $q, FunctionCall $call): string
     {
+        $first = $call->arguments->toArray()[0] ?? null;
+        $text = $first instanceof Literal && is_string($first->value) ? $first->value : null;
+
         if ($call instanceof ColumnValue) {
             return $this->dialect->writeColumn($call->column, $this->ref($q, $call->arguments->toArray()[0]));
+        }
+
+        // a JSON text known now, cast to JSON: its numbers as written (docs/functions.md, JSON numbers)
+        if ($call instanceof Call && $call->fn === Func::Cast && $call->option === SqlType::Json->value && $text !== null) {
+            return $this->dialect->exactJson($this->ref($q, $first), $text);
         }
 
         // A column or value of JSON is read as JSON whatever it is kept as (json, text): an operation on it means JSON.
@@ -2620,6 +2633,11 @@ final class Compilation
             $of = $value->source->arrayOf($value->name);
 
             return $of !== null && !$of->nested() && $of->element->unscaled() ? $of->element : null;
+        }
+
+        // a number of JSON (->number(), ::numeric): of no set digits as well
+        if ($value instanceof Call && $value->fn === Func::JsonNumber) {
+            return ColumnType::numeric();
         }
 
         if (!$value instanceof Call || !in_array($value->fn, [Func::ArrayAt, Func::RangeLower, Func::RangeUpper], true) || $value->option === null) {

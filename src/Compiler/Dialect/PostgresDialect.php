@@ -158,6 +158,12 @@ final class PostgresDialect implements Dialect
         ];
     }
 
+    /** jsonb keeps numbers as written. */
+    public function exactJson(string $value, string $text): string
+    {
+        return 'CAST(' . $value . ' AS ' . $this->castType(SqlType::Json) . ')';
+    }
+
     public function literal(int|float|string|bool|null $value): string
     {
         return Literals::write($value, static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'");

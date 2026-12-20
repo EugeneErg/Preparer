@@ -181,6 +181,28 @@ final class MySqlDialect implements Dialect
         return ['(' . implode(' UNION ALL ', $selects) . ')', ''];
     }
 
+    /**
+     * MySQL reads a number with a fraction or past 64 bits as a double: those are put back as DECIMAL, as
+     * written (docs/functions.md, JSON numbers); a text with none is cast as it is.
+     */
+    public function exactJson(string $value, string $text): string
+    {
+        $json = "CAST($value AS JSON)";
+        $numbers = JsonNumbers::inexact($text);
+
+        if ($numbers === []) {
+            return $json;
+        }
+
+        $sets = [];
+
+        foreach ($numbers as $path => [$digits, $precision, $scale]) {
+            $sets[] = $this->literal($path) . ', CAST(' . $this->literal($digits) . " AS DECIMAL($precision, $scale))";
+        }
+
+        return "JSON_SET($json, " . implode(', ', $sets) . ')';
+    }
+
     /** Backslashes are escaped too: MySQL reads them as escapes unless NO_BACKSLASH_ESCAPES. */
     public function literal(int|float|string|bool|null $value): string
     {
