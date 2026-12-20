@@ -177,6 +177,7 @@ final class PostgresArrays
                 \EugeneErg\Preparer\Schema\TypeKind::Boolean => '@.type() != "boolean"',
                 \EugeneErg\Preparer\Schema\TypeKind::Date => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}$")',
                 \EugeneErg\Preparer\Schema\TypeKind::DateTime => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}[ T]\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d+)?' . ($element->timeZone ? '[+-]\\\\d{2}:\\\\d{2}' : '') . '$")',
+                \EugeneErg\Preparer\Schema\TypeKind::Time => '@.type() != "string" || !(@ like_regex "^\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d{6}){0,1}$")',
                 \EugeneErg\Preparer\Schema\TypeKind::Uuid => '@.type() != "string" || !(@ like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")',
                 default => '@.type() != "string"' . ($element->length === null ? '' : ' || @ like_regex "^.{' . ($element->length + 1) . '}" flag "s"'),
             };
@@ -437,6 +438,14 @@ final class PostgresArrays
             . " FROM (SELECT $json AS j) AS z$level)";
     }
 
+    /** time[] as text[]: 03:04:05, or 03:04:05.500000 with a fraction — the text MySQL keeps too. */
+    public static function timeText(string $array, int $fraction): string
+    {
+        $text = $fraction === 0 ? 'CAST(u.e AS text)' : "to_char(CAST(u.e AS interval), 'HH24:MI:SS.US')";
+
+        return "(SELECT CASE WHEN q.a IS NOT NULL THEN ARRAY(SELECT $text FROM unnest(q.a) WITH ORDINALITY AS u(e, n) ORDER BY u.n) END FROM (SELECT $array AS a) AS q)";
+    }
+
     /** An array as the JSON of toJson() (docs/arrays.md): jsonb as queries keep arrays of arrays; NULL — NULL. */
     public static function export(string $array, ArrayOf $of): string
     {
@@ -496,6 +505,8 @@ final class PostgresArrays
                 $type->precision === 65 && $type->scale === 30 ? $number : sprintf('CAST(%s AS numeric(%d, %d))', $number, $type->precision, $type->scale)],
             \EugeneErg\Preparer\Schema\TypeKind::Float => ['numbers', ["$kind <> 'number'"], "CAST($text AS double precision)"],
             \EugeneErg\Preparer\Schema\TypeKind::Boolean => ['booleans', ["$kind <> 'boolean'"], "CAST($text AS boolean)"],
+            \EugeneErg\Preparer\Schema\TypeKind::Time => ['times of day', ["$kind <> 'string'", "$text !~ '^\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6}){0,1}\$'"],
+                $type->fraction === 0 ? "CAST(CAST($text AS time(0)) AS text)" : sprintf("to_char(CAST(CAST(%s AS time(%d)) AS interval), 'HH24:MI:SS.US')", $text, $type->fraction)],
             \EugeneErg\Preparer\Schema\TypeKind::Uuid => ['uuids', ["$kind <> 'string'", "$text !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"], "CAST(CAST($text AS uuid) AS text)"],
             \EugeneErg\Preparer\Schema\TypeKind::Date => ['dates', ["$kind <> 'string'", "$text !~ '^$date\$'"], "CAST($text AS date)"],
             // a time with a zone is a moment, one without a time of a clock: neither is taken for the other

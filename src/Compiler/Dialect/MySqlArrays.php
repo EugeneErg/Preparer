@@ -36,6 +36,18 @@ final class MySqlArrays
             . " ELSE CAST(UUID_TO_BIN(CONCAT('timestamp out of range: ', $time)) AS " . self::MOMENT . ') END';
     }
 
+    /**
+     * A time of day as an array keeps it: '03:04:05', or '03:04:05.500000' with a fraction. Not one, or out of
+     * a day (MySQL's TIME goes to 838 hours) — an error, as PostgreSQL's time gives; not NULL.
+     */
+    private static function time(string $value, int $fraction): string
+    {
+        $time = sprintf('CAST(%s AS TIME(%d))', $value, $fraction);
+
+        return "CASE WHEN $value IS NULL THEN NULL WHEN $time >= '00:00:00' AND $time <= '24:00:00' THEN TIME_FORMAT($time, '" . ($fraction === 0 ? '%H:%i:%s' : '%H:%i:%s.%f') . "')"
+            . " ELSE CAST(UUID_TO_BIN(CONCAT('not a time of day: ', $value)) AS CHAR) END";
+    }
+
     /** An element as read from the array, as a value: a moment back in the session's zone. */
     public static function read(string $x, ?ColumnType $column): string
     {
@@ -72,8 +84,12 @@ final class MySqlArrays
                 $column !== null && $column->timeZone => self::moment($value),
                 default => "DATE_FORMAT(CAST($value AS DATETIME(6)), '%Y-%m-%dT%H:%i:%s.%f')", // as PostgreSQL's, as JSON writes times
             },
-            // a uuid as PostgreSQL writes it: in small letters
-            SqlType::String => $column?->kind === TypeKind::Uuid ? "LOWER($value)" : $value,
+            // a uuid as PostgreSQL writes it: in small letters; a time of day as its text, as PostgreSQL's
+            SqlType::String => match ($column?->kind) {
+                TypeKind::Uuid => "LOWER($value)",
+                TypeKind::Time => self::time($value, (int) $column->fraction),
+                default => $value,
+            },
             SqlType::Integer => "CAST($value AS SIGNED)",
             SqlType::Numeric => 'CAST(' . $value . ' AS ' . self::element($type, $column) . ')',
             SqlType::Float => "CAST($value AS DOUBLE)",
@@ -260,6 +276,7 @@ final class MySqlArrays
             TypeKind::Decimal => ['numbers', self::element(SqlType::Numeric, $type), [$number, sprintf('ABS(ROUND(%s, %d)) >= POW(10, %d)', $decimal, $type->scale, (int) $type->precision - (int) $type->scale)], $decimal],
             TypeKind::Float => ['numbers', 'DOUBLE', [$number], "CAST(CAST($v AS CHAR) AS DOUBLE)"],
             TypeKind::Boolean => ['booleans', 'JSON', ["$kind <> 'BOOLEAN'"], "($v = CAST('true' AS JSON))"],
+            TypeKind::Time => ['times of day', 'CHAR', ["$kind <> 'STRING'", $regexp('[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6}){0,1}')], $text],
             TypeKind::Uuid => ['uuids', 'CHAR', ["$kind <> 'STRING'", $regexp('[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')], $text],
             TypeKind::Date => ['dates', 'CHAR', ["$kind <> 'STRING'", $regexp($date), "CAST($text AS DATE) IS NULL"], "CAST($text AS DATE)"],
             // a time with a zone is a moment, one without a time of a clock: neither is taken for the other
@@ -534,6 +551,7 @@ final class MySqlArrays
             TypeKind::Boolean => ['type' => ['boolean', 'null']],
             TypeKind::Date => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'],
             TypeKind::DateTime => $element->timeZone ? ['type' => ['number', 'null'], 'minimum' => 1] : ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'],
+            TypeKind::Time => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{6})?$'],
             TypeKind::Uuid => ['type' => ['string', 'null'], 'pattern' => '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'],
             TypeKind::Array => ['type' => ['array', 'null'], 'items' => self::items($element->element ?? throw new \LogicException('An array without elements.'))]
                 + ($element->length === null ? [] : ['maxItems' => $element->length]),

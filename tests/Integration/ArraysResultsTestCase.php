@@ -628,6 +628,43 @@ abstract class ArraysResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('An array of times of day: kept as 03:04:05 in both databases, ordered, in JSON as such; out of a day or not a time — an error')]
+    public function testTimesOfDay(): void
+    {
+        $t = new Table('a_times', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'a' => Column::array(Column::time())->nullable(),
+            'g' => Column::array(Column::array(Column::time()))->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'a' => ['3:04:05', null, '23:59:59'], 'g' => [['10:00:00'], null]],
+            ['id' => 2, 'a' => [], 'g' => null],
+        )));
+
+        self::assertSame([
+            ['id' => 2, 'a' => [], 'g' => null, 'has' => false, 'less' => true, 'json' => '[]'],
+            ['id' => 1, 'a' => ['03:04:05', null, '23:59:59'], 'g' => [['10:00:00'], null], 'has' => true, 'less' => true, 'json' => '["03:04:05", null, "23:59:59"]'],
+        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->a)->select([
+            'id' => $t->id, 'a' => $t->a, 'g' => $t->g, 'has' => $t->a->has('03:04:05'), 'less' => $t->a->less(['04:00:00']), 'json' => $t->a->toJson(),
+        ])));
+        self::assertSame([['x' => ['01:02:03', null], 'y' => ['01:02:03.250000']]], $this->db()->fetchAll((new SelectQuery())->select([
+            'x' => Sql::json(['01:02:03', null])->asArray(Column::time()), 'y' => Sql::json(['01:02:03.25'])->asArray(ColumnType::time(6)),
+        ])));
+
+        foreach (['25:00:00', 'junk'] as $bad) {
+            try {
+                $this->db()->execute(new InsertQuery($t, new Values(['id' => 3, 'a' => [$bad], 'g' => null])));
+                self::fail('Not a time of day went in: ' . $bad);
+            } catch (QueryException) {
+            }
+        }
+
+        $read = $this->db()->schema()->table('a_times')?->getColumns() ?? [];
+        self::assertSame([TypeKind::Time, TypeKind::Time], [$read['a']->type->element?->kind, $read['g']->type->element?->element?->kind]);
+    }
+
     public function testNested(): void
     {
         $n = new Table('a_nested', columns: [

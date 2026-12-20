@@ -190,6 +190,7 @@ final readonly class ArrayOf
                 // what a date and a uuid are written as (JSON, checks) is their own
                 $e->kind === TypeKind::Date => '(date)',
                 $e->kind === TypeKind::Uuid => '(uuid)',
+                $e->kind === TypeKind::Time => '(time' . $e->fraction . ')',
                 default => '',
             };
     }
@@ -201,7 +202,7 @@ final readonly class ArrayOf
             return new self(ColumnType::array(self::parse($m[2])->element), matrix: $m[1] === 'matrix');
         }
 
-        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\)|\((tz|date|uuid)\))?$/', $option, $m) !== 1) {
+        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\)|\((tz|date|uuid|time\d)\))?$/', $option, $m) !== 1) {
             throw new \LogicException('Not an array option: ' . $option);
         }
 
@@ -215,7 +216,11 @@ final readonly class ArrayOf
                 'tz' => ColumnType::dateTime(timeZone: true),
                 default => ColumnType::dateTime(),
             },
-            default => ($m[4] ?? '') === 'uuid' ? ColumnType::uuid() : ColumnType::text(),
+            default => match (true) {
+                ($m[4] ?? '') === 'uuid' => ColumnType::uuid(),
+                str_starts_with($m[4] ?? '', 'time') => ColumnType::time((int) substr($m[4], 4)),
+                default => ColumnType::text(),
+            },
         });
     }
 
@@ -224,7 +229,7 @@ final readonly class ArrayOf
     {
         $of = self::parse($option);
 
-        return [$of->elementType(), in_array($of->element->kind, [TypeKind::Decimal, TypeKind::Date, TypeKind::Uuid], true) || $of->element->timeZone ? $of->element : null];
+        return [$of->elementType(), in_array($of->element->kind, [TypeKind::Decimal, TypeKind::Date, TypeKind::Uuid, TypeKind::Time], true) || $of->element->timeZone ? $of->element : null];
     }
 
     public function identity(): string
