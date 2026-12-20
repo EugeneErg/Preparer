@@ -73,10 +73,17 @@ enum Func: string
     /** All but the last n; n below 0 or above the count — a failure. */
     case ArrayTrim = 'array_trim';
     case ArrayConcat = 'array_concat';
+    /** a with its i-th element set, as SET a[i] = x: past the end the array grows, NULLs between. */
+    case ArrayWith = 'array_with';
     /** To an array of another element type: the option is that element's SqlType. */
     case ArrayCast = 'array_cast';
     /** = of the standard: element by element, NULL where it depends on a NULL. */
     case ArrayEquals = 'array_equals';
+    /** a < b and the like: by the first elements that are not equal; NULL where a NULL decides; shorter first. */
+    case ArrayLess = 'array_less';
+    case ArrayLessOrEquals = 'array_less_or_equals';
+    case ArrayGreater = 'array_greater';
+    case ArrayGreaterOrEquals = 'array_greater_or_equals';
     /** x = ANY (a): as IN. */
     case ArrayHas = 'array_has';
     /** Every element of b is in a, each as has(). */

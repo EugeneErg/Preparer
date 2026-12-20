@@ -32,6 +32,11 @@ final class Walk
             if ($join->on !== null) {
                 $result[] = $join->on;
             }
+
+            // the arrays UNNEST reads belong to the query that joins it
+            if ($join->source instanceof \EugeneErg\Preparer\Source\Unnest) {
+                array_push($result, ...$join->source->arrays);
+            }
         }
 
         foreach ([$query->getWhere(), $query->getHaving(), $query->getGroupBy(), $query->getSelect()] as $values) {

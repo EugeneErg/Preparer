@@ -65,6 +65,22 @@ final readonly class ArrayType extends AbstractType
     }
 
     /**
+     * This array with the $index-th element (from 1) set to $value — what SET a[i] = x writes, as the
+     * standard says: past the end the array grows, the elements between are NULL; a NULL array, an index
+     * below 1 or NULL fail.
+     *
+     *     $update->set(['tags' => $t->tags->with(3, 'new')]);
+     *
+     * @return self<T>
+     */
+    public function with(NumericType|int $index, AbstractType|int|float|string|bool|null $value): self
+    {
+        $element = $value instanceof AbstractType ? $value->expression : new Literal($value, $this->elements()->elementType());
+
+        return $this->arrayCall(Func::ArrayWith, self::number($index), $element);
+    }
+
+    /**
      * a || b: this array, then that one.
      *
      * @param self<AbstractType>|list<mixed> $other
@@ -105,6 +121,35 @@ final readonly class ArrayType extends AbstractType
         return new BooleanType(new Not($this->equals($value)->expression));
     }
 
+    /**
+     * Less as rows are: by the first elements that are not equal; NULL when one of them is NULL
+     * ([1, NULL] < [1, 2] is NULL); equal up to the shorter one — the shorter is less.
+     *
+     * @param self<AbstractType>|list<mixed> $other
+     */
+    public function less(self|array $other): BooleanType
+    {
+        return $this->ordered(Func::ArrayLess, $other);
+    }
+
+    /** @param self<AbstractType>|list<mixed> $other */
+    public function lessOrEquals(self|array $other): BooleanType
+    {
+        return $this->ordered(Func::ArrayLessOrEquals, $other);
+    }
+
+    /** @param self<AbstractType>|list<mixed> $other */
+    public function greater(self|array $other): BooleanType
+    {
+        return $this->ordered(Func::ArrayGreater, $other);
+    }
+
+    /** @param self<AbstractType>|list<mixed> $other */
+    public function greaterOrEquals(self|array $other): BooleanType
+    {
+        return $this->ordered(Func::ArrayGreaterOrEquals, $other);
+    }
+
     /** x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN. */
     public function has(AbstractType|int|float|string|bool $value): BooleanType
     {
@@ -137,6 +182,16 @@ final readonly class ArrayType extends AbstractType
     {
         return ArrayOf::of($this->expression)
             ?? throw new InvalidArgumentException('The type of these array elements is not known: declare the column (docs/arrays.md).');
+    }
+
+    /** @param self<AbstractType>|list<mixed> $other */
+    private function ordered(Func $fn, self|array $other): BooleanType
+    {
+        if ($this->elements()->elementType() === SqlType::String) {
+            throw new InvalidArgumentException('Arrays of strings have no < and >: the order of strings is each database\'s collation (docs/functions.md).');
+        }
+
+        return new BooleanType(new Call($fn, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
     }
 
     /** @return self<T> */

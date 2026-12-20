@@ -33,6 +33,25 @@ interface Dialect extends SchemaReading
 
     public function castType(SqlType $type): string;
 
+    /**
+     * UNNEST(a, b, …) WITH ORDINALITY AS alias(values…, ordinality): a FROM item reading the arrays of the
+     * items before it.
+     *
+     * @param list<string> $arrays
+     * @param list<\EugeneErg\Preparer\Expression\ArrayOf> $of
+     * @param list<string> $values the value columns, quoted
+     */
+    public function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string;
+
+    /**
+     * What an array is sorted by: element by element, a NULL element greater than any value, equal up to
+     * the shorter — the shorter first (docs/arrays.md).
+     */
+    public function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
+
+    /** A subquery of EXISTS or IN, as the dialect has to have it. */
+    public function semijoin(string $query): string;
+
     /** The type an array of these elements is cast to in queries (docs/arrays.md). */
     public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string;
 

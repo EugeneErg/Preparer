@@ -67,6 +67,25 @@ final class MySqlDialect implements Dialect
         };
     }
 
+    public function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string
+    {
+        return MySqlArrays::sort($array, $of);
+    }
+
+    /**
+     * MySQL 8.0 answers EXISTS / IN over a JSON_TABLE of the outer row wrongly when it makes them a
+     * semijoin (an array with 'c' found in none): such a subquery is kept a subquery.
+     */
+    public function semijoin(string $query): string
+    {
+        return str_contains($query, 'JSON_TABLE(') ? (string) preg_replace('/^SELECT\b/', 'SELECT /*+ NO_SEMIJOIN() */', $query, 1) : $query;
+    }
+
+    public function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string
+    {
+        return MySqlArrays::unnest($arrays, $of, $alias, $values, $ordinality);
+    }
+
     public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string
     {
         return 'JSON';
