@@ -113,10 +113,15 @@ final class PostgresArrays
         // a decimal of a known scale keeps it in JSON: 1.50, as the column holds it
         $e = $of->element;
 
-        // a moment in UTC, whatever the session's zone: one moment, one JSON string, equal as jsonb
-        if ($e->kind === \EugeneErg\Preparer\Schema\TypeKind::DateTime && $e->timeZone) {
-            return "CASE WHEN CAST($array AS timestamptz[]) IS NULL THEN 'null'::jsonb ELSE COALESCE((SELECT jsonb_agg(to_jsonb(to_char(u.e AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')) ORDER BY u.n)"
-                . " FROM unnest(CAST($array AS timestamptz[])) WITH ORDINALITY AS u(e, n)), '[]'::jsonb) END";
+        // a time as JSON writes it in both databases (docs/arrays.md): 2026-01-02T03:04:05.000000, all six
+        // digits; a moment in UTC, whatever the session's zone: one moment, one JSON string, equal as jsonb
+        if ($e->kind === \EugeneErg\Preparer\Schema\TypeKind::DateTime) {
+            [$cast, $text] = $e->timeZone
+                ? ['timestamptz[]', "to_char(u.e AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')"]
+                : ['timestamp(6)[]', "to_char(u.e, 'YYYY-MM-DD\"T\"HH24:MI:SS.US')"];
+
+            return "CASE WHEN CAST($array AS $cast) IS NULL THEN 'null'::jsonb ELSE COALESCE((SELECT jsonb_agg(to_jsonb($text) ORDER BY u.n)"
+                . " FROM unnest(CAST($array AS $cast)) WITH ORDINALITY AS u(e, n)), '[]'::jsonb) END";
         }
         $type = match (true) {
             $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal && $e->precision <= 1000 && !($e->precision === 65 && $e->scale === 30)
@@ -430,6 +435,75 @@ final class PostgresArrays
 
         return "(SELECT CASE WHEN jsonb_typeof(z$level.j) = 'array' THEN ARRAY(SELECT ROW($value) FROM unnest(ARRAY(SELECT jsonb_array_elements(z$level.j))) WITH ORDINALITY AS k$level(v, n) ORDER BY k$level.n) END"
             . " FROM (SELECT $json AS j) AS z$level)";
+    }
+
+    /** An array as the JSON of toJson() (docs/arrays.md): jsonb as queries keep arrays of arrays; NULL — NULL. */
+    public static function export(string $array, ArrayOf $of): string
+    {
+        return match (true) {
+            $of->matrix => self::matrixToJson($array, $of),
+            $of->nested() => $array,
+            default => "NULLIF(" . self::toJson($array, $of) . ", 'null'::jsonb)",
+        };
+    }
+
+    /**
+     * A JSON array as an array of $of, each element checked to be of its kind (docs/arrays.md): JSON null
+     * in it — NULL; SQL NULL — NULL; anything else fails, as ::numeric of a string does.
+     */
+    public static function import(string $json, ArrayOf $of, int $level = 0): string
+    {
+        $i = "i$level";
+        $u = "u$level";
+        $kind = "jsonb_typeof($u.v)";
+        $failure = static fn (string $what): string => self::failure("'cannot read a JSON array of $what: ' || CAST($u.v AS text)");
+
+        if ($of->nested()) {
+            $inner = $of->inner();
+            $value = "CASE WHEN $kind = 'null' THEN 'null'::jsonb WHEN $kind <> 'array' THEN to_jsonb(" . $failure('arrays') . ') ELSE '
+                . self::toJson(self::import("$u.v", $inner, $level + 1), $inner) . ' END';
+            $array = "COALESCE((SELECT jsonb_agg($value ORDER BY $u.n) FROM unnest(ARRAY(SELECT jsonb_array_elements($i.j))) WITH ORDINALITY AS $u(v, n)), CAST('[]' AS jsonb))";
+            $bad = 'to_jsonb(' . self::failure("'not a JSON array: ' || CAST($i.j AS text)") . ')';
+        } else {
+            $e = self::element($of->elementType(), $of->element);
+            [$what, $checks, $value] = self::leafFromJson("$u.v", $of->element);
+            $checks = implode(' ', array_map(static fn (string $check): string => "WHEN $check THEN CAST(CAST(" . $failure($what) . " AS text) AS $e)", $checks));
+            $array = "ARRAY(SELECT CASE WHEN $kind = 'null' THEN NULL $checks ELSE CAST($value AS $e) END"
+                . " FROM unnest(ARRAY(SELECT jsonb_array_elements($i.j))) WITH ORDINALITY AS $u(v, n) ORDER BY $u.n)";
+            $bad = "ARRAY[CAST(CAST(" . self::failure("'not a JSON array: ' || CAST($i.j AS text)") . " AS text) AS $e)]";
+        }
+
+        return "(SELECT CASE WHEN $i.j IS NULL THEN NULL WHEN jsonb_typeof($i.j) <> 'array' THEN $bad ELSE $array END FROM (SELECT CAST($json AS jsonb) AS j) AS $i)";
+    }
+
+    /**
+     * A JSON value as an element of $type: what it is called, the checks that fail it (in their order —
+     * the value is read only past them), the value.
+     *
+     * @return array{string, list<string>, string}
+     */
+    private static function leafFromJson(string $v, \EugeneErg\Preparer\Schema\ColumnType $type): array
+    {
+        $kind = "jsonb_typeof($v)";
+        $text = "($v #>> '{}')";
+        $number = "CAST($text AS numeric)";
+        $date = '\\d{4}-\\d{2}-\\d{2}';
+        $time = $date . '[ T]\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6}){0,1}'; // no ? in SQL text: it would be read as a parameter
+
+        return match ($type->kind) {
+            \EugeneErg\Preparer\Schema\TypeKind::Integer => ['integers', ["$kind <> 'number'", "$number <> trunc($number)"], "CAST($number AS bigint)"],
+            \EugeneErg\Preparer\Schema\TypeKind::Decimal => ['numbers', ["$kind <> 'number'"],
+                $type->precision === 65 && $type->scale === 30 ? $number : sprintf('CAST(%s AS numeric(%d, %d))', $number, $type->precision, $type->scale)],
+            \EugeneErg\Preparer\Schema\TypeKind::Float => ['numbers', ["$kind <> 'number'"], "CAST($text AS double precision)"],
+            \EugeneErg\Preparer\Schema\TypeKind::Boolean => ['booleans', ["$kind <> 'boolean'"], "CAST($text AS boolean)"],
+            \EugeneErg\Preparer\Schema\TypeKind::Uuid => ['uuids', ["$kind <> 'string'", "$text !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"], "CAST(CAST($text AS uuid) AS text)"],
+            \EugeneErg\Preparer\Schema\TypeKind::Date => ['dates', ["$kind <> 'string'", "$text !~ '^$date\$'"], "CAST($text AS date)"],
+            // a time with a zone is a moment, one without a time of a clock: neither is taken for the other
+            \EugeneErg\Preparer\Schema\TypeKind::DateTime => $type->timeZone
+                ? ['moments', ["$kind <> 'string'", "$text !~ '^{$time}[+-]\\d{2}:\\d{2}\$'"], "CAST($text AS timestamptz)"]
+                : ['times', ["$kind <> 'string'", "$text !~ '^{$time}\$'"], "CAST($text AS timestamp(6))"],
+            default => ['strings', ["$kind <> 'string'"], $text],
+        };
     }
 
     /** CAST of an array of arrays: the leaves cast, the arrays kept — NULL ones too. */

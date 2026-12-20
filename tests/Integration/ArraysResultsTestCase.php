@@ -564,6 +564,70 @@ abstract class ArraysResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('Arrays and JSON: toJson() writes the same JSON in both databases — dates as ISO strings, moments in UTC; asArray() reads a JSON array, each element checked to be of its kind')]
+    public function testJson(): void
+    {
+        $t = new Table('a_json', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'n' => Column::array(Column::decimal(10, 2))->nullable(),
+            'd' => Column::array(Column::date())->nullable(),
+            't' => Column::array(Column::dateTime())->nullable(),
+            'm' => Column::array(Column::dateTime(timeZone: true))->nullable(),
+            'u' => Column::array(Column::uuid())->nullable(),
+            'b' => Column::array(Column::boolean())->nullable(),
+            'g' => Column::array(Column::array(Column::integer()))->nullable(),
+            'j' => Column::json()->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'n' => [1.5, null], 'd' => [new DateTimeImmutable('2026-01-02')], 't' => [new DateTimeImmutable('2026-01-02 03:04:05.5')],
+                'm' => [new DateTimeImmutable('2026-01-02 03:00:00')], 'u' => ['A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'], 'b' => [true, false, null],
+                'g' => [[1], null, []], 'j' => Sql::json(['days' => ['2026-01-02', null], 'bad' => [1, 'x']])],
+            ['id' => 2, 'n' => null, 'd' => null, 't' => null, 'm' => null, 'u' => null, 'b' => null, 'g' => null, 'j' => null],
+        )));
+
+        self::assertSame([
+            ['n' => '[1.50, null]', 'd' => '["2026-01-02"]', 't' => '["2026-01-02T03:04:05.500000"]', 'm' => '["2026-01-02T03:00:00.000000+00:00"]',
+                'u' => '["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"]', 'b' => '[true, false, null]', 'g' => '[[1], null, []]'],
+            ['n' => null, 'd' => null, 't' => null, 'm' => null, 'u' => null, 'b' => null, 'g' => null],
+        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'n' => $t->n->toJson(), 'd' => $t->d->toJson(), 't' => $t->t->toJson(), 'm' => $t->m->toJson(),
+            'u' => $t->u->toJson(), 'b' => $t->b->toJson(), 'g' => $t->g->toJson(),
+        ])));
+
+        // there and back: the same arrays
+        self::assertSame([['n' => true, 'm' => true, 'g' => true]], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+            'n' => $t->n->toJson()->asArray(ColumnType::decimal(10, 2))->equals([1.5, 7])->isNull(),
+            'm' => $t->m->toJson()->asArray(ColumnType::dateTime(timeZone: true))->equals($t->m),
+            'g' => $t->g->toJson()->asArray(ColumnType::array(ColumnType::integer()))->equals([[1], null, [2]])->not(),
+        ])));
+
+        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+            'days' => $t->j->get('days')->asArray(ColumnType::date())->count(), 'none' => $t->j->get('none')->asArray(ColumnType::integer()),
+            'numbers' => Sql::json([1, 2.0, null])->asArray(ColumnType::integer()), 'decimals' => Sql::json([0.1, 2])->asArray(ColumnType::decimal(10, 2)),
+            'uuids' => Sql::json(['A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'])->asArray(ColumnType::uuid()),
+            'nested' => Sql::json([[1, 2], null, []])->asArray(ColumnType::array(ColumnType::integer())),
+        ]))[0] ?? [];
+        self::assertSame(['days' => 2, 'none' => null, 'numbers' => [1, 2, null], 'decimals' => ['0.10', '2.00'],
+            'uuids' => ['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'], 'nested' => [[1, 2], null, []]], $read);
+
+        // what is not of its kind fails, as ->number() of a string does; a time and a moment are not taken for each other
+        foreach ([
+            [$t->j->get('bad'), ColumnType::integer()], [Sql::json([1.5]), ColumnType::integer()], [Sql::json(['1']), ColumnType::integer()],
+            [Sql::json([123456789]), ColumnType::decimal(5, 2)], [Sql::json(['02.01.2026']), ColumnType::date()], [Sql::json(['2026-02-30']), ColumnType::date()],
+            [Sql::json(['2026-01-02T03:04:05+03:00']), ColumnType::dateTime()], [Sql::json(['2026-01-02T03:04:05']), ColumnType::dateTime(timeZone: true)],
+            [Sql::json(['x']), ColumnType::uuid()], [Sql::json([1]), ColumnType::array(ColumnType::integer())], [Sql::json(['a' => 1]), ColumnType::integer()],
+            [Sql::json(null), ColumnType::integer()],
+        ] as $i => [$json, $type]) {
+            try {
+                $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['x' => $json->asArray($type)]));
+                self::fail('Read as an array: case ' . $i);
+            } catch (QueryException) {
+            }
+        }
+    }
+
     public function testNested(): void
     {
         $n = new Table('a_nested', columns: [

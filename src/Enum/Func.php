@@ -77,6 +77,10 @@ enum Func: string
     case ArrayWith = 'array_with';
     /** To an array of another element type: the option is that element's SqlType. */
     case ArrayCast = 'array_cast';
+    /** An array as a JSON array (docs/arrays.md): numbers, strings, booleans; dates as ISO strings. */
+    case ArrayToJson = 'array_to_json';
+    /** A JSON array as an array of the option's type: another value, or an element of another kind, fails. */
+    case ArrayFromJson = 'array_from_json';
     /** = of the standard: element by element, NULL where it depends on a NULL. */
     case ArrayEquals = 'array_equals';
     /** a < b and the like: by the first elements that are not equal; NULL where a NULL decides; shorter first. */
