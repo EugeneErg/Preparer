@@ -147,6 +147,46 @@ final class Sql
         return new DateTimeType(new Call(Func::CurrentDate, SqlType::DateTime, null));
     }
 
+    /**
+     * Full-text search in several texts read as one document (docs/search.md): words may be in any of them,
+     * a phrase stays inside one; NULL ones have no words. Its index: CreateIndex with the same columns.
+     *
+     * @param non-empty-list<StringType> $texts
+     */
+    public static function search(array $texts, string $search, string $language = 'simple'): BooleanType
+    {
+        return new BooleanType(new \EugeneErg\Preparer\Expression\Function\TextMatch(\EugeneErg\Preparer\Expression\TextSearch::parse($search, $language), ...self::texts($texts)));
+    }
+
+    /**
+     * occurrences() of several texts: the sum of them (docs/search.md).
+     *
+     * @param non-empty-list<StringType> $texts
+     */
+    public static function occurrences(array $texts, string $search): NumericType
+    {
+        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore(\EugeneErg\Preparer\Expression\TextSearch::parse($search), 'occurrences', ...self::texts($texts)));
+    }
+
+    /**
+     * searchRank() of several texts read as one document: PostgreSQL's ts_rank (docs/search.md).
+     *
+     * @param non-empty-list<StringType> $texts
+     */
+    public static function searchRank(array $texts, string $search, string $language = 'simple'): NumericType
+    {
+        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore(\EugeneErg\Preparer\Expression\TextSearch::parse($search, $language), 'rank', ...self::texts($texts)));
+    }
+
+    /**
+     * @param non-empty-list<StringType> $texts
+     * @return non-empty-list<\EugeneErg\Preparer\Expression\Expression>
+     */
+    private static function texts(array $texts): array
+    {
+        return array_map(static fn (StringType $t): \EugeneErg\Preparer\Expression\Expression => $t->expression, $texts);
+    }
+
     /** A random number from 0 to 1, new for each row: random() / RAND(). */
     public static function random(): NumericType
     {

@@ -56,7 +56,7 @@ final readonly class StringType extends AbstractType
      */
     public function search(string $search, string $language = 'simple'): BooleanType
     {
-        return new BooleanType(new \EugeneErg\Preparer\Expression\Function\TextMatch($this->expression, \EugeneErg\Preparer\Expression\TextSearch::parse($search, $language)));
+        return new BooleanType(new \EugeneErg\Preparer\Expression\Function\TextMatch(\EugeneErg\Preparer\Expression\TextSearch::parse($search, $language), $this->expression));
     }
 
     /**
@@ -66,7 +66,7 @@ final readonly class StringType extends AbstractType
      */
     public function occurrences(string $search): NumericType
     {
-        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore($this->expression, \EugeneErg\Preparer\Expression\TextSearch::parse($search), 'occurrences'));
+        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore(\EugeneErg\Preparer\Expression\TextSearch::parse($search), 'occurrences', $this->expression));
     }
 
     /**
@@ -75,7 +75,7 @@ final readonly class StringType extends AbstractType
      */
     public function searchRank(string $search, string $language = 'simple'): NumericType
     {
-        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore($this->expression, \EugeneErg\Preparer\Expression\TextSearch::parse($search, $language), 'rank'));
+        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore(\EugeneErg\Preparer\Expression\TextSearch::parse($search, $language), 'rank', $this->expression));
     }
 
     /** LIKE without regard to case, in both databases (MySQL's LIKE otherwise follows the collation). */

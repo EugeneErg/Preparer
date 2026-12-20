@@ -48,6 +48,31 @@ CREATE INDEX docs_body_ru ON docs USING gin (to_tsvector('russian', body))
 текстом, не параметром: только так подходит индекс, построенный на ней же. Индекс в одной конфигурации
 поиску в другой не служит. С обеих сторон `@@` в строке — одна конфигурация. В MySQL языков нет: E15.
 
+### Несколько колонок
+
+```php
+$q->where(Sql::search([$posts->title, $posts->body], 'серый кот'));
+new CreateIndex('posts_text', $posts, [$posts->title, $posts->body], fulltext: true);
+```
+```sql
+SELECT id FROM posts WHERE to_tsvector('simple', title, body) @@ websearch_to_tsquery('simple', 'серый кот')
+```
+
+Колонки — один документ: слова могут быть в разных колонках, фраза — внутри одной (так ищет MySQL
+`MATCH (title, body)`), NULL — колонка без слов, все NULL — ложь.
+
+| title | body | `серый кот` | `"серый кот"` |
+|---|---|---|---|
+| Серый | кот спит | да | нет: фраза на стыке колонок |
+| NULL | серый кот | да | да |
+
+PostgreSQL — `to_tsvector('simple', COALESCE(title, '')) || '|' || to_tsvector('simple', COALESCE(body, ''))`:
+лексема `|` между колонками занимает позицию, поэтому фраза через стык не проходит; GIN-индекс — на том же
+выражении. Запись `to_tsvector('simple', title, body)` — наша (С5): у PostgreSQL
+`to_tsvector(title) || to_tsvector(body)` значит другое — NULL, если одна колонка NULL, и фразы через стык.
+MySQL — `MATCH (title, body)` на `FULLTEXT (title, body)`: индекс нужен ровно на эти колонки.
+`Sql::occurrences([...])` — сумма по колонкам, `Sql::searchRank([...])` — `ts_rank` документа.
+
 ## 2. Сколько и насколько
 
 ```php
@@ -88,7 +113,7 @@ new CreateIndex('docs_body', $docs, [$docs->body], fulltext: true);
 CREATE INDEX docs_body ON docs USING gin (to_tsvector('simple', body))
 ```
 
-Одна текстовая колонка; не уникальный, не частичный.
+Текстовые колонки своей таблицы (одна или несколько — «Несколько колонок» выше); не уникальный, не частичный.
 
 | | PostgreSQL | MySQL |
 |---|---|---|
@@ -97,8 +122,8 @@ CREATE INDEX docs_body ON docs USING gin (to_tsvector('simple', body))
 | без индекса | работает (перебором) | ошибка базы: MySQL ищет только по `FULLTEXT` |
 | поиск не по колонке | `to_tsvector('simple', COALESCE(выражение, ''))` | E15 |
 
-При чтении схемы такие индексы читаются как наши (`fulltext: true`); `FULLTEXT` из нескольких колонок и
-GIN с другой конфигурацией — `RawDdl`.
+При чтении схемы такие индексы читаются как наши (`fulltext: true` или язык), и из нескольких колонок тоже;
+другие GIN-индексы — `RawDdl`.
 
 Запрос из одних минусов (`-кот`, ветка `or` без нужного слова) в MySQL — `NOT MATCH …`: он перебирает строки.
 

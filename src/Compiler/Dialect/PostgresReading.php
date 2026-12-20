@@ -105,11 +105,34 @@ trait PostgresReading
     public function fulltextColumn(array $index): ?array
     {
         $parts = json_decode((string) $index['parts'], true);
+        $expr = is_array($parts) && count($parts) === 1 && is_array($parts[0]) ? (string) $parts[0]['expr'] : '';
 
-        return ($index['method'] ?? null) === 'gin' && $index['where'] === null && is_array($parts) && count($parts) === 1
-            && is_array($parts[0]) && preg_match('/^to_tsvector\(\'([a-z_][a-z0-9_]*)\'::regconfig, ("?)((?:[^"]|"")+)\2\)$/', (string) $parts[0]['expr'], $m) === 1
-            ? [$m[2] === '"' ? str_replace('""', '"', $m[3]) : $m[3], $m[1]]
-            : null;
+        if (($index['method'] ?? null) !== 'gin' || $index['where'] !== null) {
+            return null;
+        }
+
+        $ident = '("?)((?:[^"]|"")+?)';
+
+        if (preg_match('/^to_tsvector\(\'([a-z_][a-z0-9_]*)\'::regconfig, ' . $ident . '\2\)$/', $expr, $m) === 1) {
+            return [[$m[2] === '"' ? str_replace('""', '"', $m[3]) : $m[3]], $m[1]];
+        }
+
+        // our document of several columns (PostgresDialect::tsVector), as PostgreSQL writes it back
+        $vector = '/to_tsvector\(\'([a-z_][a-z0-9_]*)\'::regconfig, COALESCE\(' . $ident . '\2, \'\'::text\)\)/';
+
+        if (preg_match_all($vector, $expr, $all, PREG_SET_ORDER) < 2 || count(array_unique(array_column($all, 1))) !== 1) {
+            return null;
+        }
+
+        $skeleton = 'V';
+
+        for ($i = 1; $i < count($all); $i++) {
+            $skeleton = '((' . $skeleton . " || '''|'':1'::tsvector) || V)";
+        }
+
+        $columns = array_map(static fn (array $m): string => $m[2] === '"' ? str_replace('""', '"', $m[3]) : $m[3], $all);
+
+        return preg_replace($vector, 'V', $expr) === $skeleton && $columns !== [] ? [$columns, $all[0][1]] : null;
     }
 
     public function viewsSql(): string

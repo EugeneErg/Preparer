@@ -372,36 +372,43 @@ final class DdlRenderer
     }
 
     /**
-     * A full-text index of one text column (docs/search.md), in the dialect's own form.
+     * A full-text index of text columns of its table, read as one document (docs/search.md), in the
+     * dialect's own form.
      *
      * @return non-empty-list<string>
      */
     private function fulltextIndex(CreateIndex $statement): array
     {
-        $part = count($statement->parts) === 1 ? $statement->parts[0] : null;
-        $field = $part instanceof AbstractType ? $part->expression : null;
         $language = (string) $statement->searchLanguage();
+        $parts = array_map(static fn (AbstractType|\EugeneErg\Preparer\Query\Order $p): ?\EugeneErg\Preparer\Expression\Expression => $p instanceof AbstractType ? $p->expression : null, $statement->parts);
+        $vector = count($parts) === 1 && $parts[0] instanceof \EugeneErg\Preparer\Expression\Function\TextVector ? $parts[0] : null;
 
-        if ($field instanceof \EugeneErg\Preparer\Expression\Function\TextVector) {
-            $field = $field->language === $language ? $field->arguments->toArray()[0] : throw new LogicException(sprintf(
+        if ($vector !== null) {
+            $parts = $vector->language === $language ? $vector->arguments->toArray() : throw new LogicException(sprintf(
                 'The index is in \'%s\', its part in \'%s\' (docs/search.md).',
                 $language,
-                $field->language,
+                $vector->language,
             ));
         }
 
-        if (!$field instanceof Field || $field->source !== $statement->table || !in_array($field->type, [SqlType::String, SqlType::Unknown], true)) {
-            throw new LogicException('A full-text index takes one text column of its table (docs/search.md).');
+        $columns = [];
+
+        foreach ($parts as $field) {
+            if (!$field instanceof Field || $field->source !== $statement->table || !in_array($field->type, [SqlType::String, SqlType::Unknown], true)) {
+                throw new LogicException('A full-text index takes text columns of its table (docs/search.md).');
+            }
+
+            $columns[] = $field->name;
         }
 
-        if ($statement->unique || $statement->where !== null || $statement->ifNotExists) {
-            throw new LogicException('A full-text index is neither unique nor partial, nor IF NOT EXISTS (docs/search.md).');
+        if ($statement->unique || $statement->where !== null || $statement->ifNotExists || $columns === []) {
+            throw new LogicException('A full-text index is of columns, neither unique nor partial, nor IF NOT EXISTS (docs/search.md).');
         }
 
-        return $this->dialect->fulltextIndex($statement->name, $this->name($statement->table), $field->name, $language);
+        return $this->dialect->fulltextIndex($statement->name, $this->name($statement->table), $columns, $language);
     }
 
-    private function createIndex(CreateIndex $statement): string
+        private function createIndex(CreateIndex $statement): string
     {
         if ($statement->ifNotExists) {
             $this->need(DdlFeature::IndexIfExists);

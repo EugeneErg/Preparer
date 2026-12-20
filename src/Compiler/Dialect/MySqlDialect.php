@@ -46,7 +46,7 @@ final class MySqlDialect implements Dialect
      * occurrences: each match replaced by a mark (U+E000, private use), the marks counted — those the text
      * had of its own taken off. rank is PostgreSQL's: MATCH's weight depends on the other rows (docs/search.md).
      */
-    public function textScore(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string
+    public function textScore(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string
     {
         if ($measure === 'rank') {
             throw new PlacementException(PlacementError::FeatureNotSupported, 'rank() is PostgreSQL\'s ts_rank; MySQL weighs a row by the other rows of the table: occurrences() is the same in both (docs/search.md).');
@@ -58,12 +58,16 @@ final class MySqlDialect implements Dialect
 
         $mark = "_utf8mb4 X'EE8080'";
         $marks = static fn (string $s): string => "(CHAR_LENGTH($s) - CHAR_LENGTH(REPLACE($s, $mark, '')))";
-        $counts = array_map(function (array $words) use ($text, $param, $mark, $marks): string {
-            $this->searchTerm($words);
-            $pattern = $param('(?<![\\p{L}\\p{N}_])' . implode('[^\\p{L}\\p{N}_]+', $words) . '(?![\\p{L}\\p{N}_])');
+        $counts = [];
 
-            return 'COALESCE(' . $marks("REGEXP_REPLACE($text, $pattern, $mark, 1, 0, 'i')") . ' - ' . $marks($text) . ', 0)';
-        }, $search->needed());
+        foreach ($search->needed() as $words) {
+            $this->searchTerm($words);
+
+            foreach ($texts as $text) {
+                $pattern = $param(self::wordPattern($words));
+                $counts[] = 'COALESCE(' . $marks("REGEXP_REPLACE($text, $pattern, $mark, 1, 0, 'i')") . ' - ' . $marks($text) . ', 0)';
+            }
+        }
 
         return $counts === [] ? '0' : '(' . implode(' + ', $counts) . ')';
     }
@@ -73,9 +77,9 @@ final class MySqlDialect implements Dialect
      * AGAINST, one with none as NOT MATCH of its words. Only a column with a FULLTEXT index is searched, and
      * a word the index does not keep (too short, too long) would find nothing: E15 instead.
      */
-    public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string
+    public function textMatch(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $columns): string
     {
-        if (!$column) {
+        if (!$columns) {
             throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL searches the text only of a column with a FULLTEXT index (docs/search.md).');
         }
 
@@ -88,8 +92,11 @@ final class MySqlDialect implements Dialect
         }
 
         if ($this->inTransaction) {
-            return $this->textRegex($text, $search, $param);
+            return $this->textRegex($texts, $search, $param);
         }
+
+        $text = implode(', ', $texts);
+        $present = count($texts) === 1 ? "$text IS NOT NULL" : '(' . implode(' IS NOT NULL OR ', $texts) . ' IS NOT NULL)';
 
         $groups = [];
         $without = [];
@@ -113,28 +120,38 @@ final class MySqlDialect implements Dialect
         }
 
         foreach ($without as $words) {
-            $parts[] = "NOT (MATCH ($text) AGAINST (" . $param($words) . " IN BOOLEAN MODE) > 0) AND $text IS NOT NULL";
+            $parts[] = "NOT (MATCH ($text) AGAINST (" . $param($words) . " IN BOOLEAN MODE) > 0) AND $present";
         }
 
         return count($parts) === 1 && $groups !== [] ? '(' . $parts[0] . ')' : '((' . implode(') OR (', $parts) . '))';
     }
 
     /**
-     * The search read from the text itself, in a transaction (docs/search.md): each term a regular
-     * expression of its words between word boundaries, without regard to case, as the index finds it.
+     * The search read from the texts themselves, in a transaction (docs/search.md): each term a regular
+     * expression of its words between word boundaries, without regard to case, found in any of the texts.
      *
+     * @param non-empty-list<string> $texts
      * @param \Closure(string): string $param
      */
-    private function textRegex(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param): string
+    private function textRegex(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param): string
     {
-        $branches = array_map(fn (array $branch): string => implode(' AND ', array_map(function (array $term) use ($text, $param): string {
+        $branches = array_map(fn (array $branch): string => implode(' AND ', array_map(function (array $term) use ($texts, $param): string {
             $this->searchTerm($term['words']); // the same words refused as with the index
-            $pattern = '(?<![\\p{L}\\p{N}_])' . implode('[^\\p{L}\\p{N}_]+', $term['words']) . '(?![\\p{L}\\p{N}_])';
+            $found = implode(' OR ', array_map(
+                static fn (string $text): string => "COALESCE(REGEXP_LIKE($text, " . $param(self::wordPattern($term['words'])) . ", 'i'), FALSE)",
+                $texts,
+            ));
 
-            return ($term['negated'] ? 'NOT ' : '') . "REGEXP_LIKE($text, " . $param($pattern) . ", 'i')";
+            return ($term['negated'] ? 'NOT ' : '') . '(' . $found . ')';
         }, $branch)), $search->branches);
 
-        return '((' . implode(') OR (', $branches) . ") AND $text IS NOT NULL)";
+        return '(((' . implode(') OR (', $branches) . ')) AND (' . implode(' IS NOT NULL OR ', $texts) . ' IS NOT NULL))';
+    }
+
+    /** @param non-empty-list<string> $words the words in a row, between word boundaries */
+    private static function wordPattern(array $words): string
+    {
+        return '(?<![\\p{L}\\p{N}_])' . implode('[^\\p{L}\\p{N}_]+', $words) . '(?![\\p{L}\\p{N}_])';
     }
 
     /** @param non-empty-list<string> $words */
@@ -164,7 +181,7 @@ final class MySqlDialect implements Dialect
      *
      * @return non-empty-list<string>
      */
-    public function fulltextIndex(string $name, string $table, string $column, string $language): array
+    public function fulltextIndex(string $name, string $table, array $columns, string $language): array
     {
         if ($language !== 'simple') {
             throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('A full-text index in \'%s\': word forms of a language are PostgreSQL\'s alone (docs/search.md).', $language));
@@ -173,7 +190,7 @@ final class MySqlDialect implements Dialect
         return [
             'SET @preparer_stopwords = @@SESSION.innodb_ft_enable_stopword',
             'SET SESSION innodb_ft_enable_stopword = OFF',
-            'CREATE FULLTEXT INDEX ' . $this->quote($name) . ' ON ' . $table . ' (' . $this->quote($column) . ')',
+            'CREATE FULLTEXT INDEX ' . $this->quote($name) . ' ON ' . $table . ' (' . implode(', ', array_map($this->quote(...), $columns)) . ')',
             'SET SESSION innodb_ft_enable_stopword = @preparer_stopwords',
         ];
     }
