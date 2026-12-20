@@ -94,6 +94,13 @@ enum Func: string
     case InetHost = 'inet_host';
     case InetMasklen = 'inet_masklen';
     case InetFamily = 'inet_family';
+    case InetNetwork = 'inet_network';
+    case InetBroadcast = 'inet_broadcast';
+    case InetNetmask = 'inet_netmask';
+    case InetHostmask = 'inet_hostmask';
+    case InetSetMasklen = 'inet_set_masklen';
+    case InetPlus = 'inet_plus';
+    case InetDistance = 'inet_distance';
     case IsJson = 'is_json';
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */

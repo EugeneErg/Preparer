@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Type\InetType;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -99,6 +100,41 @@ abstract class InetResultsTestCase extends TestCase
                 self::assertStringContainsString($message, $e->getMessage());
             }
         }
+    }
+
+    #[TestDox('network, broadcast, netmask, hostmask, set_masklen, + and - of a number, - of an address; past the family, a mask too long, other families fail')]
+    public function testArithmetic(): void
+    {
+        $a = InetType::value('192.168.1.5/24');
+
+        self::assertSame([[
+            'network' => '192.168.1.0/24', 'broadcast' => '192.168.1.255/24', 'netmask' => '255.255.255.0', 'hostmask' => '0.0.0.255', 'masklen 16' => '192.168.1.5/16',
+            'plus' => '192.168.2.49/24', 'minus' => '10.0.0.2/8', 'distance' => 7, 'network 6' => '2001:db8::/32', 'broadcast 6' => '2001:db8::ff/120',
+            'past 64 bits' => '0:0:0:1::', 'netmask 6' => 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ff00',
+        ]], self::show($this->db()->fetchAll((new SelectQuery())->select([
+            'network' => $a->network(), 'broadcast' => $a->broadcast(), 'netmask' => $a->netmask(), 'hostmask' => $a->hostmask(), 'masklen 16' => $a->withMasklen(16),
+            'plus' => $a->plus(300), 'minus' => InetType::value('10.0.0.5/8')->minus(3), 'distance' => InetType::value('10.0.0.1')->distance('9.255.255.250'),
+            'network 6' => InetType::value('2001:db8::1/32')->network(), 'broadcast 6' => InetType::value('2001:db8::1/120')->broadcast(),
+            'past 64 bits' => InetType::value('::ffff:ffff:ffff:ffff')->plus(1), 'netmask 6' => InetType::value('2001:db8::1/120')->netmask(),
+        ]))));
+
+        foreach ([
+            'result is out of range' => InetType::value('255.255.255.255')->plus(1),
+            'invalid mask length' => InetType::value('1.2.3.4')->withMasklen(33),
+            'cannot subtract inet values of different sizes' => InetType::value('::1')->distance('1.2.3.4'),
+        ] as $message => $value) {
+            try {
+                $this->db()->fetchAll((new SelectQuery())->select(['x' => $value]));
+                self::fail("No error: $message.");
+            } catch (QueryException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        self::assertSame([['n' => '192.168.1.0/24', 'b' => '192.168.1.255/24', 's' => '192.168.1.5/16', 'p' => '192.168.2.49/24', 'q' => '10.0.0.3', 'r' => '10.0.0.2/8', 'd' => 7]],
+            self::show($this->db()->fetchAll(Sql::select("SELECT network(CAST('192.168.1.5/24' AS inet)) AS n, broadcast(CAST('192.168.1.5/24' AS inet)) AS b,
+                set_masklen(CAST('192.168.1.5/24' AS inet), 16) AS s, CAST('192.168.1.5/24' AS inet) + 300 AS p, 2 + CAST('10.0.0.1' AS inet) AS q,
+                CAST('10.0.0.5/8' AS inet) - 3 AS r, CAST('10.0.0.1' AS inet) - CAST('9.255.255.250' AS inet) AS d"))));
     }
 
     #[TestDox('Addresses in the string syntax: inet and cidr in CREATE TABLE, CAST(… AS inet) of text, <<, <<=, >>, >>=, &&, host, masklen, family')]

@@ -76,6 +76,64 @@ final readonly class InetType extends AbstractType
         return new NumericType(new Call(Func::InetFamily, SqlType::Integer, null, $this->expression));
     }
 
+    /** The network: the address's bits past the mask zero — network('192.168.1.5/24') is 192.168.1.0/24. */
+    public function network(): self
+    {
+        return $this->made(Func::InetNetwork);
+    }
+
+    /** The last address of the network, the mask kept: broadcast('192.168.1.5/24') is 192.168.1.255/24. */
+    public function broadcast(): self
+    {
+        return $this->made(Func::InetBroadcast);
+    }
+
+    /** The mask as an address: netmask('192.168.1.5/24') is 255.255.255.0. */
+    public function netmask(): self
+    {
+        return $this->made(Func::InetNetmask);
+    }
+
+    /** The bits past the mask as an address: hostmask('192.168.1.5/24') is 0.0.0.255. */
+    public function hostmask(): self
+    {
+        return $this->made(Func::InetHostmask);
+    }
+
+    /** The same address under another mask: set_masklen; a mask longer than the address fails. */
+    public function withMasklen(NumericType|int $bits): self
+    {
+        return $this->made(Func::InetSetMasklen, $bits instanceof NumericType ? $bits->expression : new Literal($bits));
+    }
+
+    /** The address $n further, the mask kept: ip + n (ip - n when negative); past the family's end fails. */
+    public function plus(NumericType|int $n): self
+    {
+        return $this->made(Func::InetPlus, $n instanceof NumericType ? $n->expression : new Literal($n));
+    }
+
+    /** The address $n before: ip - n. */
+    public function minus(NumericType|int $n): self
+    {
+        // a number written is negated here: 3 * -1 of two parameters has no type in PostgreSQL
+        if ($n instanceof NumericType && $n->expression instanceof Literal && is_int($n->expression->value)) {
+            $n = $n->expression->value;
+        }
+
+        return $this->plus($n instanceof NumericType ? $n->times(-1) : -$n);
+    }
+
+    /** How many addresses from $other to it: ip - other, a bigint; of other families it fails. */
+    public function distance(self|Inet|string $other): NumericType
+    {
+        return new NumericType(new Call(Func::InetDistance, SqlType::Integer, null, $this->expression, self::other($other)->expression));
+    }
+
+    private function made(Func $fn, Expression ...$more): self
+    {
+        return new self(new Call($fn, SqlType::Inet, null, $this->expression, ...$more));
+    }
+
     /** The same address and mask: 10.0.0.1 is 10.0.0.1/32, not 10.0.0.1/24. */
     public function equals(AbstractType|Inet|int|float|string|bool|DateTimeInterface $value): BooleanType
     {

@@ -429,6 +429,14 @@ final class PostgresDialect implements Dialect
                 Func::InetHost => "host($a)",
                 Func::InetMasklen => "masklen($a)",
                 Func::InetFamily => "family($a)",
+                // a cidr as the inet of queries
+                Func::InetNetwork => "CAST(network($a) AS inet)",
+                Func::InetBroadcast => "broadcast($a)",
+                Func::InetNetmask => "netmask($a)",
+                Func::InetHostmask => "hostmask($a)",
+                Func::InetSetMasklen => "set_masklen($a, CAST($b AS integer))",
+                Func::InetPlus => "($a + CAST($b AS bigint))",
+                Func::InetDistance => "($a - $b)",
                 default => throw new \LogicException('Not an inet function: ' . $fn->value),
             };
         }

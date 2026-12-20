@@ -91,8 +91,34 @@ final class MySqlInet
             . " ELSE $bytes END FROM (SELECT v.t, " . self::address('v.t') . ' AS a, ' . self::mask('v.t') . " AS m FROM (SELECT (SELECT $text) AS t) AS v) AS w)";
     }
 
-    /** @param list<string> $args */
-    public static function call(Func $fn, array $args): string
+    /** The address's bytes as a number: up to 2^128, as DECIMAL; two halves of 64 bits for IPv6. */
+    private static function number(string $address): string
+    {
+        $part = static fn (string $bytes): string => "CAST(CONV(HEX($bytes), 16, 10) AS DECIMAL(65, 0))";
+
+        return "CASE WHEN LENGTH($address) = 4 THEN " . $part($address) . ' ELSE ' . $part("LEFT($address, 8)") . ' * 18446744073709551616 + ' . $part("RIGHT($address, 8)") . ' END';
+    }
+
+    /** A number as an address of $bytes bytes. */
+    private static function bytes(string $number, string $bytes): string
+    {
+        $hex = static fn (string $n, int $digits): string => "LPAD(CONV($n, 10, 16), $digits, '0')";
+
+        return "UNHEX(CASE WHEN $bytes = 4 THEN " . $hex($number, 8) . ' ELSE CONCAT(' . $hex("$number DIV 18446744073709551616", 16) . ', '
+            . $hex("MOD($number, 18446744073709551616)", 16) . ') END)';
+    }
+
+    /** An address, and a number beside it, through a derived table: t, its bytes a, its mask m, the number n. */
+    private static function one(string $value, string $number = 'NULL'): string
+    {
+        return '(SELECT v.t, v.n, ' . self::address('v.t') . ' AS a, ' . self::mask('v.t') . " AS m FROM (SELECT (SELECT $value) AS t, (SELECT $number) AS n) AS v) AS s";
+    }
+
+    /**
+     * @param list<string> $args
+     * @param Closure(string, string): string $fail
+     */
+    public static function call(Func $fn, array $args, Closure $fail): string
     {
         [$a, $b] = array_pad($args, 2, 'NULL');
         // a << b: b's mask shorter, a's network under it b's
@@ -107,8 +133,27 @@ final class MySqlInet
             Func::InetHost => "SUBSTRING_INDEX($a, '/', 1)",
             Func::InetMasklen => self::mask($a),
             Func::InetFamily => "IF(INSTR($a, ':') > 0, 6, 4)",
+            Func::InetNetwork => self::made($a, "CONCAT(INET6_NTOA(" . self::network('s.a', 's.m') . "), '/', s.m)"),
+            Func::InetBroadcast => self::made($a, 'CONCAT(INET6_NTOA(s.a | ~' . self::maskBytes('s.m', 'LENGTH(s.a)') . "), '/', s.m)"),
+            Func::InetNetmask => self::made($a, 'CONCAT(INET6_NTOA(' . self::maskBytes('s.m', 'LENGTH(s.a)') . "), '/', LENGTH(s.a) * 8)"),
+            Func::InetHostmask => self::made($a, 'CONCAT(INET6_NTOA(~' . self::maskBytes('s.m', 'LENGTH(s.a)') . "), '/', LENGTH(s.a) * 8)"),
+            Func::InetSetMasklen => '(SELECT CASE WHEN s.t IS NULL OR s.n IS NULL THEN NULL WHEN s.n < 0 OR s.n > LENGTH(s.a) * 8 THEN '
+                . $fail("CONCAT('invalid mask length: ', s.n)", 'CHAR') . " ELSE CONCAT(INET6_NTOA(s.a), '/', s.n) END FROM " . self::one($a, $b) . ')',
+            // as numbers to 2^128: past the family's first or last address fails, as in PostgreSQL
+            Func::InetPlus => '(SELECT CASE WHEN p.t IS NULL OR p.n IS NULL THEN NULL WHEN p.v < 0 OR p.v >= POW(CAST(2 AS DECIMAL(65, 0)), LENGTH(p.a) * 8) THEN '
+                . $fail("CONCAT('result is out of range', LEFT(p.t, 0))", 'CHAR') . " ELSE CONCAT(INET6_NTOA(" . self::bytes('p.v', 'LENGTH(p.a)') . "), '/', p.m) END"
+                . ' FROM (SELECT s.t, s.n, s.a, s.m, ' . self::number('s.a') . ' + CAST(s.n AS DECIMAL(65, 0)) AS v FROM ' . self::one($a, $b) . ') AS p)',
+            Func::InetDistance => '(SELECT CASE WHEN n.x IS NULL OR n.y IS NULL THEN NULL WHEN LENGTH(n.xa) <> LENGTH(n.ya) THEN '
+                . $fail("CONCAT('cannot subtract inet values of different sizes', LEFT(n.x, 0))", 'SIGNED') . ' WHEN ABS(' . self::number('n.xa') . ' - ' . self::number('n.ya') . ') > 9223372036854775807 THEN '
+                . $fail("CONCAT('result is out of range', LEFT(n.x, 0))", 'SIGNED') . ' ELSE CAST(' . self::number('n.xa') . ' - ' . self::number('n.ya') . ' AS SIGNED) END FROM ' . self::pair($a, $b) . ')',
             default => throw new \LogicException('Not an inet function: ' . $fn->value),
         };
+    }
+
+    /** An address made of one: NULL of NULL. */
+    private static function made(string $value, string $expression): string
+    {
+        return "(SELECT CASE WHEN s.t IS NULL THEN NULL ELSE $expression END FROM " . self::one($value) . ')';
     }
 
     /** Two addresses through a derived table: each, its bytes and mask. */
