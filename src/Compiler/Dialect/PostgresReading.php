@@ -293,10 +293,8 @@ trait PostgresReading
                 return null;
             }
 
-            // an enum the library made as text and a CHECK before its own type (docs/ddl.md, Т1)
-            $enum = ColumnType::enum($values)->textual();
-
-            return $type->caseInsensitive ? $enum->caseInsensitive() : $enum;
+            // an enum of case insensitive values: citext and a CHECK, PostgreSQL's own enum tells cases apart
+            return $type->caseInsensitive ? ColumnType::enum($values)->caseInsensitive() : null;
         }
 
         return null;

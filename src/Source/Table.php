@@ -55,7 +55,7 @@ final class Table implements Source
         foreach ($columns as $column => $definition) {
             $type = $definition->type;
 
-            if ($type->kind === \EugeneErg\Preparer\Schema\TypeKind::Enum && $type->raw === null && !$type->textual && !$type->caseInsensitive) {
+            if ($type->kind === \EugeneErg\Preparer\Schema\TypeKind::Enum && $type->raw === null && !$type->caseInsensitive) {
                 $columns[$column] = $definition->withType($type->named($name . '_' . $column, $schema));
             }
         }

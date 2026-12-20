@@ -100,17 +100,16 @@ final class PostgresEnumTest extends TestCase
         self::assertSame([], $this->types());
     }
 
-    #[TestDox('An enum already in the database is read with its values and written to, compared as text; one the library made as text and a CHECK is still an enum')]
+    #[TestDox('An enum already in the database is read with its values and written to, compared as text')]
     public function testExisting(): void
     {
         $pdo = $this->pdo ?? throw new \LogicException('No connection.');
-        $pdo->exec("CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy'); CREATE TABLE e_old (id integer, m mood, t text CONSTRAINT e_old_t_type CHECK (t IN ('a', 'b')))");
+        $pdo->exec("CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy'); CREATE TABLE e_old (id integer, m mood)");
         $t = $this->db()->schema()->table('e_old') ?? throw new \LogicException('No table.');
 
-        self::assertSame([['sad', 'ok', 'happy'], 'mood', false], [$t->getColumns()['m']->type->values, $t->getColumns()['m']->type->raw, $t->getColumns()['m']->type->textual]);
-        self::assertSame([TypeKind::Enum, ['a', 'b'], true], [$t->getColumns()['t']->type->kind, $t->getColumns()['t']->type->values, $t->getColumns()['t']->type->textual]);
+        self::assertSame([TypeKind::Enum, ['sad', 'ok', 'happy'], 'mood'], [$t->getColumns()['m']->type->kind, $t->getColumns()['m']->type->values, $t->getColumns()['m']->type->raw]);
 
-        $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'm' => 'happy', 't' => 'b'], ['id' => 2, 'm' => 'sad', 't' => 'a'])));
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'm' => 'happy'], ['id' => 2, 'm' => 'sad'])));
         self::assertSame([['id' => 2, 'other' => false], ['id' => 1, 'other' => false]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->m)->select([
             'id' => $t->id, 'other' => $t->m->equals('angry'),
         ])));

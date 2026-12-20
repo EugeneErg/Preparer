@@ -580,10 +580,10 @@ final class PostgresDialect implements Dialect
         return $range;
     }
 
-    /** Whether an enum is PostgreSQL's own type: not one made as text, not one of case insensitive values. */
+    /** Whether an enum is PostgreSQL's own type: not one of case insensitive values (citext and a CHECK). */
     private static function nativeEnum(ColumnType $type): bool
     {
-        return $type->kind === TypeKind::Enum && !$type->textual && !$type->caseInsensitive;
+        return $type->kind === TypeKind::Enum && !$type->caseInsensitive;
     }
 
     private function enumType(ColumnType $type): string
