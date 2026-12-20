@@ -122,6 +122,13 @@ final class SchemaReader
         $indexes = [];
 
         foreach ($this->rows($this->dialect->indexesSql(), [$schema, $table]) as $row) {
+            $fulltext = $this->dialect->fulltextColumn($row);
+
+            if ($fulltext !== null && isset($source->getColumns()[$fulltext])) {
+                $indexes[] = new CreateIndex((string) $row['name'], $source, [$source->__get($fulltext)], fulltext: true);
+                continue;
+            }
+
             $raw = $this->dialect->rawIndex($row, $quoted);
 
             if ($raw !== null) {

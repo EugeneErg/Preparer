@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Syntax;
+
+use EugeneErg\Preparer\Compiler\MySqlCompiler;
+use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\TextSearch;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+
+/** Full-text search (docs/search.md): how the search is read, the SQL of both dialects, what is refused. */
+final class SearchSyntaxTest extends TestCase
+{
+    #[TestDox('The search is read as a search box: words, "phrases", -not, or; a word with punctuation is a phrase of its parts')]
+    public function testParse(): void
+    {
+        $terms = static fn (string $s): array => array_map(
+            static fn (array $branch): array => array_map(static fn (array $t): string => ($t['negated'] ? '-' : '') . implode(' ', $t['words']), $branch),
+            TextSearch::parse($s)->branches,
+        );
+
+        self::assertSame([['серый', 'кот', '-собака']], $terms('серый  кот -собака'));
+        self::assertSame([['серый кот'], ['мышь']], $terms('"серый кот" OR мышь'));
+        self::assertSame([['кот баюн', 'bob example com']], $terms('кот-баюн bob@example.com'));
+        self::assertSame([['-серый кот'], ['or']], $terms('or -"серый кот" or "or" or'));
+        self::assertSame([['незакрытая фраза']], $terms('"незакрытая фраза'));
+        self::assertTrue(TextSearch::parse(' -- "" ! ')->isEmpty());
+    }
+
+    #[TestDox('Objects and the string give the same SQL: PostgreSQL to_tsvector @@ phraseto_tsquery, MySQL MATCH … AGAINST in boolean mode')]
+    public function testSql(): void
+    {
+        $t = new Table('docs');
+        $objects = (new SelectQuery())->from($t)->where($t->getString('body')->search('серый кот -"чёрный кот" or мышь'))->select(['id' => $t->getNumeric('id')]);
+        $string = Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -\"чёрный кот\" or мышь')");
+
+        foreach ([new PostgresCompiler(), new MySqlCompiler()] as $compiler) {
+            self::assertSame($compiler->compile($objects)->sql, $compiler->compile($string)->sql);
+        }
+
+        $mysql = (new MySqlCompiler())->compile($objects);
+        self::assertStringContainsString('WHERE (MATCH (`t1`.`body`) AGAINST (? IN BOOLEAN MODE) > 0)', $mysql->sql);
+        self::assertSame(['(+"серый" +"кот" -"чёрный кот") (+"мышь")'], $mysql->params);
+
+        $pg = (new PostgresCompiler())->compile($objects);
+        self::assertStringContainsString("to_tsvector('simple', \"t1\".\"body\") @@ ", $pg->sql);
+        self::assertSame(['серый', 'кот', 'чёрный кот', 'мышь'], $pg->params);
+    }
+
+    #[TestDox('Refused: no \'simple\', @@ of anything else, a word too short for the MySQL index, a search of an expression in MySQL')]
+    public function testRefused(): void
+    {
+        $t = new Table('docs');
+
+        foreach ([
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector(body) @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('english', body) @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE body @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"),
+        ] as $i => $build) {
+            try {
+                $build();
+                self::fail('refused #' . $i);
+            } catch (SyntaxException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        $short = (new SelectQuery())->from($t)->where($t->getString('body')->search('кот и пёс'))->select(['id' => $t->getNumeric('id')]);
+        self::assertStringContainsString('AGAINST', (new MySqlCompiler('8.0.19', [1, 84]))->compile($short)->sql);
+
+        try {
+            (new MySqlCompiler())->compile($short);
+            self::fail('a short word');
+        } catch (PlacementException $e) {
+            self::assertStringContainsString('"и" would never be found', $e->getMessage());
+        }
+
+        $this->expectException(PlacementException::class);
+        (new MySqlCompiler())->compile((new SelectQuery())->from($t)->where($t->getString('body')->lower()->search('кот'))->select(['id' => $t->getNumeric('id')]));
+    }
+}

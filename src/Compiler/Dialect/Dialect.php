@@ -236,6 +236,21 @@ interface Dialect extends SchemaReading
      */
     public function call(Func $fn, ?string $option, array $args, array $types): string;
 
+    /**
+     * Whether $text has what $search asks (docs/search.md); false when $text is NULL. $param binds a value
+     * and gives its placeholder; $column: $text is a column of a table (MySQL searches only those).
+     *
+     * @param \Closure(string): string $param
+     */
+    public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string;
+
+    /**
+     * CREATE INDEX for full-text search on the column (docs/search.md), the statements to run in order.
+     *
+     * @return non-empty-list<string>
+     */
+    public function fulltextIndex(string $name, string $table, string $column): array;
+
     /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
     public function orderItem(string $key, bool $descending, \EugeneErg\Preparer\Enum\Nulls $nulls, bool $nullable): string;
 

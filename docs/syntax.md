@@ -52,6 +52,7 @@ $q = Sql::select("
 | `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |
+| `to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -собака')` | полнотекстовый поиск (docs/search.md); `'simple'` обязательно | `$t->body->search('…')` |
 | `x.col` как целый элемент списка | колонка называется `col`, как в SQL | — |
 
 Одно имя для двух источников одного запроса — ошибка: различайте их через `AS`.
@@ -66,6 +67,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `ALTER TABLE {$t} ALTER [COLUMN] c SET DATA TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное из схемы объекта; по имени таблицы без схемы — ошибка (пишите `MODIFY`) | `alterColumn($c, $column->withType(…))` |
 | `ALTER TABLE t RENAME TO u`, `DROP TABLE [IF EXISTS] a, b [CASCADE]`, `TRUNCATE TABLE t [CONTINUE IDENTITY]` (по умолчанию счётчик сбрасывается, как в объектах) | `RenameTable`, `DropTable`, `TruncateTable` |
 | `CREATE [UNIQUE] INDEX n ON t (lower(email), created DESC, …) [WHERE …]`, `DROP INDEX n ON t` | `CreateIndex` (WHERE — PostgreSQL), `DropIndex` |
+| `CREATE INDEX n ON t USING gin (to_tsvector('simple', body))` | `CreateIndex(…, fulltext: true)` (docs/search.md) |
 | `CREATE [OR REPLACE] [MATERIALIZED] VIEW v AS SELECT …`, `DROP VIEW`, `REFRESH MATERIALIZED VIEW`, `CREATE / DROP SCHEMA` | `CreateView`… |
 | `CREATE USER [IF NOT EXISTS] bob [WITH] PASSWORD :pw [CONNECTION LIMIT n]` (не указан — без ограничения); `'bob'@'host'`; `CREATE ROLE app` | `CreateUser`, `CreateRole`; пароль всегда `Secret` |
 | `ALTER USER bob [WITH] PASSWORD … / CONNECTION LIMIT n / CONNECTION LIMIT NULL (снять предел) / LOGIN / NOLOGIN` (что не названо — не меняется); `DROP USER / ROLE`; `ALTER USER a RENAME TO b` | `AlterUser`, `DropUser`, `RenameUser` |

@@ -27,6 +27,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Schema\Column;
@@ -58,6 +59,7 @@ final class DdlRenderer
             $statement instanceof CreateTable => [...$this->types($statement->table, 'create'), $this->single($statement)],
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
             $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
+            $statement instanceof CreateIndex && $statement->fulltext => $this->fulltextIndex($statement),
             default => [$this->single($statement)],
         };
     }
@@ -367,6 +369,28 @@ final class DdlRenderer
         }
 
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : [...$before, ...$statements, ...$after];
+    }
+
+    /**
+     * A full-text index of one text column (docs/search.md), in the dialect's own form.
+     *
+     * @return non-empty-list<string>
+     */
+    private function fulltextIndex(CreateIndex $statement): array
+    {
+        $part = count($statement->parts) === 1 ? $statement->parts[0] : null;
+        $field = $part instanceof AbstractType ? $part->expression : null;
+        $field = $field instanceof \EugeneErg\Preparer\Expression\Function\TextVector ? $field->arguments->toArray()[0] : $field;
+
+        if (!$field instanceof Field || $field->source !== $statement->table || !in_array($field->type, [SqlType::String, SqlType::Unknown], true)) {
+            throw new LogicException('A full-text index takes one text column of its table (docs/search.md).');
+        }
+
+        if ($statement->unique || $statement->where !== null || $statement->ifNotExists) {
+            throw new LogicException('A full-text index is neither unique nor partial, nor IF NOT EXISTS (docs/search.md).');
+        }
+
+        return $this->dialect->fulltextIndex($statement->name, $this->name($statement->table), $field->name);
     }
 
     private function createIndex(CreateIndex $statement): string

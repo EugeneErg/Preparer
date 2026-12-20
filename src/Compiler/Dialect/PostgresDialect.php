@@ -225,6 +225,36 @@ final class PostgresDialect implements Dialect
         };
     }
 
+    /**
+     * to_tsvector('simple', text) @@ the search of phraseto_tsquery terms (docs/search.md). A column is
+     * searched as it is, for an index on to_tsvector('simple', column) to serve; NULL is no match.
+     */
+    public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string
+    {
+        if ($search->isEmpty()) {
+            return 'FALSE';
+        }
+
+        $branches = array_map(
+            static fn (array $branch): string => implode(' && ', array_map(
+                static fn (array $term): string => ($term['negated'] ? '(!! ' : '') . "phraseto_tsquery('simple', CAST(" . $param($term['text']) . ' AS text))' . ($term['negated'] ? ')' : ''),
+                $branch,
+            )),
+            $search->branches,
+        );
+        $query = count($branches) === 1 ? $branches[0] : '(' . implode(') || (', $branches) . ')';
+
+        return $column
+            ? "(to_tsvector('simple', $text) @@ ($query) AND $text IS NOT NULL)"
+            : "(to_tsvector('simple', COALESCE($text, '')) @@ ($query))";
+    }
+
+    /** @return non-empty-list<string> */
+    public function fulltextIndex(string $name, string $table, string $column): array
+    {
+        return ['CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . " USING gin (to_tsvector('simple', " . $this->quote($column) . '))'];
+    }
+
     /** citext for a case-insensitive string (the extension must be there); accents have no such type. */
     private function stringType(ColumnType $type): string
     {

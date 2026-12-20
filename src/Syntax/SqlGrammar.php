@@ -196,6 +196,7 @@ final class SqlGrammar
                 Peg::ref('name'),
                 self::kw('on'),
                 Peg::ref('ddlTarget'),
+                Peg::optional(Peg::token('gin', Peg::seq(self::kw('using'), self::kw('gin')))),
                 self::sym('('),
                 Peg::ref('indexPart'),
                 Peg::many(self::sym(','), Peg::ref('indexPart')),
@@ -556,7 +557,7 @@ final class SqlGrammar
                 'compare',
                 Peg::ref('access'),
                 Peg::optional(Peg::choice(
-                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('@>|<@|&&|<<=|>>=|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
+                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('@@|@>|<@|&&|<<=|>>=|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
                     // IS JSON [VALUE | OBJECT | ARRAY | SCALAR] of the standard
                     Peg::seq(
@@ -778,7 +779,7 @@ final class SqlGrammar
                         . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
                         . '|cardinality|array_max_cardinality|trim_array|array_length|array_upper|array_lower|array_ndims|array_append|array_prepend|array_cat|array_position'
                         . '|int4multirange|int8multirange|nummultirange|datemultirange|tsmultirange|tstzmultirange|multirange|range_merge|host|masklen|family|network|broadcast|netmask|hostmask|set_masklen'
-                        . '|int4range|int8range|numrange|daterange|tsrange|tstzrange|isempty|lower_inc|upper_inc|lower_inf|upper_inf)(?=\s*\()', 'i'))),
+                        . '|int4range|int8range|numrange|daterange|tsrange|tstzrange|isempty|lower_inc|upper_inc|lower_inf|upper_inf|to_tsvector|websearch_to_tsquery)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),

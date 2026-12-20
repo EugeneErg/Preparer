@@ -80,6 +80,15 @@ trait MySqlReading
             ORDER BY s.INDEX_NAME";
     }
 
+    public function fulltextColumn(array $index): ?string
+    {
+        $parts = json_decode((string) $index['parts'], true);
+
+        return $index['method'] === 'FULLTEXT' && is_array($parts) && count($parts) === 1 && is_array($parts[0]) && is_string($parts[0]['column'])
+            ? $parts[0]['column']
+            : null;
+    }
+
     public function rawIndex(array $index, string $table): ?string
     {
         $parts = json_decode((string) $index['parts'], true);

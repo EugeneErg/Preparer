@@ -27,7 +27,7 @@ final class PostgresSchemaTest extends SchemaResultsTestCase
 
     protected function otherIndex(): string
     {
-        return "CREATE INDEX s_users_other ON s_users USING gin (to_tsvector('simple', name))";
+        return "CREATE INDEX s_users_other ON s_users USING gin (to_tsvector('english', name))";
     }
 
     protected function handMade(): string

@@ -115,8 +115,8 @@ $db->schema()->view('active');    // View: типы колонок как в б�
 ```
 
 Индексы — те, что не ключи и не ограничения (их читает `table()`). Части по колонкам и выражениям,
-`DESC`, частичный индекс (`WHERE`, PostgreSQL). GIN/GiST, FULLTEXT/SPATIAL, префиксы и `INCLUDE` объекты не
-держат: такой индекс читается как `RawDdl` — DDL этой базы как она его пишет; в той же базе он создаётся
+`DESC`, частичный индекс (`WHERE`, PostgreSQL), полнотекстовый (docs/search.md). Остальные GIN/GiST,
+FULLTEXT/SPATIAL, префиксы и `INCLUDE` объекты не держат: такой индекс читается как `RawDdl` — DDL этой базы как она его пишет; в той же базе он создаётся
 снова как был, в другой — E15. Представление читается с колонками, типизированными по базе, и годится
 источником запросов; его текст разбирается нашим синтаксисом (MySQL — без имени своей базы перед
 таблицами), а не разобранный остаётся сырым SQL этой базы.
@@ -139,7 +139,7 @@ $db->schema()->view('active');    // View: типы колонок как в б�
 | `CreateTableAs($table, $query, ifNotExists)` | таблица из запроса; значения запроса пишутся в текст литералами |
 | `AlterTable($table)` | `addColumn`, `dropColumn`, `renameColumn`, `alterColumn`, `addConstraint`, `dropConstraint` |
 | `RenameTable`, `TruncateTable`, `DropTable` | `DropTable` берёт несколько таблиц сразу |
-| `CreateIndex($name, $table, [$users->email->lower(), new Order($users->created->expression, true)], unique, where: …)`, `DropIndex` | индекс по колонкам и выражениям, `DESC`; частичный (`where`) — PostgreSQL |
+| `CreateIndex($name, $table, [$users->email->lower(), new Order($users->created->expression, true)], unique, where: …)`, `DropIndex` | индекс по колонкам и выражениям, `DESC`; частичный (`where`) — PostgreSQL; `fulltext: true` — полнотекстовый (docs/search.md) |
 | `CreateView(new View('name', $query, materialized: …), orReplace)`, `DropView`, `RefreshMaterializedView`; `RawDdl` — DDL одной базы, прочитанный из неё | представление — источник: `from($view)`, `$view->email` |
 | `CreateSchema`, `DropSchema` | схема PG / база MySQL |
 

@@ -14,7 +14,11 @@ use EugeneErg\Preparer\Query\Statement;
  */
 final class MySqlCompiler implements Compiler
 {
-    public function __construct(private readonly string $version = '8.0.19')
+    /**
+     * @param array{int, int} $searchWords the shortest and the longest word the server's full-text indexes keep
+     *        (innodb_ft_min_token_size, innodb_ft_max_token_size; docs/search.md)
+     */
+    public function __construct(private readonly string $version = '8.0.19', private readonly array $searchWords = [3, 84])
     {
     }
 
@@ -25,6 +29,6 @@ final class MySqlCompiler implements Compiler
 
     public function dialect(): MySqlDialect
     {
-        return new MySqlDialect($this->version);
+        return new MySqlDialect($this->version, $this->searchWords);
     }
 }
