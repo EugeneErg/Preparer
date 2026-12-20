@@ -156,6 +156,18 @@ final readonly class ArrayOf
         return $this->element->kind === TypeKind::Array;
     }
 
+    /** The type of the values at the bottom: the elements, or the elements of the inner arrays, down. */
+    public function leaf(): ColumnType
+    {
+        return $this->nested() ? $this->inner()->leaf() : $this->element;
+    }
+
+    /** How deep arrays go: 1 for an array of values, 2 for an array of arrays… */
+    public function depth(): int
+    {
+        return $this->nested() ? 1 + $this->inner()->depth() : 1;
+    }
+
     /** What the elements hold, when they are arrays. */
     public function inner(): self
     {

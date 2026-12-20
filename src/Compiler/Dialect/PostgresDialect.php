@@ -75,12 +75,9 @@ final class PostgresDialect implements Dialect
     /** PostgreSQL's own order of arrays is this one. */
     public function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string
     {
-        // jsonb sorts a shorter array first whatever its elements
+        // jsonb sorts a shorter array first whatever its elements: by rows of inner arrays instead
         if ($of->nested()) {
-            throw new \EugeneErg\Preparer\Exception\PlacementException(
-                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
-                'Sorting by an array of arrays: not yet (docs/arrays.md).',
-            );
+            return PostgresArrays::sortKey($of->matrix ? PostgresArrays::matrixToJson($array, $of) : $array, $of->matrix ? $of->free() : $of);
         }
 
         return $array;
@@ -389,6 +386,10 @@ final class PostgresDialect implements Dialect
                 // a matrix and the standard's array of arrays, one into the other (docs/arrays.md)
                 if ($from->matrix !== $to->matrix) {
                     return $from->matrix ? PostgresArrays::matrixToJson($args[0], $from) : PostgresArrays::jsonToMatrix($args[0], $to);
+                }
+
+                if ($from->nested()) {
+                    return PostgresArrays::castJson($args[0], $from, $to);
                 }
             }
 
