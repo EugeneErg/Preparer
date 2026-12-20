@@ -633,6 +633,12 @@ final class MySqlDialect implements Dialect
         return "CAST(CAST($code AS DECIMAL(65, 0)) - ROUND(CAST($code AS DECIMAL(65, 0)) / " . self::SHIFT . ') * ' . self::SHIFT . ' AS SIGNED)';
     }
 
+    /*
+     * A derived table's values taken from the row outside are each a subquery of their own, as in MySqlArrays:
+     * MySQL 8.0 refuses a column of the outer row read both there and in a derived table further down
+     * ("Reference … not supported (forward reference in item list)").
+     */
+
     /** date + (months, time): months first going forward, time first going back — so it can be taken back (docs/intervals.md). */
     private static function addMixed(string $date, string $code): string
     {
@@ -640,7 +646,7 @@ final class MySqlDialect implements Dialect
 
         return '(SELECT CASE WHEN iv.m >= 0 THEN ' . $time(self::addInterval($date, 'iv.m', 'month'))
             . ' ELSE ' . self::addInterval($time($date), 'iv.m', 'month') . ' END'
-            . ' FROM (SELECT ' . self::intervalMonths($code) . ' AS m, ' . self::intervalTime($code) . ' AS s) AS iv)';
+            . ' FROM (SELECT (SELECT ' . self::intervalMonths($code) . ') AS m, (SELECT ' . self::intervalTime($code) . ') AS s) AS iv)';
     }
 
     /** Days from $start to $months months after it ($months below 4800): a date written in the text. */
@@ -761,7 +767,7 @@ final class MySqlDialect implements Dialect
         return "(SELECT CASE WHEN json.missing OR $count = 0 OR $kind = 'null' THEN NULL"
             . " WHEN $count > 1 THEN " . $fail("CONCAT('JSON_VALUE: ', $count, ' items, one expected')")
             . " WHEN $kind IN ('object', 'array') THEN " . $fail("CONCAT('JSON_VALUE: an ', $kind, ' is not a scalar')")
-            . " ELSE $scalar END FROM (SELECT $json IS NULL AS missing, " . self::jsonItems($json, $steps, $types, $option['strict']) . ' AS items) AS json)';
+            . " ELSE $scalar END FROM (SELECT (SELECT $json IS NULL) AS missing, (SELECT " . self::jsonItems($json, $steps, $types, $option['strict']) . ') AS items) AS json)';
     }
 
     /**
