@@ -19,6 +19,8 @@ use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
+use DateTimeImmutable;
+use DateTimeInterface;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -299,6 +301,70 @@ abstract class ArraysResultsTestCase extends TestCase
     }
 
     #[TestDox('An array of arrays, the standard\'s T ARRAY ARRAY: inner arrays of their own lengths, empty, NULL; at, count, trim, ||, SET a[i], = down to the leaves, UNNEST, ARRAY_AGG; jsonb in PostgreSQL; read back from the schema')]
+    public function testDates(): void
+    {
+        $d = new Table('a_dates', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'days' => Column::array(Column::date())->nullable(),
+            'times' => Column::array(Column::dateTime(fraction: 3))->nullable(),
+            'ids' => Column::array(Column::uuid())->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$d], ifExists: true));
+        $this->db()->execute(new CreateTable($d));
+        $this->db()->execute(new InsertQuery($d, new Values(
+            ['id' => 1, 'days' => [new DateTimeImmutable('2026-01-02'), null, new DateTimeImmutable('2025-12-31')],
+                'times' => [new DateTimeImmutable('2026-01-02 03:04:05.678')], 'ids' => ['A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11']],
+            ['id' => 2, 'days' => null, 'times' => null, 'ids' => []],
+        )));
+
+        $show = static fn (mixed $v): mixed => is_array($v)
+            ? array_map(static fn (mixed $e): mixed => $e instanceof DateTimeInterface ? $e->format('Y-m-d H:i:s.v') : $e, $v)
+            : ($v instanceof DateTimeInterface ? $v->format('Y-m-d H:i:s.v') : $v);
+        $rows = $this->db()->fetchAll((new SelectQuery())->from($d)->orderBy($d->id)->select([
+            'days' => $d->days, 'times' => $d->times, 'ids' => $d->ids, 'first' => $d->days->at(1),
+            'has' => $d->days->has(new DateTimeImmutable('2025-12-31')),
+            'uuid' => $d->ids->has('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'),
+        ]));
+        self::assertSame([
+            ['days' => ['2026-01-02 00:00:00.000', null, '2025-12-31 00:00:00.000'], 'times' => ['2026-01-02 03:04:05.678'],
+                'ids' => ['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'], 'first' => '2026-01-02 00:00:00.000', 'has' => true, 'uuid' => true],
+            ['days' => null, 'times' => null, 'ids' => [], 'first' => null, 'has' => null, 'uuid' => false],
+        ], array_map(static fn (array $r): array => array_map($show, $r), $rows));
+
+        $rows = Unnest::of($d->days);
+        self::assertSame(['2025-12-31 00:00:00.000', '2026-01-02 00:00:00.000'], array_map(
+            static fn (array $r): mixed => $show($r['v']),
+            $this->db()->fetchAll((new SelectQuery())->from($d)->from($rows)->where($rows->value()->isNull()->not())->orderBy($rows->value())->select(['v' => $rows->value()])),
+        ));
+
+        $all = (new SelectQuery())->from($copy = $d->copy());
+        self::assertSame([['all' => [['2026-01-02 03:04:05.678'], null]]], array_map(
+            static fn (array $r): array => ['all' => array_map($show, $r['all'])],
+            $this->db()->fetchAll($all->select(['all' => $all->arrayAgg($copy->times, [$copy->id])])),
+        ));
+
+        $day = static fn (string $s): DateTimeImmutable => new DateTimeImmutable($s);
+        $ops = (new SelectQuery())->from($d)->where($d->id->equals(1))->select([
+            'less' => $d->days->less([$day('2026-01-02'), $day('2026-01-01')]), 'contains' => $d->days->contains([$day('2026-01-02')]),
+            'overlaps' => $d->days->overlaps([$day('2020-01-01')]), 'with' => $d->days->with(2, $day('2030-01-01')),
+            'concat' => $d->times->concat([$day('2027-01-01')]), 'built' => Sql::array($day('2026-05-06')),
+        ]);
+        self::assertSame([[
+            // the NULL second day decides both: unknown
+            'less' => null, 'contains' => true, 'overlaps' => null,
+            'with' => ['2026-01-02 00:00:00.000', '2030-01-01 00:00:00.000', '2025-12-31 00:00:00.000'],
+            'concat' => ['2026-01-02 03:04:05.678', '2027-01-01 00:00:00.000'], 'built' => ['2026-05-06 00:00:00.000'],
+        ]], array_map(static fn (array $r): array => array_map($show, $r), $this->db()->fetchAll($ops)));
+
+        // an array of uuids sorts by their text: the empty one first
+        self::assertSame([['id' => 2], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($d)->orderBy($d->ids)->select(['id' => $d->id])));
+
+        $read = $this->db()->schema()->table('a_dates')?->getColumns() ?? [];
+        self::assertSame([TypeKind::Date, TypeKind::DateTime, TypeKind::Uuid], [
+            $read['days']->type->element?->kind, $read['times']->type->element?->kind, $read['ids']->type->element?->kind,
+        ]);
+    }
+
     public function testNested(): void
     {
         $n = new Table('a_nested', columns: [

@@ -37,6 +37,7 @@ final readonly class ArrayValue extends FunctionCall
                 is_array($value) && $of->nested() => self::ofList($value, $of->inner(), $strict),
                 $value === null && $of->nested() => new Literal(null, SqlType::Array),
                 is_int($value) || is_float($value) || is_string($value) || is_bool($value) || $value === null => new Literal($value, $type),
+                $value instanceof \DateTimeInterface => new Literal($value),
                 default => throw new \InvalidArgumentException('An array element is an integer, a float, a string, a boolean or null (docs/arrays.md).'),
             },
             $values,

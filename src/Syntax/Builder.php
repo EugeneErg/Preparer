@@ -1298,7 +1298,10 @@ final class Builder
                 'double precision', 'double', 'float' => ColumnType::double(),
                 'text', 'varchar', 'char', 'string' => ColumnType::text(),
                 'boolean', 'bool' => ColumnType::boolean(),
-                default => throw $this->error($node, 'An array holds, for now, numbers, strings and booleans (docs/arrays.md).'),
+                'date' => ColumnType::date(),
+                'timestamp' => ColumnType::dateTime(),
+                'uuid' => ColumnType::uuid(),
+                default => throw $this->error($node, 'An array holds, for now, numbers, strings, booleans, dates, timestamps and uuids (docs/arrays.md).'),
             };
 
             return $this->array($node, $value)->cast($element)->expression;

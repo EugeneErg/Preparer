@@ -30,6 +30,7 @@ final class MySqlArrays
             SqlType::Float => 'DOUBLE',
             SqlType::String => self::STRING,
             SqlType::Boolean => 'BOOLEAN',
+            SqlType::DateTime => $column?->kind === TypeKind::Date ? 'DATE' : 'DATETIME(6)',
             SqlType::Array => 'JSON',
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
@@ -40,6 +41,12 @@ final class MySqlArrays
     {
         return match ($type) {
             SqlType::Array => "COALESCE($value, CAST('null' AS JSON))",
+            // dates as text of one width: they sort and compare as text too
+            SqlType::DateTime => $column?->kind === TypeKind::Date
+                ? "DATE_FORMAT(CAST($value AS DATE), '%Y-%m-%d')"
+                : "DATE_FORMAT(CAST($value AS DATETIME(6)), '%Y-%m-%d %H:%i:%s.%f')",
+            // a uuid as PostgreSQL writes it: in small letters
+            SqlType::String => $column?->kind === TypeKind::Uuid ? "LOWER($value)" : $value,
             SqlType::Integer => "CAST($value AS SIGNED)",
             SqlType::Numeric => 'CAST(' . $value . ' AS ' . self::element($type, $column) . ')',
             SqlType::Float => "CAST($value AS DOUBLE)",
@@ -207,6 +214,7 @@ final class MySqlArrays
             SqlType::Numeric => "CONCAT(IF(j.x < 0, '0', '1'), LPAD(CAST(IF(j.x < 0, CAST('100000000000000000000000000000000000' AS DECIMAL(65, 30)) + j.x, j.x) AS DECIMAL(65, 30)), 66, '0'))",
             SqlType::String => "CONCAT(HEX(WEIGHT_STRING(j.x)), ' ')",
             SqlType::Boolean => "IF(j.x, '1', '0')",
+            SqlType::DateTime => "DATE_FORMAT(j.x, '%Y-%m-%d %H:%i:%s.%f')",
             default => throw new \EugeneErg\Preparer\Exception\PlacementException(
                 \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
                 'Sorting by an array of floats in MySQL (docs/arrays.md).',
@@ -279,6 +287,7 @@ final class MySqlArrays
 
         $text = match ($type) {
             SqlType::Array => "CAST($value AS CHAR)",
+            SqlType::DateTime => 'JSON_QUOTE(' . ($of->element->kind === TypeKind::Date ? "DATE_FORMAT($value, '%Y-%m-%d')" : "DATE_FORMAT($value, '%Y-%m-%d %H:%i:%s.%f')") . ')',
             SqlType::Integer, SqlType::Float => "CAST($value AS CHAR)",
             SqlType::Boolean => "CASE WHEN $value THEN 'true' WHEN NOT $value THEN 'false' END",
             default => "JSON_QUOTE(CAST($value AS CHAR))",
@@ -314,6 +323,9 @@ final class MySqlArrays
             TypeKind::Integer => ['type' => ['integer', 'null'], 'minimum' => $element->range()[0], 'maximum' => $element->range()[1]],
             TypeKind::Decimal, TypeKind::Float => ['type' => ['number', 'null']],
             TypeKind::Boolean => ['type' => ['boolean', 'null']],
+            TypeKind::Date => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'],
+            TypeKind::DateTime => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'],
+            TypeKind::Uuid => ['type' => ['string', 'null'], 'pattern' => '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'],
             TypeKind::Array => ['type' => ['array', 'null'], 'items' => self::items($element->element ?? throw new \LogicException('An array without elements.'))]
                 + ($element->length === null ? [] : ['maxItems' => $element->length]),
             default => ['type' => ['string', 'null']] + ($element->length === null ? [] : ['maxLength' => $element->length]),

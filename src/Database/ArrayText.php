@@ -37,6 +37,7 @@ final class ArrayText
             SqlType::Numeric => (string) $item,
             SqlType::Float => (float) $item,
             SqlType::Boolean => is_bool($item) ? $item : in_array($item, ['t', 'true', '1'], true),
+            SqlType::DateTime => new \DateTimeImmutable((string) $item),
             default => is_scalar($item) ? (string) $item : throw new UnexpectedValueException('An array element is not a value of the array\'s type.'),
         }, $items);
     }

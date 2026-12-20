@@ -26,6 +26,7 @@ final class PostgresArrays
             SqlType::Float => 'double precision',
             SqlType::String => 'text',
             SqlType::Boolean => 'boolean',
+            SqlType::DateTime => 'timestamp(6)', // a date's array too: it reads as its midnight
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
     }
@@ -45,9 +46,14 @@ final class PostgresArrays
 
         // a decimal of a known scale keeps it in JSON: 1.50, as the column holds it
         $e = $of->element;
-        $type = $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal && $e->precision <= 1000 && !($e->precision === 65 && $e->scale === 30)
-            ? sprintf('numeric(%d, %d)[]', $e->precision, $e->scale)
-            : self::type($of);
+        $type = match (true) {
+            $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal && $e->precision <= 1000 && !($e->precision === 65 && $e->scale === 30)
+                => sprintf('numeric(%d, %d)[]', $e->precision, $e->scale),
+            // a date as a date ("2026-01-02"), a uuid in small letters: as the column's check wants them
+            $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Date => 'date[]',
+            $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Uuid => 'uuid[]',
+            default => self::type($of),
+        };
 
         return "COALESCE(to_jsonb(CAST($array AS $type)), 'null'::jsonb)";
     }
@@ -88,6 +94,9 @@ final class PostgresArrays
                 \EugeneErg\Preparer\Schema\TypeKind::Integer => sprintf('@.type() != "number" || @ != @.floor() || @ < %s || @ > %s', ...$element->range()),
                 \EugeneErg\Preparer\Schema\TypeKind::Decimal, \EugeneErg\Preparer\Schema\TypeKind::Float => '@.type() != "number"',
                 \EugeneErg\Preparer\Schema\TypeKind::Boolean => '@.type() != "boolean"',
+                \EugeneErg\Preparer\Schema\TypeKind::Date => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}$")',
+                \EugeneErg\Preparer\Schema\TypeKind::DateTime => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}[ T]\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d+)?$")',
+                \EugeneErg\Preparer\Schema\TypeKind::Uuid => '@.type() != "string" || !(@ like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")',
                 default => '@.type() != "string"' . ($element->length === null ? '' : ' || @ like_regex "^.{' . ($element->length + 1) . '}" flag "s"'),
             };
             $checks[] = "NOT jsonb_path_exists($column, 'strict $path ? (@.type() != \"null\" && ($bad))')";
@@ -174,17 +183,17 @@ final class PostgresArrays
         return match ($fn) {
             Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL'
                 . ' WHEN v.i BETWEEN 1 AND cardinality(v.a) THEN v.a[array_lower(v.a, 1) + v.i - 1]'
-                . " ELSE CAST(CAST('array element error: ' || v.i || ' of ' || cardinality(v.a) || CASE WHEN random() >= 0 THEN '' END AS integer) AS $e) END"
+                . " ELSE CAST(CAST(CAST('array element error: ' || v.i || ' of ' || cardinality(v.a) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS $e) END"
                 . ' FROM ' . self::once(['a' => $array, 'i' => "CAST($b AS bigint)"], $e, ['a']) . ')',
             Func::ArrayCount => '(SELECT cardinality(v.a) FROM ' . self::once(['a' => $array], $e, ['a']) . ')',
             Func::ArrayTrim => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL'
-                . " WHEN v.i < 0 OR v.i > cardinality(v.a) THEN ARRAY[CAST(CAST('array element error: trim ' || v.i || ' of ' || cardinality(v.a) || CASE WHEN random() >= 0 THEN '' END AS integer) AS $e)]"
+                . " WHEN v.i < 0 OR v.i > cardinality(v.a) THEN ARRAY[CAST(CAST(CAST('array element error: trim ' || v.i || ' of ' || cardinality(v.a) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS $e)]"
                 . " WHEN v.i = cardinality(v.a) THEN CAST(ARRAY[] AS {$e}[])"
                 . ' ELSE v.a[array_lower(v.a, 1) : array_lower(v.a, 1) + cardinality(v.a) - v.i - 1] END'
                 . ' FROM ' . self::once(['a' => $array, 'i' => "CAST($b AS bigint)"], $e, ['a']) . ')',
             // the elements before, x, the elements after — or the array, NULLs up to i, x (the standard's SET a[i])
             Func::ArrayWith => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL OR v.i < 1'
-                . " THEN ARRAY[CAST(CAST('null value in array target or array element error: ' || COALESCE(CAST(v.i AS text), 'NULL') || CASE WHEN random() >= 0 THEN '' END AS integer) AS $e)]"
+                . " THEN ARRAY[CAST(CAST(CAST('null value in array target or array element error: ' || COALESCE(CAST(v.i AS text), 'NULL') || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS $e)]"
                 . " WHEN v.i <= cardinality(v.a) THEN v.a[v.l : v.l + v.i - 2] || ARRAY[v.x] || v.a[v.l + v.i : v.l + cardinality(v.a) - 1]"
                 . " ELSE v.a || array_fill(CAST(NULL AS $e), ARRAY[CAST(v.i - cardinality(v.a) - 1 AS integer)]) || ARRAY[v.x] END"
                 . ' FROM ' . self::once(['a' => $array, 'i' => "CAST($b AS bigint)", 'x' => 'CAST(' . ($args[2] ?? 'NULL') . " AS $e)", 'l' => "COALESCE(array_lower($array, 1), 1)"], $e, ['a']) . ')',
@@ -220,7 +229,7 @@ final class PostgresArrays
         $fail = static fn (string $message, string $as): string => "CAST(to_jsonb(CAST($message || CASE WHEN random() >= 0 THEN '' END AS integer)) AS $as)";
         $innerFail = static fn (string $message): string => $inner->nested()
             ? $fail($message, 'jsonb')
-            : 'ARRAY[CAST(CAST(' . $message . " || CASE WHEN random() >= 0 THEN '' END AS integer) AS " . self::element($inner->elementType()) . ')]';
+            : 'ARRAY[CAST(CAST(CAST(' . $message . " || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS " . self::element($inner->elementType()) . ')]';
 
         return match ($fn) {
             Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND jsonb_array_length(v.a) THEN '
@@ -300,7 +309,7 @@ final class PostgresArrays
         $inner = implode(', ', array_map(static fn (string $name, string $sql): string => "$sql AS $name", array_keys($values), $values));
         $outer = implode(', ', array_map(
             static fn (string $name): string => in_array($name, $arrays, true)
-                ? "CASE WHEN array_ndims(w.$name) > 1 THEN ARRAY[CAST(CAST('not a one-dimensional array: ' || CAST(w.$name AS text) || CASE WHEN random() >= 0 THEN '' END AS integer) AS $element)] ELSE w.$name END AS $name"
+                ? "CASE WHEN array_ndims(w.$name) > 1 THEN ARRAY[CAST(CAST(CAST('not a one-dimensional array: ' || CAST(w.$name AS text) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS $element)] ELSE w.$name END AS $name"
                 : "w.$name AS $name",
             array_keys($values),
         ));

@@ -228,6 +228,8 @@ final class PostgresDialect implements Dialect
             // months · 10²⁰ + microseconds; a day of its own (from elsewhere) is 24 hours, as ours
             TypeKind::Interval => "(CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS numeric) * " . self::SHIFT
                 . " + ROUND((EXTRACT(EPOCH FROM $sql) - (EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql)) * 2592000) * 1000000))",
+            // uuid[] is text[] in queries, as a uuid is a string: compared and joined with strings
+            TypeKind::Array => $type->element?->kind === TypeKind::Uuid ? "CAST($sql AS text[])" : $sql,
             default => $sql,
         };
     }
@@ -240,6 +242,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
             TypeKind::Interval => '(' . self::intervalMonths($sql) . " * INTERVAL '1 month' + " . self::intervalTime($sql) . " * INTERVAL '1 microsecond')",
+            TypeKind::Array => $type->element?->kind === TypeKind::Uuid ? "CAST($sql AS uuid[])" : $sql,
             default => $sql,
         };
     }

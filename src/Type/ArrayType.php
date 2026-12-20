@@ -80,10 +80,10 @@ final readonly class ArrayType extends AbstractType
      *
      *     $update->set(['tags' => $t->tags->with(3, 'new')]);
      *
-     * @param AbstractType|list<mixed>|int|float|string|bool|null $value
+     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool|null $value
      * @return self<T>
      */
-    public function with(NumericType|int $index, AbstractType|array|int|float|string|bool|null $value): self
+    public function with(NumericType|int $index, AbstractType|array|DateTimeInterface|int|float|string|bool|null $value): self
     {
         $of = $this->elements();
         $element = match (true) {
@@ -168,7 +168,7 @@ final readonly class ArrayType extends AbstractType
     }
 
     /** x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN. */
-    public function has(AbstractType|int|float|string|bool $value): BooleanType
+    public function has(AbstractType|DateTimeInterface|int|float|string|bool $value): BooleanType
     {
         $element = $value instanceof AbstractType ? $value->expression : new Literal($value, $this->elements()->elementType());
 
