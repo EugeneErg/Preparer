@@ -102,13 +102,13 @@ trait PostgresReading
         return is_string($index['raw'] ?? null) ? $index['raw'] : null;
     }
 
-    public function fulltextColumn(array $index): ?string
+    public function fulltextColumn(array $index): ?array
     {
         $parts = json_decode((string) $index['parts'], true);
 
         return ($index['method'] ?? null) === 'gin' && $index['where'] === null && is_array($parts) && count($parts) === 1
-            && is_array($parts[0]) && preg_match('/^to_tsvector\(\'simple\'::regconfig, ("?)((?:[^"]|"")+)\1\)$/', (string) $parts[0]['expr'], $m) === 1
-            ? ($m[1] === '"' ? str_replace('""', '"', $m[2]) : $m[2])
+            && is_array($parts[0]) && preg_match('/^to_tsvector\(\'([a-z_][a-z0-9_]*)\'::regconfig, ("?)((?:[^"]|"")+)\2\)$/', (string) $parts[0]['expr'], $m) === 1
+            ? [$m[2] === '"' ? str_replace('""', '"', $m[3]) : $m[3], $m[1]]
             : null;
     }
 

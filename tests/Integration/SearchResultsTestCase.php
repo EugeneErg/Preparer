@@ -197,6 +197,37 @@ abstract class SearchResultsTestCase extends TestCase
         self::assertSame([], $this->found($t, 'ёжик'));
     }
 
+    #[TestDox('search in a language: word forms and stop words of PostgreSQL\'s configuration, its own index; E15 in MySQL')]
+    public function testLanguage(): void
+    {
+        $t = $this->docs();
+        $search = static fn (string $text): SelectQuery => (new SelectQuery())->from($t)->where($t->getString('body')->search($text, 'russian'))->orderBy($t->id)->select(['id' => $t->id]);
+
+        if ($this->driver === 'mysql') {
+            $this->expectException(PlacementException::class);
+            $this->expectExceptionMessage("word forms of a language are PostgreSQL's alone");
+            $this->db()->fetchAll($search('коты'));
+        }
+
+        $this->db()->execute(new CreateIndex('s_docs_ru', $t, [$t->body], fulltext: 'russian'));
+        $ids = fn (string $text): array => array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll($search($text)));
+
+        self::assertSame([1, 2, 5, 7], $ids('коты'));
+        self::assertSame([1, 7], $ids('серые коты'));
+        self::assertSame([1, 3, 7], $ids('серого'));
+        self::assertSame([2], $ids('кот и собаки'));
+        self::assertSame([1, 2, 5, 7], $ids('кот -мышами'));
+        self::assertSame([], $this->found($t, 'коты'));
+
+        $russian = array_values(array_filter($this->db()->schema()->indexes('s_docs'), static fn ($i): bool => $i instanceof CreateIndex && $i->name === 's_docs_ru'));
+        self::assertInstanceOf(CreateIndex::class, $russian[0] ?? null);
+        self::assertSame('russian', $russian[0]->fulltext);
+        self::assertSame([['id' => 1], ['id' => 7]], array_map(
+            static fn (array $r): array => ['id' => (int) $r['id']],
+            $this->db()->fetchAll(Sql::select("SELECT id FROM {$t} WHERE to_tsvector('russian', body) @@ websearch_to_tsquery('russian', 'серые коты') ORDER BY id")),
+        ));
+    }
+
     #[TestDox('a word the MySQL index does not keep (shorter than innodb_ft_min_token_size) is refused there; PostgreSQL finds it')]
     public function testShortWords(): void
     {

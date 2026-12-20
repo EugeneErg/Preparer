@@ -14,7 +14,8 @@ use EugeneErg\Preparer\Type\BooleanType;
  * an Order for a descending part: new Order($users->created->expression, true).
  * $where makes it partial (PostgreSQL; MySQL has none — E15). $ifNotExists is PostgreSQL only.
  * $fulltext: for full-text search of one text column (docs/search.md) — PostgreSQL GIN on
- * to_tsvector('simple', column), MySQL FULLTEXT built without stop words.
+ * to_tsvector('simple', column), MySQL FULLTEXT built without stop words; a language ('russian') instead
+ * of true: for search($text, 'russian'), PostgreSQL's alone.
  */
 final readonly class CreateIndex implements DdlStatement
 {
@@ -26,7 +27,17 @@ final readonly class CreateIndex implements DdlStatement
         public bool $unique = false,
         public bool $ifNotExists = false,
         public ?BooleanType $where = null,
-        public bool $fulltext = false,
+        public bool|string $fulltext = false,
     ) {
+    }
+
+    /** The language of a full-text index ('simple' for true), null for another index. */
+    public function searchLanguage(): ?string
+    {
+        return match ($this->fulltext) {
+            false => null,
+            true => 'simple',
+            default => \EugeneErg\Preparer\Expression\TextSearch::language($this->fulltext),
+        };
     }
 }

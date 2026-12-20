@@ -64,6 +64,28 @@ final class SearchSyntaxTest extends TestCase
         self::assertNull((new PostgresCompiler())->compile((new SelectQuery())->from($t)->select(['id' => $t->getNumeric('id')]))->searchSeesUncommitted);
     }
 
+    #[TestDox('In a language: the configuration written into the SQL (an index on it serves), the same from the string; E15 in MySQL')]
+    public function testLanguage(): void
+    {
+        $t = new Table('docs');
+        $objects = (new SelectQuery())->from($t)->where($t->getString('body')->search('коты', 'russian'))->select(['id' => $t->getNumeric('id')]);
+        $string = Sql::select("SELECT id FROM {$t} WHERE to_tsvector('russian', body) @@ websearch_to_tsquery('russian', 'коты')");
+        $pg = (new PostgresCompiler())->compile($objects);
+
+        self::assertStringContainsString("to_tsvector('russian', \"t1\".\"body\") @@ (phraseto_tsquery('russian', CAST(", $pg->sql);
+        self::assertSame($pg->sql, (new PostgresCompiler())->compile($string)->sql);
+
+        try {
+            (new MySqlCompiler())->compile($objects);
+            self::fail('MySQL has no languages');
+        } catch (PlacementException $e) {
+            self::assertStringContainsString("PostgreSQL's alone", $e->getMessage());
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        $t->getString('body')->search('коты', "russian'); DROP TABLE docs; --");
+    }
+
     #[TestDox('Refused: no \'simple\', @@ of anything else, a word too short for the MySQL index, a search of an expression in MySQL')]
     public function testRefused(): void
     {

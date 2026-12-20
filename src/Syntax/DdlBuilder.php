@@ -332,10 +332,12 @@ final class DdlBuilder
         }
 
         $where = $b->first($node, 'indexWhere', false);
-        $vector = count($parts) === 1 && $parts[0] instanceof AbstractType && $parts[0]->expression instanceof \EugeneErg\Preparer\Expression\Function\TextVector;
+        $vector = count($parts) === 1 && $parts[0] instanceof AbstractType && $parts[0]->expression instanceof \EugeneErg\Preparer\Expression\Function\TextVector
+            ? $parts[0]->expression
+            : null;
 
         // USING gin (to_tsvector('simple', column)): the full-text index (docs/search.md); GIN is otherwise PostgreSQL's alone
-        if (($node->get('gin') !== null) !== $vector) {
+        if (($node->get('gin') !== null) !== ($vector !== null)) {
             throw $b->error($node, "A full-text index: CREATE INDEX name ON table USING gin (to_tsvector('simple', column)) (docs/search.md).");
         }
 
@@ -346,7 +348,7 @@ final class DdlBuilder
             $node->get('unique') !== null,
             $node->get('ifNotExists') !== null,
             $where === null ? null : new BooleanType($b->expr($b->nodes($where)[0], $scope)),
-            $vector,
+            $vector === null ? false : ($vector->language === 'simple' ? true : $vector->language),
         );
     }
 

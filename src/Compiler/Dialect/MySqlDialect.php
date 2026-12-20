@@ -53,6 +53,10 @@ final class MySqlDialect implements Dialect
             throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL searches the text only of a column with a FULLTEXT index (docs/search.md).');
         }
 
+        if ($search->language !== 'simple') {
+            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('Search in \'%s\': word forms of a language are PostgreSQL\'s alone (docs/search.md).', $search->language));
+        }
+
         if ($search->isEmpty()) {
             return 'FALSE';
         }
@@ -134,8 +138,12 @@ final class MySqlDialect implements Dialect
      *
      * @return non-empty-list<string>
      */
-    public function fulltextIndex(string $name, string $table, string $column): array
+    public function fulltextIndex(string $name, string $table, string $column, string $language): array
     {
+        if ($language !== 'simple') {
+            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('A full-text index in \'%s\': word forms of a language are PostgreSQL\'s alone (docs/search.md).', $language));
+        }
+
         return [
             'SET @preparer_stopwords = @@SESSION.innodb_ft_enable_stopword',
             'SET SESSION innodb_ft_enable_stopword = OFF',

@@ -248,11 +248,12 @@ interface Dialect extends SchemaReading
     public function searchSeesUncommitted(): bool;
 
     /**
-     * CREATE INDEX for full-text search on the column (docs/search.md), the statements to run in order.
+     * CREATE INDEX for full-text search on the column (docs/search.md), the statements to run in order;
+     * $language: 'simple' or a PostgreSQL text search configuration.
      *
      * @return non-empty-list<string>
      */
-    public function fulltextIndex(string $name, string $table, string $column): array;
+    public function fulltextIndex(string $name, string $table, string $column, string $language): array;
 
     /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
     public function orderItem(string $key, bool $descending, \EugeneErg\Preparer\Enum\Nulls $nulls, bool $nullable): string;
