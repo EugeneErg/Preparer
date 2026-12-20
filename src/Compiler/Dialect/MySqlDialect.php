@@ -593,6 +593,12 @@ final class MySqlDialect implements Dialect
         return $nulls === $own || !$nullable ? $plain : "$key IS NULL" . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
     }
 
+    /** MySQL 8.0.19+ reads the offset and gives the time in the session's zone, as a TIMESTAMP column shows it. */
+    public function moment(string $sql): string
+    {
+        return "CAST($sql AS DATETIME(6))";
+    }
+
     public function typedValue(string $sql, SqlType $type): string
     {
         return $sql;

@@ -1195,7 +1195,9 @@ final class Compilation
         }
 
         return match (true) {
-            $expression instanceof Literal => $this->param($expression->value, $expression->secret),
+            $expression instanceof Literal => $expression->moment
+                ? $this->dialect->moment($this->param($expression->value, $expression->secret))
+                : $this->param($expression->value, $expression->secret),
             $expression instanceof RawSql => $expression->family === $this->dialect->family()
                 ? $expression->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('SQL of %s read from the database: %s', $expression->family, $expression->sql)),
@@ -2189,6 +2191,11 @@ final class Compilation
         $type = ($table->getColumns()[$column] ?? null)?->type;
         $of = $type === null ? null : \EugeneErg\Preparer\Expression\ArrayOf::ofColumn($type);
 
+        // a date into a column with a time zone: the same moment, its offset kept (docs/functions.md)
+        if ($value instanceof Literal && $type !== null && \EugeneErg\Preparer\Expression\Moment::of(new ColumnValue($type, $value))) {
+            $value = $value->asMoment();
+        }
+
         // an array of PHP values takes the column's element type: numbers into decimals stay exact
         if ($of !== null && $value instanceof \EugeneErg\Preparer\Expression\Function\ArrayValue) {
             $value = $value->retyped($of);
@@ -2484,7 +2491,7 @@ final class Compilation
                 $call->fn,
                 $call->option,
                 array_map(
-                    fn (string $sql, Expression $e): string => $e instanceof Literal || $e instanceof Param ? $this->dialect->typedValue($sql, $e->sqlType()) : $sql,
+                    fn (string $sql, Expression $e): string => ($e instanceof Literal && !$e->moment) || $e instanceof Param ? $this->dialect->typedValue($sql, $e->sqlType()) : $sql,
                     $args,
                     $call->arguments->toArray(),
                 ),

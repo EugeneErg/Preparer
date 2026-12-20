@@ -19,10 +19,19 @@ final readonly class Literal implements Expression
     public bool $secret;
 
     /**
+     * A date of PHP with its offset, 'Y-m-d H:i:s.uP': what it is as a moment, for a column with a time zone
+     * (timestamptz, MySQL's TIMESTAMP); null for other values.
+     */
+    public ?string $instant;
+
+    /** This date is written as a moment: with its offset, the same moment in any session's zone. */
+    public bool $moment;
+
+    /**
      * A date is passed as 'Y-m-d H:i:s[.u]' text, which both PostgreSQL and MySQL read as a timestamp;
      * an interval as its number of months or microseconds.
      */
-    public function __construct(int|float|string|bool|\DateTimeInterface|\DateInterval|Secret|null $value, ?SqlType $type = null)
+    public function __construct(int|float|string|bool|\DateTimeInterface|\DateInterval|Secret|null $value, ?SqlType $type = null, ?string $instant = null, bool $moment = false)
     {
         $this->secret = $value instanceof Secret;
         $value = $value instanceof Secret ? $value->reveal() : $value;
@@ -34,9 +43,24 @@ final readonly class Literal implements Expression
 
         $this->type = $type ?? ($value === null ? SqlType::String : SqlType::ofValue($value));
         // microseconds kept when there are any: date-time columns keep 6 digits by default
+        // a date is its time on its own clock (docs/functions.md): what a column without a zone keeps
         $this->value = $value instanceof \DateTimeInterface
             ? $value->format($value->format('u') === '000000' ? 'Y-m-d H:i:s' : 'Y-m-d H:i:s.u')
             : $value;
+        $this->instant = $value instanceof \DateTimeInterface ? $value->format('Y-m-d H:i:s.uP') : $instant;
+        $this->moment = $moment && $this->instant !== null;
+    }
+
+    /** This value as a moment, when it is a date of PHP: written with its offset. Else — itself. */
+    public function asMoment(): self
+    {
+        return $this->instant === null || $this->moment ? $this : new self($this->instant, SqlType::DateTime, $this->instant, true);
+    }
+
+    /** The same value as another type, its offset kept. */
+    public function retyped(SqlType $type): self
+    {
+        return new self($this->value, $type, $this->instant, $this->moment);
     }
 
     public function sqlType(): SqlType
@@ -50,6 +74,6 @@ final readonly class Literal implements Expression
             return 'secret#' . spl_object_id($this); // never part of a text that could be printed
         }
 
-        return 'literal#' . $this->type->value . ':' . var_export($this->value, true);
+        return 'literal#' . $this->type->value . ($this->moment ? '@' : ':') . var_export($this->value, true);
     }
 }

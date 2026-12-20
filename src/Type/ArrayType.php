@@ -96,7 +96,7 @@ final readonly class ArrayType extends AbstractType
             is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
             $of->nested() => $value === null ? new Literal(null, SqlType::Array) : throw new InvalidArgumentException('An element of an array of arrays is an array.'),
             is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),
-            default => new Literal($value, $of->elementType()),
+            default => $of->element->timeZone ? (new Literal($value, $of->elementType()))->asMoment() : new Literal($value, $of->elementType()),
         };
 
         return $this->arrayCall(Func::ArrayWith, self::number($index), $element);
@@ -210,7 +210,7 @@ final readonly class ArrayType extends AbstractType
             is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
             is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),
             $of->nested() => throw new InvalidArgumentException('An element of an array of arrays is an array.'),
-            default => new Literal($value, $of->elementType()),
+            default => $of->element->timeZone ? (new Literal($value, $of->elementType()))->asMoment() : new Literal($value, $of->elementType()),
         };
 
         return new BooleanType(new Call(Func::ArrayHas, SqlType::Boolean, $this->elements()->option(), $this->expression, $element));
