@@ -28,7 +28,7 @@ final class ArraySpelling
             TypeKind::Float => $type->bytes === 4 ? 'real' : 'double',
             TypeKind::Boolean => 'boolean',
             TypeKind::Date => 'date',
-            TypeKind::DateTime => sprintf('timestamp(%d)', $type->fraction),
+            TypeKind::DateTime => sprintf('timestamp(%d)', $type->fraction) . ($type->timeZone ? ' with time zone' : ''),
             TypeKind::Uuid => 'uuid',
             default => $type->length === null ? 'text' : sprintf('varchar(%d)', $type->length),
         };
@@ -52,7 +52,7 @@ final class ArraySpelling
             $spelling === 'text' => ColumnType::text(),
             $spelling === 'date' => ColumnType::date(),
             $spelling === 'uuid' => ColumnType::uuid(),
-            preg_match('/^timestamp\((\d)\)$/', $spelling, $f) === 1 => ColumnType::dateTime(fraction: (int) $f[1]),
+            preg_match('/^timestamp\((\d)\)( with time zone)?$/', $spelling, $f) === 1 => ColumnType::dateTime(($f[2] ?? '') !== '', (int) $f[1]),
             preg_match('/^decimal\((\d+),(\d+)\)$/', $spelling, $d) === 1 => ColumnType::decimal((int) $d[1], (int) $d[2]),
             preg_match('/^varchar\((\d+)\)$/', $spelling, $v) === 1 => ColumnType::varchar((int) $v[1]),
             default => null,

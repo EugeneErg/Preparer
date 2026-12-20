@@ -376,7 +376,7 @@ final class PostgresDialect implements Dialect
             $parts = explode('|', (string) $option);
 
             return $fn === Func::ArrayCast
-                ? 'CAST(' . $args[0] . ' AS ' . PostgresArrays::element(\EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[1] ?? $parts[0])[0]) . '[])'
+                ? 'CAST(' . $args[0] . ' AS ' . PostgresArrays::element(...\EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[1] ?? $parts[0])) . '[])'
                 : (PostgresArrays::call($fn, \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]), $args) ?? throw new \LogicException('No array function ' . $fn->value));
         }
 
@@ -453,7 +453,7 @@ final class PostgresDialect implements Dialect
             return 'jsonb_agg(' . ($distinct ? 'DISTINCT ' : '') . PostgresArrays::toJson($value, $of->inner()) . $orderBy . ')';
         }
 
-        return 'ARRAY_AGG(' . ($distinct ? 'DISTINCT ' : '') . 'CAST(' . $value . ' AS ' . PostgresArrays::element($of->elementType()) . ')' . $orderBy . ')';
+        return 'ARRAY_AGG(' . ($distinct ? 'DISTINCT ' : '') . 'CAST(' . $value . ' AS ' . PostgresArrays::element($of->elementType(), $of->element) . ')' . $orderBy . ')';
     }
 
     public function boolAggregate(bool $and): string

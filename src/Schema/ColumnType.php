@@ -229,13 +229,13 @@ final readonly class ColumnType
         $supported = match ($element->kind) {
             TypeKind::Integer => in_array($element->bytes, [2, 4, 8], true) && !$element->unsigned,
             TypeKind::Decimal, TypeKind::Float, TypeKind::Boolean, TypeKind::Array, TypeKind::Date, TypeKind::Uuid => true, // an array of arrays: T ARRAY ARRAY
-            TypeKind::DateTime => !$element->timeZone,
+            TypeKind::DateTime => true,
             TypeKind::String => !$element->fixed && $element->bytes === null && !$element->caseInsensitive && !$element->accentInsensitive,
             default => false,
         };
 
         if (!$supported) {
-            throw new InvalidArgumentException('An array holds, for now, integers of 2, 4 or 8 bytes, decimals, floats, booleans, strings without options, dates, timestamps without a time zone and uuids (docs/arrays.md).');
+            throw new InvalidArgumentException('An array holds, for now, integers of 2, 4 or 8 bytes, decimals, floats, booleans, strings without options, dates, timestamps and uuids (docs/arrays.md).');
         }
 
         if ($max !== null && $max < 0) {

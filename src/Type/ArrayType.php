@@ -204,7 +204,8 @@ final readonly class ArrayType extends AbstractType
     /** @param self<AbstractType>|list<mixed> $other */
     private function ordered(Func $fn, self|array $other): BooleanType
     {
-        if ($this->elements()->elementType() === SqlType::String) {
+        // a uuid is small hex digits and dashes in their places: ordered alike by every collation
+        if ($this->elements()->elementType() === SqlType::String && $this->elements()->element->kind !== \EugeneErg\Preparer\Schema\TypeKind::Uuid) {
             throw new InvalidArgumentException('Arrays of strings have no < and >: the order of strings is each database\'s collation (docs/functions.md).');
         }
 

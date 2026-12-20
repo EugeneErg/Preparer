@@ -18,15 +18,16 @@ use EugeneErg\Preparer\Expression\ArrayOf;
 final class PostgresArrays
 {
     /** The element type arrays are taken as in queries: one for each SqlType, so that any two meet. */
-    public static function element(SqlType $type): string
+    public static function element(SqlType $type, ?\EugeneErg\Preparer\Schema\ColumnType $column = null): string
     {
         return match ($type) {
+            SqlType::DateTime => $column !== null && $column->timeZone ? 'timestamptz' : 'timestamp(6)',
             SqlType::Integer => 'bigint',
             SqlType::Numeric => 'numeric',
             SqlType::Float => 'double precision',
             SqlType::String => 'text',
             SqlType::Boolean => 'boolean',
-            SqlType::DateTime => 'timestamp(6)', // a date's array too: it reads as its midnight
+            // a date's array too: it reads as its midnight; a moment's array is timestamptz
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
     }
@@ -34,7 +35,7 @@ final class PostgresArrays
     /** An array of arrays is jsonb in queries: T[] can only be a matrix, all rows of one length. */
     public static function type(ArrayOf $of): string
     {
-        return $of->nested() ? 'jsonb' : self::element($of->elementType()) . '[]';
+        return $of->nested() ? 'jsonb' : self::element($of->elementType(), $of->element) . '[]';
     }
 
     /** An array as jsonb: an array of arrays is one already; a NULL is JSON's null. */
@@ -46,6 +47,12 @@ final class PostgresArrays
 
         // a decimal of a known scale keeps it in JSON: 1.50, as the column holds it
         $e = $of->element;
+
+        // a moment in UTC, whatever the session's zone: one moment, one JSON string, equal as jsonb
+        if ($e->kind === \EugeneErg\Preparer\Schema\TypeKind::DateTime && $e->timeZone) {
+            return "CASE WHEN CAST($array AS timestamptz[]) IS NULL THEN 'null'::jsonb ELSE COALESCE((SELECT jsonb_agg(to_jsonb(to_char(u.e AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"+00:00\"')) ORDER BY u.n)"
+                . " FROM unnest(CAST($array AS timestamptz[])) WITH ORDINALITY AS u(e, n)), '[]'::jsonb) END";
+        }
         $type = match (true) {
             $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal && $e->precision <= 1000 && !($e->precision === 65 && $e->scale === 30)
                 => sprintf('numeric(%d, %d)[]', $e->precision, $e->scale),
@@ -65,7 +72,7 @@ final class PostgresArrays
             return "NULLIF($json, 'null'::jsonb)";
         }
 
-        $e = self::element($of->elementType());
+        $e = self::element($of->elementType(), $of->element);
 
         return "(SELECT CASE WHEN jsonb_typeof(z.j) = 'array' THEN ARRAY(SELECT CAST(t.v AS $e) FROM jsonb_array_elements_text(z.j) WITH ORDINALITY AS t(v, n) ORDER BY t.n) END"
             . " FROM (SELECT $json AS j) AS z)";
@@ -95,7 +102,7 @@ final class PostgresArrays
                 \EugeneErg\Preparer\Schema\TypeKind::Decimal, \EugeneErg\Preparer\Schema\TypeKind::Float => '@.type() != "number"',
                 \EugeneErg\Preparer\Schema\TypeKind::Boolean => '@.type() != "boolean"',
                 \EugeneErg\Preparer\Schema\TypeKind::Date => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}$")',
-                \EugeneErg\Preparer\Schema\TypeKind::DateTime => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}[ T]\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d+)?$")',
+                \EugeneErg\Preparer\Schema\TypeKind::DateTime => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}[ T]\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d+)?' . ($element->timeZone ? '[+-]\\\\d{2}:\\\\d{2}' : '') . '$")',
                 \EugeneErg\Preparer\Schema\TypeKind::Uuid => '@.type() != "string" || !(@ like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")',
                 default => '@.type() != "string"' . ($element->length === null ? '' : ' || @ like_regex "^.{' . ($element->length + 1) . '}" flag "s"'),
             };
@@ -116,7 +123,7 @@ final class PostgresArrays
                 : 'jsonb_build_array(' . implode(', ', array_map(static fn (string $e): string => self::toJson($e, $of->inner()), $elements)) . ')';
         }
 
-        $element = self::element($of->elementType());
+        $element = self::element($of->elementType(), $of->element);
 
         return $elements === []
             ? "CAST(ARRAY[] AS {$element}[])"
@@ -153,7 +160,7 @@ final class PostgresArrays
         }
 
         $flat = array_map(static function (string $a, ArrayOf $o): string {
-            $e = self::element($o->elementType());
+            $e = self::element($o->elementType(), $o->element);
 
             return "(SELECT v.a FROM " . self::once(['a' => "CAST($a AS {$e}[])"], $e, ['a']) . ')';
         }, $arrays, $of);
@@ -174,7 +181,7 @@ final class PostgresArrays
         }
 
         $type = $of->elementType();
-        $e = self::element($type);
+        $e = self::element($type, $of->element);
         $a = $args[0] ?? 'NULL';
         $b = $args[1] ?? 'NULL';
         $array = "CAST($a AS {$e}[])";
@@ -229,7 +236,7 @@ final class PostgresArrays
         $fail = static fn (string $message, string $as): string => "CAST(to_jsonb(CAST($message || CASE WHEN random() >= 0 THEN '' END AS integer)) AS $as)";
         $innerFail = static fn (string $message): string => $inner->nested()
             ? $fail($message, 'jsonb')
-            : 'ARRAY[CAST(CAST(CAST(' . $message . " || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS " . self::element($inner->elementType()) . ')]';
+            : 'ARRAY[CAST(CAST(CAST(' . $message . " || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS " . self::element($inner->elementType(), $inner->element) . ')]';
 
         return match ($fn) {
             Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND jsonb_array_length(v.a) THEN '

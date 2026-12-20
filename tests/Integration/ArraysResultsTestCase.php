@@ -33,6 +33,8 @@ abstract class ArraysResultsTestCase extends TestCase
 {
     private ?Connection $db = null;
 
+    private ?PDO $pdo = null;
+
     abstract protected static function connect(): ?PDO;
 
     abstract protected static function prepare(PDO $pdo): void;
@@ -48,6 +50,7 @@ abstract class ArraysResultsTestCase extends TestCase
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         static::prepare($pdo);
         $this->db = new Connection($pdo);
+        $this->pdo = $pdo;
         $t = self::table();
         $this->db->execute(new DropTable([$t], ifExists: true));
         $this->db->execute(new CreateTable($t));
@@ -307,14 +310,16 @@ abstract class ArraysResultsTestCase extends TestCase
             'id' => Column::integer()->primaryKey(),
             'days' => Column::array(Column::date())->nullable(),
             'times' => Column::array(Column::dateTime(fraction: 3))->nullable(),
+            'moments' => Column::array(Column::dateTime(timeZone: true))->nullable(),
             'ids' => Column::array(Column::uuid())->nullable(),
         ]);
         $this->db()->execute(new DropTable([$d], ifExists: true));
         $this->db()->execute(new CreateTable($d));
         $this->db()->execute(new InsertQuery($d, new Values(
             ['id' => 1, 'days' => [new DateTimeImmutable('2026-01-02'), null, new DateTimeImmutable('2025-12-31')],
-                'times' => [new DateTimeImmutable('2026-01-02 03:04:05.678')], 'ids' => ['A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11']],
-            ['id' => 2, 'days' => null, 'times' => null, 'ids' => []],
+                'times' => [new DateTimeImmutable('2026-01-02 03:04:05.678')], 'ids' => ['A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'],
+                'moments' => [new DateTimeImmutable('2026-01-02 03:04:05.123456'), new DateTimeImmutable('2026-01-02 03:04:05')]],
+            ['id' => 2, 'days' => null, 'times' => null, 'ids' => [], 'moments' => null],
         )));
 
         $show = static fn (mixed $v): mixed => is_array($v)
@@ -345,24 +350,80 @@ abstract class ArraysResultsTestCase extends TestCase
 
         $day = static fn (string $s): DateTimeImmutable => new DateTimeImmutable($s);
         $ops = (new SelectQuery())->from($d)->where($d->id->equals(1))->select([
-            'less' => $d->days->less([$day('2026-01-02'), $day('2026-01-01')]), 'contains' => $d->days->contains([$day('2026-01-02')]),
+            'less' => $d->days->less([$day('2026-01-02'), $day('2026-01-01')]), 'uuid' => $d->ids->less(['b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11']),
+            'moment' => $d->moments->at(1), 'later' => $d->moments->greater([$day('2026-01-02 03:04:05')]), 'found' => $d->moments->has($day('2026-01-02 03:04:05')),
+            'sorted' => $d->moments->cast(ColumnType::dateTime()), 'contains' => $d->days->contains([$day('2026-01-02')]),
             'overlaps' => $d->days->overlaps([$day('2020-01-01')]), 'with' => $d->days->with(2, $day('2030-01-01')),
             'concat' => $d->times->concat([$day('2027-01-01')]), 'built' => Sql::array($day('2026-05-06')),
         ]);
         self::assertSame([[
             // the NULL second day decides both: unknown
-            'less' => null, 'contains' => true, 'overlaps' => null,
+            'less' => null, 'uuid' => true,
+            'moment' => '2026-01-02 03:04:05.123', 'later' => true, 'found' => true, 'sorted' => ['2026-01-02 03:04:05.123', '2026-01-02 03:04:05.000'],
+            'contains' => true, 'overlaps' => null,
             'with' => ['2026-01-02 00:00:00.000', '2030-01-01 00:00:00.000', '2025-12-31 00:00:00.000'],
             'concat' => ['2026-01-02 03:04:05.678', '2027-01-01 00:00:00.000'], 'built' => ['2026-05-06 00:00:00.000'],
         ]], array_map(static fn (array $r): array => array_map($show, $r), $this->db()->fetchAll($ops)));
+
+        // a moment comes back as the same moment, whatever zone it is shown in
+        $back = $this->db()->fetchAll((new SelectQuery())->from($d)->where($d->id->equals(1))->select(['m' => $d->moments]))[0]['m'] ?? [];
+        self::assertIsArray($back);
+        self::assertSame(['2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.000000'], array_map(
+            static fn (mixed $e): string => $e instanceof DateTimeImmutable ? $e->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s.u') : 'not a date',
+            $back,
+        ));
+        $moments = Unnest::of($d->moments);
+        self::assertSame([['v' => '2026-01-02 03:04:05.000'], ['v' => '2026-01-02 03:04:05.123']], array_map(
+            static fn (array $r): array => ['v' => $show($r['v'])],
+            $this->db()->fetchAll((new SelectQuery())->from($d)->from($moments)->orderBy($moments->value())->select(['v' => $moments->value()])),
+        ));
+        $every = (new SelectQuery())->from($copy = $d->copy());
+        self::assertSame([['all' => [['2026-01-02 03:04:05.123', '2026-01-02 03:04:05.000'], null]]], array_map(
+            static fn (array $r): array => ['all' => array_map(static fn (mixed $a): mixed => is_array($a) ? array_map($show, $a) : $a, (array) $r['all'])],
+            $this->db()->fetchAll($every->select(['all' => $every->arrayAgg($copy->moments, [$copy->id])])),
+        ));
+        self::assertSame([['id' => 1], ['id' => 2]], $this->db()->fetchAll((new SelectQuery())->from($d)->orderBy($d->moments)->select(['id' => $d->id])));
 
         // an array of uuids sorts by their text: the empty one first
         self::assertSame([['id' => 2], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($d)->orderBy($d->ids)->select(['id' => $d->id])));
 
         $read = $this->db()->schema()->table('a_dates')?->getColumns() ?? [];
-        self::assertSame([TypeKind::Date, TypeKind::DateTime, TypeKind::Uuid], [
-            $read['days']->type->element?->kind, $read['times']->type->element?->kind, $read['ids']->type->element?->kind,
+        self::assertSame([TypeKind::Date, TypeKind::DateTime, TypeKind::Uuid, true], [
+            $read['days']->type->element?->kind, $read['times']->type->element?->kind, $read['ids']->type->element?->kind, $read['moments']->type->element?->timeZone,
         ]);
+    }
+
+    /** A moment written in one zone is the same moment read in another, in arrays of arrays too. */
+    public function testMomentsAcrossZones(): void
+    {
+        $m = new Table('a_moments', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'm' => Column::array(Column::dateTime(timeZone: true))->nullable(),
+            'n' => Column::array(Column::array(Column::dateTime(timeZone: true)))->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$m], ifExists: true));
+        $this->db()->execute(new CreateTable($m));
+        $zone = function (string $offset): void {
+            $pdo = $this->pdo ?? throw new \LogicException('No connection.');
+            // PostgreSQL reads '+03:00' as POSIX does, west of Greenwich: its zones by name
+            $pdo->exec($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql'
+                ? "SET TIME ZONE '" . ($offset === '+03:00' ? 'Europe/Moscow' : 'UTC') . "'"
+                : "SET time_zone = '$offset'");
+        };
+        $three = new DateTimeImmutable('2026-01-02 03:00:00');
+
+        $zone('+03:00');
+        $this->db()->execute(new InsertQuery($m, new Values(['id' => 1, 'm' => [$three], 'n' => [[$three], []]])));
+        $zone('+00:00');
+        $this->db()->execute(new InsertQuery($m, new Values(['id' => 2, 'm' => [new DateTimeImmutable('2026-01-02 00:00:00')], 'n' => [[new DateTimeImmutable('2026-01-02 00:00:00')], []]])));
+
+        $row = $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(1))->select(['m' => $m->m, 'at' => $m->m->at(1)]))[0] ?? [];
+        $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s') : 'not a date';
+        self::assertSame(['2026-01-02 00:00:00', '2026-01-02 00:00:00'], [$utc(is_array($row['m'] ?? null) ? $row['m'][0] : null), $utc($row['at'] ?? null)]);
+
+        $other = $m->copy();
+        self::assertSame([['m' => true, 'n' => true]], $this->db()->fetchAll((new SelectQuery())->from($m)->from($other)->where($m->id->equals(1))->where($other->id->equals(2))
+            ->select(['m' => $m->m->equals($other->m), 'n' => $m->n->equals($other->n)])));
     }
 
     public function testNested(): void
