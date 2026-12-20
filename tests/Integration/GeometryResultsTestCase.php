@@ -152,6 +152,33 @@ abstract class GeometryResultsTestCase extends TestCase
         $at->distance('POINT(1 1)');
     }
 
+    #[TestDox('withinDistance(): the same points in both, by the spatial index; ST_DWithin in the string')]
+    public function testWithinDistance(): void
+    {
+        $t = $this->places();
+        $rows = [];
+
+        for ($n = 0; $n < 400; $n++) {
+            $rows[] = ['id' => $n + 1, 'at' => Geometry::point(36 + ($n % 20) * 0.1, 55 + intdiv($n, 20) * 0.1, 4326), 'shape' => null];
+        }
+
+        $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
+        $at = \EugeneErg\Preparer\Type\GeometryType::of($t->at->expression);
+        self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $at);
+        $center = Geometry::point(37.0, 55.95, 4326);
+        $near = (new SelectQuery())->from($t)->where($at->withinDistance($center, 20000))->orderBy($t->id)->select(['id' => $t->id]);
+        $ids = array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll($near));
+        $exact = array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll(
+            (new SelectQuery())->from($t)->where($at->distance($center)->lessOrEquals(20000))->orderBy($t->id)->select(['id' => $t->id]),
+        ));
+
+        self::assertSame($exact, $ids);
+        self::assertSame(20, count($ids));
+        self::assertSame($ids, array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll(
+            \EugeneErg\Preparer\Sql::select("SELECT id FROM {$t} WHERE ST_DWithin(at, ST_GeomFromText('POINT(37 55.95)', 4326), 20000) ORDER BY id"),
+        )));
+    }
+
     #[TestDox('the columns and the spatial index are read back as ours; MySQL\'s SPATIAL index of a nullable column is refused')]
     public function testSchema(): void
     {
@@ -163,6 +190,10 @@ abstract class GeometryResultsTestCase extends TestCase
         $index = $this->db()->schema()->indexes('g_places')[0] ?? null;
         self::assertInstanceOf(CreateIndex::class, $index);
         self::assertTrue($index->spatial);
+        self::assertSame(
+            $this->db()->compile(new CreateIndex('g_places_at', $t, [$t->at], spatial: true))->sql,
+            $this->db()->compile($index)->sql,
+        );
 
         if ($this->driver === 'mysql') {
             $this->expectException(PlacementException::class);

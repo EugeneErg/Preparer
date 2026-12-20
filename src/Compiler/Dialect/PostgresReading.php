@@ -106,8 +106,14 @@ trait PostgresReading
     {
         $parts = json_decode((string) $index['parts'], true);
 
-        return ($index['method'] ?? null) === 'gist' && $index['where'] === null && is_array($parts) && count($parts) === 1
-            && is_array($parts[0]) && is_string($parts[0]['column'] ?? null) ? $parts[0]['column'] : null;
+        if (($index['method'] ?? null) !== 'gist' || $index['where'] !== null || !is_array($parts) || count($parts) !== 1 || !is_array($parts[0])) {
+            return null;
+        }
+
+        // of the column, or on the Earth of its geography: (at)::geography
+        return is_string($parts[0]['column'] ?? null)
+            ? $parts[0]['column']
+            : (preg_match('/^\(*("?)((?:[^"]|"")+?)\1\)?::geography\)*$/', (string) $parts[0]['expr'], $m) === 1 ? str_replace('""', '"', $m[2]) : null);
     }
 
     public function fulltextColumn(array $index): ?array

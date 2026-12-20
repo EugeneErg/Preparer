@@ -82,6 +82,23 @@ final readonly class GeometryType extends AbstractType
         return new BooleanType($this->measure(Func::GeoIntersects, SqlType::Boolean, $other)->expression);
     }
 
+    /**
+     * Whether the other is no farther than $distance — metres on the Earth, as distance() measures; a spatial
+     * index of this column serves it. On the Earth the other is a point (MySQL draws a circle around it).
+     */
+    public function withinDistance(self|Geometry|string $other, NumericType|int|float $distance): BooleanType
+    {
+        $call = $this->measure(Func::GeoWithinDistance, SqlType::Boolean, $other)->expression;
+
+        if (!$call instanceof Call) {
+            throw new \LogicException('A measure is a call.');
+        }
+
+        $distance = $distance instanceof NumericType ? $distance->expression : new Literal($distance);
+
+        return new BooleanType(new Call(Func::GeoWithinDistance, SqlType::Boolean, $call->option, ...[...$call->arguments->toArray(), $distance]));
+    }
+
     /** x of a point; on the Earth its longitude (MySQL's ST_X there is the latitude). */
     public function x(): NumericType
     {

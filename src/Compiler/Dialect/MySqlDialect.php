@@ -47,7 +47,7 @@ final class MySqlDialect implements Dialect
         throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).');
     }
 
-    public function spatialIndex(string $name, string $table, string $column, bool $nullable): string
+    public function spatialIndex(string $name, string $table, string $column, bool $nullable, bool $earth): string
     {
         if ($nullable) {
             throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('MySQL\'s SPATIAL index takes no NULL: %s is to be NOT NULL (docs/geometry.md).', $column));
@@ -726,6 +726,9 @@ final class MySqlDialect implements Dialect
                 Func::GeoLength => "ST_Length($a)",
                 Func::GeoContains => "ST_Contains($a, $b)",
                 Func::GeoIntersects => "ST_Intersects($a, $b)",
+                // the SPATIAL index finds what meets a circle around the second (a polygon of 32 sides drawn
+                // inside it, so 1% wider); the distance then decides
+                Func::GeoWithinDistance => "(ST_Intersects($a, ST_Buffer($b, {$args[2]} * 1.01)) AND ST_Distance($a, $b) <= {$args[2]})",
                 // x before y: on the Earth ST_X is the latitude; with the SRID set to 0 the stored order shows
                 Func::GeoX => "ST_X(ST_SRID($a, 0))",
                 Func::GeoY => "ST_Y(ST_SRID($a, 0))",

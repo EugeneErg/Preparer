@@ -443,7 +443,7 @@ final class DdlRenderer
 
         $column = $statement->table->getColumns()[$field->name] ?? null;
 
-        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable);
+        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable, $column?->type->srid === 4326);
     }
 
     private function createIndex(CreateIndex $statement): string

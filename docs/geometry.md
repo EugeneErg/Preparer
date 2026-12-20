@@ -62,6 +62,7 @@ SELECT ST_Distance(at, ST_GeomFromText('POINT(30.3 59.94)', 4326)) FROM places
 | `area()`, `length()` | `ST_Area`, `ST_Length` | в единицах плоскости | м², м |
 | `contains()`, `within()` | `ST_Contains`, `ST_Within` | | края — по Земле |
 | `intersects()` | `ST_Intersects` | | края — по Земле |
+| `withinDistance($p, 20000)` | `ST_DWithin(at, p, 20000)` (PostGIS) | в единицах плоскости | не дальше N метров; вторая фигура — точка (MySQL) |
 | `x()`, `y()`, `srid()` | `ST_X`, `ST_Y`, `ST_SRID` | | x — долгота, y — широта |
 | значение | `ST_GeomFromText('POINT(1 2)', 4326)` | | |
 
@@ -86,5 +87,14 @@ SELECT ST_Distance(at, ST_GeomFromText('POINT(30.3 59.94)', 4326)) FROM places
 
 **Земля — это SRID 4326.** Другие географические системы (4258…) MySQL тоже считает по Земле, PostGIS
 `geometry` — плоскостью: не используйте их (в PostgreSQL библиотека их не отличает).
+
+**«Что рядом» по индексу** — `withinDistance()`: то же, что `distance() <= N`, но с индексом.
+- PostgreSQL: `ST_DWithin`; на Земле — `geography`, и наш `spatial`-индекс колонки SRID 4326 строится на её
+  `geography` (`USING gist ((CAST(at AS geography)))`), иначе `geometry` его не использует.
+- MySQL: `ST_Distance` индекс не использует, поэтому сначала `ST_Intersects(at, ST_Buffer(p, N × 1.01))` —
+  его индекс SPATIAL ищет (буфер — многоугольник в 32 стороны, вписанный в круг, потому шире на 1%), потом
+  точная проверка `ST_Distance(at, p) <= N`.
+- Проверено: те же точки, что `distance() <= N`, в обеих базах; EXPLAIN — индекс в обеих.
+- Ближайшие N по порядку расстояния (`ORDER BY at <-> p` в PostGIS) — не сделано: у MySQL нет такого индекса.
 
 **`x()`** в MySQL — `ST_X(ST_SRID(x, 0))`: в 4326 `ST_X` MySQL — широта, а с SRID 0 виден порядок хранения.
