@@ -102,6 +102,20 @@ final readonly class Column
         return new self(ColumnType::money());
     }
 
+    /** @return self<\EugeneErg\Preparer\Type\InetType> a network address: IPv4 or IPv6, a mask or none */
+    public static function inet(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\InetType> */
+        return new self(ColumnType::inet());
+    }
+
+    /** @return self<\EugeneErg\Preparer\Type\InetType> a network: no bits past the mask */
+    public static function cidr(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\InetType> */
+        return new self(ColumnType::cidr());
+    }
+
     /** @return self<StringType> */
     public static function macaddr(): self
     {

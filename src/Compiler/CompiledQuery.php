@@ -121,7 +121,7 @@ final readonly class CompiledQuery
             SqlType::Numeric => is_int($value) || is_float($value) || (is_string($value) && is_numeric($value)),
             SqlType::Float => is_int($value) || is_float($value),
             SqlType::Boolean => is_bool($value),
-            SqlType::String, SqlType::DateTime, SqlType::Json => is_string($value),
+            SqlType::String, SqlType::DateTime, SqlType::Json, SqlType::Inet => is_string($value),
             SqlType::Months, SqlType::Duration => is_int($value),
             SqlType::Interval => is_string($value) && preg_match('/^-?\d+$/', $value) === 1,
             SqlType::Unknown => true,

@@ -166,7 +166,7 @@ final class Sql
      * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType
      *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : ($type is SqlType::Json ? JsonType : ($type is SqlType::Months ? \EugeneErg\Preparer\Type\MonthsType
      *     : ($type is SqlType::Duration ? \EugeneErg\Preparer\Type\DurationType
-     *     : ($type is SqlType::Interval ? \EugeneErg\Preparer\Type\IntervalType : MixedType))))))))
+     *     : ($type is SqlType::Interval ? \EugeneErg\Preparer\Type\IntervalType : ($type is SqlType::Inet ? \EugeneErg\Preparer\Type\InetType : MixedType)))))))))
      */
     public static function param(string $name, SqlType $type = SqlType::Unknown): AbstractType
     {
@@ -178,6 +178,8 @@ final class Sql
             SqlType::Boolean => new BooleanType($param),
             SqlType::DateTime => new DateTimeType($param),
             SqlType::Json => new JsonType($param),
+            // an address is given as text and checked by the database (docs/inet.md)
+            SqlType::Inet => new \EugeneErg\Preparer\Type\InetType(new Call(Func::Cast, SqlType::Inet, SqlType::Inet->value, $param)),
             SqlType::Months => new \EugeneErg\Preparer\Type\MonthsType($param),
             SqlType::Duration => new \EugeneErg\Preparer\Type\DurationType($param),
             SqlType::Interval => new \EugeneErg\Preparer\Type\IntervalType($param),

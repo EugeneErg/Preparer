@@ -88,6 +88,12 @@ enum Func: string
     case RangeMinus = 'range_minus';
     case MultiMake = 'range_multi_make';
     case RangeMerge = 'range_merge';
+    case InetWithin = 'inet_within';
+    case InetWithinOrEquals = 'inet_within_or_equals';
+    case InetOverlaps = 'inet_overlaps';
+    case InetHost = 'inet_host';
+    case InetMasklen = 'inet_masklen';
+    case InetFamily = 'inet_family';
     case IsJson = 'is_json';
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */

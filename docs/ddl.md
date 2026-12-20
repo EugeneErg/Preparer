@@ -48,6 +48,7 @@ E15. Опции, которые только ограничивают (байт�
 | `months()`, `duration()` | interval year to month / interval day to second(6) | INT месяцев / BIGINT микросекунд + CHECK | `DateInterval` (docs/functions.md, Intervals) |
 | `array(Column::…, max: n)` | `T[]` + CHECK (одно измерение, ≤ n) | JSON + CHECK `JSON_SCHEMA_VALID` | PHP list (docs/arrays.md) |
 | `multirange(Column::…)` | `int4multirange`/…/`tstzmultirange` | JSON + CHECK `JSON_SCHEMA_VALID` | `MultiRange` (docs/ranges.md) |
+| `inet()`, `cidr()` | `inet`, `cidr` | VARBINARY(17) + CHECK | `Inet` (docs/inet.md) |
 | `range(Column::…)` | `int4range`/`int8range`/`numrange`/`daterange`/`tsrange`/`tstzrange` | JSON + CHECK `JSON_SCHEMA_VALID` | `Range` (docs/ranges.md) |
 | `array(Column::array(…))` | jsonb + CHECK (уровни, листья, длины, тип) | JSON + CHECK по вложенной схеме | список списков |
 | `interval()` | interval | VARCHAR(48) `'<месяцы> <секунды.микро>'` + CHECK | `DateInterval` из месяцев и времени (docs/intervals.md) |

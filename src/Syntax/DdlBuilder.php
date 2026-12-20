@@ -417,6 +417,8 @@ final class DdlBuilder
             'jsonb' => ColumnType::json(),
             'json' => ColumnType::json(true),
             'uuid' => ColumnType::uuid(),
+            'inet' => ColumnType::inet(),
+            'cidr' => ColumnType::cidr(),
             // PostgreSQL's ranges (docs/ranges.md)
             'int4range' => ColumnType::rangeOf(ColumnType::integer()),
             'int8range' => ColumnType::rangeOf(ColumnType::bigInt()),
