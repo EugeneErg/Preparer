@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Access\DropUser;
 use EugeneErg\Preparer\Access\Everyone;
 use EugeneErg\Preparer\Access\Grant;
 use EugeneErg\Preparer\Access\GrantRole;
+use EugeneErg\Preparer\Access\Grantees;
 use EugeneErg\Preparer\Access\Privilege;
 use EugeneErg\Preparer\Access\RenameUser;
 use EugeneErg\Preparer\Access\Revoke;
@@ -171,6 +172,22 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "deploy" IN SCHEMA "shop" GRANT SELECT ON TABL
             'REVOKE IF EXISTS INSERT ON TABLE `shop`.`users` FROM \'app\'@\'%\'',
             new Revoke([Privilege::Insert], $users, [$this->app], ifGranted: true),
         );
+    }
+
+    #[TestDox('GRANT and REVOKE take their grantees as a list or as Grantees, and refuse no one when made')]
+    public function testGrantees(): void
+    {
+        $users = self::users();
+        $grantees = Grantees::of($this->app, $this->bob);
+
+        self::assertSame($grantees, (new Grant([Privilege::Select], $users, $grantees))->to);
+        self::assertSame([$this->app], (new Revoke([Privilege::Select], $users, [$this->app]))->from->toArray());
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('No one to give to or take from.');
+
+        /** @phpstan-ignore argument.type (the check at runtime is what is tested) */
+        new Grant([Privilege::Select], $users, []);
     }
 
     #[TestDox('GRANT a role: in MySQL it joins the default roles, read and set in the database')]

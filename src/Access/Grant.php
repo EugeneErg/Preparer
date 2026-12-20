@@ -17,16 +17,19 @@ use EugeneErg\Preparer\Type\AbstractType;
  */
 final readonly class Grant implements AccessStatement
 {
+    public Grantees $to;
+
     /**
      * @param non-empty-list<Privilege> $privileges
      * @param Table|View|non-empty-list<AbstractType>|TablesOf $on
-     * @param non-empty-list<Grantee> $to
+     * @param Grantees|non-empty-list<Grantee> $to
      */
     public function __construct(
         public array $privileges,
         public Table|View|array|TablesOf $on,
-        public array $to,
+        Grantees|array $to,
         public bool $withGrantOption = false,
     ) {
+        $this->to = $to instanceof Grantees ? $to : Grantees::fromIterable($to);
     }
 }
