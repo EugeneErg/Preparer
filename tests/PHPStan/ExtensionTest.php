@@ -25,6 +25,7 @@ final class ExtensionTest extends TestCase
             'intervals go with their own family' => ['intervals.php'],
             'arrays keep the type of their elements' => ['arrays.php'],
             'a range ends in its own type' => ['ranges.php'],
+            'an address is compared with addresses' => ['inet.php'],
         ];
     }
 

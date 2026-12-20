@@ -64,6 +64,7 @@ final class MySqlDialect implements Dialect
             SqlType::Months, SqlType::Duration => 'SIGNED',
             SqlType::Interval => 'DECIMAL(65, 0)',
             SqlType::Array, SqlType::Range, SqlType::MultiRange => 'JSON',
+            SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
         };
     }
 
@@ -234,6 +235,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
             TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
+            TypeKind::Inet, TypeKind::Cidr => 'VARBINARY(17)', // the address's bytes and the mask's (MySqlInet)
             TypeKind::Range, TypeKind::MultiRange => 'JSON', // a JSON value of ours (MySqlRanges, MySqlMultiRanges), kept by a CHECK
             TypeKind::Array => $type->matrix
                 ? throw new PlacementException(PlacementError::FeatureNotSupported, 'A matrix is PostgreSQL\'s own: in MySQL an array of arrays is Column::array(Column::array(…)) (docs/arrays.md).')
@@ -283,6 +285,7 @@ final class MySqlDialect implements Dialect
     {
         return match ($type->kind) {
             TypeKind::Bits => "($sql + 0)", // BIT comes as bytes otherwise
+            TypeKind::Inet, TypeKind::Cidr => MySqlInet::read($sql),
             TypeKind::Interval => "(CAST(SUBSTRING_INDEX($sql, ' ', 1) AS DECIMAL(65, 0)) * " . self::SHIFT
                 . " + CAST(ROUND(CAST(SUBSTRING_INDEX($sql, ' ', -1) AS DECIMAL(30, 6)) * 1000000) AS DECIMAL(65, 0)))",
             default => $sql,
@@ -291,6 +294,10 @@ final class MySqlDialect implements Dialect
 
     public function writeColumn(ColumnType $type, string $sql): string
     {
+        if ($type->kind === TypeKind::Inet || $type->kind === TypeKind::Cidr) {
+            return MySqlInet::write($sql, $type->kind === TypeKind::Cidr, self::fail(...));
+        }
+
         if ($type->kind === TypeKind::Interval) {
             return "CONCAT(" . self::intervalMonths($sql) . ", ' ', CAST(" . self::intervalTime($sql) . ' / 1000000 AS DECIMAL(30, 6)))';
         }
@@ -332,6 +339,7 @@ final class MySqlDialect implements Dialect
             // TEXT holds 65535 bytes; a limit between the sizes is a CHECK
             $type->kind === TypeKind::String && $type->bytes !== null && !in_array($type->bytes, [...self::SIZES, 4294967295], true)
                 => sprintf('LENGTH(%s) <= %d', $column, $type->bytes),
+            $type->kind === TypeKind::Inet || $type->kind === TypeKind::Cidr => MySqlInet::check($column, $type->kind === TypeKind::Cidr),
             $type->kind === TypeKind::Macaddr => sprintf("REGEXP_LIKE(%s, '^([0-9a-f]{2}:){5}[0-9a-f]{2}$', 'c')", $column),
             $type->kind === TypeKind::Json && $type->verbatim => sprintf('JSON_VALID(%s)', $column),
             // the standard's bounds: 9999 years of months; 99999999 days of microseconds
@@ -496,6 +504,10 @@ final class MySqlDialect implements Dialect
             return MySqlRanges::call($fn, (string) $option, $args, self::fail(...));
         }
 
+        if (str_starts_with($fn->value, 'inet_')) {
+            return MySqlInet::call($fn, $args);
+        }
+
         if (str_starts_with($fn->value, 'array_')) {
             $parts = explode('|', (string) $option);
             [$type, $decimal] = \EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[0]);
@@ -541,6 +553,7 @@ final class MySqlDialect implements Dialect
                     => "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END", // PostgreSQL's text of a boolean
                 ($types[0] ?? null) === SqlType::DateTime && $option === SqlType::String->value
                     => "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')", // Y-m-d H:i:s whatever fractions the column keeps
+                $option === SqlType::Inet->value => MySqlInet::cast($a, self::fail(...)),
                 default => 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
             },
             Func::JsonGet => array_reduce(
@@ -628,6 +641,11 @@ final class MySqlDialect implements Dialect
         $plain = $key . ($descending ? ' DESC' : '');
 
         return $nulls === $own || !$nullable ? $plain : "$key IS NULL" . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
+    }
+
+    public function inetSort(string $inet): string
+    {
+        return MySqlInet::sort($inet);
     }
 
     public function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string

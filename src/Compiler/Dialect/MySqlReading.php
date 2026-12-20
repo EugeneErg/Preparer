@@ -255,6 +255,9 @@ trait MySqlReading
             // a limit in bytes between the TEXT sizes: (length(`x`) <= 1000)
             $type->kind === TypeKind::String && $type->bytes !== null && preg_match('/^\(length\(`[^`]+`\) <= (\d+)\)$/i', $check, $m) === 1
                 => $type->limited(bytes: (int) $m[1]),
+            // an address of ours (MySqlInet): its CHECK reads it by INET6_NTOA; a cidr's masks it by UNHEX
+            $type->kind === TypeKind::Bytes && $type->length === 17 && !$type->fixed && stripos($check, 'inet6_ntoa(') !== false
+                => stripos($check, 'unhex(') !== false ? ColumnType::cidr() : ColumnType::inet(),
             $type->kind === TypeKind::String && $type->length === 17 && $type->fixed && stripos($check, 'regexp_like(') !== false
                 => ColumnType::macaddr(),
             $type->kind === TypeKind::String && $type->length === null && $type->bytes === null && preg_match('/^\(?json_valid\(`[^`]+`\)\)?$/i', $check) === 1

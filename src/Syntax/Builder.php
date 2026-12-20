@@ -83,6 +83,7 @@ use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\InetType;
 use EugeneErg\Preparer\Type\MultiRangeType;
 use EugeneErg\Preparer\Type\RangeType;
 use EugeneErg\Preparer\Type\ArrayType;
@@ -978,6 +979,11 @@ final class Builder
 
         $right = $this->expr($parts[1], $scope);
 
+        // an address: << <<= >> >>= && and =, <>; text on the other side is an address (docs/inet.md)
+        if ($left->sqlType() === SqlType::Inet || $right->sqlType() === SqlType::Inet) {
+            return $this->inetCompare($node, $op->value, $left, $right);
+        }
+
         // a multirange: @> an element, a range or a multirange; <@, && of either; = and <> (docs/ranges.md)
         if ($left->sqlType() === SqlType::MultiRange || $right->sqlType() === SqlType::MultiRange) {
             return $this->multirangeCompare($node, $op->value, $left, $right);
@@ -1203,7 +1209,7 @@ final class Builder
             'cardinality' => [1, 1], 'array_max_cardinality' => [1, 1], 'trim_array' => [2, 2],
             'int4range' => [2, 3], 'int8range' => [2, 3], 'numrange' => [2, 3], 'daterange' => [2, 3], 'tsrange' => [2, 3], 'tstzrange' => [2, 3],
             'int4multirange' => [0, null], 'int8multirange' => [0, null], 'nummultirange' => [0, null], 'datemultirange' => [0, null], 'tsmultirange' => [0, null],
-            'tstzmultirange' => [0, null], 'multirange' => [1, 1], 'range_merge' => [1, 1],
+            'tstzmultirange' => [0, null], 'multirange' => [1, 1], 'range_merge' => [1, 1], 'host' => [1, 1], 'masklen' => [1, 1], 'family' => [1, 1],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
         ][$name];
 
@@ -1234,6 +1240,8 @@ final class Builder
             },
             'int4range', 'int8range', 'numrange', 'daterange', 'tsrange', 'tstzrange' => $this->range($node, $name, $arguments),
             'int4multirange', 'int8multirange', 'nummultirange', 'datemultirange', 'tsmultirange', 'tstzmultirange', 'multirange' => $this->multirange($node, $name, $arguments),
+            'host', 'masklen', 'family' => $first->sqlType() === SqlType::Inet
+                ? (new InetType($first))->{$name}()->expression : throw $this->error($node, strtoupper($name) . ' takes an address: CAST(x AS inet) (docs/inet.md).'),
             'range_merge' => $first->sqlType() === SqlType::MultiRange ? (new MultiRangeType($first))->merge()->expression : throw $this->error($node, 'RANGE_MERGE takes a multirange (docs/ranges.md).'),
             'isempty' => $first->sqlType() === SqlType::MultiRange ? (new MultiRangeType($first))->isEmpty()->expression : $this->rangeOf($node, $first)->isEmpty()->expression,
             'lower_inc' => $this->rangeOf($node, $first)->lowerIn()->expression,
@@ -1496,6 +1504,7 @@ final class Builder
             SqlType::Months, SqlType::Duration, SqlType::Interval => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
             SqlType::Array => throw $this->error($node, 'JSON to an array: not yet (docs/arrays.md).'),
             SqlType::Range, SqlType::MultiRange => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
+            SqlType::Inet => throw $this->error($node, "JSON has no addresses: JSON_VALUE(json, '\$.ip' RETURNING text ERROR ON ERROR), then CAST(… AS inet)."),
         };
     }
 
@@ -1564,6 +1573,30 @@ final class Builder
                 '-' => $multi($left)->minus($multi($right)),
                 default => throw $this->error($node, 'Multiranges are joined with ranges and multiranges: + union, * intersection, - difference (docs/ranges.md).'),
             })->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+    }
+
+    private function inetCompare(Node $node, string $op, Expression $left, Expression $right): Expression
+    {
+        $inet = fn (Expression $e): InetType => match (true) {
+            $e->sqlType() === SqlType::Inet => new InetType($e),
+            $e instanceof Literal && is_string($e->value) => InetType::value($e->value),
+            default => throw $this->error($node, $op . ' compares addresses: CAST(x AS inet) (docs/inet.md).'),
+        };
+
+        try {
+            return match ($op) {
+                '<<' => $inet($left)->within($inet($right))->expression,
+                '<<=' => $inet($left)->withinOrEquals($inet($right))->expression,
+                '>>' => $inet($left)->contains($inet($right))->expression,
+                '>>=' => $inet($left)->containsOrEquals($inet($right))->expression,
+                '&&' => $inet($left)->overlaps($inet($right))->expression,
+                '=' => $inet($left)->equals($inet($right))->expression,
+                '<>', '!=' => $inet($left)->notEquals($inet($right))->expression,
+                default => throw $this->error($node, "An address has <<, <<=, >>, >>=, &&, = and <>: '$op' is not one (docs/inet.md)."),
+            };
         } catch (\InvalidArgumentException $e) {
             throw $this->error($node, $e->getMessage());
         }
@@ -1730,6 +1763,8 @@ final class Builder
             'boolean', 'bool' => SqlType::Boolean,
             'timestamp', 'datetime', 'date' => SqlType::DateTime,
             'json', 'jsonb' => SqlType::Json,
+            'inet' => SqlType::Inet,
+            'cidr' => throw $this->error($node, 'CAST(x AS inet): a cidr is a column, the address of a network it keeps (docs/inet.md).'),
             default => SqlType::String,
         };
     }

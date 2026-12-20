@@ -2272,6 +2272,7 @@ final class Compilation
             // an array: by its elements, a NULL one greater than any value (docs/arrays.md)
             $of !== null => $this->arraySortKey($q, $value, $of),
             ($range = \EugeneErg\Preparer\Expression\RangeOf::of($value)) !== null => $this->dialect->rangeSort($this->ref($q, $value), $range),
+            $value->sqlType() === SqlType::Inet => $this->dialect->inetSort($this->ref($q, $value)),
             default => $this->ref($q, $value),
         };
     }

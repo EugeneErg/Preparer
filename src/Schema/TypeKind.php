@@ -43,6 +43,8 @@ enum TypeKind
     case Money;
     /** A MAC address, written 08:00:2b:01:02:03 in both. */
     case Macaddr;
+    case Inet;
+    case Cidr;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }

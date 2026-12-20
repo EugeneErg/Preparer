@@ -184,6 +184,8 @@ trait PostgresReading
             'bit' => ColumnType::bits($size[0] ?? 1),
             'money' => ColumnType::money(),
             'macaddr' => ColumnType::macaddr(),
+            'inet' => ColumnType::inet(),
+            'cidr' => ColumnType::cidr(),
             'uuid' => ColumnType::uuid(),
             'bytea' => ColumnType::bytes(),
             default => ColumnType::raw((string) $column['type'], Sql::typeOf((string) $column['type'])),
@@ -199,7 +201,8 @@ trait PostgresReading
             'bool' => SqlType::Boolean,
             'json', 'jsonb' => SqlType::Json,
             'date', 'timestamp', 'timestamptz' => SqlType::DateTime,
-            'text', 'varchar', 'bpchar', 'name', 'uuid', 'citext', 'macaddr', 'inet', 'time', 'timetz' => SqlType::String,
+            'text', 'varchar', 'bpchar', 'name', 'uuid', 'citext', 'macaddr', 'time', 'timetz' => SqlType::String,
+            'inet', 'cidr' => SqlType::Inet,
             default => SqlType::Unknown, // arrays, intervals, ranges, money: their own types, later
         };
     }

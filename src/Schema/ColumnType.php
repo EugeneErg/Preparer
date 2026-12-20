@@ -317,6 +317,21 @@ final readonly class ColumnType
         return new self(TypeKind::Money);
     }
 
+    /**
+     * A network address (docs/inet.md): IPv4 or IPv6, with a mask or without — PostgreSQL's inet; in
+     * MySQL VARBINARY(17), the address's bytes and the mask's.
+     */
+    public static function inet(): self
+    {
+        return new self(TypeKind::Inet);
+    }
+
+    /** A network (docs/inet.md): an address whose bits past the mask are zero — PostgreSQL's cidr. */
+    public static function cidr(): self
+    {
+        return new self(TypeKind::Cidr);
+    }
+
     /** A MAC address; any of PostgreSQL's spellings goes in, 08:00:2b:01:02:03 comes out. */
     public static function macaddr(): self
     {
@@ -376,6 +391,7 @@ final readonly class ColumnType
             TypeKind::Array => SqlType::Array,
             TypeKind::Range => SqlType::Range,
             TypeKind::MultiRange => SqlType::MultiRange,
+            TypeKind::Inet, TypeKind::Cidr => SqlType::Inet,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,
