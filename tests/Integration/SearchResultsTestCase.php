@@ -228,6 +228,39 @@ abstract class SearchResultsTestCase extends TestCase
         ));
     }
 
+    #[TestDox('occurrences(): how many times the needed words and phrases are in the text, the same in both; searchRank(): PostgreSQL\'s ts_rank, E15 in MySQL')]
+    public function testScores(): void
+    {
+        $t = $this->docs();
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 8, 'body' => 'Кот кот КОТ, котёнок'], ['id' => 9, 'body' => "серый кот\u{E000}, серый   кот и собака"])));
+        $body = $t->getString('body');
+
+        self::assertSame(
+            [[1, 1, 1], [2, 1, 1], [3, 0, 0], [4, 0, 0], [5, 1, 0], [6, 0, 0], [7, 1, 0], [8, 3, 0], [9, 2, 3]],
+            array_map(static fn (array $r): array => [(int) $r['id'], (int) $r['cat'], (int) $r['phrase']], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+                'id' => $t->id, 'cat' => $body->occurrences('кот'), 'phrase' => $body->occurrences('"серый кот" or собака -мышь'),
+            ]))),
+        );
+        // what search() found, the most mentions first
+        self::assertSame([8, 9, 1, 2, 5, 7], array_map(
+            static fn (array $r): int => (int) $r['id'],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where($body->search('кот'))->orderBy($body->occurrences('кот'), true)->orderBy($t->id)->select(['id' => $t->id])),
+        ));
+        self::assertSame([['n' => 3]], array_map(
+            static fn (array $r): array => ['n' => (int) $r['n']],
+            $this->db()->fetchAll(Sql::select("SELECT occurrences(body, 'кот') AS n FROM {$t} WHERE id = 8")),
+        ));
+
+        $ranked = (new SelectQuery())->from($t)->where($body->search('кот'))->orderBy($body->searchRank('кот'), true)->orderBy($t->id)->select(['id' => $t->id]);
+
+        if ($this->driver === 'mysql') {
+            $this->expectException(PlacementException::class);
+            $this->expectExceptionMessage("rank() is PostgreSQL's ts_rank");
+        }
+
+        self::assertSame([8, 9, 1, 2, 5, 7], array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll($ranked)));
+    }
+
     #[TestDox('a word the MySQL index does not keep (shorter than innodb_ft_min_token_size) is refused there; PostgreSQL finds it')]
     public function testShortWords(): void
     {

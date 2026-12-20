@@ -237,6 +237,21 @@ final class PostgresDialect implements Dialect
         }
 
         $config = "'" . $search->language . "'";
+        $query = $this->tsQuery($search, $param);
+
+        return $column
+            ? "(to_tsvector($config, $text) @@ ($query) AND $text IS NOT NULL)"
+            : "(to_tsvector($config, COALESCE($text, '')) @@ ($query))";
+    }
+
+    /**
+     * The search as a tsquery of phraseto_tsquery terms joined by && !! ||.
+     *
+     * @param \Closure(string): string $param
+     */
+    private function tsQuery(\EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param): string
+    {
+        $config = "'" . $search->language . "'";
         $branches = array_map(
             static fn (array $branch): string => implode(' && ', array_map(
                 static fn (array $term): string => ($term['negated'] ? '(!! ' : '') . "phraseto_tsquery($config, CAST(" . $param($term['text']) . ' AS text))' . ($term['negated'] ? ')' : ''),
@@ -244,11 +259,32 @@ final class PostgresDialect implements Dialect
             )),
             $search->branches,
         );
-        $query = count($branches) === 1 ? $branches[0] : '(' . implode(') || (', $branches) . ')';
 
-        return $column
-            ? "(to_tsvector($config, $text) @@ ($query) AND $text IS NOT NULL)"
-            : "(to_tsvector($config, COALESCE($text, '')) @@ ($query))";
+        return count($branches) === 1 ? $branches[0] : '(' . implode(') || (', $branches) . ')';
+    }
+
+    /** regexp_count from PostgreSQL 15, a count of regexp_matches below. */
+    public function textScore(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string
+    {
+        if ($measure === 'rank') {
+            return $search->isEmpty()
+                ? 'CAST(0 AS real)'
+                : "COALESCE(ts_rank(to_tsvector('" . $search->language . "', $text), (" . $this->tsQuery($search, $param) . ')), 0)';
+        }
+
+        if ($search->language !== 'simple') {
+            throw new \LogicException('occurrences() counts words as they are: a language is for search() and rank() (docs/search.md).');
+        }
+
+        $counts = array_map(function (array $words) use ($text, $param): string {
+            $pattern = $param('(?<![[:alnum:]_])' . implode('[^[:alnum:]_]+', $words) . '(?![[:alnum:]_])');
+
+            return version_compare($this->version, '15', '>=')
+                ? "COALESCE(regexp_count($text, $pattern, 1, 'i'), 0)"
+                : "(SELECT CAST(count(*) AS integer) FROM regexp_matches($text, $pattern, 'gi'))";
+        }, $search->needed());
+
+        return $counts === [] ? '0' : '(' . implode(' + ', $counts) . ')';
     }
 
     public function searchSeesUncommitted(): bool

@@ -66,6 +66,26 @@ final readonly class TextSearch
             : throw new \InvalidArgumentException(sprintf('"%s" is no text search configuration: a name like \'russian\' (docs/search.md).', $language));
     }
 
+    /**
+     * The words and phrases the search needs, each once: what occurrences() counts.
+     *
+     * @return list<non-empty-list<string>>
+     */
+    public function needed(): array
+    {
+        $needed = [];
+
+        foreach ($this->branches as $branch) {
+            foreach ($branch as $term) {
+                if (!$term['negated']) {
+                    $needed[implode(' ', array_map(mb_strtolower(...), $term['words']))] = $term['words'];
+                }
+            }
+        }
+
+        return array_values($needed);
+    }
+
     /** Nothing to look for: no word in it. */
     public function isEmpty(): bool
     {

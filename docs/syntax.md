@@ -53,6 +53,7 @@ $q = Sql::select("
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |
 | `to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -собака')` | полнотекстовый поиск (docs/search.md); конфигурация обязательна: `'simple'` или язык PostgreSQL (`'russian'`) | `$t->body->search('…'[, 'russian'])` |
+| `occurrences(body, 'кот')`; `ts_rank(to_tsvector('simple', body), websearch_to_tsquery('simple', 'кот'))` | сколько раз слова запроса в тексте (наше имя); ранг PostgreSQL | `occurrences()`, `searchRank()` |
 | `x.col` как целый элемент списка | колонка называется `col`, как в SQL | — |
 
 Одно имя для двух источников одного запроса — ошибка: различайте их через `AS`.

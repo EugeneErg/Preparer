@@ -43,6 +43,32 @@ final class MySqlDialect implements Dialect
     }
 
     /**
+     * occurrences: each match replaced by a mark (U+E000, private use), the marks counted — those the text
+     * had of its own taken off. rank is PostgreSQL's: MATCH's weight depends on the other rows (docs/search.md).
+     */
+    public function textScore(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string
+    {
+        if ($measure === 'rank') {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'rank() is PostgreSQL\'s ts_rank; MySQL weighs a row by the other rows of the table: occurrences() is the same in both (docs/search.md).');
+        }
+
+        if ($search->language !== 'simple') {
+            throw new \LogicException('occurrences() counts words as they are: a language is for search() and rank() (docs/search.md).');
+        }
+
+        $mark = "_utf8mb4 X'EE8080'";
+        $marks = static fn (string $s): string => "(CHAR_LENGTH($s) - CHAR_LENGTH(REPLACE($s, $mark, '')))";
+        $counts = array_map(function (array $words) use ($text, $param, $mark, $marks): string {
+            $this->searchTerm($words);
+            $pattern = $param('(?<![\\p{L}\\p{N}_])' . implode('[^\\p{L}\\p{N}_]+', $words) . '(?![\\p{L}\\p{N}_])');
+
+            return 'COALESCE(' . $marks("REGEXP_REPLACE($text, $pattern, $mark, 1, 0, 'i')") . ' - ' . $marks($text) . ', 0)';
+        }, $search->needed());
+
+        return $counts === [] ? '0' : '(' . implode(' + ', $counts) . ')';
+    }
+
+    /**
      * MATCH … AGAINST in boolean mode (docs/search.md): the alternatives with a needed word as groups of one
      * AGAINST, one with none as NOT MATCH of its words. Only a column with a FULLTEXT index is searched, and
      * a word the index does not keep (too short, too long) would find nothing: E15 instead.

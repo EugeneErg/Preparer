@@ -244,6 +244,15 @@ interface Dialect extends SchemaReading
      */
     public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string;
 
+    /**
+     * How well $text answers $search (docs/search.md), 0 for NULL text: 'occurrences' — how many times the
+     * needed words and phrases are in it, between word boundaries, case aside; 'rank' — PostgreSQL's ts_rank.
+     *
+     * @param \Closure(string): string $param
+     * @param 'occurrences'|'rank' $measure
+     */
+    public function textScore(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string;
+
     /** Whether textMatch() finds rows the running transaction has not committed yet. */
     public function searchSeesUncommitted(): bool;
 
