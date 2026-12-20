@@ -173,6 +173,11 @@ final class PostgresDialect implements Dialect
 
     public function columnType(ColumnType $type): string
     {
+        // a type of the database's own, read from it: made as it was
+        if (self::native($type)) {
+            return (string) $type->raw;
+        }
+
         return match ($type->kind) {
             TypeKind::Integer => match (true) {
                 // the nearest type that holds the range; typeCheck() keeps the rest
@@ -209,7 +214,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Year => 'smallint',
             TypeKind::Bits => sprintf('bit(%d)', $type->length),
             TypeKind::Money => 'money',
-            TypeKind::Macaddr => 'macaddr',
+            TypeKind::Macaddr => $type->bytes === 8 ? 'macaddr8' : 'macaddr',
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
             // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
@@ -237,6 +242,11 @@ final class PostgresDialect implements Dialect
 
     public function readColumn(ColumnType $type, string $sql): string
     {
+        // a type of the database's own as its kind: a string its text, oid a number
+        if (self::native($type)) {
+            return $type->kind === TypeKind::Integer ? "CAST($sql AS bigint)" : "CAST($sql AS text)";
+        }
+
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
@@ -275,6 +285,10 @@ final class PostgresDialect implements Dialect
 
     public function writeColumn(ColumnType $type, string $sql): string
     {
+        if (self::native($type)) {
+            return "CAST($sql AS {$type->raw})";
+        }
+
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
@@ -314,6 +328,8 @@ final class PostgresDialect implements Dialect
     public function typeCheck(ColumnType $type, string $column): ?string
     {
         return match (true) {
+            // a type of the database's own keeps itself
+            self::native($type) => null,
             $type->kind === TypeKind::Integer && !in_array([$type->bytes, $type->unsigned], [[2, false], [4, false], [8, false]], true)
                 => sprintf('%s BETWEEN %s AND %s', $column, ...$type->range()),
             $type->kind === TypeKind::String && $type->bytes !== null => sprintf('octet_length(%s) <= %d', $column, $type->bytes),
@@ -623,6 +639,12 @@ final class PostgresDialect implements Dialect
     {
         // the sign bit turned over: a bigint sorts as an unsigned number
         return "($set # CAST(-9223372036854775808 AS bigint))";
+    }
+
+    /** Whether a column is of a type of PostgreSQL's own kept by its name: an integer or a string read so. */
+    private static function native(ColumnType $type): bool
+    {
+        return $type->raw !== null && in_array($type->kind, [TypeKind::Integer, TypeKind::String], true);
     }
 
     /** Whether an enum is PostgreSQL's own type: not one of case insensitive values (citext and a CHECK). */

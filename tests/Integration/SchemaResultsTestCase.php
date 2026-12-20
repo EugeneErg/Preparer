@@ -84,6 +84,7 @@ abstract class SchemaResultsTestCase extends TestCase
             'mask' => Column::bits(10)->nullable(),
             'price' => Column::money()->nullable(),
             'mac' => Column::macaddr()->nullable(),
+            'mac8' => Column::macaddr(8)->nullable(),
             'doc' => Column::json(verbatim: true)->nullable(),
         ]);
         $users->check($users->balance->greaterOrEquals(0));
@@ -191,11 +192,11 @@ abstract class SchemaResultsTestCase extends TestCase
         [$users] = self::tables();
         $db->execute(new CreateTable($users));
         $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set([
-            'email' => 'a', 'mask' => 5, 'price' => '12.5', 'mac' => '08-00-2B-01-02-0A', 'doc' => '{"b":1,  "a":2, "a":3}',
+            'email' => 'a', 'mask' => 5, 'price' => '12.5', 'mac' => '08-00-2B-01-02-0A', 'mac8' => '08-00-2B-01-02-03', 'doc' => '{"b":1,  "a":2, "a":3}',
         ]));
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'b', 'mac' => '0800.2b01.0203']));
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'b', 'mac' => '0800.2b01.0203', 'mac8' => '0800.2b01.0203.0405']));
         $q = (new \EugeneErg\Preparer\Query\SelectQuery())->from($users)->orderBy($users->email)->select([
-            'mask' => $users->mask, 'masked' => $users->mask->equals(5), 'price' => $users->price, 'mac' => $users->mac, 'doc' => $users->doc,
+            'mask' => $users->mask, 'masked' => $users->mask->equals(5), 'price' => $users->price, 'mac' => $users->mac, 'doc' => $users->doc, 'mac8' => $users->mac8,
         ]);
         $rows = $db->fetchAll($q);
 
@@ -205,6 +206,8 @@ abstract class SchemaResultsTestCase extends TestCase
         self::assertSame('08:00:2b:01:02:0a', $rows[0]['mac']);
         self::assertSame('{"b":1,  "a":2, "a":3}', $rows[0]['doc']);
         self::assertSame('08:00:2b:01:02:03', $rows[1]['mac']);
+        // of 8 bytes: a 6-byte one gets ff:fe in its middle (EUI-64), as PostgreSQL's macaddr8 does
+        self::assertSame(['08:00:2b:ff:fe:01:02:03', '08:00:2b:01:02:03:04:05'], [$rows[0]['mac8'], $rows[1]['mac8']]);
         self::assertNull($rows[1]['mask']);
 
         $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);

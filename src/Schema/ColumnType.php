@@ -357,10 +357,23 @@ final readonly class ColumnType
         return new self(TypeKind::Cidr);
     }
 
-    /** A MAC address; any of PostgreSQL's spellings goes in, 08:00:2b:01:02:03 comes out. */
-    public static function macaddr(): self
+    /**
+     * A MAC address of 6 bytes (macaddr) or 8 (macaddr8, EUI-64); any of PostgreSQL's spellings goes in,
+     * 08:00:2b:01:02:03 comes out — of 8, a 6-byte one gets ff:fe in its middle, as PostgreSQL does.
+     */
+    public static function macaddr(int $bytes = 6): self
     {
-        return new self(TypeKind::Macaddr);
+        return in_array($bytes, [6, 8], true) ? new self(TypeKind::Macaddr, bytes: $bytes) : throw new InvalidArgumentException('A MAC address has 6 or 8 bytes.');
+    }
+
+    /**
+     * The same kind kept as the database's own type $name (docs/ddl.md, Т1): a column of PostgreSQL's oid,
+     * name, regclass, pg_lsn… read from a database — an integer or a string in queries, written back as
+     * $name. Not made by the library: such a type is the database's, not one for data of its own.
+     */
+    public function native(string $name): self
+    {
+        return in_array($this->kind, [TypeKind::Integer, TypeKind::String], true) ? $this->with(raw: $name) : throw new InvalidArgumentException('Only an integer or a string is kept as a type of the database.');
     }
 
     public static function uuid(): self

@@ -128,11 +128,11 @@ final readonly class Column
         return new self(ColumnType::cidr());
     }
 
-    /** @return self<StringType> */
-    public static function macaddr(): self
+    /** @return self<StringType> a MAC address of 6 bytes or of 8 (EUI-64, PostgreSQL's macaddr8) */
+    public static function macaddr(int $bytes = 6): self
     {
         /** @var self<StringType> */
-        return new self(ColumnType::macaddr());
+        return new self(ColumnType::macaddr($bytes));
     }
 
     /** @return self<NumericType> 1901…2155 */
