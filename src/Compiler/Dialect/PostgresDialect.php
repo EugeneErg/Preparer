@@ -241,9 +241,9 @@ final class PostgresDialect implements Dialect
                 . " + ROUND((EXTRACT(EPOCH FROM $sql) - (EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql)) * 2592000) * 1000000))",
             // int4range as the int8range of queries
             TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')) === 'int4range'
-                ? PostgresRanges::retyped($sql, 'int8range', 'bigint') : $sql,
+                ? PostgresRanges::retyped($sql, 'int8range', 'bigint', 'int4range') : $sql,
             TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true) === 'int4multirange'
-                ? PostgresRanges::retypedMulti($sql, 'int8multirange', 'int8range', 'bigint') : $sql,
+                ? PostgresRanges::retypedMulti($sql, 'int8multirange', 'int8range', 'bigint', 'int4multirange') : $sql,
             // uuid[] is text[] in queries, as a uuid is a string: compared and joined with strings
             TypeKind::Array => match ($type->element?->kind) {
                 TypeKind::Uuid => "CAST($sql AS text[])",
@@ -267,9 +267,9 @@ final class PostgresDialect implements Dialect
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
             TypeKind::Interval => '(' . self::intervalMonths($sql) . " * INTERVAL '1 month' + " . self::intervalTime($sql) . " * INTERVAL '1 microsecond')",
             TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')) === 'int4range'
-                ? PostgresRanges::retyped($sql, 'int4range', 'integer') : $sql,
+                ? PostgresRanges::retyped($sql, 'int4range', 'integer', 'int8range') : $sql,
             TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true) === 'int4multirange'
-                ? PostgresRanges::retypedMulti($sql, 'int4multirange', 'int4range', 'integer') : $sql,
+                ? PostgresRanges::retypedMulti($sql, 'int4multirange', 'int4range', 'integer', 'int8multirange') : $sql,
             TypeKind::Array => match ($type->element?->kind) {
                 TypeKind::Uuid => "CAST($sql AS uuid[])",
                 TypeKind::Time => sprintf('CAST(%s AS time(%d)[])', $sql, $type->element->fraction),
@@ -543,6 +543,16 @@ final class PostgresDialect implements Dialect
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string
     {
         return $range;
+    }
+
+    public function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string
+    {
+        return 'range_agg(' . ($filter === null ? $value : "CASE WHEN $filter THEN $value END") . ')';
+    }
+
+    public function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string
+    {
+        return "unnest($multirange) WITH ORDINALITY AS $alias($value, $ordinality)";
     }
 
     public function moment(string $sql): string

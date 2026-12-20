@@ -371,6 +371,20 @@ final class SelectQuery implements Source, Statement
     }
 
     /**
+     * RANGE_AGG(x) of PostgreSQL (docs/ranges.md): the multirange of the ranges (or multiranges) of the group —
+     * in order, joined, none empty; NULL over no value.
+     *
+     * @template E of AbstractType
+     * @param \EugeneErg\Preparer\Type\RangeType<E>|\EugeneErg\Preparer\Type\MultiRangeType<E> $value
+     * @return \EugeneErg\Preparer\Type\MultiRangeType<E>
+     */
+    public function rangeAgg(\EugeneErg\Preparer\Type\RangeType|\EugeneErg\Preparer\Type\MultiRangeType $value, ?BooleanType $filter = null): \EugeneErg\Preparer\Type\MultiRangeType
+    {
+        /** @var \EugeneErg\Preparer\Type\MultiRangeType<E> */
+        return new \EugeneErg\Preparer\Type\MultiRangeType(new \EugeneErg\Preparer\Expression\Aggregate\RangeAgg($this, $value->expression, $value->ends(), $filter?->expression));
+    }
+
+    /**
      * ARRAY(SELECT …) of the standard: the one value this query selects, of each of its rows, in its order;
      * an empty array when there are none. Like exists(), it may refer to the query that uses it.
      *

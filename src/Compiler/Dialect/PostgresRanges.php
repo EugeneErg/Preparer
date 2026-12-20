@@ -35,10 +35,10 @@ final class PostgresRanges
     }
 
     /** A multirange of one type as another of the same ends: int4multirange as int8multirange and back. */
-    public static function retypedMulti(string $multirange, string $type, string $range, string $element): string
+    public static function retypedMulti(string $multirange, string $type, string $range, string $element, string $from): string
     {
         return "(SELECT CASE WHEN mv.m IS NOT NULL THEN $type(VARIADIC ARRAY(SELECT " . self::retyped('u.r', $range, $element)
-            . " FROM unnest(mv.m) WITH ORDINALITY AS u(r, n) ORDER BY u.n)) END FROM (SELECT $multirange AS m) AS mv)";
+            . " FROM unnest(mv.m) WITH ORDINALITY AS u(r, n) ORDER BY u.n)) END FROM (SELECT CAST($multirange AS $from) AS m) AS mv)";
     }
 
     public static function element(RangeOf $of): string
@@ -53,8 +53,11 @@ final class PostgresRanges
     }
 
     /** A range of one type as another of the same ends: int4range as int8range and back; empty stays empty. */
-    public static function retyped(string $range, string $type, string $element): string
+    public static function retyped(string $range, string $type, string $element, ?string $from = null): string
     {
+        // a NULL of no type (a parameter) is typed first: isempty() takes ranges
+        $range = $from === null ? $range : "CAST($range AS $from)";
+
         return "(SELECT CASE WHEN rv.r IS NULL THEN NULL WHEN isempty(rv.r) THEN CAST('empty' AS $type)"
             . " ELSE $type(CAST(lower(rv.r) AS $element), CAST(upper(rv.r) AS $element), CASE WHEN lower_inc(rv.r) THEN '[' ELSE '(' END || CASE WHEN upper_inc(rv.r) THEN ']' ELSE ')' END) END"
             . " FROM (SELECT $range AS r) AS rv)";
@@ -73,6 +76,7 @@ final class PostgresRanges
 
         return match ($fn) {
             Func::MultiMake => "$type(" . implode(', ', $args) . ')',
+            Func::RangeMerge => "range_merge($a)",
             Func::RangeEmpty => $of->multi ? "$type()" : "CAST('empty' AS $type)",
             Func::RangeMake => "$type(CAST($a AS $element), CAST($b AS $element), '$bounds')",
             Func::RangeContains => "($a @> $b)",

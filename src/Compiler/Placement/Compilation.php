@@ -1420,6 +1420,12 @@ final class Compilation
         $native = $filter !== null && $this->dialect->supportsAggregateFilter();
         $value = $aggregate->value === null ? null : $this->ref($q, $aggregate->value);
 
+        if ($aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\RangeAgg) {
+            $sql = $this->dialect->rangeAgg((string) $value, $aggregate->of, $native ? null : $filter);
+
+            return $native ? $sql . ' FILTER (WHERE ' . $filter . ')' : $sql;
+        }
+
         if ($aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg) {
             // NULLs are elements: a row filtered out is not one, so the filter goes to the dialect as it is
             $root = $this->root ?? $this;
@@ -2349,6 +2355,12 @@ final class Compilation
 
         return match (true) {
             $source instanceof Table, $source instanceof View => $this->table($source) . $alias,
+            $source instanceof \EugeneErg\Preparer\Source\Unnest && $source->ranges !== null => $this->dialect->unnestRanges(
+                $this->ref($node->parent ?? throw new LogicException('UNNEST at the root.'), $source->arrays[0]),
+                $this->dialect->quote((string) $node->alias),
+                $this->dialect->quote($source->names[0]),
+                $this->dialect->quote($source->names[1]),
+            ),
             $source instanceof \EugeneErg\Preparer\Source\Unnest => $this->dialect->unnest(
                 array_map(fn (Expression $a): string => $this->ref($node->parent ?? throw new LogicException('UNNEST at the root.'), $a), $source->arrays),
                 $source->of,

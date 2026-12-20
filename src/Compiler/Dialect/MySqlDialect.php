@@ -630,6 +630,16 @@ final class MySqlDialect implements Dialect
         return $nulls === $own || !$nullable ? $plain : "$key IS NULL" . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
     }
 
+    public function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string
+    {
+        return MySqlMultiRanges::aggregate($filter === null ? $value : "CASE WHEN $filter THEN $value END", $of);
+    }
+
+    public function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string
+    {
+        return MySqlMultiRanges::unnest($multirange, $alias, $value, $ordinality);
+    }
+
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string
     {
         return $of->multi ? MySqlMultiRanges::sort($range, $of) : MySqlRanges::sort($range, $of);

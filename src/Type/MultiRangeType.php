@@ -86,6 +86,49 @@ final readonly class MultiRangeType extends AbstractType
         return new BooleanType(new Call(Func::RangeOverlaps, SqlType::Boolean, $this->ends()->option(), $this->expression, $this->other($other)->expression));
     }
 
+    /** Whether all of it is before all of $other: multirange << other; {} is before nothing. */
+    public function before(self|RangeType|Range|MultiRange $other): BooleanType
+    {
+        return $this->test(Func::RangeBefore, $this, $this->other($other));
+    }
+
+    /** Whether all of it is after all of $other: multirange >> other. */
+    public function after(self|RangeType|Range|MultiRange $other): BooleanType
+    {
+        return $this->test(Func::RangeBefore, $this->other($other), $this);
+    }
+
+    /** Whether it meets $other with no gap and no value in common: multirange -|- other. */
+    public function adjacent(self|RangeType|Range|MultiRange $other): BooleanType
+    {
+        return $this->test(Func::RangeAdjacent, $this, $this->other($other));
+    }
+
+    /** Whether it goes no further right than $other: multirange &< other. */
+    public function endsNotAfter(self|RangeType|Range|MultiRange $other): BooleanType
+    {
+        return $this->test(Func::RangeEndsNotAfter, $this, $this->other($other));
+    }
+
+    /** Whether it goes no further left than $other: multirange &> other. */
+    public function startsNotBefore(self|RangeType|Range|MultiRange $other): BooleanType
+    {
+        return $this->test(Func::RangeStartsNotBefore, $this, $this->other($other));
+    }
+
+    /**
+     * The one range from its lower end to its upper, the gaps filled: range_merge; the empty range of {}.
+     *
+     * @return RangeType<T>
+     */
+    public function merge(): RangeType
+    {
+        $of = $this->ends();
+
+        /** @var RangeType<T> */
+        return new RangeType(new RangeCall(Func::RangeMerge, $of->multi(false), $of->option(), $this->expression));
+    }
+
     /**
      * The values of both: multirange + other.
      *
@@ -150,6 +193,12 @@ final readonly class MultiRangeType extends AbstractType
         $of = RangeOf::of($this->expression);
 
         return $of !== null && $of->multi ? $of : throw new InvalidArgumentException('A multirange of unknown ends: a column of a table, or MultiRangeType::make().');
+    }
+
+    /** @param self<AbstractType> $a @param self<AbstractType> $b */
+    private function test(Func $fn, self $a, self $b): BooleanType
+    {
+        return new BooleanType(new Call($fn, SqlType::Boolean, $this->ends()->option(), $a->expression, $b->expression));
     }
 
     /** @return self<T> */

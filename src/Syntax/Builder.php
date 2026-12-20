@@ -810,11 +810,19 @@ final class Builder
      */
     private function unnest(Node $node, Scope $scope): Unnest
     {
-        $arrays = array_map(
-            fn (Node $e): ArrayType => $this->array($e, $this->expr($e, $scope)),
+        $values = array_map(
+            fn (Node $e): Expression => $this->expr($e, $scope),
             array_values(array_filter($this->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['columns', 'unnestAlias'], true))),
         );
-        $unnest = Unnest::of(...$arrays);
+
+        // UNNEST(m) of a multirange: its ranges (docs/ranges.md)
+        if (count($values) === 1 && $values[0]->sqlType() === SqlType::MultiRange) {
+            $arrays = [$values[0]];
+            $unnest = Unnest::ranges(new MultiRangeType($values[0]));
+        } else {
+            $arrays = array_map(fn (Expression $e): ArrayType => $this->array($node, $e), $values);
+            $unnest = Unnest::of(...$arrays);
+        }
         $columns = $node->get('columns');
 
         if (!$columns instanceof Node) {
@@ -1195,7 +1203,7 @@ final class Builder
             'cardinality' => [1, 1], 'array_max_cardinality' => [1, 1], 'trim_array' => [2, 2],
             'int4range' => [2, 3], 'int8range' => [2, 3], 'numrange' => [2, 3], 'daterange' => [2, 3], 'tsrange' => [2, 3], 'tstzrange' => [2, 3],
             'int4multirange' => [0, null], 'int8multirange' => [0, null], 'nummultirange' => [0, null], 'datemultirange' => [0, null], 'tsmultirange' => [0, null],
-            'tstzmultirange' => [0, null], 'multirange' => [1, 1],
+            'tstzmultirange' => [0, null], 'multirange' => [1, 1], 'range_merge' => [1, 1],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
         ][$name];
 
@@ -1226,6 +1234,7 @@ final class Builder
             },
             'int4range', 'int8range', 'numrange', 'daterange', 'tsrange', 'tstzrange' => $this->range($node, $name, $arguments),
             'int4multirange', 'int8multirange', 'nummultirange', 'datemultirange', 'tsmultirange', 'tstzmultirange', 'multirange' => $this->multirange($node, $name, $arguments),
+            'range_merge' => $first->sqlType() === SqlType::MultiRange ? (new MultiRangeType($first))->merge()->expression : throw $this->error($node, 'RANGE_MERGE takes a multirange (docs/ranges.md).'),
             'isempty' => $first->sqlType() === SqlType::MultiRange ? (new MultiRangeType($first))->isEmpty()->expression : $this->rangeOf($node, $first)->isEmpty()->expression,
             'lower_inc' => $this->rangeOf($node, $first)->lowerIn()->expression,
             'upper_inc' => $this->rangeOf($node, $first)->upperIn()->expression,
@@ -1575,9 +1584,14 @@ final class Builder
                 '@>' => $ranged($right) ? $multi($left)->contains($multi($right))->expression : $multi($left)->contains(AbstractType::of($right))->expression,
                 '<@' => $ranged($left) ? $multi($right)->contains($multi($left))->expression : $multi($right)->contains(AbstractType::of($left))->expression,
                 '&&' => $multi($left)->overlaps($multi($right))->expression,
+                '<<' => $multi($left)->before($multi($right))->expression,
+                '>>' => $multi($left)->after($multi($right))->expression,
+                '-|-' => $multi($left)->adjacent($multi($right))->expression,
+                '&<' => $multi($left)->endsNotAfter($multi($right))->expression,
+                '&>' => $multi($left)->startsNotBefore($multi($right))->expression,
                 '=' => $multi($left)->equals($multi($right))->expression,
                 '<>', '!=' => new Not($multi($left)->equals($multi($right))->expression),
-                default => throw $this->error($node, "A multirange has @>, <@, &&, = and <> for now: '$op' is not one (docs/ranges.md)."),
+                default => throw $this->error($node, "A multirange has @>, <@, &&, <<, >>, -|-, &<, &>, = and <>: '$op' is not one (docs/ranges.md)."),
             };
         } catch (\InvalidArgumentException $e) {
             throw $this->error($node, $e->getMessage());
@@ -2197,6 +2211,18 @@ final class Builder
             }, $within === null ? [] : $this->all($this->first($within, 'order', false), 'orderItem'));
 
             return new StringAgg($query, $value ?? throw $this->error($node, 'LISTAGG needs a value.'), $text->value, $order, $distinct, $filter);
+        }
+
+        // RANGE_AGG(r): the multirange of the group's ranges or multiranges (docs/ranges.md)
+        if ($function === 'range_agg') {
+            if ($distinct || $this->first($node, 'order', false) !== null || $this->first($node, 'separator', false) !== null) {
+                throw $this->error($node, 'RANGE_AGG takes one range or multirange: no DISTINCT, ORDER BY or separator.');
+            }
+
+            $of = $value === null ? null : \EugeneErg\Preparer\Expression\RangeOf::of($value);
+
+            return new \EugeneErg\Preparer\Expression\Aggregate\RangeAgg($query, $value ?? throw $this->error($node, 'RANGE_AGG needs a value.'),
+                $of ?? throw $this->error($node, 'RANGE_AGG takes a range or a multirange.'), $filter);
         }
 
         if ($function === 'array_agg') {
