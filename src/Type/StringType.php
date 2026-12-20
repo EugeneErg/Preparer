@@ -47,6 +47,16 @@ final readonly class StringType extends AbstractType
         ));
     }
 
+    /**
+     * Full-text search, as a search box reads it (docs/search.md): words all needed, "a phrase", -word not
+     * there, `or` between alternatives; case does not count, accents do. NULL text has no words: false.
+     * MySQL searches only a column with a FULLTEXT index (CreateIndex fulltext: true).
+     */
+    public function search(string $search): BooleanType
+    {
+        return new BooleanType(new \EugeneErg\Preparer\Expression\Function\TextMatch($this->expression, \EugeneErg\Preparer\Expression\TextSearch::parse($search)));
+    }
+
     /** LIKE without regard to case, in both databases (MySQL's LIKE otherwise follows the collation). */
     public function ilike(self|string $pattern): BooleanType
     {

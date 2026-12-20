@@ -2508,6 +2508,20 @@ final class Compilation
             return $this->dialect->writeColumn($call->column, $this->ref($q, $call->arguments->toArray()[0]));
         }
 
+        // full-text search (docs/search.md): the text as the dialect searches it, the search as parameters
+        if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextMatch) {
+            return $this->dialect->textMatch(
+                $this->ref($q, $first ?? throw new LogicException('A search without text.')),
+                $call->search,
+                fn (string $value): string => $this->param($value),
+                $first instanceof Field,
+            );
+        }
+
+        if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextVector || $call instanceof \EugeneErg\Preparer\Expression\Function\TextQuery) {
+            throw new LogicException("to_tsvector('simple', text) and websearch_to_tsquery('simple', '…') go on the two sides of @@ (docs/search.md).");
+        }
+
         // a JSON text known now, cast to JSON: its numbers as written (docs/functions.md, JSON numbers)
         if ($call instanceof Call && $call->fn === Func::Cast && $call->option === SqlType::Json->value && $text !== null) {
             return $this->dialect->exactJson($this->ref($q, $first), $text);

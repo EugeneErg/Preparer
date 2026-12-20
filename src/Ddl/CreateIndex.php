@@ -13,6 +13,8 @@ use EugeneErg\Preparer\Type\BooleanType;
  * CREATE [UNIQUE] INDEX on columns or expressions of the table: [$users->email], [$users->email->lower()];
  * an Order for a descending part: new Order($users->created->expression, true).
  * $where makes it partial (PostgreSQL; MySQL has none — E15). $ifNotExists is PostgreSQL only.
+ * $fulltext: for full-text search of one text column (docs/search.md) — PostgreSQL GIN on
+ * to_tsvector('simple', column), MySQL FULLTEXT built without stop words.
  */
 final readonly class CreateIndex implements DdlStatement
 {
@@ -24,6 +26,7 @@ final readonly class CreateIndex implements DdlStatement
         public bool $unique = false,
         public bool $ifNotExists = false,
         public ?BooleanType $where = null,
+        public bool $fulltext = false,
     ) {
     }
 }

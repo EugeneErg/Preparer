@@ -45,6 +45,14 @@ interface SchemaReading
      */
     public function rawIndex(array $index, string $table): ?string;
 
+    /**
+     * The column of a full-text index of ours (docs/search.md), or null: PostgreSQL GIN on
+     * to_tsvector('simple', column), MySQL FULLTEXT of one column.
+     *
+     * @param array<string, mixed> $index a row of indexesSql()
+     */
+    public function fulltextColumn(array $index): ?string;
+
     /** Rows {name, materialized}: the views of a schema. Parameter: schema. */
     public function viewsSql(): string;
 

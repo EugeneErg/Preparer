@@ -24,8 +24,92 @@ final class MySqlDialect implements Dialect
 {
     use MySqlReading;
 
-    public function __construct(private readonly string $version = '8.0.19')
+    /**
+     * @param array{int, int} $searchWords the shortest and the longest word the server's full-text indexes keep
+     *        (innodb_ft_min_token_size, innodb_ft_max_token_size; docs/search.md)
+     */
+    public function __construct(private readonly string $version = '8.0.19', private readonly array $searchWords = [3, 84])
     {
+    }
+
+    /**
+     * MATCH … AGAINST in boolean mode (docs/search.md): the alternatives with a needed word as groups of one
+     * AGAINST, one with none as NOT MATCH of its words. Only a column with a FULLTEXT index is searched, and
+     * a word the index does not keep (too short, too long) would find nothing: E15 instead.
+     */
+    public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string
+    {
+        if (!$column) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL searches the text only of a column with a FULLTEXT index (docs/search.md).');
+        }
+
+        if ($search->isEmpty()) {
+            return 'FALSE';
+        }
+
+        $groups = [];
+        $without = [];
+
+        foreach ($search->branches as $branch) {
+            $needed = array_filter($branch, static fn (array $term): bool => !$term['negated']);
+            $terms = array_map(fn (array $term): string => ($needed === [] ? '' : ($term['negated'] ? '-' : '+')) . $this->searchTerm($term['words']), $branch);
+
+            if ($needed === []) {
+                $without[] = implode(' ', $terms);
+            } else {
+                $groups[] = implode(' ', $terms);
+            }
+        }
+
+        $parts = [];
+
+        if ($groups !== []) {
+            $against = count($groups) === 1 ? $groups[0] : implode(' ', array_map(static fn (string $g): string => '(' . $g . ')', $groups));
+            $parts[] = "MATCH ($text) AGAINST (" . $param($against) . ' IN BOOLEAN MODE) > 0';
+        }
+
+        foreach ($without as $words) {
+            $parts[] = "NOT (MATCH ($text) AGAINST (" . $param($words) . " IN BOOLEAN MODE) > 0) AND $text IS NOT NULL";
+        }
+
+        return count($parts) === 1 && $groups !== [] ? '(' . $parts[0] . ')' : '((' . implode(') OR (', $parts) . '))';
+    }
+
+    /** @param non-empty-list<string> $words */
+    private function searchTerm(array $words): string
+    {
+        [$shortest, $longest] = $this->searchWords;
+
+        foreach ($words as $word) {
+            $length = mb_strlen($word);
+
+            if ($length < $shortest || $length > $longest) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+                    'MySQL full-text indexes keep words of %d to %d characters, "%s" would never be found: set innodb_ft_min_token_size '
+                    . '(innodb_ft_max_token_size) on the server and rebuild the index (docs/search.md).',
+                    $shortest,
+                    $longest,
+                    $word,
+                ));
+            }
+        }
+
+        return '"' . implode(' ', $words) . '"';
+    }
+
+    /**
+     * Without stop words, which PostgreSQL's 'simple' does not drop: the setting counts when the index is built.
+     *
+     * @return non-empty-list<string>
+     */
+    public function fulltextIndex(string $name, string $table, string $column): array
+    {
+        return [
+            'SET @preparer_stopwords = @@SESSION.innodb_ft_enable_stopword',
+            'SET SESSION innodb_ft_enable_stopword = OFF',
+            'CREATE FULLTEXT INDEX ' . $this->quote($name) . ' ON ' . $table . ' (' . $this->quote($column) . ')',
+            'SET SESSION innodb_ft_enable_stopword = @preparer_stopwords',
+        ];
     }
 
     public function family(): string

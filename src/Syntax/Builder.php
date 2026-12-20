@@ -979,6 +979,13 @@ final class Builder
 
         $right = $this->expr($parts[1], $scope);
 
+        // to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…'): full-text search (docs/search.md)
+        if ($op->value === '@@') {
+            return $left instanceof \EugeneErg\Preparer\Expression\Function\TextVector && $right instanceof \EugeneErg\Preparer\Expression\Function\TextQuery
+                ? new \EugeneErg\Preparer\Expression\Function\TextMatch($left->arguments->toArray()[0], $right->search)
+                : throw $this->error($node, "@@ is full-text search: to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…') (docs/search.md).");
+        }
+
         // an address: << <<= >> >>= && and =, <>; text on the other side is an address (docs/inet.md)
         if ($left->sqlType() === SqlType::Inet || $right->sqlType() === SqlType::Inet) {
             return $this->inetCompare($node, $op->value, $left, $right);
@@ -1212,6 +1219,7 @@ final class Builder
             'tstzmultirange' => [0, null], 'multirange' => [1, 1], 'range_merge' => [1, 1], 'host' => [1, 1], 'masklen' => [1, 1], 'family' => [1, 1],
             'network' => [1, 1], 'broadcast' => [1, 1], 'netmask' => [1, 1], 'hostmask' => [1, 1], 'set_masklen' => [2, 2],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
+            'to_tsvector' => [1, 2], 'websearch_to_tsquery' => [1, 2],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1224,6 +1232,25 @@ final class Builder
 
         $first = $arguments[0] ?? new Literal(null);
         $call = static fn (Func $fn, SqlType $type, Expression ...$args): Call => new Call($fn, $type, null, ...$args);
+
+        // full-text search (docs/search.md): 'simple' written out — without it PostgreSQL takes the server's
+        // configuration, usually with stemming, which is not ours to guess
+        if (in_array($name, ['to_tsvector', 'websearch_to_tsquery'], true)) {
+            $config = count($arguments) === 2 ? $arguments[0] : null;
+
+            if (!$config instanceof Literal || $config->value !== 'simple') {
+                throw $this->error($node, sprintf("%s('simple', …): the search splits text into words and nothing more; "
+                    . "other configurations (stemming, stop words) are PostgreSQL's alone (docs/search.md).", $name));
+            }
+
+            if ($name === 'to_tsvector') {
+                return new \EugeneErg\Preparer\Expression\Function\TextVector($arguments[1]);
+            }
+
+            return $arguments[1] instanceof Literal && is_string($arguments[1]->value)
+                ? new \EugeneErg\Preparer\Expression\Function\TextQuery(\EugeneErg\Preparer\Expression\TextSearch::parse($arguments[1]->value))
+                : throw $this->error($node, "websearch_to_tsquery('simple', '…') takes the search as text known now — '…', {Sql::value(\$s)} or :q given in the bindings: it is read when the query is built (docs/search.md).");
+        }
 
         return match ($name) {
             'coalesce' => new Coalesce(...$arguments),

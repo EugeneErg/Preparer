@@ -24,7 +24,7 @@ final class MySqlSchemaTest extends SchemaResultsTestCase
 
     protected function otherIndex(): string
     {
-        return "CREATE FULLTEXT INDEX s_users_other ON s_users (name)";
+        return "CREATE FULLTEXT INDEX s_users_other ON s_users (name, email)";
     }
 
     protected function handMade(): string

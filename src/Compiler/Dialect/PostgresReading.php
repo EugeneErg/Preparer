@@ -84,7 +84,8 @@ trait PostgresReading
                     FROM generate_series(1, ix.indnkeyatts) AS k(i)
                     LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND ix.indkey[k.i - 1] <> 0 AND a.attnum = ix.indkey[k.i - 1]) AS parts,
                 pg_get_expr(ix.indpred, ix.indrelid) AS \"where\",
-                CASE WHEN am.amname <> 'btree' OR ix.indnatts <> ix.indnkeyatts THEN pg_get_indexdef(ix.indexrelid) END AS raw
+                CASE WHEN am.amname <> 'btree' OR ix.indnatts <> ix.indnkeyatts THEN pg_get_indexdef(ix.indexrelid) END AS raw,
+                am.amname AS method
             FROM pg_index ix
             JOIN pg_class i ON i.oid = ix.indexrelid
             JOIN pg_class t ON t.oid = ix.indrelid
@@ -99,6 +100,16 @@ trait PostgresReading
     public function rawIndex(array $index, string $table): ?string
     {
         return is_string($index['raw'] ?? null) ? $index['raw'] : null;
+    }
+
+    public function fulltextColumn(array $index): ?string
+    {
+        $parts = json_decode((string) $index['parts'], true);
+
+        return ($index['method'] ?? null) === 'gin' && $index['where'] === null && is_array($parts) && count($parts) === 1
+            && is_array($parts[0]) && preg_match('/^to_tsvector\(\'simple\'::regconfig, ("?)((?:[^"]|"")+)\1\)$/', (string) $parts[0]['expr'], $m) === 1
+            ? ($m[1] === '"' ? str_replace('""', '"', $m[2]) : $m[2])
+            : null;
     }
 
     public function viewsSql(): string
