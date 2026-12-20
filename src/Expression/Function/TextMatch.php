@@ -20,6 +20,6 @@ final readonly class TextMatch extends Predicate
 
     public function identity(): string
     {
-        return 'textMatch(' . $this->arguments->identity() . ', ' . json_encode($this->search->source) . ')';
+        return 'textMatch(' . $this->arguments->identity() . ', ' . json_encode($this->search->source) . ', ' . $this->search->language . ')';
     }
 }

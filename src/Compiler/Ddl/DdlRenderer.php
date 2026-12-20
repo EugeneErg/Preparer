@@ -59,7 +59,7 @@ final class DdlRenderer
             $statement instanceof CreateTable => [...$this->types($statement->table, 'create'), $this->single($statement)],
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
             $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
-            $statement instanceof CreateIndex && $statement->fulltext => $this->fulltextIndex($statement),
+            $statement instanceof CreateIndex && $statement->searchLanguage() !== null => $this->fulltextIndex($statement),
             default => [$this->single($statement)],
         };
     }
@@ -380,7 +380,15 @@ final class DdlRenderer
     {
         $part = count($statement->parts) === 1 ? $statement->parts[0] : null;
         $field = $part instanceof AbstractType ? $part->expression : null;
-        $field = $field instanceof \EugeneErg\Preparer\Expression\Function\TextVector ? $field->arguments->toArray()[0] : $field;
+        $language = (string) $statement->searchLanguage();
+
+        if ($field instanceof \EugeneErg\Preparer\Expression\Function\TextVector) {
+            $field = $field->language === $language ? $field->arguments->toArray()[0] : throw new LogicException(sprintf(
+                'The index is in \'%s\', its part in \'%s\' (docs/search.md).',
+                $language,
+                $field->language,
+            ));
+        }
 
         if (!$field instanceof Field || $field->source !== $statement->table || !in_array($field->type, [SqlType::String, SqlType::Unknown], true)) {
             throw new LogicException('A full-text index takes one text column of its table (docs/search.md).');
@@ -390,7 +398,7 @@ final class DdlRenderer
             throw new LogicException('A full-text index is neither unique nor partial, nor IF NOT EXISTS (docs/search.md).');
         }
 
-        return $this->dialect->fulltextIndex($statement->name, $this->name($statement->table), $field->name);
+        return $this->dialect->fulltextIndex($statement->name, $this->name($statement->table), $field->name, $language);
     }
 
     private function createIndex(CreateIndex $statement): string

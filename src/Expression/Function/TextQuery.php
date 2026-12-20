@@ -22,6 +22,6 @@ final readonly class TextQuery extends FunctionCall
 
     public function identity(): string
     {
-        return 'textQuery(' . json_encode($this->search->source) . ')';
+        return 'textQuery(' . json_encode($this->search->source) . ', ' . $this->search->language . ')';
     }
 }

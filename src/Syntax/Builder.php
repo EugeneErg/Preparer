@@ -981,6 +981,11 @@ final class Builder
 
         // to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…'): full-text search (docs/search.md)
         if ($op->value === '@@') {
+            if ($left instanceof \EugeneErg\Preparer\Expression\Function\TextVector && $right instanceof \EugeneErg\Preparer\Expression\Function\TextQuery
+                && $left->language !== $right->search->language) {
+                throw $this->error($node, sprintf("@@ of text in '%s' and a search in '%s': one configuration on both sides (docs/search.md).", $left->language, $right->search->language));
+            }
+
             return $left instanceof \EugeneErg\Preparer\Expression\Function\TextVector && $right instanceof \EugeneErg\Preparer\Expression\Function\TextQuery
                 ? new \EugeneErg\Preparer\Expression\Function\TextMatch($left->arguments->toArray()[0], $right->search)
                 : throw $this->error($node, "@@ is full-text search: to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…') (docs/search.md).");
@@ -1233,22 +1238,22 @@ final class Builder
         $first = $arguments[0] ?? new Literal(null);
         $call = static fn (Func $fn, SqlType $type, Expression ...$args): Call => new Call($fn, $type, null, ...$args);
 
-        // full-text search (docs/search.md): 'simple' written out — without it PostgreSQL takes the server's
-        // configuration, usually with stemming, which is not ours to guess
+        // full-text search (docs/search.md): the configuration written out — without it PostgreSQL takes the
+        // server's, usually with stemming, which is not ours to guess; 'simple' is words as they are
         if (in_array($name, ['to_tsvector', 'websearch_to_tsquery'], true)) {
             $config = count($arguments) === 2 ? $arguments[0] : null;
 
-            if (!$config instanceof Literal || $config->value !== 'simple') {
-                throw $this->error($node, sprintf("%s('simple', …): the search splits text into words and nothing more; "
-                    . "other configurations (stemming, stop words) are PostgreSQL's alone (docs/search.md).", $name));
+            if (!$config instanceof Literal || !is_string($config->value) || preg_match('/^[a-z_][a-z0-9_]*$/', $config->value) !== 1) {
+                throw $this->error($node, sprintf("%s('simple', …) or another configuration by name ('russian'): "
+                    . "without one PostgreSQL takes the server's (docs/search.md).", $name));
             }
 
             if ($name === 'to_tsvector') {
-                return new \EugeneErg\Preparer\Expression\Function\TextVector($arguments[1]);
+                return new \EugeneErg\Preparer\Expression\Function\TextVector($arguments[1], $config->value);
             }
 
             return $arguments[1] instanceof Literal && is_string($arguments[1]->value)
-                ? new \EugeneErg\Preparer\Expression\Function\TextQuery(\EugeneErg\Preparer\Expression\TextSearch::parse($arguments[1]->value))
+                ? new \EugeneErg\Preparer\Expression\Function\TextQuery(\EugeneErg\Preparer\Expression\TextSearch::parse($arguments[1]->value, $config->value))
                 : throw $this->error($node, "websearch_to_tsquery('simple', '…') takes the search as text known now — '…', {Sql::value(\$s)} or :q given in the bindings: it is read when the query is built (docs/search.md).");
         }
 

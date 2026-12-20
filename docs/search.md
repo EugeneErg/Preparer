@@ -29,8 +29,24 @@ SELECT id FROM docs WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('s
 в строковом синтаксисе — `'…'`, `{Sql::value($s)}` или `:q`, переданный в `Sql::select(…, ['q' => $s])`;
 параметр, который придёт только при выполнении, — ошибка.
 
-`to_tsvector(body)` без `'simple'` — ошибка: PostgreSQL взял бы конфигурацию сервера (обычно английскую,
-с выделением основы слова), а угадывать её мы не берёмся. Морфология — позже, опцией PostgreSQL.
+`to_tsvector(body)` без конфигурации — ошибка: PostgreSQL взял бы конфигурацию сервера (обычно английскую,
+с выделением основы слова), а угадывать её мы не берёмся.
+
+### Язык (только PostgreSQL)
+
+```php
+$q->where($docs->body->search('серые коты', 'russian'));   // найдёт «серый кот», «серого кота»
+new CreateIndex('docs_body_ru', $docs, [$docs->body], fulltext: 'russian');
+```
+```sql
+SELECT id FROM docs WHERE to_tsvector('russian', body) @@ websearch_to_tsquery('russian', 'серые коты')
+CREATE INDEX docs_body_ru ON docs USING gin (to_tsvector('russian', body))
+```
+
+Вторым аргументом — конфигурация PostgreSQL по имени (`russian`, `english`… — `\dF` в psql): формы слов
+и стоп-слова этого языка (`кот и собаки` ищет «кот» и «собак», `и` выброшено). Конфигурация пишется в SQL
+текстом, не параметром: только так подходит индекс, построенный на ней же. Индекс в одной конфигурации
+поиску в другой не служит. С обеих сторон `@@` в строке — одна конфигурация. В MySQL языков нет: E15.
 
 ## 2. Индекс
 

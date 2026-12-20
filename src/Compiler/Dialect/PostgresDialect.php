@@ -226,8 +226,9 @@ final class PostgresDialect implements Dialect
     }
 
     /**
-     * to_tsvector('simple', text) @@ the search of phraseto_tsquery terms (docs/search.md). A column is
-     * searched as it is, for an index on to_tsvector('simple', column) to serve; NULL is no match.
+     * to_tsvector(config, text) @@ the search of phraseto_tsquery terms (docs/search.md). A column is
+     * searched as it is, for an index on to_tsvector(config, column) to serve; NULL is no match. The
+     * configuration is written in, not bound: only so does the index's expression match.
      */
     public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string
     {
@@ -235,9 +236,10 @@ final class PostgresDialect implements Dialect
             return 'FALSE';
         }
 
+        $config = "'" . $search->language . "'";
         $branches = array_map(
             static fn (array $branch): string => implode(' && ', array_map(
-                static fn (array $term): string => ($term['negated'] ? '(!! ' : '') . "phraseto_tsquery('simple', CAST(" . $param($term['text']) . ' AS text))' . ($term['negated'] ? ')' : ''),
+                static fn (array $term): string => ($term['negated'] ? '(!! ' : '') . "phraseto_tsquery($config, CAST(" . $param($term['text']) . ' AS text))' . ($term['negated'] ? ')' : ''),
                 $branch,
             )),
             $search->branches,
@@ -245,8 +247,8 @@ final class PostgresDialect implements Dialect
         $query = count($branches) === 1 ? $branches[0] : '(' . implode(') || (', $branches) . ')';
 
         return $column
-            ? "(to_tsvector('simple', $text) @@ ($query) AND $text IS NOT NULL)"
-            : "(to_tsvector('simple', COALESCE($text, '')) @@ ($query))";
+            ? "(to_tsvector($config, $text) @@ ($query) AND $text IS NOT NULL)"
+            : "(to_tsvector($config, COALESCE($text, '')) @@ ($query))";
     }
 
     public function searchSeesUncommitted(): bool
@@ -255,9 +257,9 @@ final class PostgresDialect implements Dialect
     }
 
     /** @return non-empty-list<string> */
-    public function fulltextIndex(string $name, string $table, string $column): array
+    public function fulltextIndex(string $name, string $table, string $column, string $language): array
     {
-        return ['CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . " USING gin (to_tsvector('simple', " . $this->quote($column) . '))'];
+        return ['CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . " USING gin (to_tsvector('" . $language . "', " . $this->quote($column) . '))'];
     }
 
     /** citext for a case-insensitive string (the extension must be there); accents have no such type. */
