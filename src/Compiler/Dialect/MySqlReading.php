@@ -37,7 +37,8 @@ trait MySqlReading
     public function columnsSql(): string
     {
         return "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE = 'YES' AS nullable,
-                COLUMN_DEFAULT AS `default`, EXTRA AS extra, EXTRA LIKE '%auto_increment%' AS identity, COLLATION_NAME AS collation
+                COLUMN_DEFAULT AS `default`, EXTRA AS extra, EXTRA LIKE '%auto_increment%' AS identity, COLLATION_NAME AS collation,
+                SRS_ID AS srid
             FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
     }
@@ -78,6 +79,14 @@ trait MySqlReading
                         AND st.TABLE_NAME = s.TABLE_NAME AND st.EXPRESSION IS NOT NULL))
             GROUP BY s.INDEX_NAME
             ORDER BY s.INDEX_NAME";
+    }
+
+    public function spatialColumn(array $index): ?string
+    {
+        $parts = json_decode((string) $index['parts'], true);
+
+        return $index['method'] === 'SPATIAL' && is_array($parts) && count($parts) === 1 && is_array($parts[0]) && is_string($parts[0]['column'] ?? null)
+            ? $parts[0]['column'] : null;
     }
 
     public function fulltextColumn(array $index): ?array
@@ -134,6 +143,14 @@ trait MySqlReading
 
         if ($type === 'tinyint(1)') {
             return ColumnType::boolean(); // BOOLEAN is stored so; a plain TINYINT shows no width
+        }
+
+        // a figure (docs/geometry.md): POINT, its SRID from SRS_ID; geomcollection is GeometryCollection
+        $shapes = ['geometry' => null, 'point' => 'Point', 'linestring' => 'LineString', 'polygon' => 'Polygon', 'multipoint' => 'MultiPoint',
+            'multilinestring' => 'MultiLineString', 'multipolygon' => 'MultiPolygon', 'geomcollection' => 'GeometryCollection', 'geometrycollection' => 'GeometryCollection'];
+
+        if (array_key_exists($base, $shapes)) {
+            return ColumnType::geometry($shapes[$base], is_numeric($column['srid'] ?? null) ? (int) $column['srid'] : null);
         }
 
         $result = match ($base) {

@@ -2296,6 +2296,8 @@ final class Compilation
             ($range = \EugeneErg\Preparer\Expression\RangeOf::of($value)) !== null => $this->dialect->rangeSort($this->ref($q, $value), $range),
             $value->sqlType() === SqlType::Inet => $this->dialect->inetSort($this->ref($q, $value)),
             $value->sqlType() === SqlType::Set => $this->dialect->setSort($this->ref($q, $value)),
+            // PostGIS orders figures by their boxes, MySQL by their bytes: no order of ours (docs/geometry.md)
+            $value->sqlType() === SqlType::Geometry => throw new PlacementException(PlacementError::FeatureNotSupported, 'Figures have no order: sort by a measure of them, ST_X or ST_Area (docs/geometry.md).'),
             default => $this->ref($q, $value),
         };
     }

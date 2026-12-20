@@ -28,6 +28,8 @@ final readonly class CreateIndex implements DdlStatement
         public bool $ifNotExists = false,
         public ?BooleanType $where = null,
         public bool|string $fulltext = false,
+        /** For figures (docs/geometry.md): PostgreSQL GiST, MySQL SPATIAL — of one NOT NULL column there. */
+        public bool $spatial = false,
     ) {
     }
 

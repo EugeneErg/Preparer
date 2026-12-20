@@ -264,6 +264,9 @@ interface Dialect extends SchemaReading
      */
     public function vectorSearch(string $vector, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $rank): string;
 
+    /** CREATE INDEX of figures (docs/geometry.md); MySQL's SPATIAL takes no NULL: E15 for a nullable column. */
+    public function spatialIndex(string $name, string $table, string $column, bool $nullable): string;
+
     /** CREATE INDEX of a tsvector column for its search (docs/search.md); E15 in MySQL. */
     public function vectorIndex(string $name, string $table, string $column): string;
 

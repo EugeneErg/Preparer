@@ -60,6 +60,7 @@ final class DdlRenderer
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
             $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
             $statement instanceof CreateIndex && $statement->searchLanguage() !== null => $this->fulltextIndex($statement),
+            $statement instanceof CreateIndex && $statement->spatial => [$this->spatialIndex($statement)],
             default => [$this->single($statement)],
         };
     }
@@ -426,7 +427,26 @@ final class DdlRenderer
         return $this->dialect->fulltextIndex($statement->name, $this->name($statement->table), $columns, $language);
     }
 
-        private function createIndex(CreateIndex $statement): string
+        /** An index of figures (docs/geometry.md): one geometry column of its table. */
+    private function spatialIndex(CreateIndex $statement): string
+    {
+        $part = count($statement->parts) === 1 ? $statement->parts[0] : null;
+        $field = $part instanceof AbstractType ? $part->expression : null;
+
+        if (!$field instanceof Field || $field->source !== $statement->table || $field->type !== SqlType::Geometry) {
+            throw new LogicException('A spatial index takes one figure column of its table (docs/geometry.md).');
+        }
+
+        if ($statement->unique || $statement->where !== null || $statement->ifNotExists || $statement->fulltext !== false) {
+            throw new LogicException('A spatial index is neither unique, partial, full-text nor IF NOT EXISTS (docs/geometry.md).');
+        }
+
+        $column = $statement->table->getColumns()[$field->name] ?? null;
+
+        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable);
+    }
+
+    private function createIndex(CreateIndex $statement): string
     {
         if ($statement->ifNotExists) {
             $this->need(DdlFeature::IndexIfExists);

@@ -102,6 +102,14 @@ trait PostgresReading
         return is_string($index['raw'] ?? null) ? $index['raw'] : null;
     }
 
+    public function spatialColumn(array $index): ?string
+    {
+        $parts = json_decode((string) $index['parts'], true);
+
+        return ($index['method'] ?? null) === 'gist' && $index['where'] === null && is_array($parts) && count($parts) === 1
+            && is_array($parts[0]) && is_string($parts[0]['column'] ?? null) ? $parts[0]['column'] : null;
+    }
+
     public function fulltextColumn(array $index): ?array
     {
         $parts = json_decode((string) $index['parts'], true);
@@ -235,6 +243,17 @@ trait PostgresReading
             return ColumnType::rangeOf($range);
         }
 
+        // PostGIS: geometry(Point,4326), geography(Point,4326), geometry
+        if (preg_match('/^(geometry|geography)(?:\((\w+)(?:,(\d+))?\))?$/i', $type, $g) === 1) {
+            $shape = isset($g[2]) && strcasecmp($g[2], 'Geometry') !== 0
+                ? (\EugeneErg\Preparer\Geometry::TYPES[array_search(strtolower($g[2]), array_map('strtolower', \EugeneErg\Preparer\Geometry::TYPES), true) ?: 0] ?? null)
+                : null;
+
+            return isset($g[2]) && $shape === null && strcasecmp($g[2], 'Geometry') !== 0
+                ? ColumnType::raw($type, SqlType::Unknown) // Z, M: not ours
+                : ColumnType::geometry($shape, isset($g[3]) && (int) $g[3] !== 0 ? (int) $g[3] : null, strtolower($g[1]) === 'geography');
+        }
+
         $size = preg_match('/\((\d+)(?:,(\d+))?\)/', $type, $m) === 1 ? [(int) $m[1], isset($m[2]) ? (int) $m[2] : null] : [null, null];
         $base = trim((string) preg_replace('/\(.*?\)/', '', $type));
 
@@ -361,6 +380,10 @@ trait PostgresReading
         // (array_ndims(x) <= 1) AND (cardinality(x) <= 5): an array of ours, and its most elements
         if ($type->kind === TypeKind::Array && $type->element !== null && str_contains($check, 'array_ndims(')) {
             return ColumnType::array($type->element, preg_match('/cardinality\(.*\) <= (\d+)/', $check, $c) === 1 ? (int) $c[1] : null);
+        }
+
+        if ($type->kind === TypeKind::Geometry && $type->srid === 4326 && str_contains($check, 'st_xmin(')) {
+            return $type;
         }
 
         if ($type->kind === TypeKind::Integer && $type->bytes === 2 && $numbers === ['0', '1901', '2155']) {

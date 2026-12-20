@@ -124,6 +124,12 @@ final class SchemaReader
         foreach ($this->rows($this->dialect->indexesSql(), [$schema, $table]) as $row) {
             $fulltext = $this->dialect->fulltextColumn($row);
 
+            // GiST / SPATIAL of a figure column (docs/geometry.md)
+            if ($this->dialect->spatialColumn($row) !== null && ($source->getColumns()[$this->dialect->spatialColumn($row)] ?? null)?->type->kind === \EugeneErg\Preparer\Schema\TypeKind::Geometry) {
+                $indexes[] = new CreateIndex((string) $row['name'], $source, [$source->__get((string) $this->dialect->spatialColumn($row))], spatial: true);
+                continue;
+            }
+
             // GIN of a column: ours only of a tsvector one, in the language it is made in
             if ($fulltext !== null && $fulltext[1] === '') {
                 $type = ($source->getColumns()[$fulltext[0][0]] ?? null)?->type;

@@ -119,13 +119,14 @@ abstract readonly class AbstractType
      * A Range is a range (docs/ranges.md); one of no ends to tell its type (empty, or two missing ends) gets it
      * from the column it goes into.
      *
-     * @param int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|list<mixed>|null $value
+     * @param int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|list<mixed>|null $value
      */
-    public static function ofValue(int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|array|null $value, bool $strict = false): self
+    public static function ofValue(int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|array|null $value, bool $strict = false): self
     {
         return match (true) {
             $value instanceof \EugeneErg\Preparer\MultiRange => MultiRangeType::value($value),
             $value instanceof \EugeneErg\Preparer\Inet => InetType::value($value),
+            $value instanceof \EugeneErg\Preparer\Geometry => GeometryType::value($value),
             is_array($value) => new ArrayType(\EugeneErg\Preparer\Expression\Function\ArrayValue::ofList($value, null, $strict)),
             $value instanceof \EugeneErg\Preparer\Range => RangeType::value($value, $value->lower === null && $value->upper === null ? \EugeneErg\Preparer\Schema\ColumnType::bigInt() : null),
             default => self::of(new Literal($value)),
@@ -149,6 +150,7 @@ abstract readonly class AbstractType
             SqlType::Inet => new InetType($expression),
             SqlType::Set => new SetType($expression),
             SqlType::TextVector => new TextVectorType($expression),
+            SqlType::Geometry => new GeometryType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }
