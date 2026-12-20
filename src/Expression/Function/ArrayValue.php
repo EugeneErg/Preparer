@@ -34,10 +34,25 @@ final readonly class ArrayValue extends FunctionCall
         return new self($of->unlimited(), ...array_map(
             static fn (mixed $value): Expression => match (true) {
                 $value instanceof Expression => $value,
+                is_array($value) && $of->nested() => self::ofList($value, $of->inner(), $strict),
+                $value === null && $of->nested() => new Literal(null, SqlType::Array),
                 is_int($value) || is_float($value) || is_string($value) || is_bool($value) || $value === null => new Literal($value, $type),
                 default => throw new \InvalidArgumentException('An array element is an integer, a float, a string, a boolean or null (docs/arrays.md).'),
             },
             $values,
+        ));
+    }
+
+    /** The same elements held as $of says: PHP values of a column's type, down into inner arrays. */
+    public function retyped(ArrayOf $of): self
+    {
+        return new self($of, ...array_map(
+            static fn (Expression $e): Expression => match (true) {
+                $e instanceof self && $of->nested() => $e->retyped($of->inner()),
+                $e instanceof Literal && !$of->nested() => new Literal($e->value, $of->elementType()),
+                default => $e,
+            },
+            $this->arguments->toArray(),
         ));
     }
 

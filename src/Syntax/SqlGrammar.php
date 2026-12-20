@@ -102,7 +102,7 @@ final class SqlGrammar
                 Peg::optional(Peg::token('unsigned', self::kw('unsigned'))),
                 Peg::optional(self::kw('collate'), self::ws(Peg::token('collation', Peg::pattern('[A-Za-z_]\w*')))),
                 // T ARRAY[n] of the standard; T[] is PostgreSQL's spelling of it
-                Peg::optional(Peg::node('arrayOf', self::kw('array'), Peg::optional(self::sym('['), self::ws(Peg::token('max', Peg::pattern('\d+'))), self::sym(']')))),
+                Peg::many(Peg::node('arrayOf', self::kw('array'), Peg::optional(self::sym('['), self::ws(Peg::token('max', Peg::pattern('\d+'))), self::sym(']')))),
                 Peg::optional(Peg::token('brackets', Peg::seq(self::sym('['), self::sym(']')))),
             ),
             'columnOption' => Peg::choice(

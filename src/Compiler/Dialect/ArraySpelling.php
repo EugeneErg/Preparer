@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Dialect;
+
+use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\TypeKind;
+
+/**
+ * An array type written as the standard writes it — varchar(20) ARRAY[5] ARRAY — and read back: what a
+ * column of ours keeps in its CHECK, so that it is read as it was made (docs/arrays.md).
+ *
+ * @internal
+ */
+final class ArraySpelling
+{
+    public static function of(ColumnType $type): string
+    {
+        if ($type->kind === TypeKind::Array) {
+            return self::of($type->element ?? throw new \LogicException('An array without elements.'))
+                . ' ARRAY' . ($type->length === null ? '' : '[' . $type->length . ']');
+        }
+
+        return match ($type->kind) {
+            TypeKind::Integer => [2 => 'smallint', 4 => 'integer', 8 => 'bigint'][(int) $type->bytes],
+            TypeKind::Decimal => sprintf('decimal(%d,%d)', $type->precision, $type->scale),
+            TypeKind::Float => $type->bytes === 4 ? 'real' : 'double',
+            TypeKind::Boolean => 'boolean',
+            default => $type->length === null ? 'text' : sprintf('varchar(%d)', $type->length),
+        };
+    }
+
+    public static function parse(string $spelling): ?ColumnType
+    {
+        if (preg_match('/^(.*) ARRAY(?:\[(\d+)\])?$/', trim($spelling), $m) === 1) {
+            $element = self::parse($m[1]);
+
+            return $element === null ? null : ColumnType::array($element, ($m[2] ?? '') === '' ? null : (int) $m[2]);
+        }
+
+        return match (true) {
+            $spelling === 'smallint' => ColumnType::smallInt(),
+            $spelling === 'integer' => ColumnType::integer(),
+            $spelling === 'bigint' => ColumnType::bigInt(),
+            $spelling === 'real' => ColumnType::real(),
+            $spelling === 'double' => ColumnType::double(),
+            $spelling === 'boolean' => ColumnType::boolean(),
+            $spelling === 'text' => ColumnType::text(),
+            preg_match('/^decimal\((\d+),(\d+)\)$/', $spelling, $d) === 1 => ColumnType::decimal((int) $d[1], (int) $d[2]),
+            preg_match('/^varchar\((\d+)\)$/', $spelling, $v) === 1 => ColumnType::varchar((int) $v[1]),
+            default => null,
+        };
+    }
+}

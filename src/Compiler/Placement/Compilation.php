@@ -2191,10 +2191,7 @@ final class Compilation
 
         // an array of PHP values takes the column's element type: numbers into decimals stay exact
         if ($of !== null && $value instanceof \EugeneErg\Preparer\Expression\Function\ArrayValue) {
-            $value = new \EugeneErg\Preparer\Expression\Function\ArrayValue($of, ...array_map(
-                static fn (Expression $e): Expression => $e instanceof Literal ? new Literal($e->value, $of->elementType()) : $e,
-                $value->arguments->toArray(),
-            ));
+            $value = $value->retyped($of);
         }
 
         return $type === null || $this->dialect->writeColumn($type, '') === '' ? $value : new ColumnValue($type, $value);

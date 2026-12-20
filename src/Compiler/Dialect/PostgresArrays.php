@@ -30,14 +30,83 @@ final class PostgresArrays
         };
     }
 
+    /** An array of arrays is jsonb in queries: T[] can only be a matrix, all rows of one length. */
     public static function type(ArrayOf $of): string
     {
-        return self::element($of->elementType()) . '[]';
+        return $of->nested() ? 'jsonb' : self::element($of->elementType()) . '[]';
+    }
+
+    /** An array as jsonb: an array of arrays is one already; a NULL is JSON's null. */
+    public static function toJson(string $array, ArrayOf $of): string
+    {
+        if ($of->nested()) {
+            return "COALESCE($array, 'null'::jsonb)";
+        }
+
+        // a decimal of a known scale keeps it in JSON: 1.50, as the column holds it
+        $e = $of->element;
+        $type = $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal && $e->precision <= 1000 && !($e->precision === 65 && $e->scale === 30)
+            ? sprintf('numeric(%d, %d)[]', $e->precision, $e->scale)
+            : self::type($of);
+
+        return "COALESCE(to_jsonb(CAST($array AS $type)), 'null'::jsonb)";
+    }
+
+    /** jsonb holding an array, as an array of $of in queries: T[] of its elements, in their order; JSON's null — NULL. */
+    public static function fromJson(string $json, ArrayOf $of): string
+    {
+        if ($of->nested()) {
+            return "NULLIF($json, 'null'::jsonb)";
+        }
+
+        $e = self::element($of->elementType());
+
+        return "(SELECT CASE WHEN jsonb_typeof(z.j) = 'array' THEN ARRAY(SELECT CAST(t.v AS $e) FROM jsonb_array_elements_text(z.j) WITH ORDINALITY AS t(v, n) ORDER BY t.n) END"
+            . " FROM (SELECT $json AS j) AS z)";
+    }
+
+    /**
+     * The CHECK of a jsonb column holding an array of arrays: arrays down to the leaves, the leaves of their
+     * type and limits, each array's most elements — and the type as the standard writes it, by which the
+     * column is read back as it was made.
+     */
+    public static function jsonCheck(string $column, \EugeneErg\Preparer\Schema\ColumnType $type): string
+    {
+        $checks = ["jsonb_typeof($column) = 'array'"];
+        $path = '$';
+
+        for ($level = $type; $level->kind === \EugeneErg\Preparer\Schema\TypeKind::Array; $level = $level->element) {
+            if ($level->length !== null) {
+                $checks[] = "NOT jsonb_path_exists($column, 'strict $path ? (@.size() > {$level->length})')";
+            }
+
+            // only arrays are gone into: a NULL element is a NULL, not an empty array
+            $path .= $path === '$' ? '[*]' : ' ? (@.type() == "array")[*]';
+            $element = $level->element ?? throw new \LogicException('An array without elements.');
+            $bad = match ($element->kind) {
+                \EugeneErg\Preparer\Schema\TypeKind::Array => '@.type() != "array"',
+                \EugeneErg\Preparer\Schema\TypeKind::Integer => sprintf('@.type() != "number" || @ != @.floor() || @ < %s || @ > %s', ...$element->range()),
+                \EugeneErg\Preparer\Schema\TypeKind::Decimal, \EugeneErg\Preparer\Schema\TypeKind::Float => '@.type() != "number"',
+                \EugeneErg\Preparer\Schema\TypeKind::Boolean => '@.type() != "boolean"',
+                default => '@.type() != "string"' . ($element->length === null ? '' : ' || @ like_regex "^.{' . ($element->length + 1) . '}" flag "s"'),
+            };
+            $checks[] = "NOT jsonb_path_exists($column, 'strict $path ? (@.type() != \"null\" && ($bad))')";
+        }
+
+        $checks[] = "'" . ArraySpelling::of($type) . "' IS NOT NULL";
+
+        return implode(' AND ', $checks);
     }
 
     /** @param list<string> $elements */
     public static function value(array $elements, ArrayOf $of): string
     {
+        if ($of->nested()) {
+            return $elements === []
+                ? "CAST('[]' AS jsonb)"
+                : 'jsonb_build_array(' . implode(', ', array_map(static fn (string $e): string => self::toJson($e, $of->inner()), $elements)) . ')';
+        }
+
         $element = self::element($of->elementType());
 
         return $elements === []
@@ -55,6 +124,25 @@ final class PostgresArrays
      */
     public static function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string
     {
+        if (array_filter($of, static fn (ArrayOf $o): bool => $o->nested()) !== []) {
+            // an array of arrays among them: their numbers 1…longest, each element taken by its number
+            $lengths = array_map(
+                static fn (string $a, ArrayOf $o): string => $o->nested() ? "COALESCE(jsonb_array_length($a), 0)" : 'COALESCE(cardinality(' . "CAST($a AS " . self::type($o) . ')), 0)',
+                $arrays,
+                $of,
+            );
+            $columns = array_map(
+                static fn (string $a, ArrayOf $o, string $name): string => ($o->nested()
+                    ? self::fromJson("$a -> CAST(k.n - 1 AS integer)", $o->inner())
+                    : "(CAST($a AS " . self::type($o) . "))[COALESCE(array_lower(CAST($a AS " . self::type($o) . '), 1), 1) + k.n - 1]') . " AS $name",
+                $arrays,
+                $of,
+                $values,
+            );
+
+            return 'LATERAL (SELECT ' . implode(', ', $columns) . ", k.n AS $ordinality FROM generate_series(1, GREATEST(" . implode(', ', $lengths) . ")) AS k(n)) AS $alias";
+        }
+
         $flat = array_map(static function (string $a, ArrayOf $o): string {
             $e = self::element($o->elementType());
 
@@ -70,8 +158,13 @@ final class PostgresArrays
      *
      * @param list<string> $args
      */
-    public static function call(Func $fn, SqlType $type, array $args): ?string
+    public static function call(Func $fn, ArrayOf $of, array $args): ?string
     {
+        if ($of->nested()) {
+            return self::nested($fn, $of, $args);
+        }
+
+        $type = $of->elementType();
         $e = self::element($type);
         $a = $args[0] ?? 'NULL';
         $b = $args[1] ?? 'NULL';
@@ -111,6 +204,61 @@ final class PostgresArrays
                 . ' FROM (SELECT u.y = ANY (v.a) AS r FROM unnest(v.b) AS u(y)) AS s) END FROM (SELECT ' . "$array AS a, $other AS b) AS v)",
             default => null,
         };
+    }
+
+    /**
+     * An array of arrays, jsonb: the same operations by its elements, each converted to and from the
+     * inner array's form. =, as the standard says, element by element down to the leaves.
+     *
+     * @param list<string> $args
+     */
+    private static function nested(Func $fn, ArrayOf $of, array $args): string
+    {
+        $a = $args[0] ?? 'NULL';
+        $b = $args[1] ?? 'NULL';
+        $inner = $of->inner();
+        $fail = static fn (string $message, string $as): string => "CAST(to_jsonb(CAST($message || CASE WHEN random() >= 0 THEN '' END AS integer)) AS $as)";
+        $innerFail = static fn (string $message): string => $inner->nested()
+            ? $fail($message, 'jsonb')
+            : 'ARRAY[CAST(CAST(' . $message . " || CASE WHEN random() >= 0 THEN '' END AS integer) AS " . self::element($inner->elementType()) . ')]';
+
+        return match ($fn) {
+            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND jsonb_array_length(v.a) THEN '
+                . self::fromJson('v.a -> CAST(v.i - 1 AS integer)', $inner)
+                . ' ELSE ' . $innerFail("'array element error: ' || v.i || ' of ' || jsonb_array_length(v.a)") . " END FROM (SELECT $a AS a, CAST($b AS bigint) AS i) AS v)",
+            Func::ArrayCount => "jsonb_array_length($a)",
+            Func::ArrayTrim => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i < 0 OR v.i > jsonb_array_length(v.a) THEN '
+                . $fail("'array element error: trim ' || v.i || ' of ' || jsonb_array_length(v.a)", 'jsonb')
+                . " ELSE COALESCE((SELECT jsonb_agg(t.v ORDER BY t.n) FROM jsonb_array_elements(v.a) WITH ORDINALITY AS t(v, n) WHERE t.n <= jsonb_array_length(v.a) - v.i), CAST('[]' AS jsonb)) END"
+                . " FROM (SELECT $a AS a, CAST($b AS bigint) AS i) AS v)",
+            Func::ArrayConcat => "(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE v.a || v.b END FROM (SELECT $a AS a, $b AS b) AS v)",
+            Func::ArrayWith => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL OR v.i < 1 THEN '
+                . $fail("'null value in array target or array element error: ' || COALESCE(CAST(v.i AS text), 'NULL')", 'jsonb')
+                . ' WHEN v.i <= jsonb_array_length(v.a) THEN jsonb_set(v.a, ARRAY[CAST(v.i - 1 AS text)], v.x)'
+                . " ELSE v.a || COALESCE((SELECT jsonb_agg(CAST(NULL AS integer)) FROM generate_series(1, v.i - jsonb_array_length(v.a) - 1)), CAST('[]' AS jsonb)) || jsonb_build_array(v.x) END"
+                . " FROM (SELECT $a AS a, CAST($b AS bigint) AS i, " . self::toJson($args[2] ?? 'NULL', $inner) . ' AS x) AS v)',
+            Func::ArrayEquals => self::equalJson($a, $b, $of, 0),
+            default => throw new \EugeneErg\Preparer\Exception\PlacementException(
+                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
+                'This operation on an array of arrays: not yet (docs/arrays.md).',
+            ),
+        };
+    }
+
+    /** x = y of jsonb arrays as the standard says: element by element, a NULL anywhere it decides — NULL. */
+    private static function equalJson(string $x, string $y, ArrayOf $of, int $level): string
+    {
+        $p = "p$level";
+        $elements = $of->nested()
+            ? self::equalJson("e$level.v", "f$level.v", $of->inner(), $level + 1)
+            : "CASE WHEN jsonb_typeof(e$level.v) = 'null' OR jsonb_typeof(f$level.v) = 'null' THEN NULL ELSE e$level.v = f$level.v END";
+
+        return "(SELECT CASE WHEN $p.x IS NULL OR $p.y IS NULL OR jsonb_typeof($p.x) = 'null' OR jsonb_typeof($p.y) = 'null' THEN NULL"
+            . " WHEN jsonb_array_length($p.x) <> jsonb_array_length($p.y) THEN FALSE"
+            . " ELSE (SELECT CASE WHEN bool_or(s$level.r IS FALSE) THEN FALSE WHEN bool_or(s$level.r IS NULL) THEN NULL ELSE TRUE END"
+            . " FROM (SELECT $elements AS r FROM jsonb_array_elements($p.x) WITH ORDINALITY AS e$level(v, n)"
+            . " JOIN jsonb_array_elements($p.y) WITH ORDINALITY AS f$level(v, n) ON e$level.n = f$level.n) AS s$level) END"
+            . " FROM (SELECT $x AS x, $y AS y) AS $p)";
     }
 
     /** a < b and the like: k — the first place where the elements are not equal (unknown counts too). */

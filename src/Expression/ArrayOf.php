@@ -58,6 +58,7 @@ final readonly class ArrayOf
             $expression instanceof Field && $expression->source instanceof Table
                 => ($column = $expression->source->getColumns()[$expression->name] ?? null) === null ? null : self::ofColumn($column->type),
             $expression instanceof ColumnValue => self::ofColumn($expression->column),
+            $expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Unnest => $expression->source->elementOf($expression->name),
             $expression instanceof Coalesce, $expression instanceof CaseWhen, $expression instanceof Call => self::first($expression->arguments->toArray()),
             default => null,
         };
@@ -72,9 +73,16 @@ final readonly class ArrayOf
         if ($element instanceof Field && $element->source instanceof Table) {
             $column = $element->source->getColumns()[$element->name] ?? null;
 
-            if ($column !== null && $column->type->kind !== TypeKind::Array) {
+            if ($column !== null) {
                 return new self(ColumnType::array($column->type)->element ?? $column->type);
             }
+        }
+
+        // an array of arrays: of what the element array holds
+        $inner = self::of($element);
+
+        if ($inner !== null) {
+            return new self(ColumnType::array($inner->element));
         }
 
         return new self(match ($element->sqlType()) {
@@ -98,9 +106,16 @@ final readonly class ArrayOf
     {
         $kinds = [];
 
+        $lists = [];
+
         foreach ($values as $value) {
+            if (is_array($value)) {
+                array_push($lists, ...$value);
+            }
+
             $kinds[match (true) {
                 $value === null => 'null',
+                is_array($value) => 'array',
                 is_int($value) => 'int',
                 is_float($value) => 'float',
                 is_string($value) => 'string',
@@ -114,6 +129,8 @@ final readonly class ArrayOf
         sort($kinds);
 
         return new self(match ($kinds) {
+            // lists: an array of arrays, of what they all hold
+            ['array'] => ColumnType::array(self::ofValues($lists, $strict)->element),
             ['int'] => ColumnType::bigInt(),
             ['float'], ['float', 'int'] => ColumnType::double(),
             ['bool'] => ColumnType::boolean(),
@@ -122,29 +139,62 @@ final readonly class ArrayOf
         });
     }
 
-    /** The element as a function's option: its SqlType, a decimal's digits after it — numeric(30,2). */
+    /** An array of arrays (the standard's T ARRAY ARRAY): its elements are arrays. */
+    public function nested(): bool
+    {
+        return $this->element->kind === TypeKind::Array;
+    }
+
+    /** What the elements hold, when they are arrays. */
+    public function inner(): self
+    {
+        return self::ofColumn($this->element) ?? throw new \LogicException('Not an array of arrays.');
+    }
+
+    /**
+     * The element as a function's option: its SqlType, a decimal's digits after it — numeric(30,2);
+     * an array's in array<…> — array<numeric(30,2)>.
+     */
     public function option(): string
     {
         $e = $this->element;
 
-        return $this->elementType()->value . ($e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal ? sprintf('(%d,%d)', $e->precision, $e->scale) : '');
+        return $this->nested()
+            ? 'array<' . $this->inner()->option() . '>'
+            : $this->elementType()->value . ($e->kind === TypeKind::Decimal ? sprintf('(%d,%d)', $e->precision, $e->scale) : '');
+    }
+
+    /** The array an option describes: its elements of the widest type of their kind, a decimal's digits kept. */
+    public static function parse(string $option): self
+    {
+        if (preg_match('/^array<(.+)>$/', $option, $m) === 1) {
+            return new self(ColumnType::array(self::parse($m[1])->element));
+        }
+
+        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\))?$/', $option, $m) !== 1) {
+            throw new \LogicException('Not an array option: ' . $option);
+        }
+
+        return new self(match (SqlType::from($m[1])) {
+            SqlType::Integer => ColumnType::bigInt(),
+            SqlType::Numeric => isset($m[2], $m[3]) && $m[2] !== '' ? ColumnType::decimal((int) $m[2], (int) $m[3]) : ColumnType::decimal(65, 30),
+            SqlType::Float => ColumnType::double(),
+            SqlType::Boolean => ColumnType::boolean(),
+            default => ColumnType::text(),
+        });
     }
 
     /** @return array{SqlType, ?ColumnType} the element type of an option, and the decimal it names */
     public static function fromOption(string $option): array
     {
-        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\))?$/', $option, $m) !== 1) {
-            throw new \LogicException('Not an array option: ' . $option);
-        }
+        $of = self::parse($option);
 
-        return [SqlType::from($m[1]), isset($m[2], $m[3]) && $m[2] !== '' ? ColumnType::decimal((int) $m[2], (int) $m[3]) : null];
+        return [$of->elementType(), $of->element->kind === TypeKind::Decimal ? $of->element : null];
     }
 
     public function identity(): string
     {
-        $e = $this->element;
-
-        return $e->kind->name . ':' . $e->bytes . ':' . $e->length . ':' . $e->precision . ':' . $e->scale . '[' . $this->max . ']';
+        return $this->option() . '[' . $this->max . ']';
     }
 
     /** @param list<Expression> $arguments */

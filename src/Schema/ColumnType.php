@@ -220,14 +220,15 @@ final readonly class ColumnType
 
     /**
      * A list of values of $element, at most $max of them (the standard's T ARRAY[n], docs/arrays.md):
-     * T[] in PostgreSQL, JSON in MySQL; a PHP list. For now the elements are integers, decimals, floats,
-     * booleans and strings without options.
+     * T[] in PostgreSQL, JSON in MySQL; a PHP list. Its elements may be arrays (an array of arrays, the
+     * standard's T ARRAY ARRAY: jsonb in PostgreSQL), else, for now, integers, decimals, floats, booleans and
+     * strings without options.
      */
     public static function array(self $element, ?int $max = null): self
     {
         $supported = match ($element->kind) {
             TypeKind::Integer => in_array($element->bytes, [2, 4, 8], true) && !$element->unsigned,
-            TypeKind::Decimal, TypeKind::Float, TypeKind::Boolean => true,
+            TypeKind::Decimal, TypeKind::Float, TypeKind::Boolean, TypeKind::Array => true, // an array of arrays: T ARRAY ARRAY
             TypeKind::String => !$element->fixed && $element->bytes === null && !$element->caseInsensitive && !$element->accentInsensitive,
             default => false,
         };

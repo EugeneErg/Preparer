@@ -1537,10 +1537,6 @@ final class Builder
         $elements = $this->each($this->nodes($node), $scope);
         $typed = array_values(array_filter($elements, static fn (Expression $e): bool => !in_array($e->sqlType(), [SqlType::Unknown, SqlType::String], true) || !$e instanceof Literal));
 
-        if (array_filter($elements, static fn (Expression $e): bool => $e->sqlType() === SqlType::Array) !== []) {
-            throw $this->error($node, 'An array of arrays: not yet (docs/arrays.md).');
-        }
-
         try {
             $of = $typed === [] || $typed[0]->sqlType() === SqlType::Unknown
                 ? ArrayOf::ofValues(array_map(static fn (Expression $e): mixed => $e instanceof Literal ? $e->value : null, $elements))

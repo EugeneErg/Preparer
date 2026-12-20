@@ -14,6 +14,7 @@ function arrays(): void
         'id' => Column::integer()->primaryKey(),
         'tags' => Column::array(Column::varchar(20), max: 5),
         'nums' => Column::array(Column::decimal(10, 2)),
+        'grid' => Column::array(Column::array(Column::integer())),
     ]);
 
     $t->tags->at(1)->lower();
@@ -27,6 +28,9 @@ function arrays(): void
     $tag->ordinality()->round();
     $t->tags->with(2, 'x')->at(2)->lower();
     $t->nums->less([1, 2])->not();
+    $t->grid->at(1)->at(2)->round();
+    $t->grid->at(1)->count();
+    $t->grid->at(1)->at(2)->lower(); // error
     $tag->value()->round(); // error
     $t->nums->at(1)->lower(); // error
     $t->tags->has([1]); // error
