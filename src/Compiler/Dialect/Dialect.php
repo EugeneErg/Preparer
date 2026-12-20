@@ -244,6 +244,9 @@ interface Dialect extends SchemaReading
      */
     public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string;
 
+    /** Whether textMatch() finds rows the running transaction has not committed yet. */
+    public function searchSeesUncommitted(): bool;
+
     /**
      * CREATE INDEX for full-text search on the column (docs/search.md), the statements to run in order.
      *

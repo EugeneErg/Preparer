@@ -17,9 +17,20 @@ final class MySqlCompiler implements Compiler
     /**
      * @param array{int, int} $searchWords the shortest and the longest word the server's full-text indexes keep
      *        (innodb_ft_min_token_size, innodb_ft_max_token_size; docs/search.md)
+     * @param bool $inTransaction for a query run in an open transaction: a full-text search reads the text
+     *        itself, since the FULLTEXT index sees only committed rows (docs/search.md)
      */
-    public function __construct(private readonly string $version = '8.0.19', private readonly array $searchWords = [3, 84])
+    public function __construct(
+        private readonly string $version = '8.0.19',
+        private readonly array $searchWords = [3, 84],
+        private readonly bool $inTransaction = false,
+    ) {
+    }
+
+    /** The same compiler for queries run in an open transaction (Connection takes it there itself). */
+    public function inTransaction(bool $inTransaction = true): self
     {
+        return new self($this->version, $this->searchWords, $inTransaction);
     }
 
     public function compile(Statement $statement): CompiledQuery
@@ -29,6 +40,6 @@ final class MySqlCompiler implements Compiler
 
     public function dialect(): MySqlDialect
     {
-        return new MySqlDialect($this->version, $this->searchWords);
+        return new MySqlDialect($this->version, $this->searchWords, $this->inTransaction);
     }
 }

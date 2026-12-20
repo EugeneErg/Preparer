@@ -71,6 +71,40 @@ abstract class SearchResultsTestCase extends TestCase
         return $t;
     }
 
+    private const EXPECTED = [
+        'серый кот' => [1, 7],
+        'СЕРЫЙ КОТ' => [1, 7],
+        '"серый кот"' => [1],
+        '"кот серый"' => [7],
+        'кот -собака' => [1, 5, 7],
+        'кот -"серый кот"' => [2, 5, 7],
+        'серый кот or мышь' => [1, 3, 7],
+        'мышь or кот -чёрный' => [1, 3, 5],
+        'баюн' => [5],
+        'кот-баюн' => [5],
+        'the cat' => [4],
+        'mat or мышь' => [3, 4],
+        '-кот' => [3, 4],
+        '-кот or мышь' => [3, 4],
+        'спит or -кот' => [1, 3, 4],
+        'серая' => [3],
+        '' => [],
+        '"" -' => [],
+        'or' => [],
+    ];
+
+    /** @return array<string, list<int>> */
+    private function all(Table $t): array
+    {
+        $found = [];
+
+        foreach (array_keys(self::EXPECTED) as $search) {
+            $found[$search] = $this->found($t, $search);
+        }
+
+        return $found;
+    }
+
     /** @return list<int> */
     private function found(Table $t, string $search): array
     {
@@ -85,31 +119,7 @@ abstract class SearchResultsTestCase extends TestCase
     {
         $t = $this->docs();
 
-        self::assertSame([
-            'серый кот' => [1, 7],
-            'СЕРЫЙ КОТ' => [1, 7],
-            '"серый кот"' => [1],
-            '"кот серый"' => [7],
-            'кот -собака' => [1, 5, 7],
-            'кот -"серый кот"' => [2, 5, 7],
-            'серый кот or мышь' => [1, 3, 7],
-            'мышь or кот -чёрный' => [1, 3, 5],
-            'баюн' => [5],
-            'кот-баюн' => [5],
-            'the cat' => [4],
-            'mat or мышь' => [3, 4],
-            '-кот' => [3, 4],
-            '-кот or мышь' => [3, 4],
-            'спит or -кот' => [1, 3, 4],
-            'серая' => [3],
-            '' => [],
-            '"" -' => [],
-            'or' => [],
-        ], array_combine(
-            $keys = ['серый кот', 'СЕРЫЙ КОТ', '"серый кот"', '"кот серый"', 'кот -собака', 'кот -"серый кот"', 'серый кот or мышь', 'мышь or кот -чёрный', 'баюн', 'кот-баюн', 'the cat',
-                'mat or мышь', '-кот', '-кот or мышь', 'спит or -кот', 'серая', '', '"" -', 'or'],
-            array_map(fn (string $s): array => $this->found($t, $s), $keys),
-        ));
+        self::assertSame(self::EXPECTED, $this->all($t));
 
         // as a value: false for NULL text, so NOT finds it
         self::assertSame(
@@ -153,6 +163,38 @@ abstract class SearchResultsTestCase extends TestCase
         $again = $this->db()->schema()->indexes('s_docs')[0] ?? null;
         self::assertInstanceOf(CreateIndex::class, $again);
         self::assertTrue($again->fulltext);
+    }
+
+    #[TestDox('in a transaction the search finds its own rows not yet committed (MySQL: by the text itself, not the index); the same answers there')]
+    public function testTransaction(): void
+    {
+        $t = $this->docs();
+        $outside = $this->db()->compile((new SelectQuery())->from($t)->where($t->getString('body')->search('ёжик'))->select(['id' => $t->id]));
+
+        $db = $this->db();
+        $db->begin();
+
+        try {
+            self::assertSame(self::EXPECTED, $this->all($t));
+            $db->execute(new InsertQuery($t, new Values(['id' => 8, 'body' => 'Ёжик под туманом'], ['id' => 9, 'body' => 'ёжики'])));
+            self::assertSame([8], $this->found($t, 'ёжик'));
+            self::assertSame([8], $this->found($t, '"ЁЖИК ПОД туманом"'));
+            self::assertSame([3, 4, 9], $this->found($t, '-кот -ёжик'));
+
+            if ($this->driver === 'mysql') {
+                try {
+                    $db->fetchAll($outside);
+                    self::fail('compiled outside the transaction');
+                } catch (\LogicException $e) {
+                    self::assertStringContainsString('compiled outside a transaction', $e->getMessage());
+                }
+            }
+
+        } finally {
+            $db->rollBack();
+        }
+
+        self::assertSame([], $this->found($t, 'ёжик'));
     }
 
     #[TestDox('a word the MySQL index does not keep (shorter than innodb_ft_min_token_size) is refused there; PostgreSQL finds it')]

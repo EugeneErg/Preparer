@@ -141,6 +141,9 @@ final class Compilation
 
     private bool $recursive = false;
 
+    /** A full-text search is in the statement (docs/search.md). */
+    private bool $searches = false;
+
     /** A STRING_AGG / GROUP_CONCAT is in the statement: MySQL lifts its length limit for it. */
     private bool $longConcat = false;
 
@@ -2510,6 +2513,9 @@ final class Compilation
 
         // full-text search (docs/search.md): the text as the dialect searches it, the search as parameters
         if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextMatch) {
+            $root = $this->root ?? $this;
+            $root->searches = true;
+
             return $this->dialect->textMatch(
                 $this->ref($q, $first ?? throw new LogicException('A search without text.')),
                 $call->search,
@@ -2732,6 +2738,15 @@ final class Compilation
             $sql,
         );
 
-        return new CompiledQuery($sql, $params, $this->columns, [], $secret, array_values(array_unique($this->secretTexts)), $this->dialect->literal(...));
+        return new CompiledQuery(
+            $sql,
+            $params,
+            $this->columns,
+            [],
+            $secret,
+            array_values(array_unique($this->secretTexts)),
+            $this->dialect->literal(...),
+            $this->searches ? $this->dialect->searchSeesUncommitted() : null,
+        );
     }
 }

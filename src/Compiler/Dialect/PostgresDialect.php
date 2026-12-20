@@ -249,6 +249,11 @@ final class PostgresDialect implements Dialect
             : "(to_tsvector('simple', COALESCE($text, '')) @@ ($query))";
     }
 
+    public function searchSeesUncommitted(): bool
+    {
+        return true;
+    }
+
     /** @return non-empty-list<string> */
     public function fulltextIndex(string $name, string $table, string $column): array
     {

@@ -53,9 +53,15 @@ final class Connection
         return new SchemaReader($this->pdo, $this->compiler->dialect());
     }
 
+    /**
+     * In an open transaction MySQL's full-text search reads the text itself: its index sees only committed
+     * rows (docs/search.md). A query compiled here is for the state the connection is in now.
+     */
     public function compile(Statement $statement): CompiledQuery
     {
-        return $this->compiler->compile($statement);
+        $compiler = $this->compiler instanceof MySqlCompiler && $this->pdo->inTransaction() ? $this->compiler->inTransaction() : $this->compiler;
+
+        return $compiler->compile($statement);
     }
 
     /**
@@ -453,6 +459,11 @@ final class Connection
     private function prepare(Statement|CompiledQuery $statement, array $bind): CompiledQuery
     {
         $compiled = $statement instanceof CompiledQuery ? $statement : $this->compile($statement);
+
+        if ($compiled->searchSeesUncommitted === false && $this->pdo->inTransaction()) {
+            throw new LogicException('This query was compiled outside a transaction: its full-text search would not find rows the '
+                . 'transaction has not committed yet (docs/search.md). Pass the query itself, or compile it inside the transaction.');
+        }
 
         return $bind === [] && $compiled->unbound() === [] ? $compiled : $compiled->bind($bind);
     }
