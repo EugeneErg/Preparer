@@ -63,7 +63,18 @@ final class MySqlDialect implements Dialect
             SqlType::Json => 'JSON',
             SqlType::Months, SqlType::Duration => 'SIGNED',
             SqlType::Interval => 'DECIMAL(65, 0)',
+            SqlType::Array => 'JSON',
         };
+    }
+
+    public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string
+    {
+        return 'JSON';
+    }
+
+    public function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string
+    {
+        return MySqlArrays::value($elements, $of);
     }
 
     public function supportsLateral(): bool
@@ -170,6 +181,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
             TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
+            TypeKind::Array => 'JSON', // a JSON array; its elements kept by a CHECK of ours (typeCheck)
             TypeKind::Uuid => 'CHAR(36) COLLATE utf8mb4_0900_as_ci', // PostgreSQL reads 'A1…' and 'a1…' as one uuid
             TypeKind::Bytes => match (true) {
                 $type->length === null => 'LONGBLOB',
@@ -270,6 +282,7 @@ final class MySqlDialect implements Dialect
             $type->kind === TypeKind::Months => sprintf('%s BETWEEN %d AND %d', $column, -self::MONTHS, self::MONTHS),
             $type->kind === TypeKind::Duration => sprintf('%s BETWEEN %d AND %d', $column, -self::MICROSECONDS, self::MICROSECONDS),
             $type->kind === TypeKind::Interval => sprintf("REGEXP_LIKE(%s, '%s')", $column, self::INTERVAL_TEXT),
+            $type->kind === TypeKind::Array => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->literal(MySqlArrays::schema($type)), $column),
             default => null,
         };
     }
@@ -422,6 +435,15 @@ final class MySqlDialect implements Dialect
         $a = $args[0] ?? '';
         $b = $args[1] ?? '';
 
+        if (str_starts_with($fn->value, 'array_')) {
+            $parts = explode('|', (string) $option);
+            [$type, $decimal] = \EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[0]);
+
+            return $fn === Func::ArrayCast
+                ? MySqlArrays::cast($a, $type, $decimal, ...\EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[1] ?? $parts[0]))
+                : (MySqlArrays::call($fn, $type, $decimal, $args, self::fail(...)) ?? throw new \LogicException('No array function ' . $fn->value));
+        }
+
         return match ($fn) {
             // MySQL's LIKE follows the column's collation; lower case on both sides is case-insensitive in any
             Func::IsNotTrue => "($a) IS NOT TRUE",
@@ -497,6 +519,11 @@ final class MySqlDialect implements Dialect
     public function stringAgg(string $value, string $separator, array $order): string
     {
         return 'GROUP_CONCAT(' . $value . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ' SEPARATOR ' . $separator . ')';
+    }
+
+    public function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string
+    {
+        return MySqlArrays::aggregate($value, $order, $of, $filter);
     }
 
     /** A boolean is 0 or 1 here: all true is the least of them, any true the greatest. */

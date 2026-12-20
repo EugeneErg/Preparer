@@ -46,6 +46,7 @@ E15. Опции, которые только ограничивают (байт�
 | `year` | smallint + CHECK (0, 1901…2155) | YEAR | `int` |
 | `enum(['low', 'mid', 'high'])` | text + CHECK IN | ENUM(…) | строка; сортируется по списку, сравнивается как текст (как в MySQL) |
 | `months()`, `duration()` | interval year to month / interval day to second(6) | INT месяцев / BIGINT микросекунд + CHECK | `DateInterval` (docs/functions.md, Intervals) |
+| `array(Column::…, max: n)` | `T[]` + CHECK (одно измерение, ≤ n) | JSON + CHECK `JSON_SCHEMA_VALID` | PHP list (docs/arrays.md) |
 | `interval()` | interval | VARCHAR(48) `'<месяцы> <секунды.микро>'` + CHECK | `DateInterval` из месяцев и времени (docs/intervals.md) |
 | `json()`, `json(verbatim: true)` | jsonb / json | JSON / LONGTEXT + CHECK JSON_VALID | строка; в запросах — JSON (docs/functions.md) |
 | `uuid` | uuid | CHAR(36) …_as_ci | строка |

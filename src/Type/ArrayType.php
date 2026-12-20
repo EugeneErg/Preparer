@@ -1,0 +1,170 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Type;
+
+use DateTimeInterface;
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\ArrayCall;
+use EugeneErg\Preparer\Expression\Function\ArrayValue;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Schema\ColumnType;
+use InvalidArgumentException;
+
+/**
+ * A list of values of one type, the standard's ARRAY (docs/arrays.md): T[] in PostgreSQL, a JSON array in
+ * MySQL, a PHP list. Elements are numbered from 1; reading outside the array fails, as the standard says.
+ *
+ *     $t->tags->at(1);                  // tags[1]
+ *     $t->tags->count();                // CARDINALITY(tags)
+ *     $t->tags->has('php');             // 'php' = ANY (tags)
+ *     $t->tags->concat(['new']);        // tags || ARRAY['new']
+ *
+ * @template-covariant T of AbstractType = AbstractType the type of its elements
+ */
+final readonly class ArrayType extends AbstractType
+{
+    /**
+     * The i-th element, from 1. Outside 1…count() — a failure (the standard's array element error);
+     * a NULL array or index — NULL.
+     *
+     * @return T
+     */
+    public function at(NumericType|int $index): AbstractType
+    {
+        /** @var T */
+        return AbstractType::of(new Call(Func::ArrayAt, $this->elements()->elementType(), $this->elements()->option(), $this->expression, self::number($index)));
+    }
+
+    /** CARDINALITY: how many elements, NULLs among them. */
+    public function count(): NumericType
+    {
+        return new NumericType(new Call(Func::ArrayCount, SqlType::Integer, $this->elements()->option(), $this->expression));
+    }
+
+    /** ARRAY_MAX_CARDINALITY: the most elements the type allows; NULL without a limit. */
+    public function maxCount(): NumericType
+    {
+        return new NumericType(new Literal($this->elements()->max, SqlType::Integer));
+    }
+
+    /**
+     * TRIM_ARRAY: without the last $count elements. Below 0 or more than count() — a failure.
+     *
+     * @return self<T>
+     */
+    public function trim(NumericType|int $count): self
+    {
+        return $this->arrayCall(Func::ArrayTrim, self::number($count));
+    }
+
+    /**
+     * a || b: this array, then that one.
+     *
+     * @param self<AbstractType>|list<mixed> $other
+     * @return self<T>
+     */
+    public function concat(self|array $other): self
+    {
+        return $this->arrayCall(Func::ArrayConcat, $this->array($other));
+    }
+
+    /**
+     * CAST(a AS T ARRAY): each element cast to $element.
+     *
+     * @return self<AbstractType>
+     */
+    public function cast(ColumnType $element): self
+    {
+        ColumnType::array($element); // refuses an element an array cannot hold
+        $of = new ArrayOf($element);
+
+        return new self(new ArrayCall(Func::ArrayCast, $of, $this->elements()->option() . '|' . $of->option(), $this->expression));
+    }
+
+    /**
+     * Equal as the standard says: the same count and each element equal; NULL where it depends on a NULL
+     * element ([1, NULL] = [1, NULL] is NULL). same() takes NULL as a value.
+     *
+     * @param AbstractType|list<mixed> $value
+     */
+    public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    {
+        return new BooleanType(new Call(Func::ArrayEquals, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->arrayOperand($value)));
+    }
+
+    /** @param AbstractType|list<mixed> $value */
+    public function notEquals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    {
+        return new BooleanType(new Not($this->equals($value)->expression));
+    }
+
+    /** x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN. */
+    public function has(AbstractType|int|float|string|bool $value): BooleanType
+    {
+        $element = $value instanceof AbstractType ? $value->expression : new Literal($value, $this->elements()->elementType());
+
+        return new BooleanType(new Call(Func::ArrayHas, SqlType::Boolean, $this->elements()->option(), $this->expression, $element));
+    }
+
+    /**
+     * Every element of $other is here, each as has() decides it; an empty $other — TRUE.
+     *
+     * @param self<AbstractType>|list<mixed> $other
+     */
+    public function contains(self|array $other): BooleanType
+    {
+        return new BooleanType(new Call(Func::ArrayContains, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
+    }
+
+    /**
+     * Some element of $other is here, each as has() decides it; an empty $other — FALSE.
+     *
+     * @param self<AbstractType>|list<mixed> $other
+     */
+    public function overlaps(self|array $other): BooleanType
+    {
+        return new BooleanType(new Call(Func::ArrayOverlaps, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
+    }
+
+    public function elements(): ArrayOf
+    {
+        return ArrayOf::of($this->expression)
+            ?? throw new InvalidArgumentException('The type of these array elements is not known: declare the column (docs/arrays.md).');
+    }
+
+    /** @return self<T> */
+    private function arrayCall(Func $fn, Expression ...$arguments): self
+    {
+        $of = $this->elements();
+
+        /** @var self<T> */
+        return new self(new ArrayCall($fn, $of->unlimited(), $of->option(), $this->expression, ...$arguments));
+    }
+
+    /** @param self<AbstractType>|list<mixed> $other */
+    private function array(self|array $other): Expression
+    {
+        return $other instanceof self ? $other->expression : ArrayValue::ofList($other, $this->elements());
+    }
+
+    /** @param AbstractType|list<mixed> $value */
+    private function arrayOperand(AbstractType|array|int|float|string|bool|DateTimeInterface $value): Expression
+    {
+        return match (true) {
+            $value instanceof self, is_array($value) => $this->array($value),
+            default => throw new InvalidArgumentException('An array is compared with an array.'),
+        };
+    }
+
+    private static function number(NumericType|int $value): Expression
+    {
+        return $value instanceof NumericType ? $value->expression : new Literal($value);
+    }
+}

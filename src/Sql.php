@@ -48,14 +48,35 @@ final class Sql
     }
 
     /**
-     * Typed by the PHP value: a number, a string, a boolean, a date.
+     * Typed by the PHP value: a number, a string, a boolean, a date; a list is an array (docs/arrays.md).
      *
+     * @param int|float|string|bool|\DateTimeInterface|list<mixed>|null $value
      * @return ($value is int|float ? NumericType : ($value is string ? StringType : ($value is bool ? BooleanType
-     *     : ($value is \DateTimeInterface ? DateTimeType : AbstractType))))
+     *     : ($value is \DateTimeInterface ? DateTimeType : ($value is array ? \EugeneErg\Preparer\Type\ArrayType<AbstractType> : AbstractType)))))
      */
-    public static function value(int|float|string|bool|\DateTimeInterface|null $value): AbstractType
+    public static function value(int|float|string|bool|\DateTimeInterface|array|null $value): AbstractType
     {
-        return AbstractType::of(new Literal($value));
+        return AbstractType::ofValue($value, true);
+    }
+
+    /**
+     * ARRAY[a, b, …]: an array of these elements, of the type of the first that has one (a column,
+     * an expression), else of the PHP values (docs/arrays.md).
+     *
+     * @return \EugeneErg\Preparer\Type\ArrayType<AbstractType>
+     */
+    public static function array(AbstractType|int|float|string|bool|null ...$elements): \EugeneErg\Preparer\Type\ArrayType
+    {
+        $elements = array_values($elements);
+        $typed = array_values(array_filter($elements, static fn ($e): bool => $e instanceof AbstractType && $e->expression->sqlType() !== SqlType::Unknown));
+        $of = $typed === []
+            ? \EugeneErg\Preparer\Expression\ArrayOf::ofValues($elements)
+            : \EugeneErg\Preparer\Expression\ArrayOf::ofElement($typed[0]->expression)->unlimited();
+
+        return new \EugeneErg\Preparer\Type\ArrayType(\EugeneErg\Preparer\Expression\Function\ArrayValue::ofList(
+            array_map(static fn ($e) => $e instanceof AbstractType ? $e->expression : $e, $elements),
+            $of,
+        ));
     }
 
     /**
@@ -160,6 +181,7 @@ final class Sql
             SqlType::Months => new \EugeneErg\Preparer\Type\MonthsType($param),
             SqlType::Duration => new \EugeneErg\Preparer\Type\DurationType($param),
             SqlType::Interval => new \EugeneErg\Preparer\Type\IntervalType($param),
+            SqlType::Array => throw new \InvalidArgumentException('An array is not a parameter: pass a PHP list as a value (docs/arrays.md).'),
             SqlType::Unknown => new MixedType($param),
         };
     }

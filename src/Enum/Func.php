@@ -66,4 +66,21 @@ enum Func: string
     case JsonValue = 'json_value';
     case JsonExists = 'json_exists';
     case IsJson = 'is_json';
+    // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
+    /** a[i], from 1; outside — a failure (the standard's array element error). */
+    case ArrayAt = 'array_at';
+    case ArrayCount = 'array_count';
+    /** All but the last n; n below 0 or above the count — a failure. */
+    case ArrayTrim = 'array_trim';
+    case ArrayConcat = 'array_concat';
+    /** To an array of another element type: the option is that element's SqlType. */
+    case ArrayCast = 'array_cast';
+    /** = of the standard: element by element, NULL where it depends on a NULL. */
+    case ArrayEquals = 'array_equals';
+    /** x = ANY (a): as IN. */
+    case ArrayHas = 'array_has';
+    /** Every element of b is in a, each as has(). */
+    case ArrayContains = 'array_contains';
+    /** Some element of b is in a, each as has(). */
+    case ArrayOverlaps = 'array_overlaps';
 }

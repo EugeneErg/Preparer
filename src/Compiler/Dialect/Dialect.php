@@ -33,6 +33,16 @@ interface Dialect extends SchemaReading
 
     public function castType(SqlType $type): string;
 
+    /** The type an array of these elements is cast to in queries (docs/arrays.md). */
+    public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string;
+
+    /**
+     * ARRAY[a, b, …] of these elements, written.
+     *
+     * @param list<string> $elements
+     */
+    public function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
+
     public function supportsLateral(): bool;
 
     public function supportsJoin(JoinType $type): bool;
@@ -175,6 +185,14 @@ interface Dialect extends SchemaReading
      * @param list<string> $order
      */
     public function stringAgg(string $value, string $separator, array $order): string;
+
+    /**
+     * ARRAY_AGG(value ORDER BY …): NULLs among the elements, NULL over no rows; $filter — only the rows
+     * where it holds, when the dialect has no FILTER.
+     *
+     * @param list<string> $order
+     */
+    public function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string;
 
     /** BOOL_AND / BOOL_OR, or what gives the same. */
     public function boolAggregate(bool $and): string;

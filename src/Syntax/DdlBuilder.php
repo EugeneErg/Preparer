@@ -438,6 +438,23 @@ final class DdlBuilder
             };
         }
 
+        // T ARRAY[n] of the standard; T[] is how PostgreSQL writes it (its own text keeps it)
+        $array = $node->get('arrayOf');
+
+        if ($node->get('brackets') !== null) {
+            $b->canonical($node, $name . ' ARRAY');
+        }
+
+        if ($array instanceof Node || $node->get('brackets') !== null) {
+            $max = $array instanceof Node ? $array->get('max') : null;
+
+            try {
+                return ColumnType::array($type, $max instanceof Token ? (int) $max->value : null);
+            } catch (\InvalidArgumentException $e) {
+                throw $b->error($node, $e->getMessage());
+            }
+        }
+
         return $type;
     }
 

@@ -261,10 +261,22 @@ trait MySqlReading
                 => ColumnType::json(true),
             $type->kind === TypeKind::String && $type->length === 48 && !$type->fixed && stripos($check, MySqlDialect::INTERVAL_TEXT) !== false
                 => ColumnType::interval(),
+            $type->kind === TypeKind::Json && stripos($check, 'json_schema_valid(') !== false => self::array($check),
             $type->kind === TypeKind::Integer && $type->bytes === 4 && self::between($check, MySqlDialect::MONTHS) => ColumnType::months(),
             $type->kind === TypeKind::Integer && $type->bytes === 8 && self::between($check, MySqlDialect::MICROSECONDS) => ColumnType::duration(),
             default => null,
         };
+    }
+
+    /** json_schema_valid(_utf8mb4'{…}',`x`): the array type of ours its schema describes (docs/arrays.md). */
+    private static function array(string $check): ?ColumnType
+    {
+        // the schema is a quoted literal, its quotes escaped as information_schema writes them
+        if (preg_match('/json_schema_valid\((?:_\w+)?\\\\?\'(\{.*\})\\\\?\'\s*,/is', $check, $m) !== 1) {
+            return null;
+        }
+
+        return MySqlArrays::fromSchema(stripslashes(str_replace("''", "'", $m[1])));
     }
 
     /** (`x` between -(n) and n), as MySQL writes back a CHECK of ours. */

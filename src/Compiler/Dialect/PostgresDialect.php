@@ -68,7 +68,18 @@ final class PostgresDialect implements Dialect
             SqlType::Months => 'integer',
             SqlType::Duration => 'bigint',
             SqlType::Interval => 'numeric',
+            SqlType::Array => throw new \LogicException('An array is cast by arrayType().'),
         };
+    }
+
+    public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string
+    {
+        return PostgresArrays::type($of);
+    }
+
+    public function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string
+    {
+        return PostgresArrays::value($elements, $of);
     }
 
     public function supportsLateral(): bool
@@ -154,6 +165,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Months => 'interval year to month',
             TypeKind::Duration => 'interval day to second(6)',
             TypeKind::Interval => 'interval',
+            TypeKind::Array => $this->columnType($type->element ?? throw new \LogicException('An array without elements.')) . '[]',
             TypeKind::Uuid => 'uuid',
             TypeKind::Bytes => 'bytea',
             TypeKind::Year => 'smallint',
@@ -222,6 +234,8 @@ final class PostgresDialect implements Dialect
             $type->kind === TypeKind::String && $type->caseInsensitive && $type->length !== null
                 => sprintf('char_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
             $type->kind === TypeKind::Year => sprintf('%1$s = 0 OR %1$s BETWEEN 1901 AND 2155', $column),
+            // one dimension (a matrix is another type); the most elements — and so it is known as ours
+            $type->kind === TypeKind::Array => sprintf('array_ndims(%1$s) <= 1', $column) . ($type->length === null ? '' : sprintf(' AND cardinality(%s) <= %d', $column, $type->length)),
             $type->kind === TypeKind::Enum => sprintf('%s IN (%s)', $column, implode(', ', array_map($this->literal(...), $type->values))),
             $type->kind === TypeKind::Bytes && $type->length !== null
                 => sprintf('octet_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
@@ -329,6 +343,14 @@ final class PostgresDialect implements Dialect
 
     public function call(Func $fn, ?string $option, array $args, array $types): string
     {
+        if (str_starts_with($fn->value, 'array_')) {
+            $parts = explode('|', (string) $option);
+
+            return $fn === Func::ArrayCast
+                ? 'CAST(' . $args[0] . ' AS ' . PostgresArrays::element(\EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[1] ?? $parts[0])[0]) . '[])'
+                : (PostgresArrays::call($fn, \EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[0])[0], $args) ?? throw new \LogicException('No array function ' . $fn->value));
+        }
+
         $a = $args[0] ?? '';
         $b = $args[1] ?? '';
 
@@ -388,6 +410,15 @@ final class PostgresDialect implements Dialect
     public function stringAgg(string $value, string $separator, array $order): string
     {
         return 'STRING_AGG(CAST(' . $value . ' AS text), ' . $separator . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ')';
+    }
+
+    public function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string
+    {
+        $distinct = str_starts_with($value, 'DISTINCT ');
+        $value = $distinct ? substr($value, 9) : $value;
+
+        return 'ARRAY_AGG(' . ($distinct ? 'DISTINCT ' : '') . 'CAST(' . $value . ' AS ' . PostgresArrays::element($of->elementType()) . ')'
+            . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ')';
     }
 
     public function boolAggregate(bool $and): string

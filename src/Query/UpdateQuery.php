@@ -12,11 +12,11 @@ final class UpdateQuery extends ModifyingQuery
     /** @var array<string, AbstractType> */
     private array $set = [];
 
-    /** @param array<string, AbstractType|int|float|string|bool|null> $values column => value */
+    /** @param array<string, AbstractType|int|float|string|bool|list<mixed>|null> $values column => value */
     public function set(array $values): self
     {
         foreach ($values as $column => $value) {
-            $this->set[(string) $column] = $value instanceof AbstractType ? $value : AbstractType::of(new Literal($value));
+            $this->set[(string) $column] = $value instanceof AbstractType ? $value : AbstractType::ofValue($value);
         }
 
         return $this;
