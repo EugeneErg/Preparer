@@ -109,6 +109,7 @@ enum Func: string
     case GeoLength = 'geo_length';
     case GeoContains = 'geo_contains';
     case GeoIntersects = 'geo_intersects';
+    case GeoWithinDistance = 'geo_within_distance';
     case GeoX = 'geo_x';
     case GeoY = 'geo_y';
     case GeoSrid = 'geo_srid';

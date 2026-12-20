@@ -345,6 +345,8 @@ final class PostgresDialect implements Dialect
             // ST_Contains has no geography: covered, and not by the boundary alone — the boundary is no inside
             Func::GeoContains => "(ST_Covers({$g($a)}, {$g($b)}) AND NOT ST_Covers({$g("ST_Boundary($a)")}, {$g($b)}))",
             Func::GeoIntersects => "ST_Intersects({$g($a)}, {$g($b)})",
+            // a GiST index of the column's geography serves it (spatialIndex)
+            Func::GeoWithinDistance => "ST_DWithin({$g($a)}, {$g($b)}, {$args[2]})",
             default => null,
         };
         $plane = match ($fn) {
@@ -354,6 +356,7 @@ final class PostgresDialect implements Dialect
             Func::GeoLength => "ST_Length($a)",
             Func::GeoContains => "ST_Contains($a, $b)",
             Func::GeoIntersects => "ST_Intersects($a, $b)",
+            Func::GeoWithinDistance => "ST_DWithin($a, $b, {$args[2]})",
             Func::GeoX => "ST_X($a)",
             Func::GeoY => "ST_Y($a)",
             Func::GeoSrid => "ST_SRID($a)",
@@ -367,9 +370,11 @@ final class PostgresDialect implements Dialect
         };
     }
 
-    public function spatialIndex(string $name, string $table, string $column, bool $nullable): string
+    /** On the Earth of the column's geography: what the functions there measure by (docs/geometry.md). */
+    public function spatialIndex(string $name, string $table, string $column, bool $nullable, bool $earth): string
     {
-        return 'CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gist (' . $this->quote($column) . ')';
+        return 'CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gist ('
+            . ($earth ? '(CAST(' . $this->quote($column) . ' AS geography))' : $this->quote($column)) . ')';
     }
 
     public function vectorIndex(string $name, string $table, string $column): string

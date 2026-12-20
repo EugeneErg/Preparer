@@ -1227,7 +1227,7 @@ final class Builder
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
             'to_tsvector' => [1, null], 'websearch_to_tsquery' => [1, 2], 'ts_rank' => [2, 2], 'occurrences' => [2, 2],
             'st_geomfromtext' => [1, 2], 'st_distance' => [2, 2], 'st_distancesphere' => [2, 2], 'st_area' => [1, 1], 'st_length' => [1, 1],
-            'st_contains' => [2, 2], 'st_within' => [2, 2], 'st_intersects' => [2, 2], 'st_x' => [1, 1], 'st_y' => [1, 1], 'st_srid' => [1, 1],
+            'st_contains' => [2, 2], 'st_within' => [2, 2], 'st_intersects' => [2, 2], 'st_dwithin' => [3, 3], 'st_x' => [1, 1], 'st_y' => [1, 1], 'st_srid' => [1, 1],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1276,6 +1276,9 @@ final class Builder
                 'st_contains' => $a->contains($figure($arguments[1]))->expression,
                 'st_within' => $a->within($figure($arguments[1]))->expression,
                 'st_intersects' => $a->intersects($figure($arguments[1]))->expression,
+                'st_dwithin' => in_array($arguments[2]->sqlType(), [SqlType::Integer, SqlType::Numeric, SqlType::Float], true)
+                    ? $a->withinDistance($figure($arguments[1]), new NumericType($arguments[2]))->expression
+                    : throw $this->error($node, 'ST_DWithin(a, b, distance): the distance is a number (docs/geometry.md).'),
                 'st_x' => $a->x()->expression,
                 'st_y' => $a->y()->expression,
                 default => $a->srid()->expression,
