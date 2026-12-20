@@ -18,6 +18,9 @@ function ranges(): void
     $t->span->lower()->round();
     $t->span->contains(3)->and($t->span->overlaps(Range::of(1, 5)), $t->span->isEmpty()->not());
     $t->days->upper()->year()->round();
+    $t->span->union(Range::of(1, 2))->minus($t->span)->intersect($t->span)->lower()->round();
+    $t->span->before($t->span)->and($t->span->adjacent(Range::of(5, 6)), $t->days->after($t->days));
     $t->span->lower()->lower(); // error
+    $t->days->union($t->days)->upper()->round(); // error
     $t->days->lower()->round(); // error
 }

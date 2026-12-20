@@ -145,6 +145,52 @@ abstract class RangesResultsTestCase extends TestCase
         self::assertSame(['2025-12-31 21:00:00', '2026-01-02 00:00:00', '2025-12-31 21:00:00', false], [$utc($range->lower), $utc($range->upper), $utc($row['lower'] ?? null), $row['has'] ?? null]);
     }
 
+    #[TestDox('Before, after, adjacent, no further right or left; union, intersection, difference — and the two that are not one range fail')]
+    public function testOperations(): void
+    {
+        $int = static fn (?int $a, ?int $b, Bounds $bounds = Bounds::ClosedOpen): RangeType => RangeType::make($a, $b, $bounds, \EugeneErg\Preparer\Schema\ColumnType::integer());
+        $num = static fn (?string $a, ?string $b, Bounds $bounds = Bounds::ClosedOpen): RangeType => RangeType::make($a, $b, $bounds, \EugeneErg\Preparer\Schema\ColumnType::decimal(10, 2));
+        $day = static fn (string $a, ?string $b): RangeType => RangeType::make(new DateTimeImmutable($a), $b === null ? null : new DateTimeImmutable($b), Bounds::ClosedOpen, \EugeneErg\Preparer\Schema\ColumnType::date());
+        $moment = static fn (string $a, string $b): RangeType => RangeType::make(new DateTimeImmutable($a), new DateTimeImmutable($b), Bounds::ClosedOpen, \EugeneErg\Preparer\Schema\ColumnType::dateTime(timeZone: true));
+
+        self::assertSame([[
+            'before' => true, 'touching is not before' => false, 'after' => true, 'no ends' => true, 'empty' => false,
+            'adjacent' => true, 'both in' => false, 'one in' => true, 'ends not after' => true, 'ends after' => false, 'starts not before' => true, 'starts before' => false,
+        ]], $this->db()->fetchAll((new SelectQuery())->select([
+            'before' => $int(1, 3)->before($int(3, 5)), 'touching is not before' => $int(1, 4)->before($int(3, 5)), 'after' => $int(5, 6)->after($int(1, 5)),
+            'no ends' => $int(null, 3)->before($int(5, null)), 'empty' => $int(1, 1)->before($int(5, 6)),
+            'adjacent' => $int(1, 3)->adjacent($int(3, 5)), 'both in' => $num('1', '3', Bounds::Closed)->adjacent($num('3', '5', Bounds::Closed)),
+            'one in' => $num('1', '3')->adjacent($num('3', '5', Bounds::Closed)), 'ends not after' => $int(1, 3)->endsNotAfter($int(2, 4)),
+            'ends after' => $int(1, 5)->endsNotAfter($int(2, 4)), 'starts not before' => $int(3, 5)->startsNotBefore($int(2, 4)), 'starts before' => $int(1, 5)->startsNotBefore($int(2, 4)),
+        ])));
+
+        self::assertSame([[
+            'union' => '[1,5)', 'union of bounds' => '[1.00,5.00]', 'endless' => '(,)', 'with empty' => '[5,6)', 'intersection' => '[3,5)', 'nothing common' => 'empty',
+            'cut right' => '[1.00,3.00)', 'cut left' => '(3.00,5.00]', 'all taken' => 'empty', 'apart' => '[1,5)', 'one point' => '[1.00,1.00]',
+            'days' => '[2026-01-01 00:00:00,2026-01-15 00:00:00)', 'moments' => '[2026-01-01 00:00:00,2026-01-01 12:00:00)',
+        ]], self::show($this->db()->fetchAll((new SelectQuery())->select([
+            'union' => $int(1, 3)->union($int(3, 5)), 'union of bounds' => $num('1', '3')->union($num('2', '5', Bounds::OpenClosed)),
+            'endless' => $int(null, 5)->union($int(3, null)), 'with empty' => $int(1, 1)->union($int(5, 6)),
+            'intersection' => $int(1, 5)->intersect($int(3, 9)), 'nothing common' => $int(1, 3)->intersect($int(5, 9)),
+            'cut right' => $num('1', '5')->minus($num('3', '9')), 'cut left' => $num('1', '5', Bounds::Closed)->minus($num('0', '3', Bounds::Closed)),
+            'all taken' => $int(1, 5)->minus($int(0, 9)), 'apart' => $int(1, 5)->minus($int(7, 9)), 'one point' => $num('1', '5', Bounds::Closed)->minus($num('1', '5', Bounds::OpenClosed)),
+            'days' => $day('2026-01-01', '2026-02-01')->minus($day('2026-01-15', null)),
+            'moments' => $moment('2026-01-01 00:00Z', '2026-01-02 00:00Z')->intersect($moment('2025-12-31 00:00Z', '2026-01-01 15:00+03:00')),
+        ]))));
+
+        foreach ([
+            'union' => $int(1, 3)->union($int(4, 5)),
+            'difference' => $int(1, 9)->minus($int(4, 5)),
+        ] as $what => $range) {
+            try {
+                $this->db()->fetchAll((new SelectQuery())->select(['x' => $range]));
+                self::fail("A range $what of two pieces was made.");
+            } catch (QueryException $e) {
+                self::assertStringContainsString("result of range $what would not be contiguous", $e->getMessage());
+            }
+        }
+    }
+
     #[TestDox('Ranges in the string syntax: int4range(1, 3, \'[]\'), @>, <@, &&, lower, upper, isempty — and in CREATE TABLE')]
     public function testStringSyntax(): void
     {
@@ -154,10 +200,10 @@ abstract class RangesResultsTestCase extends TestCase
         $this->db()->execute(Sql::statement("INSERT INTO {$t} (id, r, d) VALUES (1, int4range(1, 3, '[]'), daterange(CAST('2026-01-01' AS date), NULL)), (2, int4range(5, 5), NULL)"));
 
         self::assertSame([
-            ['id' => 2, 'has' => false, 'overlaps' => false, 'inside' => true, 'small' => true, 'lower' => null, 'upper' => null, 'empty' => true, 'open' => null, 'r' => 'empty'],
-            ['id' => 1, 'has' => true, 'overlaps' => true, 'inside' => true, 'small' => false, 'lower' => 1, 'upper' => 4, 'empty' => false, 'open' => true, 'r' => '[1,4)'],
+            ['id' => 2, 'has' => false, 'overlaps' => false, 'inside' => true, 'small' => true, 'ahead' => false, 'touches' => false, 'joined' => '[4,6)', 'lower' => null, 'upper' => null, 'empty' => true, 'open' => null, 'r' => 'empty'],
+            ['id' => 1, 'has' => true, 'overlaps' => true, 'inside' => true, 'small' => false, 'ahead' => true, 'touches' => true, 'joined' => '[2,6)', 'lower' => 1, 'upper' => 4, 'empty' => false, 'open' => true, 'r' => '[1,4)'],
         ], self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.id, {$t}.r @> 2 AS has, {$t}.r && int4range(3, 9) AS overlaps, int4range(0, 10) @> {$t}.r AS inside,
-            {$t}.r <@ int4range(0, 2) AS small, lower({$t}.r) AS lower, upper({$t}.r) AS upper, isempty({$t}.r) AS empty, upper_inf({$t}.d) AS open, {$t}.r
+            {$t}.r <@ int4range(0, 2) AS small, {$t}.r << int4range(9, 10) AS ahead, {$t}.r -|- int4range(4, 6) AS touches, ({$t}.r + int4range(4, 6)) * int4range(2, 9) AS joined, lower({$t}.r) AS lower, upper({$t}.r) AS upper, isempty({$t}.r) AS empty, upper_inf({$t}.d) AS open, {$t}.r
             FROM {$t} ORDER BY {$t}.r"))));
     }
 }

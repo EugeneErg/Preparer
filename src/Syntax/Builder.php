@@ -973,17 +973,30 @@ final class Builder
         if ($left->sqlType() === SqlType::Range || ($op->value === '<@' && $right->sqlType() === SqlType::Range)) {
             $range = new RangeType($left);
 
+            if (!in_array($op->value, ['@>', '<@'], true) && $right->sqlType() !== SqlType::Range) {
+                throw $this->error($node, $op->value . ' takes ranges on both sides (docs/ranges.md).');
+            }
+
             return match ($op->value) {
                 '@>' => $range->contains(AbstractType::of($right))->expression,
                 '<@' => $left->sqlType() === SqlType::Range ? $range->within(new RangeType($right))->expression : (new RangeType($right))->contains(AbstractType::of($left))->expression,
                 '&&' => $range->overlaps(new RangeType($right))->expression,
+                '<<' => $range->before(new RangeType($right))->expression,
+                '>>' => $range->after(new RangeType($right))->expression,
+                '-|-' => $range->adjacent(new RangeType($right))->expression,
+                '&<' => $range->endsNotAfter(new RangeType($right))->expression,
+                '&>' => $range->startsNotBefore(new RangeType($right))->expression,
                 '=', '<>', '!=' => $op->value === '=' ? $range->equals(AbstractType::of($right))->expression : new Not($range->equals(AbstractType::of($right))->expression),
-                default => throw $this->error($node, "A range has @>, <@, &&, = and <>: '" . $op->value . "' is not one (docs/ranges.md)."),
+                default => throw $this->error($node, "A range has @>, <@, &&, <<, >>, -|-, &<, &>, = and <>: '" . $op->value . "' is not one (docs/ranges.md)."),
             };
         }
 
         if ($op->value === '<@') {
             throw $this->error($node, '<@ is of ranges: a <@ b of arrays is b @> a.');
+        }
+
+        if (in_array($op->value, ['<<', '>>', '-|-', '&<', '&>'], true)) {
+            throw $this->error($node, $op->value . ' is of ranges (docs/ranges.md); a shift of bits is not written here.');
         }
 
         if (in_array($op->value, ['@>', '&&'], true)) {
@@ -1920,6 +1933,25 @@ final class Builder
             $value = $this->expr($child, $scope);
             if ($result !== null && $op === '||' && ($result->sqlType() === SqlType::Array || $value->sqlType() === SqlType::Array)) {
                 $result = $this->array($child, $result)->concat($this->array($child, $value))->expression;
+                continue;
+            }
+
+            // ranges: + union, * intersection, - difference, as PostgreSQL's (docs/ranges.md)
+            if ($result !== null && ($result->sqlType() === SqlType::Range || $value->sqlType() === SqlType::Range)) {
+                if ($result->sqlType() !== SqlType::Range || $value->sqlType() !== SqlType::Range || !in_array($op, ['+', '*', '-'], true)) {
+                    throw $this->error($child, 'Ranges are joined with ranges: + union, * intersection, - difference (docs/ranges.md).');
+                }
+
+                $range = new RangeType($result);
+                try {
+                    $result = (match ($op) {
+                        '+' => $range->union(new RangeType($value)),
+                        '*' => $range->intersect(new RangeType($value)),
+                        default => $range->minus(new RangeType($value)),
+                    })->expression;
+                } catch (\InvalidArgumentException $e) {
+                    throw $this->error($child, $e->getMessage());
+                }
                 continue;
             }
 

@@ -109,8 +109,55 @@ final class MySqlRanges
                 . self::lowerNotAfter($r, $s, $of) . ' AND ' . self::upperNotBefore($r, $s, $of) . ' END'),
             Func::RangeOverlaps => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' THEN FALSE ELSE '
                 . self::reaches($r, $s, $of) . ' AND ' . self::reaches($s, $r, $of) . ' END'),
+            Func::RangeBefore => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' THEN FALSE ELSE NOT ' . self::reaches($s, $r, $of) . ' END'),
+            Func::RangeAdjacent => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' THEN FALSE ELSE '
+                . self::meets($r, $s, $of) . ' OR ' . self::meets($s, $r, $of) . ' END'),
+            Func::RangeEndsNotAfter => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' THEN FALSE ELSE ' . self::upperNotBefore($s, $r, $of) . ' END'),
+            Func::RangeStartsNotBefore => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' THEN FALSE ELSE ' . self::lowerNotAfter($s, $r, $of) . ' END'),
+            Func::RangeUnion => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . " THEN $s WHEN " . self::empty($s) . " THEN $r"
+                . ' WHEN NOT (' . self::reaches($r, $s, $of) . ' AND ' . self::reaches($s, $r, $of) . ' OR ' . self::meets($r, $s, $of) . ' OR ' . self::meets($s, $r, $of) . ')'
+                . ' THEN ' . $fail("'result of range union would not be contiguous'", 'JSON')
+                . ' ELSE ' . self::joined('CASE WHEN ' . self::lowerNotAfter($r, $s, $of) . " THEN $r ELSE $s END", 'CASE WHEN ' . self::upperNotBefore($r, $s, $of) . " THEN $r ELSE $s END") . ' END'),
+            Func::RangeIntersect => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' OR NOT (' . self::reaches($r, $s, $of) . ' AND ' . self::reaches($s, $r, $of) . ")"
+                . " THEN CAST('\"empty\"' AS JSON) ELSE " . self::joined('CASE WHEN ' . self::lowerNotAfter($r, $s, $of) . " THEN $s ELSE $r END", 'CASE WHEN ' . self::upperNotBefore($r, $s, $of) . " THEN $s ELSE $r END") . ' END'),
+            Func::RangeMinus => $with(self::minus($r, $s, $of, $fail)),
             default => throw new \LogicException('Not a range function: ' . $fn->value),
         };
+    }
+
+    /** r's upper end is s's lower end, one of them in, the other out: no gap and nothing in common. */
+    private static function meets(string $r, string $s, RangeOf $of): string
+    {
+        return '(NOT ' . self::endless($r, 'upper') . ' AND NOT ' . self::endless($s, 'lower') . ' AND ' . self::end($r, 'upper', $of) . ' = ' . self::end($s, 'lower', $of)
+            . ' AND ' . self::in($r, false) . ' <> ' . self::in($s, true) . ')';
+    }
+
+    /** A range of $from's lower end and $to's upper end, their bounds kept. */
+    private static function joined(string $from, string $to): string
+    {
+        return "JSON_OBJECT('lower', JSON_EXTRACT($from, '\$.lower'), 'upper', JSON_EXTRACT($to, '\$.upper'),"
+            . " 'bounds', CONCAT(LEFT(JSON_UNQUOTE(JSON_EXTRACT($from, '\$.bounds')), 1), RIGHT(JSON_UNQUOTE(JSON_EXTRACT($to, '\$.bounds')), 1)))";
+    }
+
+    /**
+     * r - s, as PostgreSQL takes it: nothing in common — r; s holds r — empty; s inside r with r's values on
+     * both sides — fails; else r up to s's lower end, or from s's upper end on, the bound turned over.
+     *
+     * @param Closure(string, string): string $fail
+     */
+    private static function minus(string $r, string $s, RangeOf $of, Closure $fail): string
+    {
+        $leftOver = self::lowerNotAfter($r, $s, $of) . ' AND NOT ' . self::lowerNotAfter($s, $r, $of);
+        $rightOver = self::upperNotBefore($r, $s, $of) . ' AND NOT ' . self::upperNotBefore($s, $r, $of);
+        $flip = static fn (string $range, string $which, string $in, string $out): string => "CASE WHEN JSON_UNQUOTE(JSON_EXTRACT($range, '\$.bounds')) LIKE '$which' THEN '$out' ELSE '$in' END";
+
+        return "CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' OR NOT (' . self::reaches($r, $s, $of) . ' AND ' . self::reaches($s, $r, $of) . ")"
+            . " THEN $r WHEN ($leftOver) AND ($rightOver) THEN " . $fail("'result of range difference would not be contiguous'", 'JSON')
+            . " WHEN $leftOver THEN JSON_OBJECT('lower', JSON_EXTRACT($r, '\$.lower'), 'upper', JSON_EXTRACT($s, '\$.lower'),"
+            . " 'bounds', CONCAT(LEFT(JSON_UNQUOTE(JSON_EXTRACT($r, '\$.bounds')), 1), " . $flip($s, '[%', ']', ')') . '))'
+            . " WHEN $rightOver THEN JSON_OBJECT('lower', JSON_EXTRACT($s, '\$.upper'), 'upper', JSON_EXTRACT($r, '\$.upper'),"
+            . " 'bounds', CONCAT(" . $flip($s, '%]', '[', '(') . ", RIGHT(JSON_UNQUOTE(JSON_EXTRACT($r, '\$.bounds')), 1)))"
+            . " ELSE CAST('\"empty\"' AS JSON) END";
     }
 
     /** An element is in the range: past its lower end (or at it, when it is in), before its upper. */

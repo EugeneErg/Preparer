@@ -79,6 +79,13 @@ enum Func: string
     case RangeLowerEndless = 'range_lower_endless';
     case RangeUpperEndless = 'range_upper_endless';
     case RangeIsEmpty = 'range_is_empty';
+    case RangeBefore = 'range_before';
+    case RangeAdjacent = 'range_adjacent';
+    case RangeEndsNotAfter = 'range_ends_not_after';
+    case RangeStartsNotBefore = 'range_starts_not_before';
+    case RangeUnion = 'range_union';
+    case RangeIntersect = 'range_intersect';
+    case RangeMinus = 'range_minus';
     case IsJson = 'is_json';
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */
