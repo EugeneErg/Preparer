@@ -100,6 +100,8 @@ enum Func: string
     case InetHostmask = 'inet_hostmask';
     case InetSetMasklen = 'inet_set_masklen';
     case InetPlus = 'inet_plus';
+    /** A figure from its WKB (hex) and SRID (docs/geometry.md). */
+    case GeometryValue = 'geometry_value';
     case InetDistance = 'inet_distance';
     case SetMask = 'set_mask';
     case SetHasAny = 'set_has_any';

@@ -28,6 +28,7 @@ enum SqlType: string
     case Inet = 'inet';
     case Set = 'set';
     case TextVector = 'tsvector';
+    case Geometry = 'geometry';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 

@@ -48,6 +48,8 @@ enum TypeKind
     case Cidr;
     /** PostgreSQL's tsvector: a text's words with their places, for full-text search (docs/search.md). */
     case TextVector;
+    /** A figure of SQL/MM Spatial (docs/geometry.md): PostGIS geometry in PostgreSQL, MySQL's own. */
+    case Geometry;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }

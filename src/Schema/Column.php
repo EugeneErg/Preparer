@@ -134,6 +134,17 @@ final readonly class Column
         return new self(ColumnType::textVector($language, $sources));
     }
 
+    /**
+     * A figure (docs/geometry.md): Column::geometry('Point', 4326) — points on the Earth; null for any.
+     *
+     * @return self<\EugeneErg\Preparer\Type\GeometryType>
+     */
+    public static function geometry(?string $shape = null, ?int $srid = null): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\GeometryType> */
+        return new self(ColumnType::geometry($shape, $srid));
+    }
+
     /** @return self<\EugeneErg\Preparer\Type\InetType> a network: no bits past the mask */
     public static function cidr(): self
     {

@@ -47,6 +47,15 @@ final class MySqlDialect implements Dialect
         throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).');
     }
 
+    public function spatialIndex(string $name, string $table, string $column, bool $nullable): string
+    {
+        if ($nullable) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('MySQL\'s SPATIAL index takes no NULL: %s is to be NOT NULL (docs/geometry.md).', $column));
+        }
+
+        return 'CREATE SPATIAL INDEX ' . $this->quote($name) . ' ON ' . $table . ' (' . $this->quote($column) . ')';
+    }
+
     public function vectorIndex(string $name, string $table, string $column): string
     {
         throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).');
@@ -249,6 +258,7 @@ final class MySqlDialect implements Dialect
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
             SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
             SqlType::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).'),
+            SqlType::Geometry => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
         };
     }
 
@@ -439,6 +449,8 @@ final class MySqlDialect implements Dialect
             TypeKind::Enum => 'ENUM(' . implode(', ', array_map($this->literal(...), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
             // the words of a text with their places: in MySQL its FULLTEXT index, no value (docs/search.md)
+            // POINT SRID 4326: the SRID kept with the type, as SHOW CREATE TABLE writes it
+            TypeKind::Geometry => strtoupper($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ' SRID ' . $type->srid),
             TypeKind::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector: Sql::search() over the text columns, with a FULLTEXT index of them (docs/search.md).'),
         };
     }
@@ -750,6 +762,8 @@ final class MySqlDialect implements Dialect
             // match type 'c' as well: without it the collation decides the case
             Func::RegexMatch => "REGEXP_LIKE($a, $b, '" . ($option === 'i' ? 'i' : 'c') . "')",
             Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(substr((string) $option, 1)) . ", 1, 0, '" . (str_starts_with((string) $option, 'i') ? 'i' : 'c') . "')",
+            // a figure from its WKB: x before y, longitude before latitude on the Earth (docs/geometry.md)
+            Func::GeometryValue => "ST_GeomFromWKB(UNHEX($a), $b, 'axis-order=long-lat')",
             Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
             // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value
             // stands in for itself or, when NULL, for the others

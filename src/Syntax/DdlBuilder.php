@@ -454,6 +454,14 @@ final class DdlBuilder
             'macaddr8' => ColumnType::macaddr(8),
             // filled by others, its language not known (docs/search.md); generated ones are made by objects
             'tsvector' => ColumnType::textVector(null),
+            // geometry(Point, 4326), PostGIS's spelling; MySQL's POINT is PostgreSQL's own point too: not read so
+            'geometry' => ColumnType::geometry(
+                ($shape = $node->get('shape')) instanceof Token && strcasecmp($shape->value, 'Geometry') !== 0
+                    ? (\EugeneErg\Preparer\Geometry::TYPES[array_search(strtolower(trim($shape->value)), array_map('strtolower', \EugeneErg\Preparer\Geometry::TYPES), true) ?: 0]
+                        ?? throw $b->error($node, sprintf('No figure "%s": one of %s.', trim($shape->value), implode(', ', \EugeneErg\Preparer\Geometry::TYPES))))
+                    : null,
+                $sizes[0] ?? null,
+            ),
             // not a type we know: as written, the dialect's own (ColumnType::raw)
             default => ColumnType::raw($written . ($sizes === [] ? '' : '(' . implode(', ', $sizes) . ')'), SqlType::Unknown),
         };

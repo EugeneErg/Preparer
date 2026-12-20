@@ -96,6 +96,8 @@ final class SqlGrammar
                 ))),
                 Peg::optional(self::sym('('), Peg::choice(
                     Peg::seq(self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
+                    // geometry(Point, 4326): PostGIS's spelling (docs/geometry.md)
+                    Peg::seq(self::ws(Peg::token('shape', Peg::pattern('[A-Za-z]\w*'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
                     // ENUM('a', 'b')
                     Peg::seq(self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))), Peg::many(self::sym(','), self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))))),
                 ), self::sym(')')),

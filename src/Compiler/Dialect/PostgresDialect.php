@@ -72,6 +72,7 @@ final class PostgresDialect implements Dialect
             SqlType::Inet => 'inet',
             SqlType::Set => 'bigint', // its bits in queries (docs/set.md)
             SqlType::TextVector => 'tsvector',
+            SqlType::Geometry => 'geometry',
             SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
     }
@@ -219,6 +220,9 @@ final class PostgresDialect implements Dialect
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
             TypeKind::TextVector => 'tsvector',
+            // PostGIS: geometry(Point, 4326); geography only as read from a database
+            TypeKind::Geometry => ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
+                : '(' . ($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
             // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
             TypeKind::Enum => self::nativeEnum($type) ? $this->enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
             // an array of its own enum: PostgreSQL has no set (docs/set.md)
@@ -321,6 +325,11 @@ final class PostgresDialect implements Dialect
         return $rank ? "COALESCE(ts_rank($vector, ($query)), 0)" : "($vector @@ ($query) AND $vector IS NOT NULL)";
     }
 
+    public function spatialIndex(string $name, string $table, string $column, bool $nullable): string
+    {
+        return 'CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gist (' . $this->quote($column) . ')';
+    }
+
     public function vectorIndex(string $name, string $table, string $column): string
     {
         return 'CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gin (' . $this->quote($column) . ')';
@@ -371,6 +380,8 @@ final class PostgresDialect implements Dialect
 
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
+            // geography read as the geometry of queries (docs/geometry.md)
+            TypeKind::Geometry => $type->geography ? "CAST($sql AS geometry)" : $sql,
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
             // an interval is a number in queries, as in MySQL: months, microseconds
             TypeKind::Months => "CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS integer)",
@@ -413,6 +424,7 @@ final class PostgresDialect implements Dialect
 
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
+            TypeKind::Geometry => $type->geography ? "CAST($sql AS geography)" : $sql,
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
@@ -458,6 +470,9 @@ final class PostgresDialect implements Dialect
             $type->kind === TypeKind::String && $type->caseInsensitive && $type->length !== null
                 => sprintf('char_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
             $type->kind === TypeKind::Year => sprintf('%1$s = 0 OR %1$s BETWEEN 1901 AND 2155', $column),
+            // on the Earth: longitude and latitude within their bounds, as MySQL keeps them (docs/geometry.md)
+            $type->kind === TypeKind::Geometry && $type->srid === 4326 && !$type->geography
+                => sprintf('ST_XMin(%1$s) >= -180 AND ST_XMax(%1$s) <= 180 AND ST_YMin(%1$s) >= -90 AND ST_YMax(%1$s) <= 90', $column),
             // one dimension (a matrix is another type); the most elements — and so it is known as ours
             $type->kind === TypeKind::Array && $type->matrix
                 => sprintf('array_ndims(%1$s) = 2', $column) . ($type->length === null ? '' : sprintf(' AND array_length(%s, 1) <= %d', $column, $type->length)),
@@ -665,6 +680,8 @@ final class PostgresDialect implements Dialect
             Func::RegexMatch => '(' . $a . ($option === 'i' ? ' ~* ' : ' ~ ') . $b . ')',
             Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",
             // SUBSTRING … FROM gives the first group: the whole pattern is made that group
+            // a figure from its WKB, x before y (docs/geometry.md)
+            Func::GeometryValue => "ST_GeomFromWKB(decode($a, 'hex'), CAST($b AS integer))",
             Func::RegexSubstr => "SUBSTRING($a FROM " . ($option === 'i' ? "'(?i)(' || " : "'(' || ") . "$b || ')')",
             Func::Cast => ($types[0] ?? null) === SqlType::DateTime && $option === SqlType::String->value
                 ? "TO_CHAR($a, 'YYYY-MM-DD HH24:MI:SS')" // Y-m-d H:i:s whatever fractions the column keeps
