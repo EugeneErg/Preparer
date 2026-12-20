@@ -83,6 +83,7 @@ use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\RangeType;
 use EugeneErg\Preparer\Type\ArrayType;
 use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Expression\ArrayOf;
@@ -968,6 +969,23 @@ final class Builder
 
         $right = $this->expr($parts[1], $scope);
 
+        // a range: @> an element or a range, <@ a range, && a range (docs/ranges.md)
+        if ($left->sqlType() === SqlType::Range || ($op->value === '<@' && $right->sqlType() === SqlType::Range)) {
+            $range = new RangeType($left);
+
+            return match ($op->value) {
+                '@>' => $range->contains(AbstractType::of($right))->expression,
+                '<@' => $left->sqlType() === SqlType::Range ? $range->within(new RangeType($right))->expression : (new RangeType($right))->contains(AbstractType::of($left))->expression,
+                '&&' => $range->overlaps(new RangeType($right))->expression,
+                '=', '<>', '!=' => $op->value === '=' ? $range->equals(AbstractType::of($right))->expression : new Not($range->equals(AbstractType::of($right))->expression),
+                default => throw $this->error($node, "A range has @>, <@, &&, = and <>: '" . $op->value . "' is not one (docs/ranges.md)."),
+            };
+        }
+
+        if ($op->value === '<@') {
+            throw $this->error($node, '<@ is of ranges: a <@ b of arrays is b @> a.');
+        }
+
         if (in_array($op->value, ['@>', '&&'], true)) {
             $array = $this->array($node, $left);
             $other = $this->array($node, $right);
@@ -1156,6 +1174,8 @@ final class Builder
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
             'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
             'cardinality' => [1, 1], 'array_max_cardinality' => [1, 1], 'trim_array' => [2, 2],
+            'int4range' => [2, 3], 'int8range' => [2, 3], 'numrange' => [2, 3], 'daterange' => [2, 3], 'tsrange' => [2, 3], 'tstzrange' => [2, 3],
+            'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1172,8 +1192,15 @@ final class Builder
         return match ($name) {
             'coalesce' => new Coalesce(...$arguments),
             'concat' => new Concat(...$arguments),
-            'lower' => new Lower(...$arguments),
-            'upper' => new Upper(...$arguments),
+            // lower(range), upper(range): its ends, as PostgreSQL's; of a string — LOWER / UPPER
+            'lower' => $first->sqlType() === SqlType::Range ? (new RangeType($first))->lower()->expression : new Lower(...$arguments),
+            'upper' => $first->sqlType() === SqlType::Range ? (new RangeType($first))->upper()->expression : new Upper(...$arguments),
+            'int4range', 'int8range', 'numrange', 'daterange', 'tsrange', 'tstzrange' => $this->range($node, $name, $arguments),
+            'isempty' => $this->rangeOf($node, $first)->isEmpty()->expression,
+            'lower_inc' => $this->rangeOf($node, $first)->lowerIn()->expression,
+            'upper_inc' => $this->rangeOf($node, $first)->upperIn()->expression,
+            'lower_inf' => $this->rangeOf($node, $first)->lowerEndless()->expression,
+            'upper_inf' => $this->rangeOf($node, $first)->upperEndless()->expression,
             'length', 'char_length' => new Length(...$arguments),
             'random', 'rand' => new Random(),
             'now', 'current_timestamp' => new Now(),
@@ -1429,6 +1456,7 @@ final class Builder
             SqlType::DateTime => throw $this->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
             SqlType::Months, SqlType::Duration, SqlType::Interval => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
             SqlType::Array => throw $this->error($node, 'JSON to an array: not yet (docs/arrays.md).'),
+            SqlType::Range => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
         };
     }
 
@@ -1454,6 +1482,38 @@ final class Builder
             $type === SqlType::Unknown ? SqlType::String : $type,
             nullOnError: str_starts_with(strtolower(trim($onError->value)), 'null'),
         )->expression;
+    }
+
+    /**
+     * int4range(1, 10, '[]'): a range of these ends, as PostgreSQL's (docs/ranges.md); the bounds a literal.
+     *
+     * @param list<Expression> $arguments
+     */
+    private function range(Node $node, string $name, array $arguments): Expression
+    {
+        $bounds = $arguments[2] ?? new Literal('[)');
+
+        if (!$bounds instanceof Literal || !is_string($bounds->value) || \EugeneErg\Preparer\Enum\Bounds::tryFrom($bounds->value) === null) {
+            throw $this->error($node, "The bounds of a range are a literal: '[)', '[]', '()' or '(]'.");
+        }
+
+        $element = match ($name) {
+            'int4range' => ColumnType::integer(),
+            'int8range' => ColumnType::bigInt(),
+            'numrange' => ColumnType::decimal(65, 30),
+            'daterange' => ColumnType::date(),
+            'tsrange' => ColumnType::dateTime(),
+            default => ColumnType::dateTime(timeZone: true),
+        };
+        $end = static fn (Expression $e): ?AbstractType => $e instanceof Literal && $e->value === null ? null : AbstractType::of($e);
+
+        return RangeType::make($end($arguments[0]), $end($arguments[1]), \EugeneErg\Preparer\Enum\Bounds::from($bounds->value), $element)->expression;
+    }
+
+    /** @return RangeType<AbstractType> */
+    private function rangeOf(Node $node, Expression $expression): RangeType
+    {
+        return $expression->sqlType() === SqlType::Range ? new RangeType($expression) : throw $this->error($node, 'A range is wanted here (docs/ranges.md).');
     }
 
     /** JSON_QUERY of the standard; ON ERROR is written, as for JSON_VALUE. */

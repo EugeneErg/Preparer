@@ -49,6 +49,9 @@ interface Dialect extends SchemaReading
      */
     public function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
 
+    /** What a range sorts by: PostgreSQL's order of ranges (docs/ranges.md). */
+    public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string;
+
     /** A subquery of EXISTS or IN, as the dialect has to have it. */
     public function semijoin(string $query): string;
 

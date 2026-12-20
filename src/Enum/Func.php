@@ -66,6 +66,19 @@ enum Func: string
     case JsonValue = 'json_value';
     case JsonExists = 'json_exists';
     case JsonQuery = 'json_query';
+    // ranges (docs/ranges.md): option range<element>, |bounds for a range built
+    case RangeMake = 'range_make';
+    case RangeEmpty = 'range_empty';
+    case RangeContains = 'range_contains';
+    case RangeHas = 'range_has';
+    case RangeOverlaps = 'range_overlaps';
+    case RangeLower = 'range_lower';
+    case RangeUpper = 'range_upper';
+    case RangeLowerIn = 'range_lower_in';
+    case RangeUpperIn = 'range_upper_in';
+    case RangeLowerEndless = 'range_lower_endless';
+    case RangeUpperEndless = 'range_upper_endless';
+    case RangeIsEmpty = 'range_is_empty';
     case IsJson = 'is_json';
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */

@@ -1,0 +1,163 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use DateTimeImmutable;
+use DateTimeInterface;
+use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\Bounds;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Range;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Type\RangeType;
+use PDO;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Ranges (docs/ranges.md): PostgreSQL's range types, a JSON value of ours in MySQL — the same answers.
+ */
+abstract class RangesResultsTestCase extends TestCase
+{
+    private ?Connection $db = null;
+
+    abstract protected static function connect(): ?PDO;
+
+    abstract protected static function prepare(PDO $pdo): void;
+
+    protected function setUp(): void
+    {
+        $pdo = static::connect();
+
+        if ($pdo === null) {
+            self::markTestSkipped('No database configured for ' . static::class . '.');
+        }
+
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        static::prepare($pdo);
+        $this->db = new Connection($pdo);
+    }
+
+    private function db(): Connection
+    {
+        return $this->db ?? throw new \LogicException('No connection.');
+    }
+
+    /** A range as text, its ends too: [1,4), empty. */
+    private static function show(mixed $value): mixed
+    {
+        $end = static fn (mixed $v): string => match (true) {
+            $v === null => '',
+            $v instanceof DateTimeInterface => $v->format('Y-m-d H:i:s'),
+            default => (string) (is_scalar($v) ? $v : ''),
+        };
+
+        return match (true) {
+            is_array($value) => array_map(self::show(...), $value),
+            $value instanceof Range => $value->empty ? 'empty' : $value->bounds->value[0] . $end($value->lower) . ',' . $end($value->upper) . $value->bounds->value[1],
+            $value instanceof DateTimeInterface => $value->format('Y-m-d H:i:s'),
+            default => $value,
+        };
+    }
+
+    #[TestDox('Ranges of integers, decimals, dates, timestamps: written as PostgreSQL writes them — [1, 3] of integers as [1, 4) — read back as Range, compared, sorted')]
+    public function testRanges(): void
+    {
+        $t = new Table('r_rows', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'i' => Column::range(Column::integer())->nullable(),
+            'n' => Column::range(Column::decimal(10, 2))->nullable(),
+            'd' => Column::range(Column::date())->nullable(),
+            'ts' => Column::range(Column::dateTime())->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $day = static fn (string $s): DateTimeImmutable => new DateTimeImmutable($s);
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'i' => Range::of(1, 3, Bounds::Closed), 'n' => Range::of('1.5', '2.25', Bounds::OpenClosed),
+                'd' => Range::of($day('2026-01-01'), $day('2026-01-31'), Bounds::Closed), 'ts' => Range::of($day('2026-01-01 10:00'), null)],
+            ['id' => 2, 'i' => Range::of(3, 3), 'n' => Range::empty(), 'd' => null, 'ts' => null],
+            ['id' => 3, 'i' => Range::of(null, 5, Bounds::Closed), 'n' => Range::of('1', '1', Bounds::Closed), 'd' => null, 'ts' => null],
+        )));
+
+        self::assertSame([
+            ['i' => '[1,4)', 'n' => '(1.50,2.25]', 'd' => '[2026-01-01 00:00:00,2026-02-01 00:00:00)', 'ts' => '[2026-01-01 10:00:00,)'],
+            ['i' => 'empty', 'n' => 'empty', 'd' => null, 'ts' => null],
+            ['i' => '(,6)', 'n' => '[1.00,1.00]', 'd' => null, 'ts' => null],
+        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['i' => $t->i, 'n' => $t->n, 'd' => $t->d, 'ts' => $t->ts]))));
+
+        self::assertSame([
+            ['has 3' => true, 'has 4' => false, 'holds' => true, 'within' => true, 'overlaps' => true, 'lower' => 1, 'upper' => 4, 'lower in' => true,
+                'upper in' => false, 'no lower' => false, 'empty' => false, 'decimal' => false, 'day' => true],
+            ['has 3' => false, 'has 4' => false, 'holds' => false, 'within' => true, 'overlaps' => false, 'lower' => null, 'upper' => null, 'lower in' => false,
+                'upper in' => false, 'no lower' => false, 'empty' => true, 'decimal' => false, 'day' => null],
+            ['has 3' => true, 'has 4' => true, 'holds' => true, 'within' => false, 'overlaps' => true, 'lower' => null, 'upper' => 6, 'lower in' => false,
+                'upper in' => false, 'no lower' => true, 'empty' => false, 'decimal' => false, 'day' => null],
+        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'has 3' => $t->i->contains(3), 'has 4' => $t->i->contains(4), 'holds' => $t->i->contains(Range::of(2, 3)), 'within' => $t->i->within(Range::of(0, 10)),
+            'overlaps' => $t->i->overlaps(Range::of(3, 10)), 'lower' => $t->i->lower(), 'upper' => $t->i->upper(), 'lower in' => $t->i->lowerIn(),
+            'upper in' => $t->i->upperIn(), 'no lower' => $t->i->lowerEndless(), 'empty' => $t->i->isEmpty(), 'decimal' => $t->n->contains('1.5'),
+            'day' => $t->d->contains($day('2026-01-31')),
+        ])));
+
+        // the empty first, then by the lower end — none first
+        self::assertSame([['id' => 2], ['id' => 3], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->i)->select(['id' => $t->id])));
+        // [1, 3] and [1, 4) of integers: one range
+        self::assertSame([['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->i->equals(RangeType::make(1, 4)))->select(['id' => $t->id])));
+
+        $columns = $this->db()->schema()->table('r_rows')?->getColumns() ?? [];
+        self::assertSame([TypeKind::Range, TypeKind::Integer, TypeKind::Decimal, TypeKind::Date, TypeKind::DateTime], [
+            $columns['i']->type->kind, $columns['i']->type->element?->kind, $columns['n']->type->element?->kind, $columns['d']->type->element?->kind, $columns['ts']->type->element?->kind,
+        ]);
+
+        try {
+            $this->db()->fetchAll((new SelectQuery())->select(['x' => RangeType::make(5, 1)]));
+            self::fail('A range of a lower end after its upper was made.');
+        } catch (QueryException $e) {
+            self::assertStringContainsString('range lower bound must be less than or equal to range upper bound', $e->getMessage());
+        }
+    }
+
+    #[TestDox('A range of moments: its ends the same moments in a session of any zone')]
+    public function testMoments(): void
+    {
+        $t = new Table('r_moments', columns: ['id' => Column::integer()->primaryKey(), 'm' => Column::range(Column::dateTime(timeZone: true))->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'm' => Range::of(new DateTimeImmutable('2026-01-01 00:00+03:00'), new DateTimeImmutable('2026-01-02 00:00+00:00'))])));
+        $row = $this->db()->fetchAll((new SelectQuery())->from($t)->select([
+            'm' => $t->m, 'lower' => $t->m->lower(), 'has' => $t->m->contains(new DateTimeImmutable('2025-12-31 23:30+03:00')),
+        ]))[0] ?? [];
+        $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s') : 'not a date';
+        $range = $row['m'] ?? null;
+
+        self::assertInstanceOf(Range::class, $range);
+        self::assertSame(['2025-12-31 21:00:00', '2026-01-02 00:00:00', '2025-12-31 21:00:00', false], [$utc($range->lower), $utc($range->upper), $utc($row['lower'] ?? null), $row['has'] ?? null]);
+    }
+
+    #[TestDox('Ranges in the string syntax: int4range(1, 3, \'[]\'), @>, <@, &&, lower, upper, isempty — and in CREATE TABLE')]
+    public function testStringSyntax(): void
+    {
+        $this->db()->execute(Sql::statement('DROP TABLE IF EXISTS r_text'));
+        $this->db()->execute(Sql::statement('CREATE TABLE r_text (id integer NOT NULL, r int4range NULL, d daterange NULL)'));
+        $t = $this->db()->schema()->table('r_text') ?? throw new \LogicException('No table.');
+        $this->db()->execute(Sql::statement("INSERT INTO {$t} (id, r, d) VALUES (1, int4range(1, 3, '[]'), daterange(CAST('2026-01-01' AS date), NULL)), (2, int4range(5, 5), NULL)"));
+
+        self::assertSame([
+            ['id' => 2, 'has' => false, 'overlaps' => false, 'inside' => true, 'small' => true, 'lower' => null, 'upper' => null, 'empty' => true, 'open' => null, 'r' => 'empty'],
+            ['id' => 1, 'has' => true, 'overlaps' => true, 'inside' => true, 'small' => false, 'lower' => 1, 'upper' => 4, 'empty' => false, 'open' => true, 'r' => '[1,4)'],
+        ], self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.id, {$t}.r @> 2 AS has, {$t}.r && int4range(3, 9) AS overlaps, int4range(0, 10) @> {$t}.r AS inside,
+            {$t}.r <@ int4range(0, 2) AS small, lower({$t}.r) AS lower, upper({$t}.r) AS upper, isempty({$t}.r) AS empty, upper_inf({$t}.d) AS open, {$t}.r
+            FROM {$t} ORDER BY {$t}.r"))));
+    }
+}

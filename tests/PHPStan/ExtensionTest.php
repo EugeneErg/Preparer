@@ -23,6 +23,8 @@ final class ExtensionTest extends TestCase
             'a parameter is typed by the type it is declared with' => ['params.php'],
             'a JSON value is read as a number, a string or a boolean, not compared as one' => ['json.php'],
             'intervals go with their own family' => ['intervals.php'],
+            'arrays keep the type of their elements' => ['arrays.php'],
+            'a range ends in its own type' => ['ranges.php'],
         ];
     }
 

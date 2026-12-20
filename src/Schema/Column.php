@@ -246,6 +246,19 @@ final readonly class Column
     }
 
     /**
+     * A range of $element's values (docs/ranges.md): Column::range(Column::integer()) — int4range.
+     *
+     * @template E of AbstractType
+     * @param self<E> $element
+     * @return self<\EugeneErg\Preparer\Type\RangeType<E>>
+     */
+    public static function range(self $element): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\RangeType<E>> */
+        return new self(ColumnType::rangeOf($element->type));
+    }
+
+    /**
      * PostgreSQL's matrix, an array of arrays as such a table keeps it (docs/arrays.md):
      * Column::matrix(Column::integer()) for a column integer[] holding {{1,2},{3,4}}.
      *

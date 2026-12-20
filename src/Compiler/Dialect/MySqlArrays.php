@@ -598,10 +598,34 @@ final class MySqlArrays
         };
     }
 
+    /**
+     * The JSON schema of a range column (MySqlRanges): "empty", or its ends and bounds; the ends' own type in
+     * $comment, as an array's.
+     */
+    public static function rangeSchema(ColumnType $type): string
+    {
+        $element = $type->element ?? throw new \LogicException('A range without ends.');
+        $end = self::items($element);
+        $schema = ['$comment' => 'range of ' . ArraySpelling::of($element), 'anyOf' => [
+            ['enum' => ['empty']],
+            ['type' => 'object', 'required' => ['lower', 'upper', 'bounds'], 'additionalProperties' => false, 'properties' => [
+                'lower' => $end, 'upper' => $end, 'bounds' => ['enum' => ['[)', '[]', '()', '(]']],
+            ]],
+        ]];
+
+        return (string) json_encode($schema, JSON_UNESCAPED_SLASHES);
+    }
+
     /** The array type a schema of ours describes; null when it is not one. */
     public static function fromSchema(string $schema): ?ColumnType
     {
         $data = json_decode($schema, true);
+
+        if (is_array($data) && is_string($data['$comment'] ?? null) && str_starts_with($data['$comment'], 'range of ')) {
+            $element = ArraySpelling::parse(substr($data['$comment'], 9));
+
+            return $element === null ? null : ColumnType::rangeOf($element);
+        }
 
         if (!is_array($data) || ($data['type'] ?? null) !== 'array' || !is_string($data['$comment'] ?? null)) {
             return null;

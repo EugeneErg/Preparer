@@ -127,6 +127,22 @@ trait PostgresReading
         }
 
         $type = strtolower((string) $column['type']);
+
+        // a range of PostgreSQL's (docs/ranges.md)
+        $range = match ($type) {
+            'int4range' => ColumnType::integer(),
+            'int8range' => ColumnType::bigInt(),
+            'numrange' => ColumnType::decimal(65, 30),
+            'daterange' => ColumnType::date(),
+            'tsrange' => ColumnType::dateTime(),
+            'tstzrange' => ColumnType::dateTime(timeZone: true),
+            default => null,
+        };
+
+        if ($range !== null) {
+            return ColumnType::rangeOf($range);
+        }
+
         $size = preg_match('/\((\d+)(?:,(\d+))?\)/', $type, $m) === 1 ? [(int) $m[1], isset($m[2]) ? (int) $m[2] : null] : [null, null];
         $base = trim((string) preg_replace('/\(.*?\)/', '', $type));
 
