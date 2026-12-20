@@ -13,9 +13,9 @@ use EugeneErg\Preparer\Expression\Expression;
  */
 final readonly class TextVector extends FunctionCall
 {
-    public function __construct(Expression $text, public string $language = 'simple')
+    public function __construct(public string $language, Expression $text, Expression ...$more)
     {
-        parent::__construct($text);
+        parent::__construct($text, ...$more);
     }
 
     public function identity(): string

@@ -2502,6 +2502,14 @@ final class Compilation
         return $this->ref($this->tree(new SelectQuery()), $value->expression);
     }
 
+    /** @return non-empty-list<string> the arguments of a search, written */
+    private function refs(Node $q, FunctionCall $call): array
+    {
+        $texts = array_map(fn (Expression $t): string => $this->ref($q, $t), $call->arguments->toArray());
+
+        return $texts !== [] ? $texts : throw new LogicException('A search without text.');
+    }
+
     private function renderFunction(Node $q, FunctionCall $call): string
     {
         $first = $call->arguments->toArray()[0] ?? null;
@@ -2516,17 +2524,19 @@ final class Compilation
             $root = $this->root ?? $this;
             $root->searches = true;
 
+            $texts = $call->arguments->toArray();
+
             return $this->dialect->textMatch(
-                $this->ref($q, $first ?? throw new LogicException('A search without text.')),
+                $this->refs($q, $call),
                 $call->search,
                 fn (string $value): string => $this->param($value),
-                $first instanceof Field,
+                array_filter($texts, static fn (Expression $t): bool => !$t instanceof Field) === [],
             );
         }
 
         if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextScore) {
             return $this->dialect->textScore(
-                $this->ref($q, $first ?? throw new LogicException('A search without text.')),
+                $this->refs($q, $call),
                 $call->search,
                 fn (string $value): string => $this->param($value),
                 $call->measure,

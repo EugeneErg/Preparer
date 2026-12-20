@@ -237,32 +237,36 @@ interface Dialect extends SchemaReading
     public function call(Func $fn, ?string $option, array $args, array $types): string;
 
     /**
-     * Whether $text has what $search asks (docs/search.md); false when $text is NULL. $param binds a value
-     * and gives its placeholder; $column: $text is a column of a table (MySQL searches only those).
+     * Whether the texts, read as one document whose parts no phrase crosses, have what $search asks
+     * (docs/search.md); false when all of them are NULL. $param binds a value and gives its placeholder;
+     * $columns: the texts are columns of a table (MySQL searches only those).
      *
+     * @param non-empty-list<string> $texts
      * @param \Closure(string): string $param
      */
-    public function textMatch(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $column): string;
+    public function textMatch(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $columns): string;
 
     /**
-     * How well $text answers $search (docs/search.md), 0 for NULL text: 'occurrences' — how many times the
-     * needed words and phrases are in it, between word boundaries, case aside; 'rank' — PostgreSQL's ts_rank.
+     * How well the texts answer $search (docs/search.md), 0 for NULL: 'occurrences' — how many times the
+     * needed words and phrases are in them, between word boundaries, case aside; 'rank' — PostgreSQL's ts_rank.
      *
+     * @param non-empty-list<string> $texts
      * @param \Closure(string): string $param
      * @param 'occurrences'|'rank' $measure
      */
-    public function textScore(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string;
+    public function textScore(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string;
 
     /** Whether textMatch() finds rows the running transaction has not committed yet. */
     public function searchSeesUncommitted(): bool;
 
     /**
-     * CREATE INDEX for full-text search on the column (docs/search.md), the statements to run in order;
-     * $language: 'simple' or a PostgreSQL text search configuration.
+     * CREATE INDEX for full-text search on the columns, read as one document (docs/search.md), the
+     * statements to run in order; $language: 'simple' or a PostgreSQL text search configuration.
      *
+     * @param non-empty-list<string> $columns
      * @return non-empty-list<string>
      */
-    public function fulltextIndex(string $name, string $table, string $column, string $language): array;
+    public function fulltextIndex(string $name, string $table, array $columns, string $language): array;
 
     /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
     public function orderItem(string $key, bool $descending, \EugeneErg\Preparer\Enum\Nulls $nulls, bool $nullable): string;

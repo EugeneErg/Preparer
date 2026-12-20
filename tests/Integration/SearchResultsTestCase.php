@@ -261,6 +261,54 @@ abstract class SearchResultsTestCase extends TestCase
         self::assertSame([8, 9, 1, 2, 5, 7], array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll($ranked)));
     }
 
+    #[TestDox('several columns as one document: words in any of them, a phrase inside one, NULL as none; the index of them, read back; the same in a transaction')]
+    public function testColumns(): void
+    {
+        $t = new Table('s_posts', columns: ['id' => Column::integer()->primaryKey(), 'title' => Column::text()->nullable(), 'body' => Column::text()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new CreateIndex('s_posts_text', $t, [$t->title, $t->body], fulltext: true));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'title' => 'Серый', 'body' => 'кот спит'],
+            ['id' => 2, 'title' => null, 'body' => 'серый кот'],
+            ['id' => 3, 'title' => 'собака', 'body' => null],
+            ['id' => 4, 'title' => null, 'body' => null],
+            ['id' => 5, 'title' => 'кот', 'body' => 'кот и мышь'],
+        )));
+        $texts = [$t->getString('title'), $t->getString('body')];
+        $found = fn (string $search): array => array_map(
+            static fn (array $r): int => (int) $r['id'],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where(Sql::search($texts, $search))->orderBy($t->id)->select(['id' => $t->id])),
+        );
+        $expected = ['серый кот' => [1, 2], '"серый кот"' => [2], '-мышь' => [1, 2, 3], 'собака or мышь' => [3, 5]];
+
+        foreach ([false, true] as $transaction) {
+            if ($transaction) {
+                $this->db()->begin();
+            }
+
+            self::assertSame($expected, array_combine(array_keys($expected), array_map($found, array_keys($expected))), $transaction ? 'in a transaction' : '');
+
+            if ($transaction) {
+                $this->db()->rollBack();
+            }
+        }
+
+        self::assertSame([[1, 1], [2, 1], [3, 0], [4, 0], [5, 2]], array_map(
+            static fn (array $r): array => [(int) $r['id'], (int) $r['n']],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['id' => $t->id, 'n' => Sql::occurrences($texts, 'кот')])),
+        ));
+        self::assertSame([['id' => 2]], array_map(
+            static fn (array $r): array => ['id' => (int) $r['id']],
+            $this->db()->fetchAll(Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', title, body) @@ websearch_to_tsquery('simple', '\"серый кот\"')")),
+        ));
+
+        $index = $this->db()->schema()->indexes('s_posts')[0] ?? null;
+        self::assertInstanceOf(CreateIndex::class, $index);
+        self::assertTrue($index->fulltext);
+        self::assertSame($this->db()->compile(new CreateIndex('s_posts_text', $t, [$t->title, $t->body], fulltext: true))->sql, $this->db()->compile($index)->sql);
+    }
+
     #[TestDox('a word the MySQL index does not keep (shorter than innodb_ft_min_token_size) is refused there; PostgreSQL finds it')]
     public function testShortWords(): void
     {

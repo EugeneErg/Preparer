@@ -987,7 +987,7 @@ final class Builder
             }
 
             return $left instanceof \EugeneErg\Preparer\Expression\Function\TextVector && $right instanceof \EugeneErg\Preparer\Expression\Function\TextQuery
-                ? new \EugeneErg\Preparer\Expression\Function\TextMatch($left->arguments->toArray()[0], $right->search)
+                ? new \EugeneErg\Preparer\Expression\Function\TextMatch($right->search, ...$left->arguments->toArray())
                 : throw $this->error($node, "@@ is full-text search: to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…') (docs/search.md).");
         }
 
@@ -1224,7 +1224,7 @@ final class Builder
             'tstzmultirange' => [0, null], 'multirange' => [1, 1], 'range_merge' => [1, 1], 'host' => [1, 1], 'masklen' => [1, 1], 'family' => [1, 1],
             'network' => [1, 1], 'broadcast' => [1, 1], 'netmask' => [1, 1], 'hostmask' => [1, 1], 'set_masklen' => [2, 2],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
-            'to_tsvector' => [1, 2], 'websearch_to_tsquery' => [1, 2], 'ts_rank' => [2, 2], 'occurrences' => [2, 2],
+            'to_tsvector' => [1, null], 'websearch_to_tsquery' => [1, 2], 'ts_rank' => [2, 2], 'occurrences' => [2, 2],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1247,19 +1247,23 @@ final class Builder
                 throw $this->error($node, "ts_rank(to_tsvector('simple', text), websearch_to_tsquery('simple', '…')): one configuration on both (docs/search.md).");
             }
 
-            return new \EugeneErg\Preparer\Expression\Function\TextScore($vector->arguments->toArray()[0], $query->search, 'rank');
+            return new \EugeneErg\Preparer\Expression\Function\TextScore($query->search, 'rank', ...$vector->arguments->toArray());
         }
 
         if ($name === 'occurrences') {
             return $arguments[1] instanceof Literal && is_string($arguments[1]->value)
-                ? new \EugeneErg\Preparer\Expression\Function\TextScore($first, \EugeneErg\Preparer\Expression\TextSearch::parse($arguments[1]->value), 'occurrences')
+                ? new \EugeneErg\Preparer\Expression\Function\TextScore(\EugeneErg\Preparer\Expression\TextSearch::parse($arguments[1]->value), 'occurrences', $first)
                 : throw $this->error($node, "occurrences(text, '…') takes the search as text known now — '…', {Sql::value(\$s)} or :q given in the bindings (docs/search.md).");
         }
 
         // full-text search (docs/search.md): the configuration written out — without it PostgreSQL takes the
         // server's, usually with stemming, which is not ours to guess; 'simple' is words as they are
         if (in_array($name, ['to_tsvector', 'websearch_to_tsquery'], true)) {
-            $config = count($arguments) === 2 ? $arguments[0] : null;
+            $config = count($arguments) >= 2 ? $arguments[0] : null;
+
+            if ($name === 'websearch_to_tsquery' && count($arguments) > 2) {
+                throw $this->error($node, "websearch_to_tsquery('simple', '…') takes one search (docs/search.md).");
+            }
 
             if (!$config instanceof Literal || !is_string($config->value) || preg_match('/^[a-z_][a-z0-9_]*$/', $config->value) !== 1) {
                 throw $this->error($node, sprintf("%s('simple', …) or another configuration by name ('russian'): "
@@ -1267,7 +1271,9 @@ final class Builder
             }
 
             if ($name === 'to_tsvector') {
-                return new \EugeneErg\Preparer\Expression\Function\TextVector($arguments[1], $config->value);
+                // to_tsvector('simple', title, body): ours — the texts as one document, NULL as none, no phrase
+                // across them; PostgreSQL's own to_tsvector(a) || to_tsvector(b) is NULL when one is NULL
+                return new \EugeneErg\Preparer\Expression\Function\TextVector($config->value, ...array_slice($arguments, 1));
             }
 
             return $arguments[1] instanceof Literal && is_string($arguments[1]->value)

@@ -16,9 +16,9 @@ use EugeneErg\Preparer\Expression\TextSearch;
 final readonly class TextScore extends FunctionCall
 {
     /** @param 'occurrences'|'rank' $measure */
-    public function __construct(Expression $text, public TextSearch $search, public string $measure)
+    public function __construct(public TextSearch $search, public string $measure, Expression $text, Expression ...$more)
     {
-        parent::__construct($text);
+        parent::__construct($text, ...$more);
     }
 
     public function sqlType(): SqlType

@@ -13,9 +13,10 @@ use EugeneErg\Preparer\Expression\TextSearch;
  */
 final readonly class TextMatch extends Predicate
 {
-    public function __construct(Expression $text, public TextSearch $search)
+    /** Several texts are one document whose parts no phrase crosses (title and body). */
+    public function __construct(public TextSearch $search, Expression $text, Expression ...$more)
     {
-        parent::__construct($text);
+        parent::__construct($text, ...$more);
     }
 
     public function identity(): string

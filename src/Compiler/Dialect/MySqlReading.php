@@ -83,9 +83,10 @@ trait MySqlReading
     public function fulltextColumn(array $index): ?array
     {
         $parts = json_decode((string) $index['parts'], true);
+        $columns = is_array($parts) ? array_map(static fn (mixed $p): mixed => is_array($p) ? $p['column'] : null, $parts) : [];
 
-        return $index['method'] === 'FULLTEXT' && is_array($parts) && count($parts) === 1 && is_array($parts[0]) && is_string($parts[0]['column'])
-            ? [$parts[0]['column'], 'simple']
+        return $index['method'] === 'FULLTEXT' && $columns !== [] && array_filter($columns, 'is_string') === $columns
+            ? [array_values($columns), 'simple']
             : null;
     }
 

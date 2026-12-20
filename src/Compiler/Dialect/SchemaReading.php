@@ -46,11 +46,11 @@ interface SchemaReading
     public function rawIndex(array $index, string $table): ?string;
 
     /**
-     * The column and the language of a full-text index of ours (docs/search.md), or null: PostgreSQL GIN on
-     * to_tsvector('simple' | 'russian' | …, column), MySQL FULLTEXT of one column ('simple').
+     * The columns and the language of a full-text index of ours (docs/search.md), or null: PostgreSQL GIN on
+     * to_tsvector('simple' | 'russian' | …, column) or our document of several, MySQL FULLTEXT ('simple').
      *
      * @param array<string, mixed> $index a row of indexesSql()
-     * @return array{string, string}|null
+     * @return array{non-empty-list<string>, string}|null
      */
     public function fulltextColumn(array $index): ?array;
 
