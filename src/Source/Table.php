@@ -50,6 +50,17 @@ final class Table implements Source
     {
         $this->tableName = $name;
         $this->tableSchema = $schema;
+
+        // an enum is its type of the database where there is one (docs/ddl.md, Т1): <table>_<column>, unless read with its own
+        foreach ($columns as $column => $definition) {
+            $type = $definition->type;
+
+            if ($type->kind === \EugeneErg\Preparer\Schema\TypeKind::Enum && $type->raw === null && !$type->caseInsensitive) {
+                $columns[$column] = $definition->withType($type->named($name . '_' . $column, $schema));
+            }
+        }
+
+        /** @var TColumns $columns */
         $this->tableColumns = $columns;
     }
 

@@ -47,6 +47,8 @@ final readonly class ColumnType
         public ?ColumnType $element = null,
         /** Array of arrays: kept as PostgreSQL's own matrix — T[] of two dimensions, rows of one length. */
         public bool $matrix = false,
+        /** Enum: the schema of its type of the database (PostgreSQL's CREATE TYPE … AS ENUM; the name is $raw). */
+        public ?string $typeSchema = null,
     ) {
     }
 
@@ -209,6 +211,12 @@ final readonly class ColumnType
         }
 
         return new self(TypeKind::Enum, values: $values);
+    }
+
+    /** The enum's type of the database by name: read from the schema, or given by its table (<table>_<column>). */
+    public function named(string $name, ?string $schema = null): self
+    {
+        return $this->kind === TypeKind::Enum ? $this->with(raw: $name, typeSchema: $schema) : throw new InvalidArgumentException('Only an enum has a type of its own.');
     }
 
     /** JSON, normalized (jsonb, MySQL's JSON); $verbatim keeps the text as written (json, MySQL LONGTEXT + CHECK). */

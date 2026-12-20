@@ -52,6 +52,21 @@ interface Dialect extends SchemaReading
     /** What a range sorts by: PostgreSQL's order of ranges (docs/ranges.md). */
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string;
 
+    /**
+     * The types of the database a column needs: made before it, dropped after it — PostgreSQL's enum
+     * (docs/ddl.md, Т1); none elsewhere.
+     *
+     * @return array{create: list<string>, drop: list<string>}
+     */
+    public function columnTypes(\EugeneErg\Preparer\Schema\ColumnType $type): array;
+
+    /**
+     * A column moved to its enum of other values: statements to run before the ALTER TABLE of its other changes.
+     *
+     * @return list<string>
+     */
+    public function retypeEnum(string $table, string $column, \EugeneErg\Preparer\Schema\ColumnType $type): array;
+
     /** What an address sorts by, as PostgreSQL sorts inet (MySqlInet). */
     public function inetSort(string $inet): string;
 

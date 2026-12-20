@@ -211,7 +211,8 @@ final class PostgresDialect implements Dialect
             TypeKind::Macaddr => 'macaddr',
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
-            TypeKind::Enum => $type->caseInsensitive ? 'citext' : 'text', // the list is a CHECK; the order, array_position()
+            // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
+            TypeKind::Enum => self::nativeEnum($type) ? $this->enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
             TypeKind::Raw => (string) $type->raw,
         };
     }
@@ -244,6 +245,8 @@ final class PostgresDialect implements Dialect
                 . " + ROUND((EXTRACT(EPOCH FROM $sql) - (EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql)) * 2592000) * 1000000))",
             // a cidr as the inet of queries: one type meets the other
             TypeKind::Cidr => "CAST($sql AS inet)",
+            // an enum as text, as MySQL compares one: = 'other' is false, not an error
+            TypeKind::Enum => self::nativeEnum($type) ? "CAST($sql AS text)" : $sql,
             // int4range as the int8range of queries
             TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')) === 'int4range'
                 ? PostgresRanges::retyped($sql, 'int8range', 'bigint', 'int4range') : $sql,
@@ -275,6 +278,8 @@ final class PostgresDialect implements Dialect
                 ? PostgresRanges::retyped($sql, 'int4range', 'integer', 'int8range') : $sql,
             // through text, as a cidr is read: an address with bits past its mask fails (inet to cidr would drop them)
             TypeKind::Cidr => "CAST(CAST($sql AS text) AS cidr)",
+            // text is not assigned to an enum: cast
+            TypeKind::Enum => self::nativeEnum($type) ? "CAST(CAST($sql AS text) AS " . $this->enumType($type) . ')' : $sql,
             TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true) === 'int4multirange'
                 ? PostgresRanges::retypedMulti($sql, 'int4multirange', 'int4range', 'integer', 'int8multirange') : $sql,
             TypeKind::Array => match ($type->element?->kind) {
@@ -308,6 +313,7 @@ final class PostgresDialect implements Dialect
                 => sprintf('array_ndims(%1$s) = 2', $column) . ($type->length === null ? '' : sprintf(' AND array_length(%s, 1) <= %d', $column, $type->length)),
             $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Array => PostgresArrays::jsonCheck($column, $type),
             $type->kind === TypeKind::Array => sprintf('array_ndims(%1$s) <= 1', $column) . ($type->length === null ? '' : sprintf(' AND cardinality(%s) <= %d', $column, $type->length)),
+            $type->kind === TypeKind::Enum && self::nativeEnum($type) => null,
             $type->kind === TypeKind::Enum => sprintf('%s IN (%s)', $column, implode(', ', array_map($this->literal(...), $type->values))),
             $type->kind === TypeKind::Bytes && $type->length !== null
                 => sprintf('octet_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
@@ -572,6 +578,57 @@ final class PostgresDialect implements Dialect
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string
     {
         return $range;
+    }
+
+    /** Whether an enum is PostgreSQL's own type: not one of case insensitive values (citext and a CHECK). */
+    private static function nativeEnum(ColumnType $type): bool
+    {
+        return $type->kind === TypeKind::Enum && !$type->caseInsensitive;
+    }
+
+    private function enumType(ColumnType $type): string
+    {
+        $name = $type->raw ?? throw new \LogicException('An enum of no type name: a column of a table names it (docs/ddl.md, Т1).');
+
+        return ($type->typeSchema === null ? '' : $this->quote($type->typeSchema) . '.') . $this->quote($name);
+    }
+
+    /**
+     * The types a column needs made before it and dropped after it: an enum's (docs/ddl.md, Т1).
+     *
+     * @return array{create: list<string>, drop: list<string>}
+     */
+    public function columnTypes(ColumnType $type): array
+    {
+        if (!self::nativeEnum($type)) {
+            return ['create' => [], 'drop' => []];
+        }
+
+        $name = $this->enumType($type);
+
+        return [
+            'create' => ["CREATE TYPE $name AS ENUM (" . implode(', ', array_map($this->literal(...), $type->values)) . ')'],
+            'drop' => ["DROP TYPE IF EXISTS $name"],
+        ];
+    }
+
+    /**
+     * A column's enum of other values: a new type, the column moved to it by its text (a value no longer
+     * there fails), the old type dropped, the new one named as it.
+     *
+     * @return list<string> statements around ALTER TABLE: before it, its clause, after it
+     */
+    public function retypeEnum(string $table, string $column, ColumnType $type): array
+    {
+        $name = $type->raw ?? throw new \LogicException('An enum of no type name.');
+        $new = $type->named($name . '_new', $type->typeSchema);
+
+        return [
+            $this->columnTypes($new)['create'][0],
+            "ALTER TABLE $table ALTER COLUMN $column TYPE " . $this->enumType($new) . " USING CAST(CAST($column AS text) AS " . $this->enumType($new) . ')',
+            "DROP TYPE IF EXISTS {$this->enumType($type)}",
+            'ALTER TYPE ' . $this->enumType($new) . ' RENAME TO ' . $this->quote($name),
+        ];
     }
 
     public function inetSort(string $inet): string
