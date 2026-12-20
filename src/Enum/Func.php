@@ -102,6 +102,16 @@ enum Func: string
     case InetPlus = 'inet_plus';
     /** A figure from its WKB (hex) and SRID (docs/geometry.md). */
     case GeometryValue = 'geometry_value';
+    // figures (docs/geometry.md); the option: 'earth' (SRID 4326), 'plane', null — known when run
+    case GeoDistance = 'geo_distance';
+    case GeoSphereDistance = 'geo_sphere_distance';
+    case GeoArea = 'geo_area';
+    case GeoLength = 'geo_length';
+    case GeoContains = 'geo_contains';
+    case GeoIntersects = 'geo_intersects';
+    case GeoX = 'geo_x';
+    case GeoY = 'geo_y';
+    case GeoSrid = 'geo_srid';
     case InetDistance = 'inet_distance';
     case SetMask = 'set_mask';
     case SetHasAny = 'set_has_any';

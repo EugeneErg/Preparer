@@ -83,6 +83,7 @@ use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\InetType;
 use EugeneErg\Preparer\Type\MultiRangeType;
 use EugeneErg\Preparer\Type\RangeType;
@@ -1225,6 +1226,8 @@ final class Builder
             'network' => [1, 1], 'broadcast' => [1, 1], 'netmask' => [1, 1], 'hostmask' => [1, 1], 'set_masklen' => [2, 2],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
             'to_tsvector' => [1, null], 'websearch_to_tsquery' => [1, 2], 'ts_rank' => [2, 2], 'occurrences' => [2, 2],
+            'st_geomfromtext' => [1, 2], 'st_distance' => [2, 2], 'st_distancesphere' => [2, 2], 'st_area' => [1, 1], 'st_length' => [1, 1],
+            'st_contains' => [2, 2], 'st_within' => [2, 2], 'st_intersects' => [2, 2], 'st_x' => [1, 1], 'st_y' => [1, 1], 'st_srid' => [1, 1],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1248,6 +1251,35 @@ final class Builder
             }
 
             return new \EugeneErg\Preparer\Expression\Function\TextScore($query->search, 'rank', ...$vector->arguments->toArray());
+        }
+
+        // figures, by the standard's names (docs/geometry.md); ST_DistanceSphere is PostGIS's
+        if (str_starts_with($name, 'st_')) {
+            if ($name === 'st_geomfromtext') {
+                $srid = $arguments[1] ?? new Literal(0);
+
+                return $first instanceof Literal && is_string($first->value) && $srid instanceof Literal && is_int($srid->value)
+                    ? GeometryType::value(\EugeneErg\Preparer\Geometry::of($first->value, $srid->value))->expression
+                    : throw $this->error($node, "ST_GeomFromText('POINT(1 2)', 4326) takes its WKT and SRID as they are, known now (docs/geometry.md).");
+            }
+
+            $figure = fn (Expression $e): GeometryType => $e->sqlType() === SqlType::Geometry
+                ? new GeometryType($e)
+                : throw $this->error($node, strtoupper($name) . ' takes figures: a column of them or ST_GeomFromText(…) (docs/geometry.md).');
+            $a = $figure($first);
+
+            return match ($name) {
+                'st_distance' => $a->distance($figure($arguments[1]))->expression,
+                'st_distancesphere' => $a->sphereDistance($figure($arguments[1]))->expression,
+                'st_area' => $a->area()->expression,
+                'st_length' => $a->length()->expression,
+                'st_contains' => $a->contains($figure($arguments[1]))->expression,
+                'st_within' => $a->within($figure($arguments[1]))->expression,
+                'st_intersects' => $a->intersects($figure($arguments[1]))->expression,
+                'st_x' => $a->x()->expression,
+                'st_y' => $a->y()->expression,
+                default => $a->srid()->expression,
+            };
         }
 
         if ($name === 'occurrences') {

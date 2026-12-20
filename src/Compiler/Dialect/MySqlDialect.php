@@ -714,6 +714,26 @@ final class MySqlDialect implements Dialect
             return MySqlInet::call($fn, $args, self::fail(...));
         }
 
+        // figures (docs/geometry.md): MySQL measures by the SRID itself — metres on the Earth
+        if (str_starts_with($fn->value, 'geo_')) {
+            return match ($fn) {
+                Func::GeoDistance => "ST_Distance($a, $b)",
+                // the radius PostGIS takes for its sphere; MySQL's own default differs by 20 m
+                Func::GeoSphereDistance => $option === 'plane'
+                    ? throw new PlacementException(PlacementError::FeatureNotSupported, 'sphereDistance() is on the Earth: SRID 4326 (docs/geometry.md).')
+                    : "ST_Distance_Sphere($a, $b, 6371008.7714)",
+                Func::GeoArea => "ST_Area($a)",
+                Func::GeoLength => "ST_Length($a)",
+                Func::GeoContains => "ST_Contains($a, $b)",
+                Func::GeoIntersects => "ST_Intersects($a, $b)",
+                // x before y: on the Earth ST_X is the latitude; with the SRID set to 0 the stored order shows
+                Func::GeoX => "ST_X(ST_SRID($a, 0))",
+                Func::GeoY => "ST_Y(ST_SRID($a, 0))",
+                Func::GeoSrid => "ST_SRID($a)",
+                default => throw new \LogicException('Not a function of figures: ' . $fn->value),
+            };
+        }
+
         if (str_starts_with($fn->value, 'set_')) {
             [$a, $b] = array_pad($args, 2, 'NULL');
 

@@ -325,6 +325,48 @@ final class PostgresDialect implements Dialect
         return $rank ? "COALESCE(ts_rank($vector, ($query)), 0)" : "($vector @@ ($query) AND $vector IS NOT NULL)";
     }
 
+    /**
+     * A function of figures (docs/geometry.md). On the Earth (SRID 4326) PostGIS's geometry measures degrees on
+     * a plane: geography measures metres on the ellipsoid, with edges along the Earth, as MySQL does. Where
+     * the SRID is known only when run, both, by ST_SRID.
+     *
+     * @param list<string> $args
+     */
+    private function geo(Func $fn, ?string $option, array $args): string
+    {
+        [$a, $b] = array_pad($args, 2, 'NULL');
+        $g = static fn (string $x): string => "CAST($x AS geography)";
+        $earth = match ($fn) {
+            Func::GeoDistance => "ST_Distance({$g($a)}, {$g($b)})",
+            // a sphere of the radius MySQL is given too: the same to a millimetre
+            Func::GeoSphereDistance => "ST_Distance({$g($a)}, {$g($b)}, false)",
+            Func::GeoArea => "ST_Area({$g($a)})",
+            Func::GeoLength => "ST_Length({$g($a)})",
+            // ST_Contains has no geography: covered, and not by the boundary alone — the boundary is no inside
+            Func::GeoContains => "(ST_Covers({$g($a)}, {$g($b)}) AND NOT ST_Covers({$g("ST_Boundary($a)")}, {$g($b)}))",
+            Func::GeoIntersects => "ST_Intersects({$g($a)}, {$g($b)})",
+            default => null,
+        };
+        $plane = match ($fn) {
+            Func::GeoDistance => "ST_Distance($a, $b)",
+            Func::GeoSphereDistance => null,
+            Func::GeoArea => "ST_Area($a)",
+            Func::GeoLength => "ST_Length($a)",
+            Func::GeoContains => "ST_Contains($a, $b)",
+            Func::GeoIntersects => "ST_Intersects($a, $b)",
+            Func::GeoX => "ST_X($a)",
+            Func::GeoY => "ST_Y($a)",
+            Func::GeoSrid => "ST_SRID($a)",
+            default => throw new \LogicException('Not a function of figures: ' . $fn->value),
+        };
+
+        return match (true) {
+            $earth === null || $option === 'plane' => $plane ?? throw new PlacementException(PlacementError::FeatureNotSupported, 'sphereDistance() is on the Earth: SRID 4326 (docs/geometry.md).'),
+            $option === 'earth' || $plane === null => $earth,
+            default => "CASE WHEN ST_SRID($a) = 4326 THEN $earth ELSE $plane END",
+        };
+    }
+
     public function spatialIndex(string $name, string $table, string $column, bool $nullable): string
     {
         return 'CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gist (' . $this->quote($column) . ')';
@@ -603,6 +645,10 @@ final class PostgresDialect implements Dialect
                 Func::SetCount => "bit_count(CAST($a AS bit(64)))",
                 default => throw new \LogicException('Not a set function: ' . $fn->value),
             };
+        }
+
+        if (str_starts_with($fn->value, 'geo_')) {
+            return $this->geo($fn, $option, $args);
         }
 
         if (str_starts_with($fn->value, 'inet_')) {

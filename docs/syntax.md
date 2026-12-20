@@ -54,6 +54,7 @@ $q = Sql::select("
 | `random()` | случайное число | `Sql::random()` |
 | `to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -собака')` | полнотекстовый поиск (docs/search.md); конфигурация обязательна: `'simple'` или язык PostgreSQL (`'russian'`) | `$t->body->search('…'[, 'russian'])` |
 | `occurrences(body, 'кот')`; `ts_rank(to_tsvector('simple', body), websearch_to_tsquery('simple', 'кот'))` | сколько раз слова запроса в тексте (наше имя); ранг PostgreSQL | `occurrences()`, `searchRank()` |
+| `ST_Distance(at, ST_GeomFromText('POINT(1 2)', 4326))`, `ST_Area`, `ST_Contains`… | фигуры по стандарту SQL/MM (docs/geometry.md) | `distance()`, `area()`, `contains()`… |
 | `x.col` как целый элемент списка | колонка называется `col`, как в SQL | — |
 
 Одно имя для двух источников одного запроса — ошибка: различайте их через `AS`.
