@@ -69,7 +69,19 @@ final class MySqlDialect implements Dialect
 
     public function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string
     {
-        return MySqlArrays::sort($array, $of);
+        return MySqlArrays::sort($array, self::noMatrix($of));
+    }
+
+    /** PostgreSQL's matrix is its own: MySQL has no arrays but JSON (docs/arrays.md). */
+    private static function noMatrix(\EugeneErg\Preparer\Expression\ArrayOf $of): \EugeneErg\Preparer\Expression\ArrayOf
+    {
+        for ($o = $of; $o !== null; $o = $o->nested() ? $o->inner() : null) {
+            if ($o->matrix) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, 'A matrix is PostgreSQL\'s own: MySQL keeps arrays of arrays as JSON (docs/arrays.md).');
+            }
+        }
+
+        return $of;
     }
 
     /**
@@ -83,7 +95,7 @@ final class MySqlDialect implements Dialect
 
     public function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string
     {
-        return MySqlArrays::unnest($arrays, $of, $alias, $values, $ordinality);
+        return MySqlArrays::unnest($arrays, array_map(self::noMatrix(...), $of), $alias, $values, $ordinality);
     }
 
     public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string
@@ -93,7 +105,7 @@ final class MySqlDialect implements Dialect
 
     public function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string
     {
-        return MySqlArrays::value($elements, $of);
+        return MySqlArrays::value($elements, self::noMatrix($of));
     }
 
     public function supportsLateral(): bool
@@ -200,7 +212,9 @@ final class MySqlDialect implements Dialect
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
             TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
-            TypeKind::Array => 'JSON', // a JSON array; its elements kept by a CHECK of ours (typeCheck)
+            TypeKind::Array => $type->matrix
+                ? throw new PlacementException(PlacementError::FeatureNotSupported, 'A matrix is PostgreSQL\'s own: in MySQL an array of arrays is Column::array(Column::array(…)) (docs/arrays.md).')
+                : 'JSON', // a JSON array; its elements kept by a CHECK of ours (typeCheck)
             TypeKind::Uuid => 'CHAR(36) COLLATE utf8mb4_0900_as_ci', // PostgreSQL reads 'A1…' and 'a1…' as one uuid
             TypeKind::Bytes => match (true) {
                 $type->length === null => 'LONGBLOB',
@@ -457,7 +471,8 @@ final class MySqlDialect implements Dialect
         if (str_starts_with($fn->value, 'array_')) {
             $parts = explode('|', (string) $option);
             [$type, $decimal] = \EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[0]);
-            $of = \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]);
+            $of = self::noMatrix(\EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]));
+            self::noMatrix(\EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]));
 
             if ($of->nested()) {
                 return MySqlArrays::nested($fn, $of, $args, self::fail(...));
@@ -547,7 +562,7 @@ final class MySqlDialect implements Dialect
 
     public function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string
     {
-        return MySqlArrays::aggregate($value, $order, $of, $filter);
+        return MySqlArrays::aggregate($value, $order, self::noMatrix($of), $filter);
     }
 
     /** A boolean is 0 or 1 here: all true is the least of them, any true the greatest. */

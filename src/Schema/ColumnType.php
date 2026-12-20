@@ -45,6 +45,8 @@ final readonly class ColumnType
         public bool $verbatim = false,
         /** Array: the type of its elements; $length is then the most elements, null — no limit. */
         public ?ColumnType $element = null,
+        /** Array of arrays: kept as PostgreSQL's own matrix — T[] of two dimensions, rows of one length. */
+        public bool $matrix = false,
     ) {
     }
 
@@ -243,6 +245,22 @@ final readonly class ColumnType
         }
 
         return new self(TypeKind::Array, length: $max, element: $element);
+    }
+
+    /**
+     * An array of arrays kept as PostgreSQL's matrix (docs/arrays.md): T[] of two dimensions, as tables not
+     * made by us may hold. Read, it is an array of arrays; written, its rows must be of one length, none
+     * NULL or empty. $rows: the most rows. PostgreSQL only.
+     */
+    public static function matrix(self $element, ?int $rows = null): self
+    {
+        if ($element->kind === TypeKind::Array) {
+            throw new InvalidArgumentException('A matrix holds values, not arrays: of two dimensions, for now (docs/arrays.md).');
+        }
+
+        $array = self::array(self::array($element), $rows);
+
+        return new self(TypeKind::Array, length: $array->length, element: $array->element, matrix: true);
     }
 
     /** $length bits, 1…64: an integer in PHP and in queries. */

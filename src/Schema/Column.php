@@ -245,6 +245,20 @@ final readonly class Column
         return new self(ColumnType::array($element->type, $max));
     }
 
+    /**
+     * PostgreSQL's matrix, an array of arrays as such a table keeps it (docs/arrays.md):
+     * Column::matrix(Column::integer()) for a column integer[] holding {{1,2},{3,4}}.
+     *
+     * @template E of AbstractType
+     * @param self<E> $element
+     * @return self<\EugeneErg\Preparer\Type\ArrayType<\EugeneErg\Preparer\Type\ArrayType<E>>>
+     */
+    public static function matrix(self $element, ?int $rows = null): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\ArrayType<\EugeneErg\Preparer\Type\ArrayType<E>>> */
+        return new self(ColumnType::matrix($element->type, $rows));
+    }
+
     /** @return self<MonthsType> an interval of whole months: INTERVAL YEAR TO MONTH */
     public static function months(): self
     {

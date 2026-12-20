@@ -426,6 +426,86 @@ abstract class ArraysResultsTestCase extends TestCase
             ->select(['m' => $m->m->equals($other->m), 'n' => $m->n->equals($other->n)])));
     }
 
+    /** PostgreSQL's matrix (docs/arrays.md): an array of arrays as T[] of two dimensions keeps it. */
+    public function testMatrix(): void
+    {
+        $m = new Table('a_matrix', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'g' => Column::matrix(Column::integer(), rows: 3)->nullable(),
+            'j' => Column::array(Column::array(Column::integer()))->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$m], ifExists: true));
+
+        if ($this->pdo?->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'pgsql') {
+            $this->expectException(\EugeneErg\Preparer\Exception\PlacementException::class);
+            $this->db()->execute(new CreateTable($m));
+
+            return;
+        }
+
+        $this->db()->execute(new CreateTable($m));
+        $this->db()->execute(new InsertQuery($m, new Values(
+            ['id' => 1, 'g' => [[1, 2], [3, null]], 'j' => [[5], [6, 7]]],
+            ['id' => 2, 'g' => [], 'j' => null],
+        )));
+        // a matrix of a table not made by us, numbered from 0
+        $this->db()->execute(Sql::statement("INSERT INTO a_matrix (id, g) VALUES (3, '[0:1][5:6]={{7,8},{9,10}}')"));
+
+        self::assertSame([
+            ['g' => [[1, 2], [3, null]]], ['g' => []], ['g' => [[7, 8], [9, 10]]],
+        ], $this->db()->fetchAll((new SelectQuery())->from($m)->orderBy($m->id)->select(['g' => $m->g])));
+
+        $row = $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(3))->select([
+            'row' => $m->g->at(2), 'cell' => $m->g->at(2)->at(1), 'count' => $m->g->count(), 'width' => $m->g->at(1)->count(),
+            'trim' => $m->g->trim(1), 'concat' => $m->g->concat([[11]]), 'with' => $m->g->with(1, [0]),
+            'equal' => $m->g->equals([[7, 8], [9, 10]]), 'unequal' => $m->g->equals([[7, 8]]),
+        ]))[0] ?? [];
+        self::assertSame([
+            'row' => [9, 10], 'cell' => 9, 'count' => 2, 'width' => 2, 'trim' => [[7, 8]],
+            // what may break the rows' one length is the standard's array of arrays
+            'concat' => [[7, 8], [9, 10], [11]], 'with' => [[0], [9, 10]],
+            'equal' => true, 'unequal' => false,
+        ], $row);
+
+        $rows = Unnest::of($m->g);
+        self::assertSame([['v' => [7, 8], 'n' => 1], ['v' => [9, 10], 'n' => 2]], $this->db()->fetchAll(
+            (new SelectQuery())->from($m)->from($rows)->where($m->id->equals(3))->orderBy($rows->ordinality())->select(['v' => $rows->value(), 'n' => $rows->ordinality()]),
+        ));
+
+        // between a matrix and the standard's array of arrays: converted both ways, the matrix's rules checked
+        $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['j' => $m->g])->where($m->id->equals(3)));
+        $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['g' => $m->j->concat([[1, 2]])])->where($m->id->equals(3)));
+        self::assertSame([['g' => [[7, 8], [9, 10], [1, 2]], 'j' => [[7, 8], [9, 10]]]], $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(3))->select(['g' => $m->g, 'j' => $m->j])));
+
+        foreach ([[[1], [2, 3]], [[1], []]] as $bad) {
+            try {
+                $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['g' => Sql::array(...array_map(static fn (array $r) => Sql::array(...$r), $bad))->concat([])])->where($m->id->equals(1)));
+                self::fail('Not a matrix went in: ' . json_encode($bad));
+            } catch (QueryException $e) {
+                self::assertStringContainsString('not a matrix', $e->getMessage());
+            }
+        }
+
+        try {
+            $this->db()->execute(new InsertQuery($m, new Values(['id' => 4, 'g' => [[1], [2, 3]], 'j' => null])));
+            self::fail('Rows of two lengths went in.');
+        } catch (\InvalidArgumentException) {
+        }
+
+        // one dimension in a column declared a matrix (a table without our CHECK): no matrix
+        $read = $this->db()->schema()->table('a_matrix')?->getColumns() ?? [];
+        self::assertSame([true, 3, TypeKind::Integer], [$read['g']->type->matrix ?? null, $read['g']->type->length ?? null, $read['g']->type->element?->element?->kind]);
+        $this->pdo->exec('ALTER TABLE a_matrix DROP CONSTRAINT a_matrix_g_type');
+        $this->db()->execute(Sql::statement("INSERT INTO a_matrix (id, g) VALUES (5, '{1,2}')"));
+
+        try {
+            $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(5))->select(['c' => $m->g->count()]));
+            self::fail('A one-dimensional array was counted as a matrix.');
+        } catch (QueryException $e) {
+            self::assertStringContainsString('not a matrix', $e->getMessage());
+        }
+    }
+
     public function testNested(): void
     {
         $n = new Table('a_nested', columns: [

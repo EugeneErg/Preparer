@@ -31,7 +31,7 @@ final readonly class ArrayValue extends FunctionCall
         $of ??= ArrayOf::ofValues($values, $strict);
         $type = $of->elementType();
 
-        return new self($of->unlimited(), ...array_map(
+        return self::fitted($of->unlimited(), ...array_map(
             static fn (mixed $value): Expression => match (true) {
                 $value instanceof Expression => $value,
                 is_array($value) && $of->nested() => self::ofList($value, $of->inner(), $strict),
@@ -47,7 +47,7 @@ final readonly class ArrayValue extends FunctionCall
     /** The same elements held as $of says: PHP values of a column's type, down into inner arrays. */
     public function retyped(ArrayOf $of): self
     {
-        return new self($of, ...array_map(
+        return self::fitted($of, ...array_map(
             static fn (Expression $e): Expression => match (true) {
                 $e instanceof self && $of->nested() => $e->retyped($of->inner()),
                 $e instanceof Literal && !$of->nested() => new Literal($e->value, $of->elementType()),
@@ -55,6 +55,37 @@ final readonly class ArrayValue extends FunctionCall
             },
             $this->arguments->toArray(),
         ));
+    }
+
+    /**
+     * A matrix's rows are of one length, none NULL or empty: rows written as values are checked here; a row
+     * that is an expression makes the value an array of arrays of the standard, checked when it is written.
+     */
+    private static function fitted(ArrayOf $of, Expression ...$elements): self
+    {
+        if (!$of->matrix) {
+            return new self($of, ...$elements);
+        }
+
+        $lengths = [];
+
+        foreach ($elements as $row) {
+            if ($row instanceof Literal && $row->value === null) {
+                throw new \InvalidArgumentException('A row of a matrix is not NULL (docs/arrays.md).');
+            }
+
+            if (!$row instanceof self) {
+                return new self($of->free(), ...$elements);
+            }
+
+            $lengths[count($row->arguments->toArray())] = true;
+        }
+
+        if (isset($lengths[0]) || count($lengths) > 1) {
+            throw new \InvalidArgumentException('The rows of a matrix are of one length, none empty (docs/arrays.md).');
+        }
+
+        return new self($of, ...$elements);
     }
 
     public function sqlType(): SqlType

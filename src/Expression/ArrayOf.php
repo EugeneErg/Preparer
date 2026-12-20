@@ -27,7 +27,15 @@ final readonly class ArrayOf
         public ColumnType $element,
         /** The most elements (ARRAY[n]); null — no limit. */
         public ?int $max = null,
+        /** An array of arrays kept as PostgreSQL's matrix (docs/arrays.md): its operations go on it as it is. */
+        public bool $matrix = false,
     ) {
+    }
+
+    /** The same array as an array of arrays of the standard: what a matrix becomes where it may stop being one. */
+    public function free(): self
+    {
+        return new self($this->element, $this->max);
     }
 
     public function elementType(): SqlType
@@ -38,12 +46,12 @@ final readonly class ArrayOf
     /** The same elements without a limit: what an operation on an array gives. */
     public function unlimited(): self
     {
-        return new self($this->element);
+        return new self($this->element, matrix: $this->matrix);
     }
 
     public static function ofColumn(ColumnType $type): ?self
     {
-        return $type->kind === TypeKind::Array && $type->element !== null ? new self($type->element, $type->length) : null;
+        return $type->kind === TypeKind::Array && $type->element !== null ? new self($type->element, $type->length, $type->matrix) : null;
     }
 
     /** What an expression of an array holds; null when it is not one, or nothing says (a column without a type). */
@@ -163,7 +171,7 @@ final readonly class ArrayOf
         $e = $this->element;
 
         return $this->nested()
-            ? 'array<' . $this->inner()->option() . '>'
+            ? ($this->matrix ? 'matrix<' : 'array<') . $this->inner()->option() . '>'
             : $this->elementType()->value . match (true) {
                 $e->kind === TypeKind::Decimal => sprintf('(%d,%d)', $e->precision, $e->scale),
                 $e->kind === TypeKind::DateTime && $e->timeZone => '(tz)', // a moment, not a wall-clock time
@@ -174,8 +182,8 @@ final readonly class ArrayOf
     /** The array an option describes: its elements of the widest type of their kind, a decimal's digits kept. */
     public static function parse(string $option): self
     {
-        if (preg_match('/^array<(.+)>$/', $option, $m) === 1) {
-            return new self(ColumnType::array(self::parse($m[1])->element));
+        if (preg_match('/^(array|matrix)<(.+)>$/', $option, $m) === 1) {
+            return new self(ColumnType::array(self::parse($m[2])->element), matrix: $m[1] === 'matrix');
         }
 
         if (preg_match('/^(\w+)(?:\((\d+),(\d+)\)|(\(tz\)))?$/', $option, $m) !== 1) {
