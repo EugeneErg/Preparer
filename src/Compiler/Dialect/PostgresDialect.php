@@ -231,7 +231,12 @@ final class PostgresDialect implements Dialect
             TypeKind::Interval => "(CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS numeric) * " . self::SHIFT
                 . " + ROUND((EXTRACT(EPOCH FROM $sql) - (EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql)) * 2592000) * 1000000))",
             // uuid[] is text[] in queries, as a uuid is a string: compared and joined with strings
-            TypeKind::Array => $type->element?->kind === TypeKind::Uuid ? "CAST($sql AS text[])" : $sql,
+            TypeKind::Array => match ($type->element?->kind) {
+                TypeKind::Uuid => "CAST($sql AS text[])",
+                // a time of day as text: 03:04:05, with six digits when it keeps them — as MySQL's
+                TypeKind::Time => PostgresArrays::timeText($sql, (int) $type->element->fraction),
+                default => $sql,
+            },
             default => $sql,
         };
     }
@@ -244,7 +249,11 @@ final class PostgresDialect implements Dialect
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
             TypeKind::Interval => '(' . self::intervalMonths($sql) . " * INTERVAL '1 month' + " . self::intervalTime($sql) . " * INTERVAL '1 microsecond')",
-            TypeKind::Array => $type->element?->kind === TypeKind::Uuid ? "CAST($sql AS uuid[])" : $sql,
+            TypeKind::Array => match ($type->element?->kind) {
+                TypeKind::Uuid => "CAST($sql AS uuid[])",
+                TypeKind::Time => sprintf('CAST(%s AS time(%d)[])', $sql, $type->element->fraction),
+                default => $sql,
+            },
             default => $sql,
         };
     }

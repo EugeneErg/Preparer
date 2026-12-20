@@ -277,7 +277,8 @@ final readonly class ArrayType extends AbstractType
         // a uuid is small hex digits and dashes in their places: ordered alike by every collation
         $leaf = $this->elements()->leaf();
 
-        if ($leaf->sqlType() === SqlType::String && $leaf->kind !== \EugeneErg\Preparer\Schema\TypeKind::Uuid) {
+        // a time of day too: 03:04:05 — digits in their places
+        if ($leaf->sqlType() === SqlType::String && !in_array($leaf->kind, [\EugeneErg\Preparer\Schema\TypeKind::Uuid, \EugeneErg\Preparer\Schema\TypeKind::Time], true)) {
             throw new InvalidArgumentException('Arrays of strings have no < and >: the order of strings is each database\'s collation (docs/functions.md).');
         }
 

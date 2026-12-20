@@ -1302,6 +1302,7 @@ final class Builder
                 'timestamp' => ColumnType::dateTime(),
                 'timestamp with time zone' => ColumnType::dateTime(timeZone: true),
                 'uuid' => ColumnType::uuid(),
+                'time' => ColumnType::time(),
                 default => throw $this->error($node, 'An array holds, for now, numbers, strings, booleans, dates, timestamps and uuids (docs/arrays.md).'),
             };
 
