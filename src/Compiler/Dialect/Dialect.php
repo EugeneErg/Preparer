@@ -94,6 +94,12 @@ interface Dialect extends SchemaReading
 
     // ---- DDL (docs/ddl.md): spelled here; what a dialect cannot do even by emulation it refuses (E15)
 
+    /**
+     * A JSON text known when the query is built, $value its SQL: cast to JSON that keeps its numbers
+     * as written, where the database would round them (MySQL: docs/functions.md, JSON numbers).
+     */
+    public function exactJson(string $value, string $text): string;
+
     /** A value written into the text: DDL takes no parameters. Strings quoted and escaped for this dialect. */
     public function literal(int|float|string|bool|null $value): string;
 

@@ -574,6 +574,29 @@ abstract class FunctionsResultsTestCase extends TestCase
         return $value instanceof DateInterval ? $value->format('%RP%yY%mM%dDT%hH%iM%sS') . ($value->f > 0 ? sprintf('.%06d', (int) round($value->f * 1_000_000)) : '') : '?';
     }
 
+    #[TestDox('A JSON text written by the query keeps its numbers as written: MySQL would read 1.50 as 1.5 and cut 3.14159… to 16 digits; one MySQL cannot keep fails (E15)')]
+    public function testExactJsonNumbers(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $t = new \EugeneErg\Preparer\Source\Table('f_exact', columns: ['id' => Column::integer()->primaryKey(), 'j' => Column::json()->nullable()]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $doc = '{"a": 1.50, "b": 0.1, "c": 3.141592653589793238462643, "d": 12345678901234567890.5, "e": 9223372036854775807, "f": 99999999999999999999, "g": 1e3, "h": [1, -2.50e-2, {"x y": 1.0}], "k": 1, "k": 7.25}';
+        $db->execute(new InsertQuery($t, new Values(['id' => 1, 'j' => $doc])));
+        $db->execute(Sql::statement("INSERT INTO {$t} (id, j) VALUES (2, CAST('[0.30000000000000004, 2.0]' AS jsonb))"));
+
+        $want = '{"a": 1.50, "b": 0.1, "c": 3.141592653589793238462643, "d": 12345678901234567890.5, "e": 9223372036854775807, "f": 99999999999999999999, "g": 1000, "h": [1, -0.0250, {"x y": 1.0}], "k": 7.25}';
+        self::assertSame([['j' => $want, 'c' => '3.141592653589793238462643'], ['j' => '[0.30000000000000004, 2.0]', 'c' => null]], $db->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'j' => $t->j, 'c' => $t->j->get('c')->number(),
+        ])));
+        self::assertSame([['j' => '{"p": 1.0}']], $db->fetchAll((new SelectQuery())->select(['j' => Sql::json(['p' => 1.0])])));
+
+        if (($this->pdo ?? throw new \LogicException('No connection.'))->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $this->expectException(\EugeneErg\Preparer\Exception\PlacementException::class);
+            $db->fetchAll(Sql::select("SELECT CAST('1.5e-40' AS jsonb) AS j"));
+        }
+    }
+
     #[TestDox('JSON as PostgreSQL reads it: -> by keys and indexes, jsonb_typeof, ::numeric and ::boolean of a value of that kind')]
     public function testJson(): void
     {
