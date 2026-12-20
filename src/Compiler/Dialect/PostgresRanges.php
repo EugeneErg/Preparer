@@ -77,6 +77,13 @@ final class PostgresRanges
             Func::RangeLowerEndless => "lower_inf($a)",
             Func::RangeUpperEndless => "upper_inf($a)",
             Func::RangeIsEmpty => "isempty($a)",
+            Func::RangeBefore => "($a << $b)",
+            Func::RangeAdjacent => "($a -|- $b)",
+            Func::RangeEndsNotAfter => "($a &< $b)",
+            Func::RangeStartsNotBefore => "($a &> $b)",
+            Func::RangeUnion => "($a + $b)",
+            Func::RangeIntersect => "($a * $b)",
+            Func::RangeMinus => "($a - $b)",
             default => throw new \LogicException('Not a range function: ' . $fn->value),
         };
     }

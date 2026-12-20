@@ -556,7 +556,7 @@ final class SqlGrammar
                 'compare',
                 Peg::ref('access'),
                 Peg::optional(Peg::choice(
-                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('@>|<@|&&|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
+                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('@>|<@|&&|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
                     // IS JSON [VALUE | OBJECT | ARRAY | SCALAR] of the standard
                     Peg::seq(

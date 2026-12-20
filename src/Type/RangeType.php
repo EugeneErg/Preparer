@@ -87,6 +87,66 @@ final readonly class RangeType extends AbstractType
         return new BooleanType(new Call(Func::RangeOverlaps, SqlType::Boolean, $this->ends()->option(), $this->expression, $this->other($other)->expression));
     }
 
+    /** Whether every value of the range is before every value of $other: range << other. Empty ranges are neither. */
+    public function before(self|Range $other): BooleanType
+    {
+        return $this->test(Func::RangeBefore, $this, $this->other($other));
+    }
+
+    /** Whether every value of the range is after every value of $other: range >> other. */
+    public function after(self|Range $other): BooleanType
+    {
+        return $this->test(Func::RangeBefore, $this->other($other), $this);
+    }
+
+    /** Whether the ranges meet with no gap and no value in common: range -|- other. */
+    public function adjacent(self|Range $other): BooleanType
+    {
+        return $this->test(Func::RangeAdjacent, $this, $this->other($other));
+    }
+
+    /** Whether the range goes no further right than $other: range &< other. */
+    public function endsNotAfter(self|Range $other): BooleanType
+    {
+        return $this->test(Func::RangeEndsNotAfter, $this, $this->other($other));
+    }
+
+    /** Whether the range goes no further left than $other: range &> other. */
+    public function startsNotBefore(self|Range $other): BooleanType
+    {
+        return $this->test(Func::RangeStartsNotBefore, $this, $this->other($other));
+    }
+
+    /**
+     * The values of both: range + other. Ranges with a gap between them fail — the answer is not one range.
+     *
+     * @return self<T>
+     */
+    public function union(self|Range $other): self
+    {
+        return $this->made(Func::RangeUnion, $other);
+    }
+
+    /**
+     * The values in both: range * other; empty when none.
+     *
+     * @return self<T>
+     */
+    public function intersect(self|Range $other): self
+    {
+        return $this->made(Func::RangeIntersect, $other);
+    }
+
+    /**
+     * The values not in $other: range - other. Taking out the middle fails — two ranges are left.
+     *
+     * @return self<T>
+     */
+    public function minus(self|Range $other): self
+    {
+        return $this->made(Func::RangeMinus, $other);
+    }
+
     /**
      * The lower end; NULL for no end or an empty range.
      *
@@ -147,6 +207,21 @@ final readonly class RangeType extends AbstractType
     private function flag(Func $fn): BooleanType
     {
         return new BooleanType(new Call($fn, SqlType::Boolean, $this->ends()->option(), $this->expression));
+    }
+
+    /** @param self<AbstractType> $a @param self<AbstractType> $b */
+    private function test(Func $fn, self $a, self $b): BooleanType
+    {
+        return new BooleanType(new Call($fn, SqlType::Boolean, $this->ends()->option(), $a->expression, $b->expression));
+    }
+
+    /** @return self<T> */
+    private function made(Func $fn, self|Range $other): self
+    {
+        $of = $this->ends();
+
+        /** @var self<T> */
+        return new self(new RangeCall($fn, $of, $of->option(), $this->expression, $this->other($other)->expression));
     }
 
     /** @return self<AbstractType> */
