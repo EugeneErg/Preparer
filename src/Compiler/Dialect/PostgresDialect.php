@@ -431,6 +431,7 @@ final class PostgresDialect implements Dialect
             Func::JsonBool => "CAST($a AS boolean)",
             Func::JsonValue => $this->jsonValue($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
             Func::JsonExists => $this->jsonExists($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
+            Func::JsonQuery => $this->jsonQuery($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
             Func::IsJson => "$a IS JSON " . strtoupper((string) $option),
             Func::JsonKind => "jsonb_typeof($a)",
             // round(double, n) does not exist: by numeric, which rounds halves away from zero as MySQL's DECIMAL does
@@ -610,6 +611,27 @@ final class PostgresDialect implements Dialect
     }
 
     /**
+     * JSON_QUERY: the items of the path, one or wrapped (JsonWrapper); none — NULL.
+     *
+     * @param list<string> $steps
+     * @param list<SqlType> $types
+     * @param array{strict: bool, wrapper?: string, null?: bool} $option
+     */
+    private function jsonQuery(string $json, array $steps, array $types, array $option): string
+    {
+        $null = (bool) ($option['null'] ?? false);
+        $items = 'json.items';
+        $count = "jsonb_array_length($items)";
+        $item = "($items -> 0)";
+
+        return "(SELECT CASE WHEN $count IS NULL OR $count = 0 THEN NULL " . match ($option['wrapper'] ?? 'without') {
+            'unconditional' => "ELSE $items",
+            'conditional' => "WHEN $count = 1 AND jsonb_typeof($item) IN ('object', 'array') THEN $item ELSE $items",
+            default => "WHEN $count > 1 THEN " . ($null ? 'NULL' : "to_jsonb(CAST('JSON_QUERY: ' || $count || ' items, one expected: a wrapper puts them in an array' AS numeric))") . " ELSE $item",
+        } . ' END FROM (SELECT ' . self::jsonItems($json, $steps, $types, $option['strict'], $null) . ' AS items) AS json)';
+    }
+
+    /**
      * JSON_VALUE: one scalar, converted as the standard casts it; anything else fails, or is NULL ON ERROR.
      * A subquery reads the items once; each reason to fail reads the value, so it is not folded ahead of its WHEN.
      *
@@ -662,10 +684,10 @@ final class PostgresDialect implements Dialect
         return "jsonb_array_length(" . self::jsonItems($json, $steps, $types, $option['strict'], true) . ') > 0';
     }
 
-    /** @return array{strict: bool, type?: string, null?: bool} */
+    /** @return array{strict: bool, type?: string, null?: bool, wrapper?: string} */
     private static function jsonOption(?string $option): array
     {
-        /** @var array{strict: bool, type?: string, null?: bool} */
+        /** @var array{strict: bool, type?: string, null?: bool, wrapper?: string} */
         return json_decode((string) $option, true, flags: JSON_THROW_ON_ERROR);
     }
 

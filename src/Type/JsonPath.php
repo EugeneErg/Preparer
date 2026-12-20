@@ -56,6 +56,17 @@ final readonly class JsonPath
         };
     }
 
+    /**
+     * JSON_QUERY(json, path wrapper ERROR | NULL ON ERROR): the part of JSON the path finds. Without a wrapper —
+     * the one item (an object, an array, a scalar, JSON null), more than one fails; WITH (UNCONDITIONAL)
+     * WRAPPER — all the items in an array; WITH CONDITIONAL WRAPPER — one object or array as it is, else in
+     * an array. Nothing found is NULL. Errors fail, or are NULL with $nullOnError.
+     */
+    public function query(\EugeneErg\Preparer\Enum\JsonWrapper $wrapper = \EugeneErg\Preparer\Enum\JsonWrapper::Without, bool $nullOnError = false): JsonType
+    {
+        return new JsonType($this->call(Func::JsonQuery, SqlType::Json, ['wrapper' => $wrapper->value, 'null' => $nullOnError]));
+    }
+
     /** JSON_EXISTS(json, path): whether the path finds anything; FALSE ON ERROR (a strict path that fails). */
     public function exists(): BooleanType
     {

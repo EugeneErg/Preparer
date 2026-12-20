@@ -641,6 +641,21 @@ final class SqlGrammar
                     Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:null|error|default\\b.*?)\\s+on\\s+error\\b', 'i')))),
                     self::sym(')'),
                 ),
+                // JSON_QUERY(json, 'path' [WITH [CONDITIONAL | UNCONDITIONAL] [ARRAY] WRAPPER | WITHOUT [ARRAY] WRAPPER]
+                // [KEEP QUOTES] [NULL ON EMPTY] ERROR | NULL ON ERROR)
+                Peg::node(
+                    'jsonQuery',
+                    self::ws(Peg::token('function', Peg::pattern('json_query(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::ref('expr'),
+                    self::sym(','),
+                    self::ws(Peg::token('path', Peg::pattern("'(?<value>(?:[^']|'')*+)'"))),
+                    Peg::optional(self::ws(Peg::token('wrapper', Peg::pattern('with(?:out)?\\s+(?:(?:conditional|unconditional)\\s+)?(?:array\\s+)?wrapper\\b', 'i')))),
+                    Peg::optional(self::ws(Peg::token('quotes', Peg::pattern('(?:keep|omit)\\s+quotes(?:\\s+on\\s+scalar\\s+string)?\\b', 'i')))),
+                    Peg::optional(self::ws(Peg::token('onEmpty', Peg::pattern('(?:null|error|empty\\s+(?:array|object)|default\\b.*?)\\s+on\\s+empty\\b', 'i')))),
+                    Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:null|error|empty\\s+(?:array|object)|default\\b.*?)\\s+on\\s+error\\b', 'i')))),
+                    self::sym(')'),
+                ),
                 Peg::node(
                     'jsonExists',
                     self::ws(Peg::token('function', Peg::pattern('json_exists(?=\\s*\\()', 'i'))),
@@ -654,7 +669,7 @@ final class SqlGrammar
                 // MySQL's and other spellings of JSON: refused with the standard's or PostgreSQL's
                 Peg::node(
                     'jsonRefused',
-                    self::ws(Peg::token('function', Peg::pattern('(?:json_extract|json_unquote|json_query|json_contains|jsonb?_extract_path(?:_text)?)(?=\\s*\\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:json_extract|json_unquote|json_contains|jsonb?_extract_path(?:_text)?)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),
