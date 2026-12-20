@@ -309,6 +309,60 @@ abstract class SearchResultsTestCase extends TestCase
         self::assertSame($this->db()->compile(new CreateIndex('s_posts_text', $t, [$t->title, $t->body], fulltext: true))->sql, $this->db()->compile($index)->sql);
     }
 
+    #[TestDox('a tsvector column (PostgreSQL): generated of columns, its GIN index, search and rank in its language, its words in PHP, read back; E15 in MySQL')]
+    public function testTextVector(): void
+    {
+        $t = new Table('s_vec', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'title' => Column::text()->nullable(),
+            'body' => Column::text()->nullable(),
+            'doc' => Column::textVector('russian', ['title', 'body'])->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+
+        if ($this->driver === 'mysql') {
+            $this->expectException(PlacementException::class);
+            $this->expectExceptionMessage('MySQL has no tsvector');
+        }
+
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new CreateIndex('s_vec_doc', $t, [$t->doc], fulltext: true));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'title' => 'Серые коты', 'body' => 'спят'],
+            ['id' => 2, 'title' => null, 'body' => 'серый кот и собака'],
+            ['id' => 3, 'title' => 'мышь', 'body' => null],
+        )));
+        $doc = $t->doc;
+        $ids = fn (string $search): array => array_map(
+            static fn (array $r): int => (int) $r['id'],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where($doc->search($search, 'russian'))->orderBy($t->id)->select(['id' => $t->id])),
+        );
+
+        self::assertSame([1, 2], $ids('серый кот'));
+        self::assertSame([1, 2], $ids('"серого кота"'));
+        self::assertSame([], $ids('"коты спят"')); // a phrase stays inside one column
+        self::assertSame([3], $ids('-кот'));
+
+        $row = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(2))->select(['doc' => $doc, 'rank' => $doc->searchRank('кот', 'russian')]));
+        self::assertInstanceOf(\EugeneErg\Preparer\TextVector::class, $row['doc'] ?? null);
+        self::assertSame(['кот' => [3], 'сер' => [2], 'собак' => [5]], $row['doc']->words);
+        self::assertGreaterThan(0, $row['rank']);
+
+        try {
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where($doc->search('кот'))->select(['id' => $t->id]));
+            self::fail('a search in another language');
+        } catch (\LogicException $e) {
+            self::assertStringContainsString("made in 'russian'", $e->getMessage());
+        }
+
+        $read = $this->db()->schema()->table('s_vec')?->getColumns()['doc'] ?? null;
+        self::assertSame(['russian', ['title', 'body']], [$read?->type->language, $read?->type->sources]);
+        $index = $this->db()->schema()->indexes('s_vec')[0] ?? null;
+        self::assertInstanceOf(CreateIndex::class, $index);
+        self::assertSame('russian', $index->fulltext);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($this->db()->schema()->table('s_vec') ?? $t))->sql);
+    }
+
     #[TestDox('a word the MySQL index does not keep (shorter than innodb_ft_min_token_size) is refused there; PostgreSQL finds it')]
     public function testShortWords(): void
     {

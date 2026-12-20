@@ -2520,6 +2520,26 @@ final class Compilation
         }
 
         // full-text search (docs/search.md): the text as the dialect searches it, the search as parameters
+        // a tsvector: its words searched as they are, in the language it was made in (docs/search.md)
+        if (($call instanceof \EugeneErg\Preparer\Expression\Function\TextMatch || $call instanceof \EugeneErg\Preparer\Expression\Function\TextScore)
+            && $first !== null && $first->sqlType() === SqlType::TextVector) {
+            if ($call->arguments->count() > 1) {
+                throw new LogicException('A text vector is searched alone: its words are already those of its columns (docs/search.md).');
+            }
+
+            $made = $first instanceof Field && $first->source instanceof Table ? ($first->source->getColumns()[$first->name] ?? null)?->type->language : null;
+
+            if ($made !== null && $made !== $call->search->language) {
+                throw new LogicException(sprintf('The text vector %s is made in \'%s\', the search is in \'%s\': it would miss word forms (docs/search.md).', $first->name, $made, $call->search->language));
+            }
+
+            if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextScore && $call->measure === 'occurrences') {
+                throw new LogicException('occurrences() counts words in the text: a text vector has no text (docs/search.md).');
+            }
+
+            return $this->dialect->vectorSearch($this->ref($q, $first), $call->search, fn (string $value): string => $this->param($value), $call instanceof \EugeneErg\Preparer\Expression\Function\TextScore);
+        }
+
         if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextMatch) {
             $root = $this->root ?? $this;
             $root->searches = true;

@@ -66,12 +66,35 @@ SELECT id FROM posts WHERE to_tsvector('simple', title, body) @@ websearch_to_ts
 | Серый | кот спит | да | нет: фраза на стыке колонок |
 | NULL | серый кот | да | да |
 
-PostgreSQL — `to_tsvector('simple', COALESCE(title, '')) || '|' || to_tsvector('simple', COALESCE(body, ''))`:
-лексема `|` между колонками занимает позицию, поэтому фраза через стык не проходит; GIN-индекс — на том же
-выражении. Запись `to_tsvector('simple', title, body)` — наша (С5): у PostgreSQL
+PostgreSQL — `ts_delete(to_tsvector('simple', COALESCE(title, '')) || '|' || to_tsvector('simple', COALESCE(body, '')), '|')`:
+лексема `|` между колонками занимает позицию и убирается, место остаётся пустым — фраза через стык не
+проходит; GIN-индекс — на том же выражении. Запись `to_tsvector('simple', title, body)` — наша (С5): у PostgreSQL
 `to_tsvector(title) || to_tsvector(body)` значит другое — NULL, если одна колонка NULL, и фразы через стык.
 MySQL — `MATCH (title, body)` на `FULLTEXT (title, body)`: индекс нужен ровно на эти колонки.
 `Sql::occurrences([...])` — сумма по колонкам, `Sql::searchRank([...])` — `ts_rank` документа.
+
+### Колонка tsvector (только PostgreSQL)
+
+`tsvector` — слова текста с их местами, уже разобранные: `'кот':2,6 'сер':1,5 'спит':8`. Это тот же
+полнотекстовый индекс, только значением колонки; в MySQL он спрятан внутри `FULLTEXT`, отдельного типа нет.
+
+```php
+'doc' => Column::textVector('russian', ['title', 'body']),   // вычисляемая из колонок
+'doc' => Column::textVector('russian'),                      // заполняют другие (триггер)
+new CreateIndex('posts_doc', $posts, [$posts->doc], fulltext: true);   // USING gin (doc)
+$q->where($posts->doc->search('серые коты', 'russian'));
+$posts->doc->searchRank('кот', 'russian');
+```
+
+- Вычисляемая колонка — `GENERATED ALWAYS AS (…) STORED` с тем же документом, что у `Sql::search()`:
+  NULL — без слов, фраза — внутри одной колонки. Строкой (`doc tsvector NULL`) — только заполняемая другими.
+- Поиск — на языке колонки: если он известен (колонка наша или вычисляемая из `to_tsvector`), другой язык —
+  ошибка, иначе формы слов молча не нашлись бы. Если не известен (триггер) — верим языку поиска.
+- `occurrences()` — нет: в векторе нет текста. По нескольким колонкам-векторам — нет: слова уже собраны.
+- Значение в PHP — `TextVector`: `->words` (`['кот' => [2, 6], …]`), `->weights` (A…D), `(string)` —
+  как пишет PostgreSQL. Только для чтения: его делает база.
+- Из схемы читаются язык и колонки; вычисляемая из чужого выражения — с этим выражением как есть.
+- MySQL: E15.
 
 ## 2. Сколько и насколько
 

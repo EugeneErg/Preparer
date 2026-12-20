@@ -36,7 +36,7 @@ trait PostgresReading
     public function columnsSql(): string
     {
         return "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,
-                pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation,
+                pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation, a.attgenerated <> '' AS generated,
                 (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_type t JOIN pg_enum e ON e.enumtypid = COALESCE(NULLIF(t.typelem, 0), t.oid)
                     WHERE t.oid = a.atttypid) AS enum,
                 (SELECT et.typname FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_name,
@@ -105,19 +105,36 @@ trait PostgresReading
     public function fulltextColumn(array $index): ?array
     {
         $parts = json_decode((string) $index['parts'], true);
-        $expr = is_array($parts) && count($parts) === 1 && is_array($parts[0]) ? (string) $parts[0]['expr'] : '';
+        $part = is_array($parts) && count($parts) === 1 && is_array($parts[0]) ? $parts[0] : null;
 
-        if (($index['method'] ?? null) !== 'gin' || $index['where'] !== null) {
+        if (($index['method'] ?? null) !== 'gin' || $index['where'] !== null || $part === null) {
             return null;
         }
 
+        // GIN of a column: of a tsvector one, the language is the column's (SchemaReader checks the type)
+        return is_string($part['column'] ?? null) ? [[$part['column']], ''] : self::documentOf((string) $part['expr']);
+    }
+
+    /**
+     * The columns and the language of our document (PostgresDialect::tsVector) as PostgreSQL writes it back,
+     * or null for any other expression.
+     *
+     * @return array{non-empty-list<string>, string}|null
+     */
+    private static function documentOf(string $expr): ?array
+    {
         $ident = '("?)((?:[^"]|"")+?)';
+        $name = static fn (array $m): string => $m[2] === '"' ? str_replace('""', '"', $m[3]) : $m[3];
 
         if (preg_match('/^to_tsvector\(\'([a-z_][a-z0-9_]*)\'::regconfig, ' . $ident . '\2\)$/', $expr, $m) === 1) {
-            return [[$m[2] === '"' ? str_replace('""', '"', $m[3]) : $m[3]], $m[1]];
+            return [[$name($m)], $m[1]];
         }
 
-        // our document of several columns (PostgresDialect::tsVector), as PostgreSQL writes it back
+        if (!str_starts_with($expr, 'ts_delete(') || !str_ends_with($expr, ", '|'::text)")) {
+            return null;
+        }
+
+        $expr = substr($expr, strlen('ts_delete('), -strlen(", '|'::text)"));
         $vector = '/to_tsvector\(\'([a-z_][a-z0-9_]*)\'::regconfig, COALESCE\(' . $ident . '\2, \'\'::text\)\)/';
 
         if (preg_match_all($vector, $expr, $all, PREG_SET_ORDER) < 2 || count(array_unique(array_column($all, 1))) !== 1) {
@@ -130,9 +147,12 @@ trait PostgresReading
             $skeleton = '((' . $skeleton . " || '''|'':1'::tsvector) || V)";
         }
 
-        $columns = array_map(static fn (array $m): string => $m[2] === '"' ? str_replace('""', '"', $m[3]) : $m[3], $all);
+        $columns = array_map($name, $all);
 
-        return preg_replace($vector, 'V', $expr) === $skeleton && $columns !== [] ? [$columns, $all[0][1]] : null;
+        // an index writes the argument without its outer parentheses, a generated column with them
+        $written = (string) preg_replace($vector, 'V', $expr);
+
+        return in_array($skeleton, [$written, '(' . $written . ')'], true) && $columns !== [] ? [$columns, $all[0][1]] : null;
     }
 
     public function viewsSql(): string
@@ -251,6 +271,15 @@ trait PostgresReading
             'regclass', 'pg_lsn', 'pg_snapshot', 'jsonpath' => ColumnType::string()->native($base),
             'inet' => ColumnType::inet(),
             'cidr' => ColumnType::cidr(),
+            // generated of our document: its columns and language; of another expression: kept as written
+            'tsvector' => match (true) {
+                ($column['generated'] ?? false) !== true || !is_string($column['default'] ?? null) => ColumnType::textVector(null),
+                ($document = self::documentOf($column['default'])) !== null => ColumnType::textVector($document[1], $document[0]),
+                default => ColumnType::generatedTextVector(
+                    $column['default'],
+                    preg_match('/^to_tsvector\(\'([a-z_][a-z0-9_]*)\'::regconfig, /', $column['default'], $m) === 1 ? $m[1] : null,
+                ),
+            },
             'uuid' => ColumnType::uuid(),
             'bytea' => ColumnType::bytes(),
             default => ColumnType::raw((string) $column['type'], Sql::typeOf((string) $column['type'])),
@@ -276,7 +305,8 @@ trait PostgresReading
     {
         $text = $column['default'];
 
-        if (!is_string($text) || $column['identity'] === true) {
+        // a generated column's expression is no default
+        if (!is_string($text) || $column['identity'] === true || ($column['generated'] ?? false) === true) {
             return null;
         }
 

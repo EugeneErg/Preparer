@@ -193,6 +193,11 @@ final class DdlRenderer
     private function columnDefinition(Table $table, string $name, Column $column): string
     {
         $parts = [$this->dialect->quote($name), $this->dialect->columnType($column->type)];
+        $generated = $this->dialect->generatedClause($column->type);
+
+        if ($generated !== null) {
+            $parts[] = $generated;
+        }
 
         if (!$column->nullable) {
             $parts[] = 'NOT NULL';
@@ -389,6 +394,19 @@ final class DdlRenderer
                 $language,
                 $vector->language,
             ));
+        }
+
+        $field = count($parts) === 1 ? $parts[0] : null;
+
+        // a tsvector column: the index of its words, made in its language (docs/search.md)
+        if ($field instanceof Field && $field->type === SqlType::TextVector && $field->source === $statement->table) {
+            $made = ($statement->table->getColumns()[$field->name] ?? null)?->type->language;
+
+            if ($made !== null && $statement->fulltext !== true && $made !== $language) {
+                throw new LogicException(sprintf('The text vector %s is made in \'%s\', the index in \'%s\' (docs/search.md).', $field->name, $made, $language));
+            }
+
+            return [$this->dialect->vectorIndex($statement->name, $this->name($statement->table), $field->name)];
         }
 
         $columns = [];

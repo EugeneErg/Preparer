@@ -85,6 +85,7 @@ E15. Опции, которые только ограничивают (байт�
 | `money` | money, читается как numeric (текст money зависит от локали сервера) | DECIMAL(19, 2) | строка |
 | `macaddr` | macaddr | CHAR(17) + CHECK; любая запись PostgreSQL приводится к 08:00:2b:01:02:03 | строка |
 | `macaddr(8)` | macaddr8 | CHAR(23) + CHECK; адрес из 6 байт получает ff:fe в середине (EUI-64), как в PostgreSQL | строка |
+| `textVector(язык, [колонки])` | tsvector (из колонок — `GENERATED ALWAYS AS … STORED`) | E15 | `TextVector` (docs/search.md) |
 | `Column::of(ColumnType::raw('type', SqlType))` | как написано | как написано | по `SqlType` |
 
 **Строки по умолчанию различают регистр и ударения в обеих базах**, как PHP (`===`) и PostgreSQL: MySQL

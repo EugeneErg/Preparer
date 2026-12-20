@@ -121,6 +121,19 @@ final readonly class Column
         return new self(ColumnType::inet());
     }
 
+    /**
+     * PostgreSQL's tsvector (docs/search.md): Column::textVector('russian', ['title', 'body']) — generated
+     * from the columns; Column::textVector('russian') — filled by others. E15 in MySQL.
+     *
+     * @param list<string> $sources
+     * @return self<\EugeneErg\Preparer\Type\TextVectorType>
+     */
+    public static function textVector(?string $language = 'simple', array $sources = []): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\TextVectorType> */
+        return new self(ColumnType::textVector($language, $sources));
+    }
+
     /** @return self<\EugeneErg\Preparer\Type\InetType> a network: no bits past the mask */
     public static function cidr(): self
     {
