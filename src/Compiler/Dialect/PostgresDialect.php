@@ -379,6 +379,12 @@ final class PostgresDialect implements Dialect
         if (str_starts_with($fn->value, 'array_')) {
             $parts = explode('|', (string) $option);
 
+            if ($fn === Func::ArrayToJson || $fn === Func::ArrayFromJson) {
+                $of = \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]);
+
+                return $fn === Func::ArrayToJson ? PostgresArrays::export($args[0], $of) : PostgresArrays::import($args[0], $of);
+            }
+
             if ($fn === Func::ArrayCast) {
                 $from = \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]);
                 $to = \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]);

@@ -51,6 +51,27 @@ final readonly class JsonType extends AbstractType
         return new BooleanType(new Call(Func::JsonBool, SqlType::Boolean, null, $this->expression));
     }
 
+    /**
+     * A JSON array as an array of $element (docs/arrays.md): ->asArray(ColumnType::integer()),
+     * ->asArray(ColumnType::array(ColumnType::text())) for an array of arrays. As number() does, it fails on
+     * what is not one: a value that is no array (JSON null too), an element of another kind — a string
+     * among numbers, 1.5 for an integer, a date not written "2026-01-02", a time with a zone for a time
+     * without one, or without a zone for a moment (written as toJson() writes them). JSON null in it is NULL.
+     * A Column gives the elements their type for PHPStan: ->asArray(Column::integer()).
+     *
+     * @template E of AbstractType
+     * @param \EugeneErg\Preparer\Schema\Column<E>|\EugeneErg\Preparer\Schema\ColumnType $element
+     * @return ($element is \EugeneErg\Preparer\Schema\Column<E> ? ArrayType<E> : ArrayType<AbstractType>)
+     */
+    public function asArray(\EugeneErg\Preparer\Schema\Column|\EugeneErg\Preparer\Schema\ColumnType $element): ArrayType
+    {
+        $element = $element instanceof \EugeneErg\Preparer\Schema\Column ? $element->type : $element;
+        \EugeneErg\Preparer\Schema\ColumnType::array($element); // refuses an element an array cannot hold
+        $of = new \EugeneErg\Preparer\Expression\ArrayOf($element);
+
+        return new ArrayType(new \EugeneErg\Preparer\Expression\Function\ArrayCall(Func::ArrayFromJson, $of, $of->option(), $this->expression));
+    }
+
     /** A path of the SQL standard from this value: ->path('user', 'age')->value(SqlType::Integer), ->exists(). */
     public function path(string|int ...$steps): JsonPath
     {

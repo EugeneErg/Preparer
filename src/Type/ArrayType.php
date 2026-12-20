@@ -140,6 +140,23 @@ final readonly class ArrayType extends AbstractType
     }
 
     /**
+     * The array as a JSON array, the same in both databases (docs/arrays.md): numbers as JSON numbers
+     * (a decimal with its scale), strings, booleans, NULL as null; a date "2026-01-02", a time
+     * "2026-01-02T03:04:05.000000", a moment in UTC "2026-01-02T00:04:05.000000+00:00"; arrays of arrays
+     * as arrays of arrays. A NULL array — NULL.
+     */
+    public function toJson(): JsonType
+    {
+        $of = $this->elements();
+
+        if ($of->matrix) {
+            return $this->loose()->toJson();
+        }
+
+        return new JsonType(new Call(Func::ArrayToJson, SqlType::Json, $of->option(), $this->expression));
+    }
+
+    /**
      * Equal as the standard says: the same count and each element equal; NULL where it depends on a NULL
      * element ([1, NULL] = [1, NULL] is NULL). same() takes NULL as a value.
      *

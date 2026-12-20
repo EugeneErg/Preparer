@@ -187,6 +187,9 @@ final readonly class ArrayOf
             : $this->elementType()->value . match (true) {
                 $e->kind === TypeKind::Decimal => sprintf('(%d,%d)', $e->precision, $e->scale),
                 $e->kind === TypeKind::DateTime && $e->timeZone => '(tz)', // a moment, not a wall-clock time
+                // what a date and a uuid are written as (JSON, checks) is their own
+                $e->kind === TypeKind::Date => '(date)',
+                $e->kind === TypeKind::Uuid => '(uuid)',
                 default => '',
             };
     }
@@ -198,7 +201,7 @@ final readonly class ArrayOf
             return new self(ColumnType::array(self::parse($m[2])->element), matrix: $m[1] === 'matrix');
         }
 
-        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\)|(\(tz\)))?$/', $option, $m) !== 1) {
+        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\)|\((tz|date|uuid)\))?$/', $option, $m) !== 1) {
             throw new \LogicException('Not an array option: ' . $option);
         }
 
@@ -207,8 +210,12 @@ final readonly class ArrayOf
             SqlType::Numeric => isset($m[2], $m[3]) && $m[2] !== '' ? ColumnType::decimal((int) $m[2], (int) $m[3]) : ColumnType::decimal(65, 30),
             SqlType::Float => ColumnType::double(),
             SqlType::Boolean => ColumnType::boolean(),
-            SqlType::DateTime => ColumnType::dateTime(timeZone: ($m[4] ?? '') !== ''),
-            default => ColumnType::text(),
+            SqlType::DateTime => match ($m[4] ?? '') {
+                'date' => ColumnType::date(),
+                'tz' => ColumnType::dateTime(timeZone: true),
+                default => ColumnType::dateTime(),
+            },
+            default => ($m[4] ?? '') === 'uuid' ? ColumnType::uuid() : ColumnType::text(),
         });
     }
 
@@ -217,7 +224,7 @@ final readonly class ArrayOf
     {
         $of = self::parse($option);
 
-        return [$of->elementType(), $of->element->kind === TypeKind::Decimal || $of->element->timeZone ? $of->element : null];
+        return [$of->elementType(), in_array($of->element->kind, [TypeKind::Decimal, TypeKind::Date, TypeKind::Uuid], true) || $of->element->timeZone ? $of->element : null];
     }
 
     public function identity(): string

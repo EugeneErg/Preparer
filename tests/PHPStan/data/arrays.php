@@ -35,7 +35,10 @@ function arrays(): void
     $t->matrix->at(1)->at(2)->round();
     $t->matrix->loose()->concat([[1]])->at(1)->at(1)->round();
     $t->matrix->at(1)->at(2)->lower(); // error
+    $t->nums->toJson()->get(0)->number()->round();
+    $t->tags->toJson()->asArray(Column::text())->at(1)->lower();
+    $t->tags->toJson()->asArray(Column::text())->at(1)->round(); // error
     $tag->value()->round(); // error
     $t->nums->at(1)->lower(); // error
-    $t->tags->has([1]); // error
+    $t->tags->contains('x'); // error
 }

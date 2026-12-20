@@ -474,6 +474,14 @@ final class MySqlDialect implements Dialect
             $of = self::noMatrix(\EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]));
             self::noMatrix(\EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]));
 
+            if ($fn === Func::ArrayToJson) {
+                return MySqlArrays::export($a, $of);
+            }
+
+            if ($fn === Func::ArrayFromJson) {
+                return MySqlArrays::import($a, $of, self::fail(...));
+            }
+
             if ($of->nested()) {
                 return $fn === Func::ArrayCast
                     ? MySqlArrays::castNested($a, $of, \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]))

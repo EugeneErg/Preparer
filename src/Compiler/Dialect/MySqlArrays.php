@@ -70,7 +70,7 @@ final class MySqlArrays
             SqlType::DateTime => match (true) {
                 $column?->kind === TypeKind::Date => "DATE_FORMAT(CAST($value AS DATE), '%Y-%m-%d')",
                 $column !== null && $column->timeZone => self::moment($value),
-                default => "DATE_FORMAT(CAST($value AS DATETIME(6)), '%Y-%m-%d %H:%i:%s.%f')",
+                default => "DATE_FORMAT(CAST($value AS DATETIME(6)), '%Y-%m-%dT%H:%i:%s.%f')", // as PostgreSQL's, as JSON writes times
             },
             // a uuid as PostgreSQL writes it: in small letters
             SqlType::String => $column?->kind === TypeKind::Uuid ? "LOWER($value)" : $value,
@@ -97,17 +97,17 @@ final class MySqlArrays
         return match ($fn) {
             Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a)'
                 . " THEN NULLIF(JSON_EXTRACT(v.a, CONCAT('\$[', v.i - 1, ']')), CAST('null' AS JSON)) ELSE "
-                . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", 'JSON') . " END FROM (SELECT $a AS a, $b AS i) AS v)",
+                . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", 'JSON') . " END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS i) AS v)",
             Func::ArrayCount, Func::ArrayTrim, Func::ArrayConcat => self::call($fn, SqlType::String, null, $args, $fail) ?? throw new \LogicException('No array function.'),
             Func::ArrayWith => self::call($fn, SqlType::Array, null, $args, $fail) ?? throw new \LogicException('No array function.'),
             Func::ArrayEquals => self::equal($a, $b, $of, 0),
-            Func::ArrayHas => '(SELECT CASE WHEN ' . self::isNull('hv.a') . ' THEN NULL ELSE ' . self::has('hv.a', 'hv.y', $of, 0) . " END FROM (SELECT $a AS a, $b AS y) AS hv)",
+            Func::ArrayHas => '(SELECT CASE WHEN ' . self::isNull('hv.a') . ' THEN NULL ELSE ' . self::has('hv.a', 'hv.y', $of, 0) . " END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS y) AS hv)",
             Func::ArrayContains, Func::ArrayOverlaps => '(SELECT CASE WHEN ' . self::isNull('cv.a') . ' OR ' . self::isNull('cv.b') . ' THEN NULL ELSE (SELECT '
                 . ($fn === Func::ArrayContains
                     ? 'CASE WHEN SUM(c.r = 0) > 0 THEN FALSE WHEN SUM(c.r IS NULL) > 0 THEN NULL ELSE TRUE END'
                     : 'CASE WHEN SUM(c.r = 1) > 0 THEN TRUE WHEN SUM(c.r IS NULL) > 0 THEN NULL ELSE FALSE END')
                 . ' FROM (SELECT ' . self::has('cv.a', 'q.x', $of, 0) . " AS r FROM JSON_TABLE(cv.b, '\$[*]' COLUMNS (x JSON PATH '\$' NULL ON EMPTY)) AS q) AS c) END"
-                . " FROM (SELECT $a AS a, $b AS b) AS cv)",
+                . " FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS cv)",
             Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => '(' . self::compare($a, $b, $of, 0) . ' ' . PostgresArrays::operators($fn)[0] . ' 0)',
             default => throw new \EugeneErg\Preparer\Exception\PlacementException(
                 \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
@@ -115,6 +115,12 @@ final class MySqlArrays
             ),
         };
     }
+
+    /*
+     * The values a derived table takes from the row outside are each a subquery of their own — (SELECT $a) AS
+     * a: MySQL 8.0 refuses a column of the outer row read both there and in a derived table further down
+     * ("Reference 'm' not supported (forward reference in item list)"), as in $t->m->equals(f($t->m)).
+     */
 
     /** A JSON value that is no array: SQL's NULL or JSON's null. */
     private static function isNull(string $v): string
@@ -149,20 +155,119 @@ final class MySqlArrays
 
         return '(SELECT CASE WHEN ' . self::isNull("$m.x") . ' OR ' . self::isNull("$m.y") . ' THEN NULL'
             . " WHEN $m.k = 9 THEN NULL ELSE COALESCE($m.k, SIGN(CAST(JSON_LENGTH($m.x) AS SIGNED) - JSON_LENGTH($m.y))) END"
-            . " FROM (SELECT w$level.x, w$level.y, $first AS k FROM (SELECT $x AS x, $y AS y) AS w$level) AS $m)";
+            . " FROM (SELECT w$level.x, w$level.y, $first AS k FROM (SELECT (SELECT $x) AS x, (SELECT $y) AS y) AS w$level) AS $m)";
     }
 
     /** CAST of an array of arrays: the leaves cast, the arrays kept — NULL ones too; in their order. */
-    public static function castNested(string $json, ArrayOf $from, ArrayOf $to, int $level = 0): string
+    public static function castNested(string $json, ArrayOf $from, ArrayOf $to): string
     {
-        [$f, $t] = [$from->inner(), $to->inner()];
-        $value = $f->nested()
-            ? self::castNested("x$level.v", $f, $t, $level + 1)
-            : self::cast("x$level.v", $f->elementType(), $f->element, $t->elementType(), $t->element);
-        $value = 'CASE WHEN ' . self::isNull("x$level.v") . " THEN CAST('null' AS JSON) ELSE $value END";
+        $cast = static fn (string $array, ArrayOf $f, int $depth): string => self::cast($array, $f->elementType(), $f->element, ...self::at($to, $depth));
+
+        return self::mapNested($json, $from, $cast);
+    }
+
+    /** @return array{SqlType, ColumnType} the leaf type of $of's array at $depth levels down */
+    private static function at(ArrayOf $of, int $depth): array
+    {
+        for (; $depth > 0; --$depth) {
+            $of = $of->inner();
+        }
+
+        return [$of->elementType(), $of->element];
+    }
+
+    /**
+     * An array of arrays rebuilt in its order, each array of values made by $leaf (its JSON, its type, its
+     * depth); NULL arrays kept. Of an array of values — $leaf of it.
+     *
+     * @param \Closure(string, ArrayOf, int): string $leaf
+     */
+    private static function mapNested(string $json, ArrayOf $of, \Closure $leaf, int $level = 0): string
+    {
+        if (!$of->nested()) {
+            return $leaf($json, $of, $level);
+        }
+
+        $value = 'CASE WHEN ' . self::isNull("x$level.v") . " THEN CAST('null' AS JSON) ELSE " . self::mapNested("x$level.v", $of->inner(), $leaf, $level + 1) . ' END';
 
         return '(SELECT CASE WHEN ' . self::isNull("y$level.j") . ' THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG(' . $value . ") OVER (ORDER BY x$level.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
-            . " FROM JSON_TABLE(y$level.j, '\$[*]' COLUMNS (n FOR ORDINALITY, v JSON PATH '\$' NULL ON EMPTY)) AS x$level LIMIT 1), JSON_ARRAY()) END FROM (SELECT $json AS j) AS y$level)";
+            . " FROM JSON_TABLE(y$level.j, '\$[*]' COLUMNS (n FOR ORDINALITY, v JSON PATH '\$' NULL ON EMPTY)) AS x$level LIMIT 1), JSON_ARRAY()) END FROM (SELECT (SELECT $json) AS j) AS y$level)";
+    }
+
+    /**
+     * An array as the JSON of toJson() (docs/arrays.md): as MySQL keeps it, but a moment, kept as seconds,
+     * written as a time in UTC.
+     */
+    public static function export(string $json, ArrayOf $of): string
+    {
+        if (!$of->leaf()->timeZone || $of->leaf()->kind !== TypeKind::DateTime) {
+            return $json;
+        }
+
+        // no derived table of its own: MySQL refuses one with a column of the outer row two derived tables down
+        return self::mapNested($json, $of, static fn (string $array): string => "CASE WHEN $array IS NULL THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG("
+            . "DATE_FORMAT(DATE_ADD(CAST('1970-01-01' AS DATETIME(6)), INTERVAL ROUND(xj.x * 1000000) MICROSECOND), '%Y-%m-%dT%H:%i:%s.%f+00:00')"
+            . ") OVER (ORDER BY xj.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM JSON_TABLE($array, '\\$[*]' COLUMNS (n FOR ORDINALITY, x "
+            . self::MOMENT . " PATH '\\$' ERROR ON ERROR)) AS xj LIMIT 1), JSON_ARRAY()) END");
+    }
+
+    /**
+     * A JSON array as an array of $of, each element checked to be of its kind (docs/arrays.md): JSON null in
+     * it — NULL; SQL NULL — NULL; anything else fails.
+     *
+     * @param \Closure(string, string): string $fail
+     */
+    public static function import(string $json, ArrayOf $of, \Closure $fail, int $level = 0): string
+    {
+        $u = "u$level";
+        $failure = static fn (string $what, string $type): string => $fail("CONCAT('cannot read a JSON array of $what: ', CAST($u.v AS CHAR))", $type);
+
+        if ($of->nested()) {
+            $value = "CASE WHEN JSON_TYPE($u.v) = 'NULL' THEN NULL WHEN JSON_TYPE($u.v) <> 'ARRAY' THEN " . $failure('arrays', 'JSON')
+                . ' ELSE ' . self::import("$u.v", $of->inner(), $fail, $level + 1) . ' END';
+        } else {
+            [$what, $type, $checks, $value] = self::leafFromJson("$u.v", $of->element);
+            $value = "CASE WHEN JSON_TYPE($u.v) = 'NULL' THEN NULL " . implode(' ', array_map(static fn (string $check): string => "WHEN $check THEN " . $failure($what, $type), $checks))
+                . ' ELSE ' . self::json($value, $of->elementType(), $of->element) . ' END';
+        }
+
+        $i = "i$level";
+
+        return "(SELECT CASE WHEN $i.j IS NULL THEN NULL WHEN JSON_TYPE($i.j) <> 'ARRAY' THEN " . $fail("CONCAT('not a JSON array: ', CAST($i.j AS CHAR))", 'JSON')
+            . " ELSE COALESCE((SELECT JSON_ARRAYAGG($value) OVER (ORDER BY $u.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
+            . " FROM JSON_TABLE($i.j, '\$[*]' COLUMNS (n FOR ORDINALITY, v JSON PATH '\$' NULL ON EMPTY)) AS $u LIMIT 1), JSON_ARRAY()) END FROM (SELECT (SELECT CAST($json AS JSON)) AS j) AS $i)";
+    }
+
+    /**
+     * A JSON value as an element of $type: what it is called, the type its failure is, the checks that fail
+     * it (in their order), the value as SQL — given to json() to be written.
+     *
+     * @return array{string, string, list<string>, string}
+     */
+    private static function leafFromJson(string $v, ColumnType $type): array
+    {
+        $kind = "JSON_TYPE($v)";
+        $number = "$kind NOT IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')";
+        // a number by its text: a double of JSON cast to DECIMAL would bring its binary digits
+        $decimal = "CAST(CAST($v AS CHAR) AS DECIMAL(65, 30))";
+        $text = "JSON_UNQUOTE($v)";
+        $date = '[0-9]{4}-[0-9]{2}-[0-9]{2}';
+        $time = $date . '[ T][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6}){0,1}'; // no ? in SQL text: it would be read as a parameter
+        $regexp = static fn (string $pattern): string => "NOT REGEXP_LIKE($text, '^$pattern\$', 'c')";
+
+        return match ($type->kind) {
+            TypeKind::Integer => ['integers', 'SIGNED', [$number, "$decimal <> FLOOR($decimal)", "$decimal NOT BETWEEN -9223372036854775808 AND 9223372036854775807"], $decimal],
+            TypeKind::Decimal => ['numbers', self::element(SqlType::Numeric, $type), [$number, sprintf('ABS(ROUND(%s, %d)) >= POW(10, %d)', $decimal, $type->scale, (int) $type->precision - (int) $type->scale)], $decimal],
+            TypeKind::Float => ['numbers', 'DOUBLE', [$number], "CAST(CAST($v AS CHAR) AS DOUBLE)"],
+            TypeKind::Boolean => ['booleans', 'JSON', ["$kind <> 'BOOLEAN'"], "($v = CAST('true' AS JSON))"],
+            TypeKind::Uuid => ['uuids', 'CHAR', ["$kind <> 'STRING'", $regexp('[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')], $text],
+            TypeKind::Date => ['dates', 'CHAR', ["$kind <> 'STRING'", $regexp($date), "CAST($text AS DATE) IS NULL"], "CAST($text AS DATE)"],
+            // a time with a zone is a moment, one without a time of a clock: neither is taken for the other
+            TypeKind::DateTime => $type->timeZone
+                ? ['moments', self::MOMENT, ["$kind <> 'STRING'", $regexp($time . '[+-][0-9]{2}:[0-9]{2}'), "CAST($text AS DATETIME(6)) IS NULL"], "CAST($text AS DATETIME(6))"]
+                : ['times', 'CHAR', ["$kind <> 'STRING'", $regexp($time), "CAST($text AS DATETIME(6)) IS NULL"], "CAST($text AS DATETIME(6))"],
+            default => ['strings', 'CHAR', ["$kind <> 'STRING'"], $text],
+        };
     }
 
     /** The same arrays with leaves of another type. */
@@ -187,8 +292,8 @@ final class MySqlArrays
 
         return '(SELECT CASE WHEN ' . $null("$p.x") . ' OR ' . $null("$p.y") . " THEN NULL WHEN JSON_LENGTH($p.x) <> JSON_LENGTH($p.y) THEN FALSE"
             . " ELSE (SELECT CASE WHEN SUM(s$level.r = 0) > 0 THEN FALSE WHEN SUM(s$level.r IS NULL) > 0 THEN NULL ELSE TRUE END"
-            . " FROM (SELECT $elements AS r FROM " . $table("$p.x", $e) . ' JOIN ' . $table("$p.y", $f) . " ON $e.n = $f.n) AS s$level) END"
-            . " FROM (SELECT $x AS x, $y AS y) AS $p)";
+            . " FROM (SELECT (SELECT $elements) AS r FROM " . $table("$p.x", $e) . ' JOIN ' . $table("$p.y", $f) . " ON $e.n = $f.n) AS s$level) END"
+            . " FROM (SELECT (SELECT $x) AS x, (SELECT $y) AS y) AS $p)";
     }
 
     /** @param list<string> $elements */
@@ -214,22 +319,22 @@ final class MySqlArrays
         return match ($fn) {
             Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a) THEN (SELECT ' . self::read('j.x', $decimal) . ' FROM '
                 . $table('v.a', 'j') . ' WHERE j.n = v.i) ELSE ' . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", $type === SqlType::Numeric ? $x : self::castName($type))
-                . " END FROM (SELECT $a AS a, $b AS i) AS v)",
+                . " END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS i) AS v)",
             Func::ArrayCount => "JSON_LENGTH($a)",
             Func::ArrayTrim => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i < 0 OR v.i > JSON_LENGTH(v.a) THEN '
                 . $fail("CONCAT('array element error: trim ', v.i, ' of ', JSON_LENGTH(v.a))", 'JSON')
                 . " WHEN v.i = JSON_LENGTH(v.a) THEN JSON_ARRAY() ELSE JSON_EXTRACT(v.a, CONCAT('\$[0 to ', JSON_LENGTH(v.a) - v.i - 1, ']')) END"
-                . " FROM (SELECT $a AS a, $b AS i) AS v)",
+                . " FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS i) AS v)",
             Func::ArrayWith => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL OR v.i < 1 THEN '
                 . $fail("CONCAT('null value in array target or array element error: ', COALESCE(v.i, 'NULL'))", 'JSON')
                 . " WHEN v.i <= JSON_LENGTH(v.a) THEN JSON_SET(v.a, CONCAT('\$[', v.i - 1, ']'), v.x)"
                 . " WHEN v.i = JSON_LENGTH(v.a) + 1 THEN JSON_ARRAY_APPEND(v.a, '\$', v.x)"
                 . " ELSE JSON_ARRAY_APPEND(JSON_MERGE_PRESERVE(v.a, CAST(CONCAT('[', REPEAT('null,', v.i - JSON_LENGTH(v.a) - 2), 'null]') AS JSON)), '\$', v.x) END"
-                . " FROM (SELECT $a AS a, $b AS i, " . self::json($args[2] ?? 'NULL', $type, $decimal) . ' AS x) AS v)',
-            Func::ArrayConcat => "(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE JSON_MERGE_PRESERVE(v.a, v.b) END FROM (SELECT $a AS a, $b AS b) AS v)",
+                . " FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS i, " . self::json($args[2] ?? 'NULL', $type, $decimal) . ' AS x) AS v)',
+            Func::ArrayConcat => "(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE JSON_MERGE_PRESERVE(v.a, v.b) END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS v)",
             Func::ArrayEquals => '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL WHEN JSON_LENGTH(v.a) <> JSON_LENGTH(v.b) THEN FALSE'
                 . ' ELSE (SELECT CASE WHEN SUM(p.x <> q.x) > 0 THEN FALSE WHEN SUM(p.x IS NULL OR q.x IS NULL) > 0 THEN NULL ELSE TRUE END FROM '
-                . $table('v.a', 'p') . ' JOIN ' . $table('v.b', 'q') . " ON p.n = q.n) END FROM (SELECT $a AS a, $b AS b) AS v)",
+                . $table('v.a', 'p') . ' JOIN ' . $table('v.b', 'q') . " ON p.n = q.n) END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS v)",
             Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => self::ordered($fn, $a, $b, $table),
             Func::ArrayHas => "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE " . $has('v.a', 'v.y') . ' = 1 END FROM (SELECT ' . $a . ' AS a, '
                 . match (true) {
@@ -241,7 +346,7 @@ final class MySqlArrays
                 . ($fn === Func::ArrayContains
                     ? 'CASE WHEN SUM(s.r = 0) > 0 THEN FALSE WHEN SUM(s.r IS NULL) > 0 THEN NULL ELSE TRUE END'
                     : 'CASE WHEN SUM(s.r = 1) > 0 THEN TRUE WHEN SUM(s.r IS NULL) > 0 THEN NULL ELSE FALSE END')
-                . ' FROM (SELECT ' . $has('v.a', 'q.x') . ' AS r FROM ' . $table('v.b', 'q') . ") AS s) END FROM (SELECT $a AS a, $b AS b) AS v)",
+                . ' FROM (SELECT ' . $has('v.a', 'q.x') . ' AS r FROM ' . $table('v.b', 'q') . ") AS s) END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS v)",
             default => null,
         };
     }
@@ -252,7 +357,7 @@ final class MySqlArrays
         $value = self::json(self::convert(self::read('j.x', $fromDecimal), $from, $to), $to, $toDecimal);
 
         return "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG($value) OVER (ORDER BY j.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM "
-            . "JSON_TABLE(v.a, '\$[*]' COLUMNS (n FOR ORDINALITY, x " . self::element($from, $fromDecimal) . " PATH '\$' ERROR ON ERROR)) AS j LIMIT 1), JSON_ARRAY()) END FROM (SELECT $array AS a) AS v)";
+            . "JSON_TABLE(v.a, '\$[*]' COLUMNS (n FOR ORDINALITY, x " . self::element($from, $fromDecimal) . " PATH '\$' ERROR ON ERROR)) AS j LIMIT 1), JSON_ARRAY()) END FROM (SELECT (SELECT $array) AS a) AS v)";
     }
 
     private static function convert(string $value, SqlType $from, SqlType $to): string
@@ -282,7 +387,7 @@ final class MySqlArrays
             . ' FROM (SELECT w.a, w.b, w.k, (SELECT p.x FROM ' . $table('w.a', 'p') . ' WHERE p.n = w.k) AS x,'
             . ' (SELECT q.x FROM ' . $table('w.b', 'q') . ' WHERE q.n = w.k) AS y'
             . ' FROM (SELECT u.a, u.b, (SELECT MIN(p.n) FROM ' . $table('u.a', 'p') . ' JOIN ' . $table('u.b', 'q')
-            . " ON p.n = q.n WHERE NOT (p.x = q.x) OR p.x IS NULL OR q.x IS NULL) AS k FROM (SELECT $a AS a, $b AS b) AS u) AS w) AS v)";
+            . " ON p.n = q.n WHERE NOT (p.x = q.x) OR p.x IS NULL OR q.x IS NULL) AS k FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS u) AS w) AS v)";
     }
 
     /**
@@ -302,7 +407,7 @@ final class MySqlArrays
 
             return '(SELECT CASE WHEN ' . self::isNull("z$level.j") . " THEN NULL ELSE CAST(COALESCE((SELECT GROUP_CONCAT(CASE WHEN " . self::isNull("k$level.x")
                 . " THEN '2' ELSE CONCAT('1', $key, '0') END ORDER BY k$level.n SEPARATOR '') FROM JSON_TABLE(z$level.j, '\$[*]' COLUMNS (n FOR ORDINALITY, x JSON PATH '\$' NULL ON EMPTY)) AS k$level), '') AS BINARY) END"
-                . " FROM (SELECT $array AS j) AS z$level)";
+                . " FROM (SELECT (SELECT $array) AS j) AS z$level)";
         }
 
         $type = $of->elementType();
@@ -321,7 +426,7 @@ final class MySqlArrays
 
         return "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE CAST(COALESCE((SELECT GROUP_CONCAT(CASE WHEN j.x IS NULL THEN '2' ELSE CONCAT('1', $value) END"
             . " ORDER BY j.n SEPARATOR '') FROM JSON_TABLE(v.a, '\$[*]' COLUMNS (n FOR ORDINALITY, x $element PATH '\$' ERROR ON ERROR)) AS j), '') AS BINARY) END"
-            . " FROM (SELECT $array AS a) AS v)";
+            . " FROM (SELECT (SELECT $array) AS a) AS v)";
     }
 
     /**
@@ -359,7 +464,7 @@ final class MySqlArrays
             static fn (int $i): string => ($of[$i]->nested() ? "NULLIF(j$i.x, CAST('null' AS JSON))" : self::read("j$i.x", $of[$i]->element)) . ' AS ' . $values[$i],
             array_keys($arrays),
         ));
-        $inputs = implode(', ', array_map(static fn (int $i): string => $arrays[$i] . " AS a$i", array_keys($arrays)));
+        $inputs = implode(', ', array_map(static fn (int $i): string => '(SELECT ' . $arrays[$i] . ") AS a$i", array_keys($arrays)));
 
         return "LATERAL (SELECT k.n AS $ordinality, $columns FROM (SELECT $inputs) AS w"
             . " JOIN JSON_TABLE($longest, '\$[*]' COLUMNS (n FOR ORDINALITY)) AS k $joins) AS $alias";
@@ -390,7 +495,7 @@ final class MySqlArrays
             SqlType::DateTime => 'JSON_QUOTE(' . match (true) {
                 $of->element->kind === TypeKind::Date => "DATE_FORMAT($value, '%Y-%m-%d')",
                 $of->element->timeZone => 'CAST(' . self::moment($value) . ' AS CHAR)', // a string, made a number after: as a double it would lose microseconds
-                default => "DATE_FORMAT($value, '%Y-%m-%d %H:%i:%s.%f')",
+                default => "DATE_FORMAT($value, '%Y-%m-%dT%H:%i:%s.%f')",
             } . ')',
             SqlType::Integer, SqlType::Float => "CAST($value AS CHAR)",
             SqlType::Boolean => "CASE WHEN $value THEN 'true' WHEN NOT $value THEN 'false' END",
@@ -405,7 +510,7 @@ final class MySqlArrays
         }
 
         return '(SELECT JSON_ARRAYAGG(CAST(j.x AS ' . self::element($type, $of->element) . ')) OVER (ORDER BY j.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)'
-            . " FROM (SELECT $json AS t) AS w, JSON_TABLE(w.t, '\$[*]' COLUMNS (n FOR ORDINALITY, x " . self::STRING . " PATH '\$')) AS j LIMIT 1)";
+            . " FROM (SELECT (SELECT $json) AS t) AS w, JSON_TABLE(w.t, '\$[*]' COLUMNS (n FOR ORDINALITY, x " . self::STRING . " PATH '\$')) AS j LIMIT 1)";
     }
 
     /**
@@ -428,7 +533,7 @@ final class MySqlArrays
             TypeKind::Decimal, TypeKind::Float => ['type' => ['number', 'null']],
             TypeKind::Boolean => ['type' => ['boolean', 'null']],
             TypeKind::Date => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'],
-            TypeKind::DateTime => $element->timeZone ? ['type' => ['number', 'null'], 'minimum' => 1] : ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'],
+            TypeKind::DateTime => $element->timeZone ? ['type' => ['number', 'null'], 'minimum' => 1] : ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'],
             TypeKind::Uuid => ['type' => ['string', 'null'], 'pattern' => '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'],
             TypeKind::Array => ['type' => ['array', 'null'], 'items' => self::items($element->element ?? throw new \LogicException('An array without elements.'))]
                 + ($element->length === null ? [] : ['maxItems' => $element->length]),
