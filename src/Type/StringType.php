@@ -59,6 +59,25 @@ final readonly class StringType extends AbstractType
         return new BooleanType(new \EugeneErg\Preparer\Expression\Function\TextMatch($this->expression, \EugeneErg\Preparer\Expression\TextSearch::parse($search, $language)));
     }
 
+    /**
+     * How many times the words and phrases the search needs are in the text (docs/search.md): whole words,
+     * case aside, each phrase as a whole; -words do not count; 0 for NULL text. The same in both databases
+     * and for each row alone — to order what search() found.
+     */
+    public function occurrences(string $search): NumericType
+    {
+        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore($this->expression, \EugeneErg\Preparer\Expression\TextSearch::parse($search), 'occurrences'));
+    }
+
+    /**
+     * PostgreSQL's ts_rank of the text for the search (docs/search.md): the words, how often, how near; in
+     * a language too. 0 for NULL text. MySQL weighs a row by the rest of the table: E15 there.
+     */
+    public function searchRank(string $search, string $language = 'simple'): NumericType
+    {
+        return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore($this->expression, \EugeneErg\Preparer\Expression\TextSearch::parse($search, $language), 'rank'));
+    }
+
     /** LIKE without regard to case, in both databases (MySQL's LIKE otherwise follows the collation). */
     public function ilike(self|string $pattern): BooleanType
     {

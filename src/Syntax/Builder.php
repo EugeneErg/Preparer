@@ -1224,7 +1224,7 @@ final class Builder
             'tstzmultirange' => [0, null], 'multirange' => [1, 1], 'range_merge' => [1, 1], 'host' => [1, 1], 'masklen' => [1, 1], 'family' => [1, 1],
             'network' => [1, 1], 'broadcast' => [1, 1], 'netmask' => [1, 1], 'hostmask' => [1, 1], 'set_masklen' => [2, 2],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
-            'to_tsvector' => [1, 2], 'websearch_to_tsquery' => [1, 2],
+            'to_tsvector' => [1, 2], 'websearch_to_tsquery' => [1, 2], 'ts_rank' => [2, 2], 'occurrences' => [2, 2],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1237,6 +1237,24 @@ final class Builder
 
         $first = $arguments[0] ?? new Literal(null);
         $call = static fn (Func $fn, SqlType $type, Expression ...$args): Call => new Call($fn, $type, null, ...$args);
+
+        // ts_rank(to_tsvector(c, text), websearch_to_tsquery(c, '…')), PostgreSQL's; occurrences(text, '…'), ours (docs/search.md)
+        if ($name === 'ts_rank') {
+            [$vector, $query] = $arguments;
+
+            if (!$vector instanceof \EugeneErg\Preparer\Expression\Function\TextVector || !$query instanceof \EugeneErg\Preparer\Expression\Function\TextQuery
+                || $vector->language !== $query->search->language) {
+                throw $this->error($node, "ts_rank(to_tsvector('simple', text), websearch_to_tsquery('simple', '…')): one configuration on both (docs/search.md).");
+            }
+
+            return new \EugeneErg\Preparer\Expression\Function\TextScore($vector->arguments->toArray()[0], $query->search, 'rank');
+        }
+
+        if ($name === 'occurrences') {
+            return $arguments[1] instanceof Literal && is_string($arguments[1]->value)
+                ? new \EugeneErg\Preparer\Expression\Function\TextScore($first, \EugeneErg\Preparer\Expression\TextSearch::parse($arguments[1]->value), 'occurrences')
+                : throw $this->error($node, "occurrences(text, '…') takes the search as text known now — '…', {Sql::value(\$s)} or :q given in the bindings (docs/search.md).");
+        }
 
         // full-text search (docs/search.md): the configuration written out — without it PostgreSQL takes the
         // server's, usually with stemming, which is not ours to guess; 'simple' is words as they are

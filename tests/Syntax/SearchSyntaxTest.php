@@ -86,6 +86,27 @@ final class SearchSyntaxTest extends TestCase
         $t->getString('body')->search('коты', "russian'); DROP TABLE docs; --");
     }
 
+    #[TestDox('occurrences(text, \'…\') and ts_rank(to_tsvector(…), websearch_to_tsquery(…)) from the string are the objects\' SQL')]
+    public function testScores(): void
+    {
+        $t = new Table('docs');
+        $body = $t->getString('body');
+        $objects = (new SelectQuery())->from($t)->select(['n' => $body->occurrences('кот'), 'r' => $body->searchRank('коты', 'russian')]);
+        $string = Sql::select("SELECT occurrences(body, 'кот') AS n, ts_rank(to_tsvector('russian', body), websearch_to_tsquery('russian', 'коты')) AS r FROM {$t}");
+        $pg = (new PostgresCompiler())->compile($objects);
+
+        self::assertSame($pg->sql, (new PostgresCompiler())->compile($string)->sql);
+        self::assertStringContainsString("COALESCE(regexp_count(\"t1\".\"body\", ", $pg->sql);
+        self::assertStringContainsString("COALESCE(ts_rank(to_tsvector('russian', \"t1\".\"body\"), (phraseto_tsquery('russian', ", $pg->sql);
+        self::assertStringContainsString('FROM regexp_matches(', (new PostgresCompiler(false, '14'))->compile($objects)->sql);
+
+        $mysql = (new MySqlCompiler())->compile((new SelectQuery())->from($t)->select(['n' => $body->occurrences('кот')]));
+        self::assertStringContainsString("REGEXP_REPLACE(`t1`.`body`, ?, _utf8mb4 X'EE8080', 1, 0, 'i')", $mysql->sql);
+
+        $this->expectException(PlacementException::class);
+        (new MySqlCompiler())->compile((new SelectQuery())->from($t)->select(['r' => $body->searchRank('кот')]));
+    }
+
     #[TestDox('Refused: no \'simple\', @@ of anything else, a word too short for the MySQL index, a search of an expression in MySQL')]
     public function testRefused(): void
     {

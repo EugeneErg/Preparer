@@ -2524,6 +2524,15 @@ final class Compilation
             );
         }
 
+        if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextScore) {
+            return $this->dialect->textScore(
+                $this->ref($q, $first ?? throw new LogicException('A search without text.')),
+                $call->search,
+                fn (string $value): string => $this->param($value),
+                $call->measure,
+            );
+        }
+
         if ($call instanceof \EugeneErg\Preparer\Expression\Function\TextVector || $call instanceof \EugeneErg\Preparer\Expression\Function\TextQuery) {
             throw new LogicException("to_tsvector('simple', text) and websearch_to_tsquery('simple', '…') go on the two sides of @@ (docs/search.md).");
         }
