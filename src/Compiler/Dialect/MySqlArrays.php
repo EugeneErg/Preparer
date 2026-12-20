@@ -75,10 +75,17 @@ final class MySqlArrays
                 . $fail("CONCAT('array element error: trim ', v.i, ' of ', JSON_LENGTH(v.a))", 'JSON')
                 . " WHEN v.i = JSON_LENGTH(v.a) THEN JSON_ARRAY() ELSE JSON_EXTRACT(v.a, CONCAT('\$[0 to ', JSON_LENGTH(v.a) - v.i - 1, ']')) END"
                 . " FROM (SELECT $a AS a, $b AS i) AS v)",
+            Func::ArrayWith => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL OR v.i < 1 THEN '
+                . $fail("CONCAT('null value in array target or array element error: ', COALESCE(v.i, 'NULL'))", 'JSON')
+                . " WHEN v.i <= JSON_LENGTH(v.a) THEN JSON_SET(v.a, CONCAT('\$[', v.i - 1, ']'), v.x)"
+                . " WHEN v.i = JSON_LENGTH(v.a) + 1 THEN JSON_ARRAY_APPEND(v.a, '\$', v.x)"
+                . " ELSE JSON_ARRAY_APPEND(JSON_MERGE_PRESERVE(v.a, CAST(CONCAT('[', REPEAT('null,', v.i - JSON_LENGTH(v.a) - 2), 'null]') AS JSON)), '\$', v.x) END"
+                . " FROM (SELECT $a AS a, $b AS i, " . self::json($args[2] ?? 'NULL', $type, $decimal) . ' AS x) AS v)',
             Func::ArrayConcat => "(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE JSON_MERGE_PRESERVE(v.a, v.b) END FROM (SELECT $a AS a, $b AS b) AS v)",
             Func::ArrayEquals => '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL WHEN JSON_LENGTH(v.a) <> JSON_LENGTH(v.b) THEN FALSE'
                 . ' ELSE (SELECT CASE WHEN SUM(p.x <> q.x) > 0 THEN FALSE WHEN SUM(p.x IS NULL OR q.x IS NULL) > 0 THEN NULL ELSE TRUE END FROM '
                 . $table('v.a', 'p') . ' JOIN ' . $table('v.b', 'q') . " ON p.n = q.n) END FROM (SELECT $a AS a, $b AS b) AS v)",
+            Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => self::ordered($fn, $a, $b, $table),
             Func::ArrayHas => "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE " . $has('v.a', 'v.y') . ' = 1 END FROM (SELECT ' . $a . ' AS a, '
                 . ($type === SqlType::String ? $b : 'CAST(' . $b . ' AS ' . self::castName($type) . ')') . ' AS y) AS v)',
             Func::ArrayContains, Func::ArrayOverlaps => '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE (SELECT '
@@ -108,6 +115,85 @@ final class MySqlArrays
             $to === SqlType::Boolean => "($value <> 0)",
             default => $value,
         };
+    }
+
+    /**
+     * a < b and the like: k — the first place where the elements are not equal (unknown counts too), then
+     * the elements there, read as their type.
+     *
+     * @param \Closure(string, string, string=): string $table
+     */
+    private static function ordered(Func $fn, string $a, string $b, \Closure $table): string
+    {
+        [$op, $strict] = PostgresArrays::operators($fn);
+
+        return '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL'
+            . " WHEN v.k IS NULL THEN JSON_LENGTH(v.a) $op JSON_LENGTH(v.b)"
+            . " WHEN v.x IS NULL OR v.y IS NULL THEN NULL ELSE v.x $strict v.y END"
+            . ' FROM (SELECT w.a, w.b, w.k, (SELECT p.x FROM ' . $table('w.a', 'p') . ' WHERE p.n = w.k) AS x,'
+            . ' (SELECT q.x FROM ' . $table('w.b', 'q') . ' WHERE q.n = w.k) AS y'
+            . ' FROM (SELECT u.a, u.b, (SELECT MIN(p.n) FROM ' . $table('u.a', 'p') . ' JOIN ' . $table('u.b', 'q')
+            . " ON p.n = q.n WHERE NOT (p.x = q.x) OR p.x IS NULL OR q.x IS NULL) AS k FROM (SELECT $a AS a, $b AS b) AS u) AS w) AS v)";
+    }
+
+    /**
+     * The key arrays are sorted by. MySQL does not sort JSON arrays (it warns and sorts as it can), so
+     * each element is written as text that sorts as the element does, one after another: a mark (1 — a
+     * value, 2 — NULL, which is greater), then an integer as 16 hex digits offset to be positive, a decimal
+     * as a sign and its digits at a fixed place, a string as its weight in our collation and a space,
+     * a boolean as 0 or 1. The shorter array is a prefix of the longer: it comes first. A float has no
+     * such text here.
+     */
+    public static function sort(string $array, ArrayOf $of): string
+    {
+        $type = $of->elementType();
+        $value = match ($type) {
+            SqlType::Integer => "LPAD(HEX(CAST(j.x AS SIGNED) ^ 0x8000000000000000), 16, '0')",
+            SqlType::Numeric => "CONCAT(IF(j.x < 0, '0', '1'), LPAD(CAST(IF(j.x < 0, CAST('100000000000000000000000000000000000' AS DECIMAL(65, 30)) + j.x, j.x) AS DECIMAL(65, 30)), 66, '0'))",
+            SqlType::String => "CONCAT(HEX(WEIGHT_STRING(j.x)), ' ')",
+            SqlType::Boolean => "IF(j.x, '1', '0')",
+            default => throw new \EugeneErg\Preparer\Exception\PlacementException(
+                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
+                'Sorting by an array of floats in MySQL (docs/arrays.md).',
+            ),
+        };
+        $element = $type === SqlType::Numeric ? 'DECIMAL(65, 30)' : self::element($type, $of->element);
+
+        return "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE CAST(COALESCE((SELECT GROUP_CONCAT(CASE WHEN j.x IS NULL THEN '2' ELSE CONCAT('1', $value) END"
+            . " ORDER BY j.n SEPARATOR '') FROM JSON_TABLE(v.a, '\$[*]' COLUMNS (n FOR ORDINALITY, x $element PATH '\$' ERROR ON ERROR)) AS j), '') AS BINARY) END"
+            . " FROM (SELECT $array AS a) AS v)";
+    }
+
+    /**
+     * UNNEST: JSON_TABLE of one array; of several, their numbers 1…longest, each array's element joined by
+     * its number (none — NULL), in a LATERAL derived table.
+     *
+     * @param list<string> $arrays
+     * @param list<ArrayOf> $of
+     * @param list<string> $values
+     */
+    public static function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string
+    {
+        if (count($arrays) === 1) {
+            return 'JSON_TABLE(' . $arrays[0] . ", '\$[*]' COLUMNS ($ordinality FOR ORDINALITY, " . $values[0] . ' '
+                . self::element($of[0]->elementType(), $of[0]->element) . " PATH '\$' ERROR ON ERROR)) AS $alias";
+        }
+
+        $lengths = array_map(static fn (int $i): string => "COALESCE(JSON_LENGTH(w.a$i), 0)", array_keys($arrays));
+        $longest = 'CASE ' . implode(' ', array_map(
+            static fn (int $i): string => 'WHEN ' . $lengths[$i] . ' = GREATEST(' . implode(', ', $lengths) . ") THEN w.a$i",
+            array_keys($arrays),
+        )) . ' END';
+        $joins = implode(' ', array_map(
+            static fn (int $i): string => "LEFT JOIN JSON_TABLE(w.a$i, '\$[*]' COLUMNS (n FOR ORDINALITY, x " . self::element($of[$i]->elementType(), $of[$i]->element)
+                . " PATH '\$' ERROR ON ERROR)) AS j$i ON j$i.n = k.n",
+            array_keys($arrays),
+        ));
+        $columns = implode(', ', array_map(static fn (int $i): string => "j$i.x AS " . $values[$i], array_keys($arrays)));
+        $inputs = implode(', ', array_map(static fn (int $i): string => $arrays[$i] . " AS a$i", array_keys($arrays)));
+
+        return "LATERAL (SELECT k.n AS $ordinality, $columns FROM (SELECT $inputs) AS w"
+            . " JOIN JSON_TABLE($longest, '\$[*]' COLUMNS (n FOR ORDINALITY)) AS k $joins) AS $alias";
     }
 
     /**

@@ -1206,10 +1206,10 @@ final class Compilation
             $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery => 'COALESCE((' . $this->renderQuery(
                 $this->find($q, $expression->query) ?? throw new LogicException('ARRAY of an unknown query.'),
             ) . '), ' . $this->dialect->arrayValue([], $expression->of) . ')',
-            $expression instanceof Exists => 'EXISTS (' . $this->renderQuery(
+            $expression instanceof Exists => 'EXISTS (' . $this->dialect->semijoin($this->renderQuery(
                 $this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.'),
                 ['1'],
-            ) . ')',
+            )) . ')',
             $expression instanceof FunctionCall => $this->renderFunction($q, $expression),
             $expression instanceof WindowFunction => $this->refWindow($q, $expression),
             $expression instanceof Excluded => $this->excluded === null
@@ -1391,7 +1391,7 @@ final class Compilation
 
         $value = $this->ref($q, $in->value);
 
-        return ($in->value instanceof Operator ? '(' . $value . ')' : $value) . ' IN (' . $this->renderQuery($node) . ')';
+        return ($in->value instanceof Operator ? '(' . $value . ')' : $value) . ' IN (' . $this->dialect->semijoin($this->renderQuery($node)) . ')';
     }
 
     /** A value from a subquery rendered inside the expression: (SELECT value FROM … WHERE …), one per row. */
@@ -2217,9 +2217,22 @@ final class Compilation
     {
         $type = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null)?->type : null;
 
-        return $type !== null && $type->kind === TypeKind::Enum
-            ? $this->dialect->enumSort($this->ref($q, $value), $type->values)
-            : $this->ref($q, $value);
+        $of = \EugeneErg\Preparer\Expression\ArrayOf::of($value);
+
+        return match (true) {
+            $type !== null && $type->kind === TypeKind::Enum => $this->dialect->enumSort($this->ref($q, $value), $type->values),
+            // an array: by its elements, a NULL one greater than any value (docs/arrays.md)
+            $of !== null => $this->arraySortKey($q, $value, $of),
+            default => $this->ref($q, $value),
+        };
+    }
+
+    private function arraySortKey(Node $q, Expression $value, \EugeneErg\Preparer\Expression\ArrayOf $of): string
+    {
+        $root = $this->root ?? $this;
+        $root->longConcat = true; // a key made of every element
+
+        return $this->dialect->arraySort($this->ref($q, $value), $of);
     }
 
     /** @param list<Source> $of */
@@ -2293,6 +2306,13 @@ final class Compilation
 
         return match (true) {
             $source instanceof Table, $source instanceof View => $this->table($source) . $alias,
+            $source instanceof \EugeneErg\Preparer\Source\Unnest => $this->dialect->unnest(
+                array_map(fn (Expression $a): string => $this->ref($node->parent ?? throw new LogicException('UNNEST at the root.'), $a), $source->arrays),
+                $source->of,
+                $this->dialect->quote((string) $node->alias),
+                array_map(fn (string $name): string => $this->dialect->quote($name), array_slice($source->names, 0, -1)),
+                $this->dialect->quote($source->names[count($source->names) - 1]),
+            ),
             $source instanceof Recursive => $this->dialect->quote($this->recursiveName($source)) . $alias,
 
             $source instanceof Values => (static fn (array $v): string => $v[0] . $alias . $v[1])($this->renderValues($source)),

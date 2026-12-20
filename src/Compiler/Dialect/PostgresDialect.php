@@ -72,6 +72,22 @@ final class PostgresDialect implements Dialect
         };
     }
 
+    /** PostgreSQL's own order of arrays is this one. */
+    public function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string
+    {
+        return $array;
+    }
+
+    public function semijoin(string $query): string
+    {
+        return $query;
+    }
+
+    public function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string
+    {
+        return PostgresArrays::unnest($arrays, $of, $alias, $values, $ordinality);
+    }
+
     public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string
     {
         return PostgresArrays::type($of);

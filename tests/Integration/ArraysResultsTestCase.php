@@ -13,7 +13,10 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Unnest;
+use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
 use PDO;
@@ -207,6 +210,91 @@ abstract class ArraysResultsTestCase extends TestCase
             self::fail('integer[] accepted');
         } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
             self::assertStringContainsString('integer ARRAY', $e->getMessage());
+        }
+    }
+
+    #[TestDox('UNNEST WITH ORDINALITY: a row for each element with its number; of two arrays the shorter runs on with NULL; a NULL or empty array gives none; LEFT JOIN keeps the row; in EXISTS too')]
+    public function testUnnest(): void
+    {
+        $t = self::table();
+        $tag = Unnest::of($t->tags);
+        $q = (new SelectQuery())->from($t)->from($tag)->orderBy($t->id)->orderBy($tag->ordinality())
+            ->select(['id' => $t->id, 'tag' => $tag->value(), 'n' => $tag->ordinality()]);
+
+        self::assertSame([
+            ['id' => 1, 'tag' => 'a', 'n' => 1], ['id' => 1, 'tag' => 'b c', 'n' => 2], ['id' => 1, 'tag' => null, 'n' => 3], ['id' => 1, 'tag' => 'D"e', 'n' => 4],
+        ], $this->db()->fetchAll($q));
+
+        $pair = Unnest::of($t->nums, $t->flags);
+        $q = (new SelectQuery())->from($t)->from($pair)->orderBy($pair->ordinality())->select(['num' => $pair->value(), 'flag' => $pair->value(1)]);
+        self::assertSame([
+            ['num' => '1.00', 'flag' => true], ['num' => '12345678901234567890123.45', 'flag' => false], ['num' => null, 'flag' => null],
+        ], $this->db()->fetchAll($q));
+
+        self::assertSame([['id' => 1, 'x' => 'a'], ['id' => 2, 'x' => null]], $this->db()->fetchAll(Sql::select(
+            "SELECT {$t}.id, u.x FROM {$t} LEFT JOIN UNNEST({$t}.tags) WITH ORDINALITY AS u(x, n) ON u.n = 1 ORDER BY {$t}.id",
+        )));
+        // MySQL 8.0 would answer this wrongly as a semijoin: kept a subquery there
+        self::assertSame([['id' => 1]], $this->db()->fetchAll(Sql::select(
+            "SELECT {$t}.id FROM {$t} WHERE EXISTS (SELECT 1 AS one FROM UNNEST({$t}.tags) AS u(x) WHERE u.x = 'b c')",
+        )));
+    }
+
+    #[TestDox('SET a[i] = x as the standard says: inside — replaced; past the end — the array grows, NULLs between; a NULL array or an index below 1 fail')]
+    public function testSetElement(): void
+    {
+        $t = self::table();
+        $this->db()->execute((new UpdateQuery($t))->set(['tags' => $t->tags->with(1, 'A'), 'flags' => $t->flags->with(3, true)])->where($t->id->equals(1)));
+        $this->db()->execute((new UpdateQuery($t))->set(['flags' => $t->flags->with(2, false)])->where($t->id->equals(2)));
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET tags[5] = 'z' WHERE {$t}.id = 1"));
+
+        self::assertSame([
+            ['tags' => ['A', 'b c', null, 'D"e', 'z'], 'flags' => [true, false, true]],
+            ['tags' => [], 'flags' => [null, false]],
+        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['tags' => $t->tags, 'flags' => $t->flags])));
+
+        foreach (['a NULL array' => [$t->nums->with(1, 1), 2], 'index 0' => [$t->nums->with(0, 1), 1]] as $case => [$value, $id]) {
+            try {
+                $this->db()->execute((new UpdateQuery($t))->set(['nums' => $value])->where($t->id->equals($id)));
+                self::fail('No error: ' . $case);
+            } catch (QueryException $e) {
+                self::assertStringContainsString('null value in array target or array element error', $e->getMessage(), $case);
+            }
+        }
+    }
+
+    #[TestDox('< and > as rows compare: by the first elements that differ, NULL where a NULL decides, the shorter first; ORDER BY sorts so too, a NULL element greatest — the same in MySQL')]
+    public function testOrder(): void
+    {
+        $cases = [[[1, 2], [1, 3]], [[1, 2], [1, 2, 0]], [[2], [1, 9]], [[1, null], [1, 2]], [[1, 2], [1, 2]], [[1], []], [[3, null], [2, 5]]];
+        $select = [];
+
+        foreach ($cases as $i => [$a, $b]) {
+            $select["less $i"] = Sql::value($a)->less($b);
+            $select["at most $i"] = Sql::value($a)->lessOrEquals($b);
+        }
+
+        $row = $this->db()->fetchAll((new SelectQuery())->select($select))[0] ?? [];
+        self::assertSame([true, true, true, true, false, false, null, null, false, true, false, false, false, false], array_values($row));
+
+        $s = new Table('a_sorted', columns: ['id' => Column::integer()->primaryKey(), 'a' => Column::array(Column::decimal(30, 2))->nullable(), 's' => Column::array(Column::text())]);
+        $this->db()->execute(new DropTable([$s], ifExists: true));
+        $this->db()->execute(new CreateTable($s));
+        $this->db()->execute(new InsertQuery($s, new Values(
+            ['id' => 1, 'a' => [1, null], 's' => ['b']], ['id' => 2, 'a' => [1, 2], 's' => ['a', 'z']], ['id' => 3, 'a' => [], 's' => []],
+            ['id' => 4, 'a' => null, 's' => ['ab']], ['id' => 5, 'a' => ['-12345678901234567890.5'], 's' => ['a']], ['id' => 6, 'a' => ['-0.5'], 's' => ['a', null]],
+        )));
+        $ids = fn (SelectQuery $q): array => array_column($this->db()->fetchAll($q->select(["id" => $s->id])), 'id');
+
+        self::assertSame([3, 5, 6, 2, 1, 4], $ids((new SelectQuery())->from($s)->orderBy($s->a)));
+        self::assertSame([4, 1, 2, 6, 5, 3], $ids((new SelectQuery())->from($s)->orderBy($s->a, true)));
+        self::assertSame([3, 5, 2, 6, 4, 1], $ids((new SelectQuery())->from($s)->orderBy($s->s)));
+
+        try {
+            Sql::value(['a'])->less(['b']);
+            self::fail('Strings compared');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('collation', $e->getMessage());
         }
     }
 }

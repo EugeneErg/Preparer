@@ -449,7 +449,24 @@ final class SqlGrammar
             ),
             'source' => Peg::node(
                 'source',
-                Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name')),
+                Peg::choice(
+                    // UNNEST(a, b) [WITH ORDINALITY] AS u(x, y[, n]) of the standard
+                    Peg::node(
+                        'unnest',
+                        self::kw('unnest'),
+                        self::sym('('),
+                        Peg::ref('expr'),
+                        Peg::many(self::sym(','), Peg::ref('expr')),
+                        self::sym(')'),
+                        Peg::optional(Peg::token('ordinality', Peg::seq(self::kw('with'), self::kw('ordinality')))),
+                        Peg::optional(self::kw('as')),
+                        Peg::node('unnestAlias', Peg::ref('name')),
+                        Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
+                    ),
+                    Peg::ref('object'),
+                    Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')),
+                    Peg::ref('name'),
+                ),
                 Peg::optional(Peg::ref('alias')),
             ),
             'join' => Peg::node(
@@ -527,7 +544,8 @@ final class SqlGrammar
                 Peg::optional(Peg::ref('returning')),
             ),
             'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
-            'assign' => Peg::node('assign', Peg::ref('column'), self::sym('='), Peg::ref('expr')),
+            // SET a[i] = x: one element of an array (the standard's; past the end the array grows)
+            'assign' => Peg::node('assign', Peg::ref('column'), Peg::optional(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))), self::sym('='), Peg::ref('expr')),
             'returning' => Peg::node('returning', self::kw('returning'), Peg::ref('items')),
 
             // Expressions, loosest first

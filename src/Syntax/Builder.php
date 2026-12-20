@@ -84,6 +84,7 @@ use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\ArrayType;
+use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Expression\Function\ArrayValue;
 use EugeneErg\Preparer\Expression\Aggregate\ArrayAgg;
@@ -662,9 +663,8 @@ final class Builder
             $set = [];
 
             foreach ($this->all($node, 'assign') as $assign) {
-                [$column, $value] = $this->nodes($assign);
-                $names = $this->tokens($column, 'name');
-                $set[$this->unquote($names[count($names) - 1]->value)] = AbstractType::of($this->expr($value, $scope));
+                [$name, $value] = $this->assignment($assign, $scope, $table);
+                $set[$name] = $value;
             }
 
             $statement->set($set);
@@ -677,6 +677,27 @@ final class Builder
         $this->returning($node, $scope, $statement->returning(...));
 
         return $statement;
+    }
+
+    /**
+     * column = x, or column[i] = x: the array with that element set.
+     *
+     * @return array{string, AbstractType}
+     */
+    private function assignment(Node $assign, Scope $scope, Table $table): array
+    {
+        $parts = $this->nodes($assign);
+        $names = $this->tokens($parts[0], 'name');
+        $name = $this->unquote($names[count($names) - 1]->value);
+        $value = AbstractType::of($this->expr($parts[count($parts) - 1], $scope));
+
+        if ($parts[1]->name !== 'subscript') {
+            return [$name, $value];
+        }
+
+        $array = $this->array($assign, $this->property($table, $name, $assign));
+
+        return [$name, $array->with(new NumericType($this->expr($this->nodes($parts[1])[0], $scope)), $value)];
     }
 
     /** @return array{Table, ?string} */
@@ -757,7 +778,10 @@ final class Builder
         $first = $node->children[0];
         $alias = $this->aliasOf($node);
 
-        if ($first instanceof Node) {
+        if ($first instanceof Node && $first->name === 'unnest') {
+            $source = $this->unnest($first, $scope);
+            $alias = $this->unquote($this->token($this->first($first, 'unnestAlias'), 'name')->value);
+        } elseif ($first instanceof Node) {
             $source = $this->query($this->first($first, 'query'), $scope);
         } elseif ($first->name === 'object') {
             $source = $this->object($first);
@@ -776,6 +800,37 @@ final class Builder
         }
 
         return $source;
+    }
+
+    /**
+     * UNNEST(a, b) [WITH ORDINALITY] AS u(x, y[, n]): the arrays read in this scope, before the UNNEST;
+     * without names the columns are value, value2… and ordinality; without WITH ORDINALITY, no number.
+     */
+    private function unnest(Node $node, Scope $scope): Unnest
+    {
+        $arrays = array_map(
+            fn (Node $e): ArrayType => $this->array($e, $this->expr($e, $scope)),
+            array_values(array_filter($this->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['columns', 'unnestAlias'], true))),
+        );
+        $unnest = Unnest::of(...$arrays);
+        $columns = $node->get('columns');
+
+        if (!$columns instanceof Node) {
+            return $unnest;
+        }
+
+        $names = array_map(fn (Token $t): string => $this->unquote($t->value), $this->tokens($columns, 'name'));
+        $ordinality = $node->get('ordinality') !== null;
+
+        if (count($names) !== count($arrays) + ($ordinality ? 1 : 0)) {
+            throw $this->error($columns, sprintf('UNNEST of %d arrays%s names %d columns.', count($arrays), $ordinality ? ' WITH ORDINALITY' : '', count($arrays) + ($ordinality ? 1 : 0)));
+        }
+
+        try {
+            return $unnest->named($ordinality ? $names : [...$names, 'ordinality']);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($columns, $e->getMessage());
+        }
     }
 
     // ------------------------------------------------------------ expressions
@@ -924,6 +979,22 @@ final class Builder
             $equals = $this->array($node, $left)->equals(AbstractType::of($right));
 
             return $op->value === '=' ? $equals->expression : new Not($equals->expression);
+        }
+
+        if ($left->sqlType() === SqlType::Array && in_array($op->value, ['<', '<=', '>', '>='], true)) {
+            $array = $this->array($node, $left);
+            $other = $this->array($node, $right);
+
+            try {
+                return (match ($op->value) {
+                    '<' => $array->less($other),
+                    '<=' => $array->lessOrEquals($other),
+                    '>' => $array->greater($other),
+                    default => $array->greaterOrEquals($other),
+                })->expression;
+            } catch (\InvalidArgumentException $e) {
+                throw $this->error($node, $e->getMessage());
+            }
         }
 
         if ($op->value === '!=') {
@@ -2041,6 +2112,7 @@ final class Builder
     {
         return match (true) {
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
+            $object instanceof Unnest => ($object->column($name) ?? throw $this->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
             $object instanceof Values, $object instanceof Union => new Field($object, $name, SqlType::Unknown),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
             // A second reading of a query (WITH read twice): its own column, not the first reading's sources.

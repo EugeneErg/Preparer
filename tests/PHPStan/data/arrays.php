@@ -5,6 +5,7 @@ declare(strict_types=1);
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Unnest;
 
 /** Lines PHPStan must report end with an error marker comment. */
 function arrays(): void
@@ -21,6 +22,12 @@ function arrays(): void
     $t->tags->count()->greater(2)->and($t->tags->has('a'), $t->tags->contains(['a', 'b']));
     $q = (new SelectQuery())->from($t)->groupBy($t->id);
     $q->arrayAgg($t->id, [$t->id])->at(1)->round();
+    $tag = Unnest::of($t->tags);
+    $tag->value()->upper();
+    $tag->ordinality()->round();
+    $t->tags->with(2, 'x')->at(2)->lower();
+    $t->nums->less([1, 2])->not();
+    $tag->value()->round(); // error
     $t->nums->at(1)->lower(); // error
     $t->tags->has([1]); // error
 }
