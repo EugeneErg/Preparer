@@ -34,6 +34,27 @@ final class Intervals
     }
 
     /**
+     * A number of one family as one of $to: months or microseconds into a mixed code; a mixed one, or one of the
+     * other family, into months or microseconds only when it has nothing of the other part — else an error, not
+     * a part dropped.
+     */
+    public static function convert(int|string $number, SqlType $from, SqlType $to): int|string
+    {
+        [$months, $microseconds] = match ($from) {
+            SqlType::Months => [(int) $number, 0],
+            SqlType::Duration => [0, (int) $number],
+            default => self::decode((string) $number),
+        };
+
+        return match (true) {
+            $to === SqlType::Interval => self::code($months, $microseconds),
+            $to === SqlType::Months && $microseconds === 0 => $months,
+            $to === SqlType::Duration && $months === 0 => $microseconds,
+            default => throw new \InvalidArgumentException(sprintf('An interval of %d months and %d microseconds is not of %s (docs/intervals.md).', $months, $microseconds, $to->value)),
+        };
+    }
+
+    /**
      * Months and microseconds as one number, the form a mixed interval has in queries: months · 10²⁰ + microseconds
      * (|microseconds| < 10²⁰ / 2, so both come back). Text, as it is past PHP's integers.
      */

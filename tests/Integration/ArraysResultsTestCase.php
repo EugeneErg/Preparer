@@ -19,6 +19,7 @@ use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
+use DateInterval;
 use DateTimeImmutable;
 use DateTimeInterface;
 use PDO;
@@ -663,6 +664,75 @@ abstract class ArraysResultsTestCase extends TestCase
 
         $read = $this->db()->schema()->table('a_times')?->getColumns() ?? [];
         self::assertSame([TypeKind::Time, TypeKind::Time], [$read['a']->type->element?->kind, $read['g']->type->element?->element?->kind]);
+    }
+
+    #[TestDox('An array of intervals: months, durations, mixed ones — kept as their numbers, compared as docs/intervals.md says, in JSON as ISO 8601, "P1MT-24H" for parts of other signs')]
+    public function testIntervals(): void
+    {
+        $t = new Table('a_intervals', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'm' => Column::array(Column::months())->nullable(),
+            'd' => Column::array(Column::duration())->nullable(),
+            'x' => Column::array(Column::interval())->nullable(),
+            'g' => Column::array(Column::array(Column::interval()))->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $minus = static function (string $spec): DateInterval {
+            $i = new DateInterval($spec);
+            $i->invert = 1;
+
+            return $i;
+        };
+        $monthLessDay = new DateInterval('P1M');
+        $monthLessDay->d = -1;
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'm' => [new DateInterval('P1Y2M'), null, $minus('P1M')], 'd' => [new DateInterval('PT26H3M4S'), new DateInterval('PT0S')],
+                'x' => [new DateInterval('P1M'), $monthLessDay, $minus('P1MT26H'), new DateInterval('PT1H')], 'g' => [[new DateInterval('P1M')], null]],
+            ['id' => 2, 'm' => [], 'd' => null, 'x' => [new DateInterval('P1M'), new DateInterval('P30D')], 'g' => null],
+        )));
+
+        self::assertSame([
+            ['m' => '["P1Y2M", null, "-P1M"]', 'd' => '["PT26H3M4S", "PT0S"]', 'x' => '["P1M", "P1MT-24H", "-P1MT26H", "PT1H"]', 'g' => '[["P1M"], null]'],
+            ['m' => '[]', 'd' => null, 'x' => '["P1M", "PT720H"]', 'g' => null],
+        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'm' => $t->m->toJson(), 'd' => $t->d->toJson(), 'x' => $t->x->toJson(), 'g' => $t->g->toJson(),
+        ])));
+
+        // a month less a day against 29 days: 27 days after February 1, 30 after March 1 — unknown
+        self::assertSame([
+            ['has' => true, 'less' => null, 'shorter' => true, 'back' => true, 'month' => '+1 0'],
+            ['has' => true, 'less' => false, 'shorter' => null, 'back' => true, 'month' => '+1 0'],
+        ], array_map(static fn (array $r): array => [...$r, 'month' => $r['month'] instanceof DateInterval ? $r['month']->format('%R%m %d') : null], $this->db()->fetchAll(
+            (new SelectQuery())->from($t)->orderBy($t->id)->select([
+                'has' => $t->x->has(new DateInterval('P1M')), 'less' => $t->x->less([new DateInterval('P1M'), new DateInterval('P29D')]),
+                'shorter' => $t->d->less([new DateInterval('PT27H')]), 'back' => $t->x->toJson()->asArray(ColumnType::interval())->equals($t->x),
+                'month' => $t->x->at(1),
+            ]),
+        )));
+        // ORDER BY as a column of them sorts: months first, then the time
+        self::assertSame([['id' => 2], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->x)->select(['id' => $t->id])));
+
+        $read = $this->db()->fetchAll((new SelectQuery())->select([
+            'm' => Sql::json(['P1Y2M', '-P3M', null])->asArray(ColumnType::months())->toJson(),
+            'd' => Sql::json(['PT26H3M4.5S', '-PT1S'])->asArray(ColumnType::duration())->toJson(),
+            'x' => Sql::json(['P1MT-24H'])->asArray(ColumnType::interval())->toJson(),
+        ]));
+        self::assertSame([['m' => '["P1Y2M", "-P3M", null]', 'd' => '["PT26H3M4.5S", "-PT1S"]', 'x' => '["P1MT-24H"]']], $read);
+
+        // what is not of its family, or no ISO 8601 of ours (P1D: a day of a calendar), fails
+        foreach ([['PT1H', ColumnType::months()], ['P1D', ColumnType::duration()], ['P', ColumnType::interval()], [1, ColumnType::duration()]] as [$text, $type]) {
+            try {
+                $this->db()->fetchAll((new SelectQuery())->select(['x' => Sql::json([$text])->asArray($type)]));
+                self::fail('Read as an interval: ' . json_encode($text));
+            } catch (QueryException) {
+            }
+        }
+
+        $columns = $this->db()->schema()->table('a_intervals')?->getColumns() ?? [];
+        self::assertSame([TypeKind::Months, TypeKind::Duration, TypeKind::Interval, TypeKind::Interval], [
+            $columns['m']->type->element?->kind, $columns['d']->type->element?->kind, $columns['x']->type->element?->kind, $columns['g']->type->element?->element?->kind,
+        ]);
     }
 
     public function testNested(): void

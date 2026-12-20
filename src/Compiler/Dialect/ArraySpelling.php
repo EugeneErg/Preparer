@@ -31,6 +31,9 @@ final class ArraySpelling
             TypeKind::DateTime => sprintf('timestamp(%d)', $type->fraction) . ($type->timeZone ? ' with time zone' : ''),
             TypeKind::Uuid => 'uuid',
             TypeKind::Time => sprintf('time(%d)', $type->fraction),
+            TypeKind::Months => 'interval year to month',
+            TypeKind::Duration => 'interval day to second',
+            TypeKind::Interval => 'interval',
             default => $type->length === null ? 'text' : sprintf('varchar(%d)', $type->length),
         };
     }
@@ -53,6 +56,9 @@ final class ArraySpelling
             $spelling === 'text' => ColumnType::text(),
             $spelling === 'date' => ColumnType::date(),
             $spelling === 'uuid' => ColumnType::uuid(),
+            $spelling === 'interval year to month' => ColumnType::months(),
+            $spelling === 'interval day to second' => ColumnType::duration(),
+            $spelling === 'interval' => ColumnType::interval(),
             preg_match('/^time\((\d)\)$/', $spelling, $f) === 1 => ColumnType::time((int) $f[1]),
             preg_match('/^timestamp\((\d)\)( with time zone)?$/', $spelling, $f) === 1 => ColumnType::dateTime(($f[2] ?? '') !== '', (int) $f[1]),
             preg_match('/^decimal\((\d+),(\d+)\)$/', $spelling, $d) === 1 => ColumnType::decimal((int) $d[1], (int) $d[2]),

@@ -48,6 +48,12 @@ final class MySqlArrays
             . " ELSE CAST(UUID_TO_BIN(CONCAT('not a time of day: ', $value)) AS CHAR) END";
     }
 
+    /** Mixed intervals compared as docs/intervals.md says: NULL when it depends on the date. */
+    private static function intervalLess(string $op, string $x, string $y): string
+    {
+        return IntervalOrder::compare($op, $x, $y, 'DECIMAL(65, 0)', MySqlDialect::monthDays(...));
+    }
+
     /** An element as read from the array, as a value: a moment back in the session's zone. */
     public static function read(string $x, ?ColumnType $column): string
     {
@@ -58,7 +64,8 @@ final class MySqlArrays
     public static function element(SqlType $type, ?ColumnType $column = null): string
     {
         return match ($type) {
-            SqlType::Integer => 'BIGINT',
+            SqlType::Integer, SqlType::Months, SqlType::Duration => 'BIGINT', // an interval is its number (docs/arrays.md)
+            SqlType::Interval => 'DECIMAL(65, 0)',
             SqlType::Numeric => $column?->kind === TypeKind::Decimal ? sprintf('DECIMAL(%d, %d)', $column->precision, $column->scale) : 'DECIMAL(65, 30)',
             SqlType::Float => 'DOUBLE',
             SqlType::String => self::STRING,
@@ -90,7 +97,8 @@ final class MySqlArrays
                 TypeKind::Time => self::time($value, (int) $column->fraction),
                 default => $value,
             },
-            SqlType::Integer => "CAST($value AS SIGNED)",
+            SqlType::Integer, SqlType::Months, SqlType::Duration => "CAST($value AS SIGNED)",
+            SqlType::Interval => "CAST($value AS DECIMAL(65, 0))",
             SqlType::Numeric => 'CAST(' . $value . ' AS ' . self::element($type, $column) . ')',
             SqlType::Float => "CAST($value AS DOUBLE)",
             SqlType::Boolean => "CASE WHEN $value THEN CAST('true' AS JSON) WHEN NOT $value THEN CAST('false' AS JSON) END",
@@ -164,7 +172,9 @@ final class MySqlArrays
         $leaf = $of->nested() ? 'JSON' : self::element($of->elementType(), $of->element);
         $element = $of->nested()
             ? self::compare("$e.x", "$f.x", $of->inner(), $level + 1)
-            : "CASE WHEN $e.x IS NULL OR $f.x IS NULL THEN NULL WHEN $e.x < $f.x THEN -1 WHEN $e.x > $f.x THEN 1 ELSE 0 END";
+            : ($of->elementType() === SqlType::Interval
+                ? "CASE WHEN $e.x IS NULL OR $f.x IS NULL THEN NULL WHEN $e.x = $f.x THEN 0 WHEN " . self::intervalLess('<', "$e.x", "$f.x") . ' THEN -1 WHEN ' . self::intervalLess('>', "$e.x", "$f.x") . ' THEN 1 END'
+                : "CASE WHEN $e.x IS NULL OR $f.x IS NULL THEN NULL WHEN $e.x < $f.x THEN -1 WHEN $e.x > $f.x THEN 1 ELSE 0 END");
         $table = static fn (string $json, string $alias): string => "JSON_TABLE($json, '\$[*]' COLUMNS (n FOR ORDINALITY, x $leaf PATH '\$' NULL ON EMPTY)) AS $alias";
         $first = "(SELECT COALESCE(d$level.c, 9) FROM (SELECT $e.n, $element AS c FROM " . $table("w$level.x", $e) . ' JOIN ' . $table("w$level.y", $f)
             . " ON $e.n = $f.n) AS d$level WHERE NOT (d$level.c <=> 0) ORDER BY d$level.n LIMIT 1)";
@@ -216,16 +226,27 @@ final class MySqlArrays
      */
     public static function export(string $json, ArrayOf $of): string
     {
-        if (!$of->leaf()->timeZone || $of->leaf()->kind !== TypeKind::DateTime) {
+        $leaf = $of->leaf();
+
+        // an interval as ISO 8601 text (IntervalText); a moment, kept as seconds, as a time in UTC
+        $text = match (true) {
+            in_array($leaf->sqlType(), [SqlType::Months, SqlType::Duration, SqlType::Interval], true) => static fn (string $x, ArrayOf $o): string
+                => IntervalText::write($x, $o->elementType(), static fn (string $n): string => "CAST($n AS CHAR)", MySqlDialect::intervalMonths(...), MySqlDialect::intervalTime(...)),
+            $leaf->kind === TypeKind::DateTime && $leaf->timeZone => static fn (string $x): string
+                => "DATE_FORMAT(DATE_ADD(CAST('1970-01-01' AS DATETIME(6)), INTERVAL ROUND($x * 1000000) MICROSECOND), '%Y-%m-%dT%H:%i:%s.%f+00:00')",
+            default => null,
+        };
+
+        if ($text === null) {
             return $json;
         }
 
-        // no derived table of its own: MySQL refuses one with a column of the outer row two derived tables down
-        return self::mapNested($json, $of, static fn (string $array): string => "CASE WHEN $array IS NULL THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG("
-            . "DATE_FORMAT(DATE_ADD(CAST('1970-01-01' AS DATETIME(6)), INTERVAL ROUND(xj.x * 1000000) MICROSECOND), '%Y-%m-%dT%H:%i:%s.%f+00:00')"
-            . ") OVER (ORDER BY xj.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM JSON_TABLE($array, '\\$[*]' COLUMNS (n FOR ORDINALITY, x "
-            . self::MOMENT . " PATH '\\$' ERROR ON ERROR)) AS xj LIMIT 1), JSON_ARRAY()) END");
+        // JSON_TABLE takes a column, not a subquery: the array through a derived table, as a subquery of its own
+        return self::mapNested($json, $of, static fn (string $array, ArrayOf $o): string => '(SELECT CASE WHEN xv.xa IS NULL THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG('
+            . $text('xj.x', $o) . ') OVER (ORDER BY xj.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM JSON_TABLE(xv.xa, \'$[*]\' COLUMNS (n FOR ORDINALITY, x '
+            . self::element($o->elementType(), $o->element) . " PATH '\$' ERROR ON ERROR)) AS xj LIMIT 1), JSON_ARRAY()) END FROM (SELECT (SELECT $array) AS xa) AS xv)");
     }
+
 
     /**
      * A JSON array as an array of $of, each element checked to be of its kind (docs/arrays.md): JSON null in
@@ -276,6 +297,18 @@ final class MySqlArrays
             TypeKind::Decimal => ['numbers', self::element(SqlType::Numeric, $type), [$number, sprintf('ABS(ROUND(%s, %d)) >= POW(10, %d)', $decimal, $type->scale, (int) $type->precision - (int) $type->scale)], $decimal],
             TypeKind::Float => ['numbers', 'DOUBLE', [$number], "CAST(CAST($v AS CHAR) AS DOUBLE)"],
             TypeKind::Boolean => ['booleans', 'JSON', ["$kind <> 'BOOLEAN'"], "($v = CAST('true' AS JSON))"],
+            TypeKind::Months, TypeKind::Duration, TypeKind::Interval => (static function () use ($kind, $text, $type): array {
+                $part = static fn (string $t, bool $time): string => $time ? "IF(LOCATE('T', $t) > 0, SUBSTRING_INDEX($t, 'T', -1), '')" : "SUBSTRING_INDEX($t, 'T', 1)";
+                [$checks, $value] = IntervalText::read(
+                    $text,
+                    $type->sqlType(),
+                    static fn (string $t, string $unit, bool $time): string => 'REPLACE(REGEXP_SUBSTR(' . $part($t, $time) . ", '[-]{0,1}[0-9]+([.][0-9]{1,6}){0,1}$unit'), '$unit', '')",
+                    static fn (string $t): string => "REGEXP_LIKE($t, '" . IntervalText::PATTERN . "', 'c')",
+                    'DECIMAL(65, 6)',
+                );
+
+                return ['intervals', $type->kind === TypeKind::Interval ? 'DECIMAL(65, 0)' : 'SIGNED', ["$kind <> 'STRING'", ...$checks], $value];
+            })(),
             TypeKind::Time => ['times of day', 'CHAR', ["$kind <> 'STRING'", $regexp('[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6}){0,1}')], $text],
             TypeKind::Uuid => ['uuids', 'CHAR', ["$kind <> 'STRING'", $regexp('[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')], $text],
             TypeKind::Date => ['dates', 'CHAR', ["$kind <> 'STRING'", $regexp($date), "CAST($text AS DATE) IS NULL"], "CAST($text AS DATE)"],
@@ -352,7 +385,7 @@ final class MySqlArrays
             Func::ArrayEquals => '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL WHEN JSON_LENGTH(v.a) <> JSON_LENGTH(v.b) THEN FALSE'
                 . ' ELSE (SELECT CASE WHEN SUM(p.x <> q.x) > 0 THEN FALSE WHEN SUM(p.x IS NULL OR q.x IS NULL) > 0 THEN NULL ELSE TRUE END FROM '
                 . $table('v.a', 'p') . ' JOIN ' . $table('v.b', 'q') . " ON p.n = q.n) END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS v)",
-            Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => self::ordered($fn, $a, $b, $table),
+            Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => self::ordered($fn, $a, $b, $table, $type === SqlType::Interval),
             Func::ArrayHas => "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE " . $has('v.a', 'v.y') . ' = 1 END FROM (SELECT ' . $a . ' AS a, '
                 . match (true) {
                     $type === SqlType::String => $b,
@@ -394,13 +427,14 @@ final class MySqlArrays
      *
      * @param \Closure(string, string, string=): string $table
      */
-    private static function ordered(Func $fn, string $a, string $b, \Closure $table): string
+    private static function ordered(Func $fn, string $a, string $b, \Closure $table, bool $mixed = false): string
     {
         [$op, $strict] = PostgresArrays::operators($fn);
+        $less = $mixed ? self::intervalLess($strict, 'v.x', 'v.y') : "v.x $strict v.y";
 
         return '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL'
             . " WHEN v.k IS NULL THEN JSON_LENGTH(v.a) $op JSON_LENGTH(v.b)"
-            . " WHEN v.x IS NULL OR v.y IS NULL THEN NULL ELSE v.x $strict v.y END"
+            . " WHEN v.x IS NULL OR v.y IS NULL THEN NULL ELSE $less END"
             . ' FROM (SELECT w.a, w.b, w.k, (SELECT p.x FROM ' . $table('w.a', 'p') . ' WHERE p.n = w.k) AS x,'
             . ' (SELECT q.x FROM ' . $table('w.b', 'q') . ' WHERE q.n = w.k) AS y'
             . ' FROM (SELECT u.a, u.b, (SELECT MIN(p.n) FROM ' . $table('u.a', 'p') . ' JOIN ' . $table('u.b', 'q')
@@ -429,8 +463,9 @@ final class MySqlArrays
 
         $type = $of->elementType();
         $value = match ($type) {
-            SqlType::Integer => "LPAD(HEX(CAST(j.x AS SIGNED) ^ 0x8000000000000000), 16, '0')",
-            SqlType::Numeric => "CONCAT(IF(j.x < 0, '0', '1'), LPAD(CAST(IF(j.x < 0, CAST('100000000000000000000000000000000000' AS DECIMAL(65, 30)) + j.x, j.x) AS DECIMAL(65, 30)), 66, '0'))",
+            SqlType::Integer, SqlType::Months, SqlType::Duration => "LPAD(HEX(CAST(j.x AS SIGNED) ^ 0x8000000000000000), 16, '0')",
+            // a mixed interval sorts as its column does: months, then the time
+            SqlType::Numeric, SqlType::Interval => "CONCAT(IF(j.x < 0, '0', '1'), LPAD(CAST(IF(j.x < 0, CAST('100000000000000000000000000000000000' AS DECIMAL(65, 30)) + j.x, j.x) AS DECIMAL(65, 30)), 66, '0'))",
             SqlType::String => "CONCAT(HEX(WEIGHT_STRING(j.x)), ' ')",
             SqlType::Boolean => "IF(j.x, '1', '0')",
             SqlType::DateTime => $of->element->timeZone ? "LPAD(CAST(j.x AS CHAR), 18, '0')" : "DATE_FORMAT(j.x, '%Y-%m-%d %H:%i:%s.%f')",
@@ -514,7 +549,7 @@ final class MySqlArrays
                 $of->element->timeZone => 'CAST(' . self::moment($value) . ' AS CHAR)', // a string, made a number after: as a double it would lose microseconds
                 default => "DATE_FORMAT($value, '%Y-%m-%dT%H:%i:%s.%f')",
             } . ')',
-            SqlType::Integer, SqlType::Float => "CAST($value AS CHAR)",
+            SqlType::Integer, SqlType::Float, SqlType::Months, SqlType::Duration => "CAST($value AS CHAR)",
             SqlType::Boolean => "CASE WHEN $value THEN 'true' WHEN NOT $value THEN 'false' END",
             default => "JSON_QUOTE(CAST($value AS CHAR))",
         };
@@ -522,7 +557,8 @@ final class MySqlArrays
         $text = $filter === null ? $text : "CASE WHEN $filter THEN $text END";
         $json = "CAST(CONCAT('[', GROUP_CONCAT(" . ($distinct ? 'DISTINCT ' : '') . $text . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . " SEPARATOR ','), ']') AS JSON)";
 
-        if ($type !== SqlType::Numeric && !$of->element->timeZone) {
+        // a decimal, a moment, a mixed interval's code: past a double's digits — made numbers after, from strings
+        if (!in_array($type, [SqlType::Numeric, SqlType::Interval], true) && !$of->element->timeZone) {
             return $json;
         }
 
@@ -549,6 +585,9 @@ final class MySqlArrays
             TypeKind::Integer => ['type' => ['integer', 'null'], 'minimum' => $element->range()[0], 'maximum' => $element->range()[1]],
             TypeKind::Decimal, TypeKind::Float => ['type' => ['number', 'null']],
             TypeKind::Boolean => ['type' => ['boolean', 'null']],
+            TypeKind::Months, TypeKind::Duration => ['type' => ['integer', 'null']],
+            // a mixed interval's code is past BIGINT, which "integer" of MySQL's schemas stops at
+            TypeKind::Interval => ['type' => ['number', 'null'], 'multipleOf' => 1],
             TypeKind::Date => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'],
             TypeKind::DateTime => $element->timeZone ? ['type' => ['number', 'null'], 'minimum' => 1] : ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'],
             TypeKind::Time => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{6})?$'],

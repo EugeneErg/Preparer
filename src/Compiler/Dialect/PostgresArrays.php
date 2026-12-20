@@ -35,6 +35,10 @@ final class PostgresArrays
             SqlType::Float => 'double precision',
             SqlType::String => 'text',
             SqlType::Boolean => 'boolean',
+            // an interval is its number (docs/arrays.md): months, microseconds, a mixed one's code
+            SqlType::Months => 'integer',
+            SqlType::Duration => 'bigint',
+            SqlType::Interval => 'numeric',
             // a date's array too: it reads as its midnight; a moment's array is timestamptz
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
@@ -177,6 +181,7 @@ final class PostgresArrays
                 \EugeneErg\Preparer\Schema\TypeKind::Boolean => '@.type() != "boolean"',
                 \EugeneErg\Preparer\Schema\TypeKind::Date => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}$")',
                 \EugeneErg\Preparer\Schema\TypeKind::DateTime => '@.type() != "string" || !(@ like_regex "^\\\\d{4}-\\\\d{2}-\\\\d{2}[ T]\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d+)?' . ($element->timeZone ? '[+-]\\\\d{2}:\\\\d{2}' : '') . '$")',
+                \EugeneErg\Preparer\Schema\TypeKind::Months, \EugeneErg\Preparer\Schema\TypeKind::Duration, \EugeneErg\Preparer\Schema\TypeKind::Interval => '@.type() != "number"',
                 \EugeneErg\Preparer\Schema\TypeKind::Time => '@.type() != "string" || !(@ like_regex "^\\\\d{2}:\\\\d{2}:\\\\d{2}(\\\\.\\\\d{6}){0,1}$")',
                 \EugeneErg\Preparer\Schema\TypeKind::Uuid => '@.type() != "string" || !(@ like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")',
                 default => '@.type() != "string"' . ($element->length === null ? '' : ' || @ like_regex "^.{' . ($element->length + 1) . '}" flag "s"'),
@@ -307,7 +312,7 @@ final class PostgresArrays
             Func::ArrayEquals => '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL WHEN cardinality(v.a) <> cardinality(v.b) THEN FALSE'
                 . ' ELSE (SELECT CASE WHEN bool_or(u.x <> u.y) THEN FALSE WHEN bool_or(u.x IS NULL OR u.y IS NULL) THEN NULL ELSE TRUE END'
                 . ' FROM unnest(v.a, v.b) AS u(x, y)) END FROM ' . self::once(['a' => $array, 'b' => $other], $e, ['a', 'b']) . ')',
-            Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => self::ordered($fn, $array, $other, $e),
+            Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => self::ordered($fn, $array, $other, $e, $type === SqlType::Interval),
             Func::ArrayHas => "(CAST($b AS $e) = ANY ($array))",
             Func::ArrayContains, Func::ArrayOverlaps => '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE (SELECT '
                 . ($fn === Func::ArrayContains
@@ -415,7 +420,9 @@ final class PostgresArrays
             $type = self::element($of->elementType(), $of->element);
             $p = "CAST($e.v #>> '{}' AS $type)";
             $q = "CAST($f.v #>> '{}' AS $type)";
-            $element = "CASE WHEN $p IS NULL OR $q IS NULL THEN NULL WHEN $p < $q THEN -1 WHEN $p > $q THEN 1 ELSE 0 END";
+            $element = $of->elementType() === SqlType::Interval
+                ? "CASE WHEN $p IS NULL OR $q IS NULL THEN NULL WHEN $p = $q THEN 0 WHEN " . self::intervalLess('<', $p, $q) . ' THEN -1 WHEN ' . self::intervalLess('>', $p, $q) . ' THEN 1 END'
+                : "CASE WHEN $p IS NULL OR $q IS NULL THEN NULL WHEN $p < $q THEN -1 WHEN $p > $q THEN 1 ELSE 0 END";
         }
 
         return "(SELECT CASE WHEN jsonb_typeof($m.x) IS DISTINCT FROM 'array' OR jsonb_typeof($m.y) IS DISTINCT FROM 'array' THEN NULL"
@@ -446,14 +453,50 @@ final class PostgresArrays
         return "(SELECT CASE WHEN q.a IS NOT NULL THEN ARRAY(SELECT $text FROM unnest(q.a) WITH ORDINALITY AS u(e, n) ORDER BY u.n) END FROM (SELECT $array AS a) AS q)";
     }
 
-    /** An array as the JSON of toJson() (docs/arrays.md): jsonb as queries keep arrays of arrays; NULL — NULL. */
-    public static function export(string $array, ArrayOf $of): string
+    /**
+     * Mixed intervals compared as docs/intervals.md says: TRUE after any date, FALSE after none, NULL when it
+     * depends on the date (one month and 30 days).
+     */
+    private static function intervalLess(string $op, string $x, string $y): string
     {
+        return IntervalOrder::compare($op, $x, $y, 'numeric', PostgresDialect::monthDays(...));
+    }
+
+    /** An array as the JSON of toJson() (docs/arrays.md): jsonb as queries keep arrays of arrays; NULL — NULL. */
+    public static function export(string $array, ArrayOf $of, int $level = 0): string
+    {
+        $leaf = $of->leaf()->sqlType();
+
+        if (in_array($leaf, [SqlType::Months, SqlType::Duration, SqlType::Interval], true)) {
+            // an interval as ISO 8601 text (IntervalText), the arrays around it kept
+            $json = $of->matrix ? self::matrixToJson($array, $of) : ($of->nested() ? $array : self::toJson($array, $of));
+            $of = $of->matrix ? $of->free() : $of;
+
+            return "NULLIF(" . self::intervalsAsText($json, $of, $level) . ", 'null'::jsonb)";
+        }
+
         return match (true) {
             $of->matrix => self::matrixToJson($array, $of),
             $of->nested() => $array,
             default => "NULLIF(" . self::toJson($array, $of) . ", 'null'::jsonb)",
         };
+    }
+
+    /** jsonb of intervals as numbers, down to the leaves, as their text. */
+    private static function intervalsAsText(string $json, ArrayOf $of, int $level): string
+    {
+        $value = $of->nested()
+            ? self::intervalsAsText("w$level.v", $of->inner(), $level + 1)
+            : 'to_jsonb(' . IntervalText::write(
+                "CAST(w$level.v #>> '{}' AS numeric)",
+                $of->elementType(),
+                static fn (string $n): string => "CAST($n AS text)",
+                PostgresDialect::intervalMonths(...),
+                PostgresDialect::intervalTime(...),
+            ) . ')';
+
+        return "(SELECT CASE WHEN jsonb_typeof(z$level.j) = 'array' THEN COALESCE((SELECT jsonb_agg(CASE WHEN jsonb_typeof(w$level.v) = 'null' THEN 'null'::jsonb ELSE $value END ORDER BY w$level.n)"
+            . " FROM unnest(ARRAY(SELECT jsonb_array_elements(z$level.j))) WITH ORDINALITY AS w$level(v, n)), CAST('[]' AS jsonb)) ELSE 'null'::jsonb END FROM (SELECT $json AS j) AS z$level)";
     }
 
     /**
@@ -505,6 +548,17 @@ final class PostgresArrays
                 $type->precision === 65 && $type->scale === 30 ? $number : sprintf('CAST(%s AS numeric(%d, %d))', $number, $type->precision, $type->scale)],
             \EugeneErg\Preparer\Schema\TypeKind::Float => ['numbers', ["$kind <> 'number'"], "CAST($text AS double precision)"],
             \EugeneErg\Preparer\Schema\TypeKind::Boolean => ['booleans', ["$kind <> 'boolean'"], "CAST($text AS boolean)"],
+            \EugeneErg\Preparer\Schema\TypeKind::Months, \EugeneErg\Preparer\Schema\TypeKind::Duration, \EugeneErg\Preparer\Schema\TypeKind::Interval => (static function () use ($kind, $text, $type): array {
+                [$checks, $value] = IntervalText::read(
+                    $text,
+                    $type->sqlType(),
+                    static fn (string $t, string $unit, bool $time): string => "substring(split_part($t, 'T', " . ($time ? 2 : 1) . ") from '([-]{0,1}[0-9]+([.][0-9]{1,6}){0,1})$unit')",
+                    static fn (string $t): string => "($t ~ '" . IntervalText::PATTERN . "')",
+                    'numeric',
+                );
+
+                return ['intervals', ["$kind <> 'string'", ...$checks], $value];
+            })(),
             \EugeneErg\Preparer\Schema\TypeKind::Time => ['times of day', ["$kind <> 'string'", "$text !~ '^\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6}){0,1}\$'"],
                 $type->fraction === 0 ? "CAST(CAST($text AS time(0)) AS text)" : sprintf("to_char(CAST(CAST(%s AS time(%d)) AS interval), 'HH24:MI:SS.US')", $text, $type->fraction)],
             \EugeneErg\Preparer\Schema\TypeKind::Uuid => ['uuids', ["$kind <> 'string'", "$text !~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'"], "CAST(CAST($text AS uuid) AS text)"],
@@ -545,15 +599,16 @@ final class PostgresArrays
     }
 
     /** a < b and the like: k — the first place where the elements are not equal (unknown counts too). */
-    private static function ordered(Func $fn, string $a, string $b, string $e): string
+    private static function ordered(Func $fn, string $a, string $b, string $e, bool $mixed = false): string
     {
         [$op, $strict] = self::operators($fn);
+        $less = static fn (string $x, string $y): string => $mixed ? self::intervalLess($strict, $x, $y) : "$x $strict $y";
         $at = static fn (string $array): string => 'v.' . $array . '[v.l' . $array . ' + v.k - 1]';
 
         return '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL'
             . " WHEN v.k IS NULL THEN cardinality(v.a) $op cardinality(v.b)"
             . ' WHEN ' . $at('a') . ' IS NULL OR ' . $at('b') . ' IS NULL THEN NULL'
-            . ' ELSE ' . $at('a') . " $strict " . $at('b') . ' END'
+            . ' ELSE ' . $less($at('a'), $at('b')) . ' END'
             . ' FROM (SELECT o.a, o.b, COALESCE(array_lower(o.a, 1), 1) AS la, COALESCE(array_lower(o.b, 1), 1) AS lb,'
             . ' (SELECT MIN(u.n) FROM unnest(o.a, o.b) WITH ORDINALITY AS u(x, y, n)'
             . ' WHERE u.n <= LEAST(cardinality(o.a), cardinality(o.b)) AND (u.x = u.y) IS NOT TRUE) AS k'

@@ -621,14 +621,14 @@ final class MySqlDialect implements Dialect
     }
 
     /** The months of a mixed interval's number. */
-    private static function intervalMonths(string $code): string
+    public static function intervalMonths(string $code): string
     {
         // exact: a parameter would otherwise be read as a float
         return "CAST(ROUND(CAST($code AS DECIMAL(65, 0)) / " . self::SHIFT . ') AS SIGNED)';
     }
 
     /** The microseconds of a mixed interval's number. */
-    private static function intervalTime(string $code): string
+    public static function intervalTime(string $code): string
     {
         return "CAST(CAST($code AS DECIMAL(65, 0)) - ROUND(CAST($code AS DECIMAL(65, 0)) / " . self::SHIFT . ') * ' . self::SHIFT . ' AS SIGNED)';
     }
@@ -650,7 +650,7 @@ final class MySqlDialect implements Dialect
     }
 
     /** Days from $start to $months months after it ($months below 4800): a date written in the text. */
-    private static function monthDays(string $start, string $months): string
+    public static function monthDays(string $start, string $months): string
     {
         return "DATEDIFF(DATE '$start' + INTERVAL $months MONTH, DATE '$start')";
     }

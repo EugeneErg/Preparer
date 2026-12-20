@@ -42,6 +42,10 @@ final class ArrayText
             SqlType::Numeric => (string) $item,
             SqlType::Float => (float) $item,
             SqlType::Boolean => is_bool($item) ? $item : in_array($item, ['t', 'true', '1'], true),
+            // an interval is its number in queries (docs/arrays.md): months, microseconds, or a mixed one's code
+            SqlType::Months => Intervals::months((int) $item),
+            SqlType::Duration => Intervals::duration((int) $item),
+            SqlType::Interval => Intervals::mixed((string) $item),
             // MySQL keeps a moment as seconds since 1970 (docs/arrays.md): in PHP's own zone, as other dates
             SqlType::DateTime => is_numeric($item)
                 ? (new \DateTimeImmutable('@' . $item))->setTimezone(new \DateTimeZone(date_default_timezone_get()))
