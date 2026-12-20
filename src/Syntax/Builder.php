@@ -83,6 +83,7 @@ use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\IntervalType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\MultiRangeType;
 use EugeneErg\Preparer\Type\RangeType;
 use EugeneErg\Preparer\Type\ArrayType;
 use EugeneErg\Preparer\Source\Unnest;
@@ -969,6 +970,11 @@ final class Builder
 
         $right = $this->expr($parts[1], $scope);
 
+        // a multirange: @> an element, a range or a multirange; <@, && of either; = and <> (docs/ranges.md)
+        if ($left->sqlType() === SqlType::MultiRange || $right->sqlType() === SqlType::MultiRange) {
+            return $this->multirangeCompare($node, $op->value, $left, $right);
+        }
+
         // a range: @> an element or a range, <@ a range, && a range (docs/ranges.md)
         if ($left->sqlType() === SqlType::Range || ($op->value === '<@' && $right->sqlType() === SqlType::Range)) {
             $range = new RangeType($left);
@@ -1188,6 +1194,8 @@ final class Builder
             'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
             'cardinality' => [1, 1], 'array_max_cardinality' => [1, 1], 'trim_array' => [2, 2],
             'int4range' => [2, 3], 'int8range' => [2, 3], 'numrange' => [2, 3], 'daterange' => [2, 3], 'tsrange' => [2, 3], 'tstzrange' => [2, 3],
+            'int4multirange' => [0, null], 'int8multirange' => [0, null], 'nummultirange' => [0, null], 'datemultirange' => [0, null], 'tsmultirange' => [0, null],
+            'tstzmultirange' => [0, null], 'multirange' => [1, 1],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
         ][$name];
 
@@ -1206,10 +1214,19 @@ final class Builder
             'coalesce' => new Coalesce(...$arguments),
             'concat' => new Concat(...$arguments),
             // lower(range), upper(range): its ends, as PostgreSQL's; of a string — LOWER / UPPER
-            'lower' => $first->sqlType() === SqlType::Range ? (new RangeType($first))->lower()->expression : new Lower(...$arguments),
-            'upper' => $first->sqlType() === SqlType::Range ? (new RangeType($first))->upper()->expression : new Upper(...$arguments),
+            'lower' => match ($first->sqlType()) {
+                SqlType::Range => (new RangeType($first))->lower()->expression,
+                SqlType::MultiRange => (new MultiRangeType($first))->lower()->expression,
+                default => new Lower(...$arguments),
+            },
+            'upper' => match ($first->sqlType()) {
+                SqlType::Range => (new RangeType($first))->upper()->expression,
+                SqlType::MultiRange => (new MultiRangeType($first))->upper()->expression,
+                default => new Upper(...$arguments),
+            },
             'int4range', 'int8range', 'numrange', 'daterange', 'tsrange', 'tstzrange' => $this->range($node, $name, $arguments),
-            'isempty' => $this->rangeOf($node, $first)->isEmpty()->expression,
+            'int4multirange', 'int8multirange', 'nummultirange', 'datemultirange', 'tsmultirange', 'tstzmultirange', 'multirange' => $this->multirange($node, $name, $arguments),
+            'isempty' => $first->sqlType() === SqlType::MultiRange ? (new MultiRangeType($first))->isEmpty()->expression : $this->rangeOf($node, $first)->isEmpty()->expression,
             'lower_inc' => $this->rangeOf($node, $first)->lowerIn()->expression,
             'upper_inc' => $this->rangeOf($node, $first)->upperIn()->expression,
             'lower_inf' => $this->rangeOf($node, $first)->lowerEndless()->expression,
@@ -1469,7 +1486,7 @@ final class Builder
             SqlType::DateTime => throw $this->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
             SqlType::Months, SqlType::Duration, SqlType::Interval => throw $this->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
             SqlType::Array => throw $this->error($node, 'JSON to an array: not yet (docs/arrays.md).'),
-            SqlType::Range => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
+            SqlType::Range, SqlType::MultiRange => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
         };
     }
 
@@ -1521,6 +1538,74 @@ final class Builder
         $end = static fn (Expression $e): ?AbstractType => $e instanceof Literal && $e->value === null ? null : AbstractType::of($e);
 
         return RangeType::make($end($arguments[0]), $end($arguments[1]), \EugeneErg\Preparer\Enum\Bounds::from($bounds->value), $element)->expression;
+    }
+
+    private function multirangeArithmetic(Node $node, string $op, Expression $left, Expression $right): Expression
+    {
+        $multi = fn (Expression $e): MultiRangeType => match ($e->sqlType()) {
+            SqlType::MultiRange => new MultiRangeType($e),
+            SqlType::Range => (new RangeType($e))->multi(),
+            default => throw $this->error($node, 'Multiranges are joined with ranges and multiranges: + union, * intersection, - difference (docs/ranges.md).'),
+        };
+
+        try {
+            return (match ($op) {
+                '+' => $multi($left)->union($multi($right)),
+                '*' => $multi($left)->intersect($multi($right)),
+                '-' => $multi($left)->minus($multi($right)),
+                default => throw $this->error($node, 'Multiranges are joined with ranges and multiranges: + union, * intersection, - difference (docs/ranges.md).'),
+            })->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+    }
+
+    /** A comparison with a multirange on a side: a range on the other is the multirange of it. */
+    private function multirangeCompare(Node $node, string $op, Expression $left, Expression $right): Expression
+    {
+        $ranged = static fn (Expression $e): bool => in_array($e->sqlType(), [SqlType::Range, SqlType::MultiRange], true);
+        $multi = fn (Expression $e): MultiRangeType => match ($e->sqlType()) {
+            SqlType::MultiRange => new MultiRangeType($e),
+            SqlType::Range => (new RangeType($e))->multi(),
+            default => throw $this->error($node, $op . ' takes ranges or multiranges on both sides (docs/ranges.md).'),
+        };
+
+        try {
+            return match ($op) {
+                '@>' => $ranged($right) ? $multi($left)->contains($multi($right))->expression : $multi($left)->contains(AbstractType::of($right))->expression,
+                '<@' => $ranged($left) ? $multi($right)->contains($multi($left))->expression : $multi($right)->contains(AbstractType::of($left))->expression,
+                '&&' => $multi($left)->overlaps($multi($right))->expression,
+                '=' => $multi($left)->equals($multi($right))->expression,
+                '<>', '!=' => new Not($multi($left)->equals($multi($right))->expression),
+                default => throw $this->error($node, "A multirange has @>, <@, &&, = and <> for now: '$op' is not one (docs/ranges.md)."),
+            };
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+    }
+
+    /**
+     * int4multirange(r, …), multirange(r): the multirange of these ranges (docs/ranges.md).
+     *
+     * @param list<Expression> $arguments
+     */
+    private function multirange(Node $node, string $name, array $arguments): Expression
+    {
+        $element = match ($name) {
+            'int4multirange' => ColumnType::integer(),
+            'int8multirange' => ColumnType::bigInt(),
+            'nummultirange' => ColumnType::numeric(),
+            'datemultirange' => ColumnType::date(),
+            'tsmultirange' => ColumnType::dateTime(),
+            'tstzmultirange' => ColumnType::dateTime(timeZone: true),
+            default => null,
+        };
+
+        try {
+            return MultiRangeType::make($element, ...array_map(fn (Expression $e): RangeType => $this->rangeOf($node, $e), $arguments))->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
     }
 
     /** @return RangeType<AbstractType> */
@@ -1933,6 +2018,12 @@ final class Builder
             $value = $this->expr($child, $scope);
             if ($result !== null && $op === '||' && ($result->sqlType() === SqlType::Array || $value->sqlType() === SqlType::Array)) {
                 $result = $this->array($child, $result)->concat($this->array($child, $value))->expression;
+                continue;
+            }
+
+            // multiranges: + union, * intersection, - difference with a range or a multirange (docs/ranges.md)
+            if ($result !== null && ($result->sqlType() === SqlType::MultiRange || $value->sqlType() === SqlType::MultiRange)) {
+                $result = $this->multirangeArithmetic($child, (string) $op, $result, $value);
                 continue;
             }
 

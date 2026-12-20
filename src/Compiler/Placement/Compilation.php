@@ -2186,6 +2186,26 @@ final class Compilation
         )), $values->rows);
     }
 
+    /** A range or multirange built of values, of these ends: its ranges too; anything else as it is. */
+    private static function rangeInto(Expression $value, \EugeneErg\Preparer\Expression\RangeOf $of): Expression
+    {
+        if (!$value instanceof \EugeneErg\Preparer\Expression\Function\RangeCall || !in_array($value->fn, [Func::RangeMake, Func::RangeEmpty, Func::MultiMake], true)
+            || $value->of->multi !== $of->multi) {
+            return $value;
+        }
+
+        $bounds = explode('|', (string) $value->option)[1] ?? null;
+
+        return new \EugeneErg\Preparer\Expression\Function\RangeCall($value->fn, $of, $of->option() . ($bounds === null ? '' : '|' . $bounds), ...array_map(
+            static fn (Expression $e): Expression => match (true) {
+                $value->fn === Func::MultiMake => self::rangeInto($e, $of->multi(false)),
+                $e instanceof Literal && $of->element->timeZone => $e->asMoment(),
+                default => $e,
+            },
+            $value->arguments->toArray(),
+        ));
+    }
+
     /** A value written into $column: wrapped where the dialect keeps that type in another form. */
     private function into(Table $table, string $column, Expression $value): Expression
     {
@@ -2202,15 +2222,9 @@ final class Compilation
             $value = $value->retyped($of);
         }
 
-        // a range built of values takes the column's ends: decimals of its scale, int4range's integers
-        if ($value instanceof \EugeneErg\Preparer\Expression\Function\RangeCall && $type !== null && $type->kind === TypeKind::Range && $type->element !== null
-            && in_array($value->fn, [Func::RangeMake, Func::RangeEmpty], true)) {
-            $range = new \EugeneErg\Preparer\Expression\RangeOf($type->element);
-            $bounds = explode('|', (string) $value->option)[1] ?? null;
-            $value = new \EugeneErg\Preparer\Expression\Function\RangeCall($value->fn, $range, $range->option() . ($bounds === null ? '' : '|' . $bounds), ...array_map(
-                static fn (Expression $end): Expression => $end instanceof Literal && $type->element->timeZone ? $end->asMoment() : $end,
-                $value->arguments->toArray(),
-            ));
+        // a range or multirange built of values takes the column's ends: decimals of its scale, int4range's integers
+        if ($type !== null && in_array($type->kind, [TypeKind::Range, TypeKind::MultiRange], true) && $type->element !== null) {
+            $value = self::rangeInto($value, new \EugeneErg\Preparer\Expression\RangeOf($type->element, $type->kind === TypeKind::MultiRange));
         }
 
         // a JSON text into a JSON column: as JSON, its numbers as written (docs/functions.md, JSON numbers)

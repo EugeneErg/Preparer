@@ -13,6 +13,7 @@ function ranges(): void
         'id' => Column::integer()->primaryKey(),
         'span' => Column::range(Column::integer()),
         'days' => Column::range(Column::date()),
+        'busy' => Column::multirange(Column::integer()),
     ]);
 
     $t->span->lower()->round();
@@ -20,7 +21,10 @@ function ranges(): void
     $t->days->upper()->year()->round();
     $t->span->union(Range::of(1, 2))->minus($t->span)->intersect($t->span)->lower()->round();
     $t->span->before($t->span)->and($t->span->adjacent(Range::of(5, 6)), $t->days->after($t->days));
+    $t->busy->minus(Range::of(4, 5))->union($t->span)->lower()->round();
+    $t->busy->contains(3)->and($t->busy->overlaps($t->span), $t->span->multi()->isEmpty());
     $t->span->lower()->lower(); // error
+    $t->busy->upper()->lower(); // error
     $t->days->union($t->days)->upper()->round(); // error
     $t->days->lower()->round(); // error
 }

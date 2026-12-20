@@ -21,17 +21,24 @@ final class PostgresRanges
     public static function type(RangeOf $of): string
     {
         return match ($of->element->kind) {
-            TypeKind::Integer => 'int8range',
-            TypeKind::Decimal => 'numrange',
-            TypeKind::Date => 'daterange',
-            default => $of->element->timeZone ? 'tstzrange' : 'tsrange',
-        };
+            TypeKind::Integer => 'int8',
+            TypeKind::Decimal => 'num',
+            TypeKind::Date => 'date',
+            default => $of->element->timeZone ? 'tstz' : 'ts',
+        } . ($of->multi ? 'multirange' : 'range');
     }
 
     /** The type of a column: int4range for integers of up to 4 bytes (PostgreSQL has no int2range). */
-    public static function columnType(ColumnType $element): string
+    public static function columnType(ColumnType $element, bool $multi = false): string
     {
-        return $element->kind === TypeKind::Integer && $element->bytes !== 8 ? 'int4range' : self::type(new RangeOf($element));
+        return $element->kind === TypeKind::Integer && $element->bytes !== 8 ? ($multi ? 'int4multirange' : 'int4range') : self::type(new RangeOf($element, $multi));
+    }
+
+    /** A multirange of one type as another of the same ends: int4multirange as int8multirange and back. */
+    public static function retypedMulti(string $multirange, string $type, string $range, string $element): string
+    {
+        return "(SELECT CASE WHEN mv.m IS NOT NULL THEN $type(VARIADIC ARRAY(SELECT " . self::retyped('u.r', $range, $element)
+            . " FROM unnest(mv.m) WITH ORDINALITY AS u(r, n) ORDER BY u.n)) END FROM (SELECT $multirange AS m) AS mv)";
     }
 
     public static function element(RangeOf $of): string
@@ -65,8 +72,9 @@ final class PostgresRanges
         $element = self::element($of);
 
         return match ($fn) {
+            Func::MultiMake => "$type(" . implode(', ', $args) . ')',
+            Func::RangeEmpty => $of->multi ? "$type()" : "CAST('empty' AS $type)",
             Func::RangeMake => "$type(CAST($a AS $element), CAST($b AS $element), '$bounds')",
-            Func::RangeEmpty => "CAST('empty' AS $type)",
             Func::RangeContains => "($a @> $b)",
             Func::RangeHas => "($a @> CAST($b AS $element))",
             Func::RangeOverlaps => "($a && $b)",

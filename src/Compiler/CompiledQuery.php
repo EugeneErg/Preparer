@@ -125,7 +125,7 @@ final readonly class CompiledQuery
             SqlType::Months, SqlType::Duration => is_int($value),
             SqlType::Interval => is_string($value) && preg_match('/^-?\d+$/', $value) === 1,
             SqlType::Unknown => true,
-            SqlType::Array, SqlType::Range => false, // not a parameter: Sql::array() or a PHP list, a Range
+            SqlType::Array, SqlType::Range, SqlType::MultiRange => false, // not a parameter: Sql::array() or a PHP list, a Range
         };
 
         return $fits ? $value : throw new LogicException(sprintf(

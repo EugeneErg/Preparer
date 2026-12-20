@@ -32,36 +32,36 @@ final class MySqlRanges
     }
 
     /** An end of $range, comparable: NULL for no end (and for an empty range). */
-    private static function end(string $range, string $which, RangeOf $of): string
+    public static function end(string $range, string $which, RangeOf $of): string
     {
         return "JSON_VALUE($range, '\$.$which' RETURNING " . self::compared($of) . ')';
     }
 
     /** A value of the ends' type, comparable with ends: a moment as its seconds. */
-    private static function value(string $value, RangeOf $of): string
+    public static function value(string $value, RangeOf $of): string
     {
         return $of->element->timeZone
             ? MySqlArrays::json($value, $of->elementType(), $of->element)
             : 'CAST(' . $value . ' AS ' . self::compared($of) . ')';
     }
 
-    private static function empty(string $range): string
+    public static function empty(string $range): string
     {
         return "(JSON_TYPE($range) = 'STRING')";
     }
 
-    private static function endless(string $range, string $which): string
+    public static function endless(string $range, string $which): string
     {
         return "(JSON_TYPE(JSON_EXTRACT($range, '\$.$which')) = 'NULL')";
     }
 
-    private static function in(string $range, bool $lower): string
+    public static function in(string $range, bool $lower): string
     {
         return "(JSON_UNQUOTE(JSON_EXTRACT($range, '\$.bounds')) LIKE '" . ($lower ? '[%' : '%]') . "')";
     }
 
     /** The lower ends of r and s: r's is not after s's — no end first; at one value, an end in it first. */
-    private static function lowerNotAfter(string $r, string $s, RangeOf $of): string
+    public static function lowerNotAfter(string $r, string $s, RangeOf $of): string
     {
         [$x, $y] = [self::end($r, 'lower', $of), self::end($s, 'lower', $of)];
 
@@ -69,7 +69,7 @@ final class MySqlRanges
     }
 
     /** The upper ends of r and s: r's is not before s's — no end last; at one value, an end in it last. */
-    private static function upperNotBefore(string $r, string $s, RangeOf $of): string
+    public static function upperNotBefore(string $r, string $s, RangeOf $of): string
     {
         [$x, $y] = [self::end($r, 'upper', $of), self::end($s, 'upper', $of)];
 
@@ -77,7 +77,7 @@ final class MySqlRanges
     }
 
     /** r's lower end comes before s's upper end so that a value is in both sides. */
-    private static function reaches(string $r, string $s, RangeOf $of): string
+    public static function reaches(string $r, string $s, RangeOf $of): string
     {
         [$x, $y] = [self::end($r, 'lower', $of), self::end($s, 'upper', $of)];
 
@@ -92,6 +92,10 @@ final class MySqlRanges
     {
         [$range, $bounds] = array_pad(explode('|', $option), 2, '[)');
         $of = RangeOf::parse($range);
+
+        if ($of->multi) {
+            return MySqlMultiRanges::call($fn, $of, $args, $fail);
+        }
         [$a, $b] = array_pad($args, 2, 'NULL');
         $with = static fn (string $expression): string => "(SELECT $expression FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS rg)";
         [$r, $s] = ['rg.a', 'rg.b'];
@@ -126,14 +130,14 @@ final class MySqlRanges
     }
 
     /** r's upper end is s's lower end, one of them in, the other out: no gap and nothing in common. */
-    private static function meets(string $r, string $s, RangeOf $of): string
+    public static function meets(string $r, string $s, RangeOf $of): string
     {
         return '(NOT ' . self::endless($r, 'upper') . ' AND NOT ' . self::endless($s, 'lower') . ' AND ' . self::end($r, 'upper', $of) . ' = ' . self::end($s, 'lower', $of)
             . ' AND ' . self::in($r, false) . ' <> ' . self::in($s, true) . ')';
     }
 
     /** A range of $from's lower end and $to's upper end, their bounds kept. */
-    private static function joined(string $from, string $to): string
+    public static function joined(string $from, string $to): string
     {
         return "JSON_OBJECT('lower', JSON_EXTRACT($from, '\$.lower'), 'upper', JSON_EXTRACT($to, '\$.upper'),"
             . " 'bounds', CONCAT(LEFT(JSON_UNQUOTE(JSON_EXTRACT($from, '\$.bounds')), 1), RIGHT(JSON_UNQUOTE(JSON_EXTRACT($to, '\$.bounds')), 1)))";
@@ -161,7 +165,7 @@ final class MySqlRanges
     }
 
     /** An element is in the range: past its lower end (or at it, when it is in), before its upper. */
-    private static function has(string $range, string $value, RangeOf $of): string
+    public static function has(string $range, string $value, RangeOf $of): string
     {
         $e = 'rg.e';
         [$lo, $hi] = [self::end('rg.a', 'lower', $of), self::end('rg.a', 'upper', $of)];
@@ -178,7 +182,7 @@ final class MySqlRanges
      *
      * @param Closure(string, string): string $fail
      */
-    private static function make(string $lower, string $upper, string $bounds, RangeOf $of, Closure $fail): string
+    public static function make(string $lower, string $upper, string $bounds, RangeOf $of, Closure $fail): string
     {
         [$l, $u] = ['mk.l', 'mk.u'];
         $lowerIn = $bounds[0] === '[';
@@ -210,18 +214,37 @@ final class MySqlRanges
      */
     public static function sort(string $range, RangeOf $of): string
     {
-        $key = static fn (string $x): string => match ($of->element->kind) {
+        $r = 'rs.r';
+
+        return "(SELECT CASE WHEN $r IS NULL THEN NULL WHEN " . self::empty($r) . " THEN CAST('0' AS BINARY) ELSE CAST(CONCAT('1', "
+            . self::lowerKey($r, $of) . ', ' . self::upperKey($r, $of) . ') AS BINARY) END'
+            . " FROM (SELECT (SELECT $range) AS r) AS rs)";
+    }
+
+    /** A value as text that sorts as it does: an integer, a decimal (to 1e35), a date, a time, a moment. */
+    private static function key(string $x, RangeOf $of): string
+    {
+        return match ($of->element->kind) {
             TypeKind::Integer => "LPAD(HEX(CAST($x AS SIGNED) ^ 0x8000000000000000), 16, '0')",
-            TypeKind::Decimal => "CONCAT(IF($x < 0, '0', '1'), LPAD(CAST(ABS($x) + IF($x < 0, -1e35, 0) AS CHAR), 66, '0'))",
+            // of one width, in DECIMAL: a double (1e35) would write 1.5 and 2 in widths of their own
+            TypeKind::Decimal => "CONCAT(IF($x < 0, '0', '1'), LPAD(CAST(IF($x < 0, CAST('100000000000000000000000000000000000' AS DECIMAL(65, 30)) + $x, $x) AS DECIMAL(65, 30)), 66, '0'))",
             TypeKind::Date => "DATE_FORMAT($x, '%Y-%m-%d')",
             default => $of->element->timeZone ? "LPAD(CAST($x AS CHAR), 18, '0')" : "DATE_FORMAT($x, '%Y-%m-%d %H:%i:%s.%f')",
         };
-        $r = 'rs.r';
-        [$lo, $hi] = [self::end($r, 'lower', $of), self::end($r, 'upper', $of)];
+    }
 
-        return "(SELECT CASE WHEN $r IS NULL THEN NULL WHEN " . self::empty($r) . " THEN CAST('0' AS BINARY) ELSE CAST(CONCAT('1',"
-            . ' CASE WHEN ' . self::endless($r, 'lower') . " THEN '0' ELSE CONCAT('1', " . $key($lo) . ', CASE WHEN ' . self::in($r, true) . " THEN '0' ELSE '1' END) END,"
-            . ' CASE WHEN ' . self::endless($r, 'upper') . " THEN '2' ELSE CONCAT('1', " . $key($hi) . ', CASE WHEN ' . self::in($r, false) . " THEN '1' ELSE '0' END) END) AS BINARY) END"
-            . " FROM (SELECT (SELECT $range) AS r) AS rs)";
+    /**
+     * The lower end of a range that is not empty as text that sorts: no end first; at one value, an end in it
+     * first. It is not after an upper end's key (upperKey) exactly when the two ranges touch: overlap or meet.
+     */
+    public static function lowerKey(string $r, RangeOf $of): string
+    {
+        return 'CASE WHEN ' . self::endless($r, 'lower') . " THEN '0' ELSE CONCAT('1', " . self::key(self::end($r, 'lower', $of), $of) . ', CASE WHEN ' . self::in($r, true) . " THEN '0' ELSE '1' END) END";
+    }
+
+    /** The upper end of a range that is not empty as text that sorts: no end last; at one value, an end out first. */
+    public static function upperKey(string $r, RangeOf $of): string
+    {
+        return 'CASE WHEN ' . self::endless($r, 'upper') . " THEN '2' ELSE CONCAT('1', " . self::key(self::end($r, 'upper', $of), $of) . ', CASE WHEN ' . self::in($r, false) . " THEN '1' ELSE '0' END) END";
     }
 }

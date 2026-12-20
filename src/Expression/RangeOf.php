@@ -11,11 +11,17 @@ use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 
-/** What a range expression holds (docs/ranges.md): the type of its ends. */
+/** What a range or multirange expression holds (docs/ranges.md): the type of its ends. */
 final readonly class RangeOf
 {
-    public function __construct(public ColumnType $element)
+    public function __construct(public ColumnType $element, public bool $multi = false)
     {
+    }
+
+    /** The multirange of these ranges' ends; the range of a multirange's. */
+    public function multi(bool $multi = true): self
+    {
+        return new self($this->element, $multi);
     }
 
     /** The type of the ends in queries: an integer, a decimal, a date, a timestamp or a moment. */
@@ -30,19 +36,19 @@ final readonly class RangeOf
         return in_array($this->element->kind, [TypeKind::Integer, TypeKind::Date], true);
     }
 
-    /** range<integer>, range<datetime(date)>: what the dialects are told. */
+    /** range<integer>, multirange<datetime(date)>: what the dialects are told. */
     public function option(): string
     {
-        return 'range<' . (new ArrayOf($this->element))->option() . '>';
+        return ($this->multi ? 'multirange<' : 'range<') . (new ArrayOf($this->element))->option() . '>';
     }
 
     public static function parse(string $option): self
     {
-        if (preg_match('/^range<(.+)>$/', $option, $m) !== 1) {
+        if (preg_match('/^(multi)?range<(.+)>$/', $option, $m) !== 1) {
             throw new \InvalidArgumentException('Not a range: ' . $option);
         }
 
-        return new self(ArrayOf::parse($m[1])->element);
+        return new self(ArrayOf::parse($m[2])->element, $m[1] === 'multi');
     }
 
     public function identity(): string
@@ -53,18 +59,17 @@ final readonly class RangeOf
     /** The range an expression holds: a range column, a value of ours, a range function; null — unknown. */
     public static function of(Expression $expression): ?self
     {
-        $type = match (true) {
-            $expression instanceof RangeCall => $expression->of->element,
-            $expression instanceof ColumnValue => $expression->column->kind === TypeKind::Range ? $expression->column->element : null,
+        return match (true) {
+            $expression instanceof RangeCall => $expression->of,
+            $expression instanceof ColumnValue => self::column($expression->column),
             $expression instanceof Field && $expression->source instanceof Table => self::column($expression->source->getColumns()[$expression->name]->type ?? null),
             default => null,
         };
-
-        return $type === null ? null : new self($type);
     }
 
-    private static function column(?ColumnType $type): ?ColumnType
+    private static function column(?ColumnType $type): ?self
     {
-        return $type !== null && $type->kind === TypeKind::Range ? $type->element : null;
+        return $type !== null && in_array($type->kind, [TypeKind::Range, TypeKind::MultiRange], true) && $type->element !== null
+            ? new self($type->element, $type->kind === TypeKind::MultiRange) : null;
     }
 }

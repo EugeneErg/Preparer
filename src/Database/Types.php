@@ -49,7 +49,7 @@ final class Types
         }
 
         if ($type instanceof \EugeneErg\Preparer\Expression\RangeOf) {
-            return RangeText::decode((string) $value, $type);
+            return $type->multi ? RangeText::decodeMulti((string) $value, $type) : RangeText::decode((string) $value, $type);
         }
 
         return match ($type) {
@@ -62,7 +62,7 @@ final class Types
             SqlType::Months => Intervals::months((int) $value),
             SqlType::Duration => Intervals::duration((int) $value),
             SqlType::Interval => Intervals::mixed(self::whole((string) $value)),
-            SqlType::Unknown, SqlType::Array, SqlType::Range => $value,
+            SqlType::Unknown, SqlType::Array, SqlType::Range, SqlType::MultiRange => $value,
         };
     }
 

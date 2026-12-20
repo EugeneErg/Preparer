@@ -201,7 +201,21 @@ final readonly class RangeType extends AbstractType
     /** @internal What the range holds; a range of unknown ends cannot be worked on. */
     public function ends(): RangeOf
     {
-        return RangeOf::of($this->expression) ?? throw new InvalidArgumentException('A range of unknown ends: a column of a table, or RangeType::make().');
+        $of = RangeOf::of($this->expression);
+
+        return $of !== null && !$of->multi ? $of : throw new InvalidArgumentException('A range of unknown ends: a column of a table, or RangeType::make().');
+    }
+
+    /**
+     * The multirange of this range: {range}, {} of an empty one — for what ranges cannot answer:
+     * $r->multi()->minus($s) leaves two ranges where $r->minus($s) fails.
+     *
+     * @return MultiRangeType<T>
+     */
+    public function multi(): MultiRangeType
+    {
+        /** @var MultiRangeType<T> */
+        return MultiRangeType::make(null, $this);
     }
 
     private function flag(Func $fn): BooleanType
@@ -240,7 +254,8 @@ final readonly class RangeType extends AbstractType
         return $other;
     }
 
-    private static function end(AbstractType|DateTimeInterface|int|string|null $value, RangeOf $of): Expression
+    /** @internal A value of the ends' type. */
+    public static function end(AbstractType|DateTimeInterface|int|string|null $value, RangeOf $of): Expression
     {
         if ($value instanceof AbstractType) {
             return $value->expression;

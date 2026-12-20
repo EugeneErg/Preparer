@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use EugeneErg\Preparer\Enum\Bounds;
 use EugeneErg\Preparer\Expression\RangeOf;
+use EugeneErg\Preparer\MultiRange;
 use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\TypeKind;
 use UnexpectedValueException;
@@ -20,6 +21,20 @@ use UnexpectedValueException;
  */
 final class RangeText
 {
+    /**
+     * A multirange as the databases give it: PostgreSQL's {[1,3),[5,8)}, MySQL's JSON array of ranges.
+     */
+    public static function decodeMulti(string $text, RangeOf $of): MultiRange
+    {
+        $text = trim($text);
+        $pattern = str_starts_with($text, '[')
+            ? '/\{[^{}]*\}/'
+            : '/[\[(](?:"(?:[^"\\\\]|\\\\.)*"|[^,\])])*,(?:"(?:[^"\\\\]|\\\\.)*"|[^\])])*[\])]/';
+        preg_match_all($pattern, $text, $m);
+
+        return MultiRange::of(...array_map(static fn (string $range): Range => self::decode($range, $of), $m[0]));
+    }
+
     public static function decode(string $text, RangeOf $of): Range
     {
         $text = trim($text);
