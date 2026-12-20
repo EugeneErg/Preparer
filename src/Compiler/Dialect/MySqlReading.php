@@ -259,8 +259,8 @@ trait MySqlReading
             // an address of ours (MySqlInet): its CHECK reads it by INET6_NTOA; a cidr's masks it by UNHEX
             $type->kind === TypeKind::Bytes && $type->length === 17 && !$type->fixed && stripos($check, 'inet6_ntoa(') !== false
                 => stripos($check, 'unhex(') !== false ? ColumnType::cidr() : ColumnType::inet(),
-            $type->kind === TypeKind::String && $type->length === 17 && $type->fixed && stripos($check, 'regexp_like(') !== false
-                => ColumnType::macaddr(),
+            $type->kind === TypeKind::String && in_array($type->length, [17, 23], true) && $type->fixed && stripos($check, 'regexp_like(') !== false
+                => ColumnType::macaddr($type->length === 23 ? 8 : 6),
             $type->kind === TypeKind::String && $type->length === null && $type->bytes === null && preg_match('/^\(?json_valid\(`[^`]+`\)\)?$/i', $check) === 1
                 => ColumnType::json(true),
             $type->kind === TypeKind::String && $type->length === 48 && !$type->fixed && stripos($check, MySqlDialect::INTERVAL_TEXT) !== false

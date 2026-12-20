@@ -252,7 +252,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Year => 'YEAR',
             TypeKind::Bits => sprintf('BIT(%d)', $type->length),
             TypeKind::Money => 'DECIMAL(19, 2)',
-            TypeKind::Macaddr => 'CHAR(17) COLLATE utf8mb4_bin', // one spelling, kept by writeColumn and a CHECK
+            TypeKind::Macaddr => ($type->bytes === 8 ? 'CHAR(23)' : 'CHAR(17)') . ' COLLATE utf8mb4_bin', // one spelling, kept by writeColumn and a CHECK
             TypeKind::Enum => 'ENUM(' . implode(', ', array_map($this->literal(...), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
         };
@@ -310,12 +310,17 @@ final class MySqlDialect implements Dialect
             return $sql;
         }
 
-        // PostgreSQL takes 08-00-2B-01-02-03, 0800.2b01.0203, 08002b010203…: the hex digits, then 08:00:2b:01:02:03
+        // PostgreSQL takes 08-00-2B-01-02-03, 0800.2b01.0203, 08002b010203…: the hex digits, then 08:00:2b:01:02:03;
+        // of 8 bytes, a 6-byte one with ff:fe in its middle (EUI-64), as macaddr8 takes it
         $hex = "LOWER(REGEXP_REPLACE($sql, '[^0-9A-Fa-f]', ''))";
+
+        if ($type->bytes === 8) {
+            $hex = "IF(LENGTH($hex) = 12, CONCAT(LEFT($hex, 6), 'fffe', RIGHT($hex, 6)), $hex)";
+        }
 
         return "IF($sql IS NULL, NULL, CONCAT_WS(':', " . implode(', ', array_map(
             static fn (int $i): string => "SUBSTR($hex, $i, 2)",
-            [1, 3, 5, 7, 9, 11],
+            $type->bytes === 8 ? [1, 3, 5, 7, 9, 11, 13, 15] : [1, 3, 5, 7, 9, 11],
         )) . '))';
     }
 
@@ -344,7 +349,7 @@ final class MySqlDialect implements Dialect
             $type->kind === TypeKind::String && $type->bytes !== null && !in_array($type->bytes, [...self::SIZES, 4294967295], true)
                 => sprintf('LENGTH(%s) <= %d', $column, $type->bytes),
             $type->kind === TypeKind::Inet || $type->kind === TypeKind::Cidr => MySqlInet::check($column, $type->kind === TypeKind::Cidr),
-            $type->kind === TypeKind::Macaddr => sprintf("REGEXP_LIKE(%s, '^([0-9a-f]{2}:){5}[0-9a-f]{2}$', 'c')", $column),
+            $type->kind === TypeKind::Macaddr => sprintf("REGEXP_LIKE(%s, '^([0-9a-f]{2}:){%d}[0-9a-f]{2}$', 'c')", $column, $type->bytes === 8 ? 7 : 5),
             $type->kind === TypeKind::Json && $type->verbatim => sprintf('JSON_VALID(%s)', $column),
             // the standard's bounds: 9999 years of months; 99999999 days of microseconds
             $type->kind === TypeKind::Months => sprintf('%s BETWEEN %d AND %d', $column, -self::MONTHS, self::MONTHS),

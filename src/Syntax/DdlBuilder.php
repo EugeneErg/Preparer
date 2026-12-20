@@ -442,6 +442,7 @@ final class DdlBuilder
             'bit' => ColumnType::bits($sizes[0] ?? 1),
             'money' => ColumnType::money(),
             'macaddr' => ColumnType::macaddr(),
+            'macaddr8' => ColumnType::macaddr(8),
             // not a type we know: as written, the dialect's own (ColumnType::raw)
             default => ColumnType::raw($written . ($sizes === [] ? '' : '(' . implode(', ', $sizes) . ')'), SqlType::Unknown),
         };

@@ -100,6 +100,34 @@ final class PostgresEnumTest extends TestCase
         self::assertSame([], $this->types());
     }
 
+    #[TestDox('PostgreSQL\'s own types of no kind of ours — oid, "char", name, bpchar, bit varying, regclass, pg_lsn, jsonpath — read as integers and strings, written back as themselves, made again as they were')]
+    public function testOwnTypes(): void
+    {
+        $pdo = $this->pdo ?? throw new \LogicException('No connection.');
+        $pdo->exec("CREATE TABLE e_own (id integer, o oid, c \"char\", n name, b bpchar, v bit varying(8), r regclass, l pg_lsn, j jsonpath);
+            INSERT INTO e_own VALUES (1, 42, 'x', 'users', 'ab  ', B'101', 'pg_class', '16/B374D848', '$.a')");
+        $t = $this->db()->schema()->table('e_own') ?? throw new \LogicException('No table.');
+        $columns = $t->getColumns();
+        self::assertSame(
+            [[TypeKind::Integer, 'oid'], [TypeKind::String, '"char"'], [TypeKind::String, 'name'], [TypeKind::String, 'bpchar'], [TypeKind::String, 'bit varying(8)'],
+                [TypeKind::String, 'regclass'], [TypeKind::String, 'pg_lsn'], [TypeKind::String, 'jsonpath']],
+            array_map(static fn (string $n): array => [$columns[$n]->type->kind, $columns[$n]->type->raw], ['o', 'c', 'n', 'b', 'v', 'r', 'l', 'j']),
+        );
+
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 2, 'o' => 7, 'c' => 'y', 'n' => 'orders', 'b' => 'cd', 'v' => '11', 'r' => 'pg_type', 'l' => '0/1', 'j' => '$.b'])));
+        self::assertSame([
+            ['o' => 42, 'c' => 'x', 'n' => 'users', 'b' => 'ab', 'v' => '101', 'r' => 'pg_class', 'l' => '16/B374D848', 'j' => '$."a"'],
+            ['o' => 7, 'c' => 'y', 'n' => 'orders', 'b' => 'cd', 'v' => '11', 'r' => 'pg_type', 'l' => '0/1', 'j' => '$."b"'],
+        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'o' => $t->o, 'c' => $t->c, 'n' => $t->n, 'b' => $t->b, 'v' => $t->v, 'r' => $t->r, 'l' => $t->l, 'j' => $t->j,
+        ])));
+
+        // made again from what was read: the same types
+        $this->db()->execute(new CreateTable(new Table('e_own2', columns: $columns)));
+        $again = $this->db()->schema()->table('e_own2')?->getColumns() ?? [];
+        self::assertSame(['oid', '"char"', 'name', 'bpchar', 'bit varying(8)', 'regclass', 'pg_lsn', 'jsonpath'], array_map(static fn (string $n): ?string => $again[$n]->type->raw, ['o', 'c', 'n', 'b', 'v', 'r', 'l', 'j']));
+    }
+
     #[TestDox('An enum already in the database is read with its values and written to, compared as text')]
     public function testExisting(): void
     {
