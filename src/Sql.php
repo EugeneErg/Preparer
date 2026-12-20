@@ -65,7 +65,7 @@ final class Sql
      *
      * @return \EugeneErg\Preparer\Type\ArrayType<AbstractType>
      */
-    public static function array(AbstractType|\DateTimeInterface|int|float|string|bool|null ...$elements): \EugeneErg\Preparer\Type\ArrayType
+    public static function array(AbstractType|\DateTimeInterface|\DateInterval|int|float|string|bool|null ...$elements): \EugeneErg\Preparer\Type\ArrayType
     {
         $elements = array_values($elements);
         $typed = array_values(array_filter($elements, static fn ($e): bool => $e instanceof AbstractType && $e->expression->sqlType() !== SqlType::Unknown));

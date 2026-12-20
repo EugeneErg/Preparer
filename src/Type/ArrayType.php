@@ -80,10 +80,10 @@ final readonly class ArrayType extends AbstractType
      *
      *     $update->set(['tags' => $t->tags->with(3, 'new')]);
      *
-     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool|null $value
+     * @param AbstractType|list<mixed>|DateTimeInterface|\DateInterval|int|float|string|bool|null $value
      * @return self<T>
      */
-    public function with(NumericType|int $index, AbstractType|array|DateTimeInterface|int|float|string|bool|null $value): self
+    public function with(NumericType|int $index, AbstractType|array|DateTimeInterface|\DateInterval|int|float|string|bool|null $value): self
     {
         // a row of another length would be no matrix: the array of arrays of the standard
         if ($this->elements()->matrix) {
@@ -96,6 +96,7 @@ final readonly class ArrayType extends AbstractType
             is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
             $of->nested() => $value === null ? new Literal(null, SqlType::Array) : throw new InvalidArgumentException('An element of an array of arrays is an array.'),
             is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),
+            $value instanceof \DateInterval => self::interval($value, $of->elementType()),
             default => $of->element->timeZone ? (new Literal($value, $of->elementType()))->asMoment() : new Literal($value, $of->elementType()),
         };
 
@@ -137,6 +138,14 @@ final readonly class ArrayType extends AbstractType
         }
 
         return new self(new ArrayCall(Func::ArrayCast, $of, $this->elements()->option() . '|' . $of->option(), $this->expression));
+    }
+
+    /** An interval as an element of an array of $family: months into a mixed one, and so on (Intervals::convert). */
+    private static function interval(\DateInterval $value, SqlType $family): Literal
+    {
+        [$from, $number] = \EugeneErg\Preparer\Database\Intervals::of($value);
+
+        return new Literal(\EugeneErg\Preparer\Database\Intervals::convert($number, $from, $family), $family);
     }
 
     /**
@@ -210,9 +219,9 @@ final readonly class ArrayType extends AbstractType
      * x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN.
      * In an array of arrays $value is an array, equal as equals() says.
      *
-     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool $value
+     * @param AbstractType|list<mixed>|DateTimeInterface|\DateInterval|int|float|string|bool $value
      */
-    public function has(AbstractType|array|DateTimeInterface|int|float|string|bool $value): BooleanType
+    public function has(AbstractType|array|DateTimeInterface|\DateInterval|int|float|string|bool $value): BooleanType
     {
         $of = $this->elements();
 
@@ -227,6 +236,7 @@ final readonly class ArrayType extends AbstractType
             is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
             is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),
             $of->nested() => throw new InvalidArgumentException('An element of an array of arrays is an array.'),
+            $value instanceof \DateInterval => self::interval($value, $of->elementType()),
             default => $of->element->timeZone ? (new Literal($value, $of->elementType()))->asMoment() : new Literal($value, $of->elementType()),
         };
 

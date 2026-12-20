@@ -38,7 +38,8 @@ final readonly class ArrayValue extends FunctionCall
                 $value === null && $of->nested() => new Literal(null, SqlType::Array),
                 is_int($value) || is_float($value) || is_string($value) || is_bool($value) || $value === null => new Literal($value, $type),
                 $value instanceof \DateTimeInterface => $of->element->timeZone ? (new Literal($value))->asMoment() : new Literal($value),
-                default => throw new \InvalidArgumentException('An array element is an integer, a float, a string, a boolean or null (docs/arrays.md).'),
+                $value instanceof \DateInterval => self::interval(new Literal($value), $type),
+                default => throw new \InvalidArgumentException('An array element is an integer, a float, a string, a boolean, a date, an interval or null (docs/arrays.md).'),
             },
             $values,
         ));
@@ -50,11 +51,25 @@ final readonly class ArrayValue extends FunctionCall
         return self::fitted($of, ...array_map(
             static fn (Expression $e): Expression => match (true) {
                 $e instanceof self && $of->nested() => $e->retyped($of->inner()),
+                $e instanceof Literal && !$of->nested() && in_array($of->elementType(), [SqlType::Months, SqlType::Duration, SqlType::Interval], true) => self::interval($e, $of->elementType()),
                 $e instanceof Literal && !$of->nested() => $of->element->timeZone ? $e->retyped($of->elementType())->asMoment() : $e->retyped($of->elementType()),
                 default => $e,
             },
             $this->arguments->toArray(),
         ));
+    }
+
+    /** An interval as one of the array's family: months into a mixed one, and so on (Intervals::convert). */
+    private static function interval(Literal $literal, SqlType $family): Literal
+    {
+        $from = $literal->sqlType();
+
+        if ($literal->value === null || $from === $family || !in_array($from, [SqlType::Months, SqlType::Duration, SqlType::Interval], true)
+            || !(is_int($literal->value) || is_string($literal->value))) {
+            return $literal->retyped($family);
+        }
+
+        return new Literal(\EugeneErg\Preparer\Database\Intervals::convert($literal->value, $from, $family), $family);
     }
 
     /**

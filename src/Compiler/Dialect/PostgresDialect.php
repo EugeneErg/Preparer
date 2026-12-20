@@ -235,6 +235,9 @@ final class PostgresDialect implements Dialect
                 TypeKind::Uuid => "CAST($sql AS text[])",
                 // a time of day as text: 03:04:05, with six digits when it keeps them — as MySQL's
                 TypeKind::Time => PostgresArrays::timeText($sql, (int) $type->element->fraction),
+                // an interval[] as the numbers of queries, element by element
+                TypeKind::Months, TypeKind::Duration, TypeKind::Interval => "(SELECT CASE WHEN q.a IS NOT NULL THEN ARRAY(SELECT " . $this->readColumn($type->element, 'u.e')
+                    . " FROM unnest(q.a) WITH ORDINALITY AS u(e, n) ORDER BY u.n) END FROM (SELECT $sql AS a) AS q)",
                 default => $sql,
             },
             default => $sql,
@@ -252,6 +255,8 @@ final class PostgresDialect implements Dialect
             TypeKind::Array => match ($type->element?->kind) {
                 TypeKind::Uuid => "CAST($sql AS uuid[])",
                 TypeKind::Time => sprintf('CAST(%s AS time(%d)[])', $sql, $type->element->fraction),
+                TypeKind::Months, TypeKind::Duration, TypeKind::Interval => "(SELECT CASE WHEN q.a IS NOT NULL THEN ARRAY(SELECT " . $this->writeColumn($type->element, 'u.e')
+                    . ' FROM unnest(q.a) WITH ORDINALITY AS u(e, n) ORDER BY u.n) END FROM (SELECT CAST(' . $sql . ' AS ' . PostgresArrays::element($type->element->sqlType()) . '[]) AS a) AS q)',
                 default => $sql,
             },
             default => $sql,
@@ -525,13 +530,13 @@ final class PostgresDialect implements Dialect
     private const SHIFT = '100000000000000000000';
 
     /** The months of a mixed interval's number. */
-    private static function intervalMonths(string $code): string
+    public static function intervalMonths(string $code): string
     {
         return "CAST(ROUND(CAST($code AS numeric) / " . self::SHIFT . ') AS integer)';
     }
 
     /** The microseconds of a mixed interval's number. */
-    private static function intervalTime(string $code): string
+    public static function intervalTime(string $code): string
     {
         return "CAST(CAST($code AS numeric) - ROUND(CAST($code AS numeric) / " . self::SHIFT . ') * ' . self::SHIFT . ' AS bigint)';
     }
@@ -547,7 +552,7 @@ final class PostgresDialect implements Dialect
     }
 
     /** Days from $start to $months months after it ($months below 4800): a date written in the text. */
-    private static function monthDays(string $start, string $months): string
+    public static function monthDays(string $start, string $months): string
     {
         return "(CAST(DATE '$start' + CAST($months AS integer) * INTERVAL '1 month' AS date) - DATE '$start')";
     }

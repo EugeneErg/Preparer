@@ -100,6 +100,9 @@ final readonly class ArrayOf
             SqlType::String => ColumnType::text(),
             SqlType::Boolean => ColumnType::boolean(),
             SqlType::DateTime => ColumnType::dateTime(),
+            SqlType::Months => ColumnType::months(),
+            SqlType::Duration => ColumnType::duration(),
+            SqlType::Interval => ColumnType::interval(),
             default => throw new InvalidArgumentException('An array holds, for now, numbers, strings, booleans and dates (docs/arrays.md).'),
         });
     }
@@ -130,7 +133,9 @@ final readonly class ArrayOf
                 is_string($value) => 'string',
                 is_bool($value) => 'bool',
                 $value instanceof \DateTimeInterface => 'date',
-                default => throw new InvalidArgumentException('An array element is an integer, a float, a string, a boolean, a date or null (docs/arrays.md).'),
+                // an interval: its kind by what it holds — months, time, or both
+                $value instanceof \DateInterval => \EugeneErg\Preparer\Database\Intervals::of($value)[0]->value,
+                default => throw new InvalidArgumentException('An array element is an integer, a float, a string, a boolean, a date, an interval or null (docs/arrays.md).'),
             }] = true;
         }
 
@@ -145,6 +150,9 @@ final readonly class ArrayOf
             ['float'], ['float', 'int'] => ColumnType::double(),
             ['bool'] => ColumnType::boolean(),
             ['date'] => ColumnType::dateTime(),
+            ['months'] => ColumnType::months(),
+            ['duration'] => ColumnType::duration(),
+            ['duration', 'interval'], ['interval', 'months'], ['duration', 'months'], ['duration', 'interval', 'months'], ['interval'] => ColumnType::interval(),
             ['string'], [] => ColumnType::text(),
             default => $strict ? throw new InvalidArgumentException('An array holds values of one type: ' . implode(', ', $kinds) . ' given.') : ColumnType::text(),
         });
@@ -211,6 +219,9 @@ final readonly class ArrayOf
             SqlType::Numeric => isset($m[2], $m[3]) && $m[2] !== '' ? ColumnType::decimal((int) $m[2], (int) $m[3]) : ColumnType::decimal(65, 30),
             SqlType::Float => ColumnType::double(),
             SqlType::Boolean => ColumnType::boolean(),
+            SqlType::Months => ColumnType::months(),
+            SqlType::Duration => ColumnType::duration(),
+            SqlType::Interval => ColumnType::interval(),
             SqlType::DateTime => match ($m[4] ?? '') {
                 'date' => ColumnType::date(),
                 'tz' => ColumnType::dateTime(timeZone: true),
