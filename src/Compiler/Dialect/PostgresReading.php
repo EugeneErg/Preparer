@@ -223,6 +223,12 @@ trait PostgresReading
             return ArraySpelling::parse($s[1]) ?? $type;
         }
 
+        // (array_ndims(x) = 2) AND (array_length(x, 1) <= 5): a matrix, and its most rows
+        if ($type->kind === TypeKind::Array && $type->element !== null && $type->element->kind !== TypeKind::Array
+            && preg_match('/array_ndims\(.*\) = 2/', $check) === 1) {
+            return ColumnType::matrix($type->element, preg_match('/array_length\(.*, 1\) <= (\d+)/', $check, $c) === 1 ? (int) $c[1] : null);
+        }
+
         // (array_ndims(x) <= 1) AND (cardinality(x) <= 5): an array of ours, and its most elements
         if ($type->kind === TypeKind::Array && $type->element !== null && str_contains($check, 'array_ndims(')) {
             return ColumnType::array($type->element, preg_match('/cardinality\(.*\) <= (\d+)/', $check, $c) === 1 ? (int) $c[1] : null);

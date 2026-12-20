@@ -20,16 +20,21 @@ final class ArrayText
     public static function decode(string $text, ArrayOf $of): array
     {
         $text = trim($text);
-        $items = str_starts_with($text, '[') ? self::json($text) : self::postgres($text);
+        // JSON is [ …; PostgreSQL's text {…}, or [1:2]={…} when it numbers from elsewhere than 1
+        $items = str_starts_with($text, '[') && preg_match('/^\[-?\d+:-?\d+\]/', $text) !== 1 ? self::json($text) : self::postgres($text);
         $type = $of->elementType();
 
         if ($of->nested()) {
-            // the inner arrays came with the JSON: the same decoding, one level down
+            // the inner arrays came with the JSON, or a matrix's rows with its text: one level down
             return array_map(static fn (mixed $item): ?array => match (true) {
                 $item === null => null,
                 is_array($item) => self::decode((string) json_encode($item), $of->inner()),
                 default => throw new UnexpectedValueException('An element of an array of arrays is not an array.'),
             }, $items);
+        }
+
+        if (array_filter($items, is_array(...)) !== []) {
+            throw new UnexpectedValueException('A matrix (an array of more dimensions) in a column read as an array: declare it as one (docs/arrays.md).');
         }
 
         return array_map(static fn (mixed $item): mixed => $item === null ? null : match ($type) {
@@ -45,44 +50,58 @@ final class ArrayText
         }, $items);
     }
 
-    /** @return list<string|null> */
+    /** @return list<mixed> rows of a matrix as lists */
     private static function postgres(string $text): array
     {
-        // [0:2]={…}: an array whose numbering does not start at 1; its elements are the same
-        $text = (string) preg_replace('/^\[[^\]]*\]=/', '', $text);
+        // [0:2]={…}, [1:2][0:1]={{…}}: an array whose numbering does not start at 1; its elements are the same
+        $text = (string) preg_replace('/^(?:\[[^\]]*\])+=/', '', $text);
 
         if (!str_starts_with($text, '{') || !str_ends_with($text, '}')) {
             throw new UnexpectedValueException('Not an array: ' . $text);
         }
 
-        $body = substr($text, 1, -1);
-
-        if (str_contains($body, '{')) {
-            throw new UnexpectedValueException('A matrix (an array of more dimensions) in a column read as an array: declare it as one (docs/arrays.md).');
-        }
-
-        $items = [];
-        $length = strlen($body);
         $i = 0;
+        $items = self::braces($text, $i);
 
-        while ($i < $length) {
-            if ($body[$i] === '"') {
+        return $i === strlen($text) ? $items : throw new UnexpectedValueException('Not an array: ' . $text);
+    }
+
+    /**
+     * {…} from $i: its items — "quoted", NULL, bare, or {…} of a dimension more; $i is left after it.
+     *
+     * @return list<mixed>
+     */
+    private static function braces(string $text, int &$i): array
+    {
+        $items = [];
+        $length = strlen($text);
+        ++$i; // {
+
+        while ($i < $length && $text[$i] !== '}') {
+            if ($text[$i] === '{') {
+                $items[] = self::braces($text, $i);
+            } elseif ($text[$i] === '"') {
                 $value = '';
 
-                for (++$i; $i < $length && $body[$i] !== '"'; ++$i) {
-                    $value .= $body[$i] === '\\' ? $body[++$i] : $body[$i];
+                for (++$i; $i < $length && $text[$i] !== '"'; ++$i) {
+                    $value .= $text[$i] === '\\' ? $text[++$i] : $text[$i];
                 }
 
                 $items[] = $value;
-                $i += 2; // the quote and the comma
-                continue;
+                ++$i; // the quote
+            } else {
+                $end = strcspn($text, ',}', $i);
+                $token = substr($text, $i, $end);
+                $items[] = strtoupper($token) === 'NULL' ? null : $token;
+                $i += $end;
             }
 
-            $end = strpos($body, ',', $i);
-            $token = $end === false ? substr($body, $i) : substr($body, $i, $end - $i);
-            $items[] = strtoupper($token) === 'NULL' ? null : $token;
-            $i = $end === false ? $length : $end + 1;
+            if ($i < $length && $text[$i] === ',') {
+                ++$i;
+            }
         }
+
+        ++$i; // }
 
         return $items;
     }

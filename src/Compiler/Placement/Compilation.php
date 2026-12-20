@@ -2194,6 +2194,13 @@ final class Compilation
             $value = $value->retyped($of);
         }
 
+        // a matrix into an array of arrays of the standard, or such an array into a matrix: converted
+        $from = \EugeneErg\Preparer\Expression\ArrayOf::of($value);
+
+        if ($of !== null && $from !== null && $of->nested() && $from->nested() && $of->matrix !== $from->matrix) {
+            $value = new \EugeneErg\Preparer\Expression\Function\ArrayCall(Func::ArrayCast, $of, $from->option() . '|' . $of->option(), $value);
+        }
+
         return $type === null || $this->dialect->writeColumn($type, '') === '' ? $value : new ColumnValue($type, $value);
     }
 

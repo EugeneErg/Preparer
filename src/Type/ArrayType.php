@@ -85,6 +85,11 @@ final readonly class ArrayType extends AbstractType
      */
     public function with(NumericType|int $index, AbstractType|array|DateTimeInterface|int|float|string|bool|null $value): self
     {
+        // a row of another length would be no matrix: the array of arrays of the standard
+        if ($this->elements()->matrix) {
+            return $this->loose()->with($index, $value);
+        }
+
         $of = $this->elements();
         $element = match (true) {
             $value instanceof AbstractType => $value->expression,
@@ -105,6 +110,10 @@ final readonly class ArrayType extends AbstractType
      */
     public function concat(self|array $other): self
     {
+        if ($this->elements()->matrix) {
+            return $this->loose()->concat($other);
+        }
+
         return $this->arrayCall(Func::ArrayConcat, $this->array($other));
     }
 
@@ -129,6 +138,10 @@ final readonly class ArrayType extends AbstractType
      */
     public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
     {
+        if ($this->elements()->matrix) {
+            return $this->loose()->equals($value);
+        }
+
         return new BooleanType(new Call(Func::ArrayEquals, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->arrayOperand($value)));
     }
 
@@ -224,7 +237,21 @@ final readonly class ArrayType extends AbstractType
     /** @param self<AbstractType>|list<mixed> $other */
     private function array(self|array $other): Expression
     {
-        return $other instanceof self ? $other->expression : ArrayValue::ofList($other, $this->elements());
+        return $other instanceof self ? $other->loose()->expression : ArrayValue::ofList($other, $this->elements());
+    }
+
+    /**
+     * A matrix as the array of arrays of the standard (jsonb in PostgreSQL): for what may give rows of
+     * different lengths, and to meet such arrays. Any other array — itself.
+     *
+     * @return self<T>
+     */
+    public function loose(): self
+    {
+        $of = ArrayOf::of($this->expression);
+
+        /** @var self<T> */
+        return $of !== null && $of->matrix ? new self(new ArrayCall(Func::ArrayCast, $of->free(), $of->option() . '|' . $of->free()->option(), $this->expression)) : $this;
     }
 
     /** @param AbstractType|list<mixed> $value */

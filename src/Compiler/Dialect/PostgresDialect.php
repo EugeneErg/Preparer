@@ -190,7 +190,12 @@ final class PostgresDialect implements Dialect
             TypeKind::Duration => 'interval day to second(6)',
             TypeKind::Interval => 'interval',
             // an array of arrays is jsonb: T[] can only be a matrix
-            TypeKind::Array => $type->element?->kind === TypeKind::Array ? 'jsonb' : $this->columnType($type->element ?? throw new \LogicException('An array without elements.')) . '[]',
+            TypeKind::Array => match (true) {
+                // a matrix: T[] of two dimensions (docs/arrays.md)
+                $type->matrix => $this->columnType($type->element->element ?? throw new \LogicException('A matrix without elements.')) . '[]',
+                $type->element?->kind === TypeKind::Array => 'jsonb',
+                default => $this->columnType($type->element ?? throw new \LogicException('An array without elements.')) . '[]',
+            },
             TypeKind::Uuid => 'uuid',
             TypeKind::Bytes => 'bytea',
             TypeKind::Year => 'smallint',
@@ -263,6 +268,8 @@ final class PostgresDialect implements Dialect
                 => sprintf('char_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
             $type->kind === TypeKind::Year => sprintf('%1$s = 0 OR %1$s BETWEEN 1901 AND 2155', $column),
             // one dimension (a matrix is another type); the most elements — and so it is known as ours
+            $type->kind === TypeKind::Array && $type->matrix
+                => sprintf('array_ndims(%1$s) = 2', $column) . ($type->length === null ? '' : sprintf(' AND array_length(%s, 1) <= %d', $column, $type->length)),
             $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Array => PostgresArrays::jsonCheck($column, $type),
             $type->kind === TypeKind::Array => sprintf('array_ndims(%1$s) <= 1', $column) . ($type->length === null ? '' : sprintf(' AND cardinality(%s) <= %d', $column, $type->length)),
             $type->kind === TypeKind::Enum => sprintf('%s IN (%s)', $column, implode(', ', array_map($this->literal(...), $type->values))),
@@ -374,6 +381,16 @@ final class PostgresDialect implements Dialect
     {
         if (str_starts_with($fn->value, 'array_')) {
             $parts = explode('|', (string) $option);
+
+            if ($fn === Func::ArrayCast) {
+                $from = \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]);
+                $to = \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]);
+
+                // a matrix and the standard's array of arrays, one into the other (docs/arrays.md)
+                if ($from->matrix !== $to->matrix) {
+                    return $from->matrix ? PostgresArrays::matrixToJson($args[0], $from) : PostgresArrays::jsonToMatrix($args[0], $to);
+                }
+            }
 
             return $fn === Func::ArrayCast
                 ? 'CAST(' . $args[0] . ' AS ' . PostgresArrays::element(...\EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[1] ?? $parts[0])) . '[])'

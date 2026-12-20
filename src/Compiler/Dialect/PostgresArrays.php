@@ -35,12 +35,69 @@ final class PostgresArrays
     /** An array of arrays is jsonb in queries: T[] can only be a matrix, all rows of one length. */
     public static function type(ArrayOf $of): string
     {
-        return $of->nested() ? 'jsonb' : self::element($of->elementType(), $of->element) . '[]';
+        return match (true) {
+            $of->matrix => self::element($of->inner()->elementType(), $of->inner()->element) . '[]',
+            $of->nested() => 'jsonb',
+            default => self::element($of->elementType(), $of->element) . '[]',
+        };
+    }
+
+    /**
+     * A matrix's value as it is, or a failure: a matrix is T[] of two dimensions; '{}' — no rows.
+     * Another value in a column declared one (an array of one or three dimensions) is no matrix.
+     */
+    private static function checked(string $matrix): string
+    {
+        // kept of its own type: a cast would copy all of it; the failure, a slice of it, is of that type too
+        return "(SELECT CASE WHEN array_ndims(c.m) <> 2 THEN c.m[1 : " . self::failure("'not a matrix: ' || CAST(c.m AS text)") . '] ELSE c.m END FROM (SELECT ' . $matrix . ' AS m) AS c)';
+    }
+
+    /** An integer that fails with $message when it is reached (not while planning). */
+    private static function failure(string $message): string
+    {
+        return "CAST($message || CASE WHEN random() >= 0 THEN '' END AS integer)";
+    }
+
+    /** Row k of a checked matrix m, by PostgreSQL's own numbering: a one-dimensional T[], the element of queries. */
+    private static function row(string $matrix, string $k, string $element): string
+    {
+        return "CAST(ARRAY(SELECT unnest($matrix" . "[$k : $k])) AS {$element}[])";
+    }
+
+    /** A matrix as the standard's array of arrays, jsonb: its rows in their order. */
+    public static function matrixToJson(string $matrix, ArrayOf $of): string
+    {
+        $inner = $of->inner();
+        $e = self::element($inner->elementType(), $inner->element);
+
+        return "(SELECT CASE WHEN x.m IS NULL THEN CAST('null' AS jsonb) ELSE COALESCE((SELECT jsonb_agg(" . self::toJson(self::row('x.m', 'g.k', $e), $inner)
+            . ' ORDER BY g.k) FROM generate_subscripts(x.m, 1) AS g(k)), CAST(\'[]\' AS jsonb)) END FROM (SELECT ' . self::checked($matrix) . ' AS m) AS x)';
+    }
+
+    /**
+     * The standard's array of arrays, jsonb, as a matrix: its rows of one length, none NULL or empty —
+     * anything else fails, a matrix cannot keep it; [] — '{}', no rows.
+     */
+    public static function jsonToMatrix(string $json, ArrayOf $of): string
+    {
+        $inner = $of->inner();
+        $e = self::element($inner->elementType(), $inner->element);
+        $bad = "CASE WHEN jsonb_typeof(r.v) <> 'array' THEN TRUE WHEN jsonb_array_length(r.v) = 0 THEN TRUE"
+            . " WHEN jsonb_typeof(z.j -> 0) <> 'array' THEN TRUE ELSE jsonb_array_length(r.v) <> jsonb_array_length(z.j -> 0) END";
+
+        return "(SELECT CASE WHEN z.j IS NULL OR jsonb_typeof(z.j) = 'null' THEN NULL WHEN jsonb_array_length(z.j) = 0 THEN CAST(ARRAY[] AS {$e}[])"
+            . " WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(z.j) AS r(v) WHERE $bad)"
+            . " THEN ARRAY[ARRAY[CAST(CAST(CAST('not a matrix — rows of one length, none NULL or empty: ' || CAST(z.j AS text) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS $e)]]"
+            . ' ELSE ARRAY(SELECT ' . self::fromJson('r.v', $inner) . " FROM jsonb_array_elements(z.j) WITH ORDINALITY AS r(v, n) ORDER BY r.n) END FROM (SELECT $json AS j) AS z)";
     }
 
     /** An array as jsonb: an array of arrays is one already; a NULL is JSON's null. */
     public static function toJson(string $array, ArrayOf $of): string
     {
+        if ($of->matrix) {
+            return self::matrixToJson($array, $of);
+        }
+
         if ($of->nested()) {
             return "COALESCE($array, 'null'::jsonb)";
         }
@@ -68,6 +125,10 @@ final class PostgresArrays
     /** jsonb holding an array, as an array of $of in queries: T[] of its elements, in their order; JSON's null — NULL. */
     public static function fromJson(string $json, ArrayOf $of): string
     {
+        if ($of->matrix) {
+            return self::jsonToMatrix($json, $of);
+        }
+
         if ($of->nested()) {
             return "NULLIF($json, 'null'::jsonb)";
         }
@@ -117,6 +178,11 @@ final class PostgresArrays
     /** @param list<string> $elements */
     public static function value(array $elements, ArrayOf $of): string
     {
+        // rows checked when built (ArrayValue): ARRAY[ARRAY[…], …] is the matrix itself
+        if ($of->matrix) {
+            return $elements === [] ? 'CAST(ARRAY[] AS ' . self::type($of) . ')' : 'ARRAY[' . implode(', ', $elements) . ']';
+        }
+
         if ($of->nested()) {
             return $elements === []
                 ? "CAST('[]' AS jsonb)"
@@ -142,15 +208,27 @@ final class PostgresArrays
     {
         if (array_filter($of, static fn (ArrayOf $o): bool => $o->nested()) !== []) {
             // an array of arrays among them: their numbers 1…longest, each element taken by its number
+            // a matrix: checked once, its rows by its own numbering
+            $arrays = array_map(
+                static fn (string $a, ArrayOf $o): string => $o->matrix ? self::checked($a) : $a,
+                $arrays,
+                $of,
+            );
             $lengths = array_map(
-                static fn (string $a, ArrayOf $o): string => $o->nested() ? "COALESCE(jsonb_array_length($a), 0)" : 'COALESCE(cardinality(' . "CAST($a AS " . self::type($o) . ')), 0)',
+                static fn (string $a, ArrayOf $o): string => match (true) {
+                    $o->matrix => "COALESCE(array_length($a, 1), 0)",
+                    $o->nested() => "COALESCE(jsonb_array_length($a), 0)",
+                    default => 'COALESCE(cardinality(' . "CAST($a AS " . self::type($o) . ')), 0)',
+                },
                 $arrays,
                 $of,
             );
             $columns = array_map(
-                static fn (string $a, ArrayOf $o, string $name): string => ($o->nested()
+                static fn (string $a, ArrayOf $o, string $name): string => ($o->matrix
+                    ? "CASE WHEN k.n <= array_length($a, 1) THEN " . self::row($a, "array_lower($a, 1) + k.n - 1", self::element($o->inner()->elementType(), $o->inner()->element)) . ' END'
+                    : ($o->nested()
                     ? self::fromJson("$a -> CAST(k.n - 1 AS integer)", $o->inner())
-                    : "(CAST($a AS " . self::type($o) . "))[COALESCE(array_lower(CAST($a AS " . self::type($o) . '), 1), 1) + k.n - 1]') . " AS $name",
+                    : "(CAST($a AS " . self::type($o) . "))[COALESCE(array_lower(CAST($a AS " . self::type($o) . '), 1), 1) + k.n - 1]')) . " AS $name",
                 $arrays,
                 $of,
                 $values,
@@ -176,6 +254,10 @@ final class PostgresArrays
      */
     public static function call(Func $fn, ArrayOf $of, array $args): ?string
     {
+        if ($of->matrix) {
+            return self::matrix($fn, $of, $args);
+        }
+
         if ($of->nested()) {
             return self::nested($fn, $of, $args);
         }
@@ -258,6 +340,32 @@ final class PostgresArrays
                 \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
                 'This operation on an array of arrays: not yet (docs/arrays.md).',
             ),
+        };
+    }
+
+    /**
+     * A matrix (docs/arrays.md): what keeps it a matrix goes on it as it is — a row, the count, trimming;
+     * the rest takes it as the standard's array of arrays first (ArrayType::loose()).
+     *
+     * @param list<string> $args
+     */
+    private static function matrix(Func $fn, ArrayOf $of, array $args): string
+    {
+        $inner = $of->inner();
+        $e = self::element($inner->elementType(), $inner->element);
+        $fail = static fn (string $message): string => "CAST(CAST(" . self::failure($message) . " AS text) AS $e)";
+        // v: the matrix checked, of its own type; the number, its first row's number, its rows
+        $from = ' FROM (SELECT w.m AS a, w.i, COALESCE(array_lower(w.m, 1), 1) AS l, CASE WHEN w.m IS NOT NULL THEN COALESCE(array_length(w.m, 1), 0) END AS r'
+            . ' FROM (SELECT ' . self::checked($args[0] ?? 'NULL') . ' AS m, CAST(' . ($args[1] ?? 'NULL') . ' AS bigint) AS i) AS w) AS v)';
+
+        return match ($fn) {
+            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND v.r THEN ' . self::row('v.a', 'v.l + v.i - 1', $e)
+                . ' ELSE ARRAY[' . $fail("'array element error: ' || v.i || ' of ' || v.r") . '] END' . $from,
+            Func::ArrayCount => '(SELECT v.r' . $from,
+            Func::ArrayTrim => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL'
+                . ' WHEN v.i < 0 OR v.i > v.r THEN v.a[1 : ' . self::failure("'array element error: trim ' || v.i || ' of ' || v.r") . ']'
+                . ' WHEN v.i = v.r THEN v.a[1 : 0] ELSE v.a[v.l : v.l + v.r - v.i - 1] END' . $from,
+            default => throw new \LogicException('A matrix goes to ' . $fn->value . ' as an array of arrays (ArrayType::loose()).'),
         };
     }
 

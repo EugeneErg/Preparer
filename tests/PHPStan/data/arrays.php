@@ -15,6 +15,7 @@ function arrays(): void
         'tags' => Column::array(Column::varchar(20), max: 5),
         'nums' => Column::array(Column::decimal(10, 2)),
         'grid' => Column::array(Column::array(Column::integer())),
+        'matrix' => Column::matrix(Column::integer()),
     ]);
 
     $t->tags->at(1)->lower();
@@ -31,6 +32,9 @@ function arrays(): void
     $t->grid->at(1)->at(2)->round();
     $t->grid->at(1)->count();
     $t->grid->at(1)->at(2)->lower(); // error
+    $t->matrix->at(1)->at(2)->round();
+    $t->matrix->loose()->concat([[1]])->at(1)->at(1)->round();
+    $t->matrix->at(1)->at(2)->lower(); // error
     $tag->value()->round(); // error
     $t->nums->at(1)->lower(); // error
     $t->tags->has([1]); // error
