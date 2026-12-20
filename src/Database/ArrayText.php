@@ -39,7 +39,7 @@ final class ArrayText
 
         return array_map(static fn (mixed $item): mixed => $item === null ? null : match ($type) {
             SqlType::Integer => (int) $item,
-            SqlType::Numeric => (string) $item,
+            SqlType::Numeric => $of->element->unscaled() ? Types::trimmed(is_scalar($item) ? (string) $item : '') : (string) $item,
             SqlType::Float => (float) $item,
             SqlType::Boolean => is_bool($item) ? $item : in_array($item, ['t', 'true', '1'], true),
             // an interval is its number in queries (docs/arrays.md): months, microseconds, or a mixed one's code

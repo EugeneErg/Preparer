@@ -84,8 +84,8 @@ final class Connection
      * The types of the result's columns: ours where the query knows them, otherwise the type the database
      * names in its answer (a column of a table not described: new Table('users')). No query is made for it.
      *
-     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf> $known
-     * @return array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf>
+     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> $known
+     * @return array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType>
      */
     private function resultTypes(\PDOStatement $result, array $known): array
     {

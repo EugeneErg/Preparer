@@ -75,6 +75,21 @@ final readonly class ColumnType
         return new self(TypeKind::Decimal, precision: $precision, scale: $scale);
     }
 
+    /**
+     * A decimal of no set digits: PostgreSQL's numeric, MySQL's widest DECIMAL(65, 30); as elements of arrays
+     * and ranges of the string syntax. Read back without zeros after the point, in every database.
+     */
+    public static function numeric(): self
+    {
+        return self::decimal(65, 30);
+    }
+
+    /** Whether this is the decimal of no set digits: numeric(). */
+    public function unscaled(): bool
+    {
+        return $this->kind === TypeKind::Decimal && $this->precision === 65 && $this->scale === 30;
+    }
+
     /** Floating point of 4 or 8 bytes. */
     public static function float(int $bytes = 8): self
     {

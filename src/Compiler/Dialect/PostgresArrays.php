@@ -128,7 +128,7 @@ final class PostgresArrays
                 . " FROM unnest(CAST($array AS $cast)) WITH ORDINALITY AS u(e, n)), '[]'::jsonb) END";
         }
         $type = match (true) {
-            $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal && $e->precision <= 1000 && !($e->precision === 65 && $e->scale === 30)
+            $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Decimal && $e->precision <= 1000 && !$e->unscaled()
                 => sprintf('numeric(%d, %d)[]', $e->precision, $e->scale),
             // a date as a date ("2026-01-02"), a uuid in small letters: as the column's check wants them
             $e->kind === \EugeneErg\Preparer\Schema\TypeKind::Date => 'date[]',
@@ -545,7 +545,7 @@ final class PostgresArrays
         return match ($type->kind) {
             \EugeneErg\Preparer\Schema\TypeKind::Integer => ['integers', ["$kind <> 'number'", "$number <> trunc($number)"], "CAST($number AS bigint)"],
             \EugeneErg\Preparer\Schema\TypeKind::Decimal => ['numbers', ["$kind <> 'number'"],
-                $type->precision === 65 && $type->scale === 30 ? $number : sprintf('CAST(%s AS numeric(%d, %d))', $number, $type->precision, $type->scale)],
+                $type->unscaled() ? $number : sprintf('CAST(%s AS numeric(%d, %d))', $number, $type->precision, $type->scale)],
             \EugeneErg\Preparer\Schema\TypeKind::Float => ['numbers', ["$kind <> 'number'"], "CAST($text AS double precision)"],
             \EugeneErg\Preparer\Schema\TypeKind::Boolean => ['booleans', ["$kind <> 'boolean'"], "CAST($text AS boolean)"],
             \EugeneErg\Preparer\Schema\TypeKind::Months, \EugeneErg\Preparer\Schema\TypeKind::Duration, \EugeneErg\Preparer\Schema\TypeKind::Interval => (static function () use ($kind, $text, $type): array {

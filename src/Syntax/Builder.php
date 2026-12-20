@@ -1333,7 +1333,7 @@ final class Builder
                 'smallint' => ColumnType::smallInt(),
                 'integer', 'int' => ColumnType::integer(),
                 'bigint' => ColumnType::bigInt(),
-                'numeric', 'decimal' => ColumnType::decimal(65, 30),
+                'numeric', 'decimal' => ColumnType::numeric(),
                 'real' => ColumnType::real(),
                 'double precision', 'double', 'float' => ColumnType::double(),
                 'text', 'varchar', 'char', 'string' => ColumnType::text(),
@@ -1513,7 +1513,7 @@ final class Builder
         $element = match ($name) {
             'int4range' => ColumnType::integer(),
             'int8range' => ColumnType::bigInt(),
-            'numrange' => ColumnType::decimal(65, 30),
+            'numrange' => ColumnType::numeric(),
             'daterange' => ColumnType::date(),
             'tsrange' => ColumnType::dateTime(),
             default => ColumnType::dateTime(timeZone: true),

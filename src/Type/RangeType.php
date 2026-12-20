@@ -256,7 +256,7 @@ final readonly class RangeType extends AbstractType
     {
         return match (true) {
             is_int($value) => ColumnType::bigInt(),
-            is_string($value) => ColumnType::decimal(65, 30),
+            is_string($value) => ColumnType::numeric(),
             $value instanceof DateTimeInterface => ColumnType::dateTime(),
             $value instanceof AbstractType => \EugeneErg\Preparer\Expression\ArrayOf::ofElement($value->expression)->element,
             default => null,
