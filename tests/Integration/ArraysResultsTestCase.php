@@ -666,6 +666,38 @@ abstract class ArraysResultsTestCase extends TestCase
         self::assertSame([TypeKind::Time, TypeKind::Time], [$read['a']->type->element?->kind, $read['g']->type->element?->element?->kind]);
     }
 
+    #[TestDox('An array of enums: PostgreSQL\'s own enum[] (its type <table>_<column>), JSON with the values in MySQL; sorted by the list, not as text; a value not in the list fails; the list changed, the values kept')]
+    public function testEnums(): void
+    {
+        $t = new Table('a_enums', columns: ['id' => Column::integer()->primaryKey(), 'm' => Column::array(Column::enum(['sad', 'ok', 'happy']))->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'm' => ['happy', 'sad']], ['id' => 2, 'm' => ['ok']], ['id' => 3, 'm' => []], ['id' => 4, 'm' => ['sad', 'happy']])));
+
+        self::assertSame([
+            ['id' => 3, 'm' => [], 'sad' => false],
+            ['id' => 4, 'm' => ['sad', 'happy'], 'sad' => true],
+            ['id' => 2, 'm' => ['ok'], 'sad' => false],
+            ['id' => 1, 'm' => ['happy', 'sad'], 'sad' => true],
+        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->m)->select(['id' => $t->id, 'm' => $t->m, 'sad' => $t->m->contains(['sad'])])));
+
+        try {
+            $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'm' => ['angry']])));
+            self::fail('A value not in the list went in.');
+        } catch (QueryException) {
+        }
+
+        $read = $this->db()->schema()->table('a_enums')?->getColumns()['m']->type;
+        self::assertSame([TypeKind::Array, TypeKind::Enum, ['sad', 'ok', 'happy']], [$read?->kind, $read?->element?->kind, $read?->element?->values]);
+
+        $this->db()->execute((new \EugeneErg\Preparer\Ddl\AlterTable($t))->alterColumn('m', Column::array(Column::enum(['meh', 'sad', 'ok', 'happy']))->nullable()));
+        $t = $this->db()->schema()->table('a_enums') ?? throw new \LogicException('No table.');
+        self::assertSame([['meh', 'sad', 'ok', 'happy'], [['m' => ['happy', 'sad']], ['m' => ['ok']], ['m' => []], ['m' => ['sad', 'happy']]]], [
+            $t->getColumns()['m']->type->element?->values, $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['m' => $t->m])),
+        ]);
+        $this->db()->execute(new DropTable([$t]));
+    }
+
     #[TestDox('An array of intervals: months, durations, mixed ones — kept as their numbers, compared as docs/intervals.md says, in JSON as ISO 8601, "P1MT-24H" for parts of other signs')]
     public function testIntervals(): void
     {

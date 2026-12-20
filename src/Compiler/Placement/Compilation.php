@@ -2283,6 +2283,11 @@ final class Compilation
 
         return match (true) {
             $type !== null && $type->kind === TypeKind::Enum => $this->dialect->enumSort($this->ref($q, $value), $type->values),
+            // an array of enums: by the positions of its elements in the list, as an enum sorts
+            $type !== null && $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Enum => $this->dialect->arraySort(
+                $this->dialect->enumPositions($this->ref($q, $value), $type->element->values),
+                new \EugeneErg\Preparer\Expression\ArrayOf(ColumnType::bigInt()),
+            ),
             // an array: by its elements, a NULL one greater than any value (docs/arrays.md)
             $of !== null => $this->arraySortKey($q, $value, $of),
             ($range = \EugeneErg\Preparer\Expression\RangeOf::of($value)) !== null => $this->dialect->rangeSort($this->ref($q, $value), $range),

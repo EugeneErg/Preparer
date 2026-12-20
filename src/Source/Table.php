@@ -58,6 +58,13 @@ final class Table implements Source
             if (in_array($type->kind, [\EugeneErg\Preparer\Schema\TypeKind::Enum, \EugeneErg\Preparer\Schema\TypeKind::Set], true) && $type->raw === null && !$type->caseInsensitive) {
                 $columns[$column] = $definition->withType($type->named($name . '_' . $column, $schema));
             }
+
+            // an array of enums: its elements' type is the column's (<table>_<column>)
+            $element = $type->element;
+
+            if ($type->kind === \EugeneErg\Preparer\Schema\TypeKind::Array && $element !== null && $element->kind === \EugeneErg\Preparer\Schema\TypeKind::Enum && $element->raw === null) {
+                $columns[$column] = $definition->withType(\EugeneErg\Preparer\Schema\ColumnType::array($element->named($name . '_' . $column, $schema), $type->length));
+            }
         }
 
         /** @var TColumns $columns */

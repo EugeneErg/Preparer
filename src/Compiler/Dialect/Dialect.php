@@ -67,6 +67,14 @@ interface Dialect extends SchemaReading
      */
     public function retypeEnum(string $table, string $column, \EugeneErg\Preparer\Schema\ColumnType $type): array;
 
+    /**
+     * An array of enums as the positions of its elements in the list (NULL stays NULL): an array of integers,
+     * sorted as an enum sorts (docs/arrays.md).
+     *
+     * @param list<string> $values
+     */
+    public function enumPositions(string $array, array $values): string;
+
     /** What a set sorts by: its bits as an unsigned number, as MySQL sorts a SET (docs/set.md). */
     public function setSort(string $set): string;
 

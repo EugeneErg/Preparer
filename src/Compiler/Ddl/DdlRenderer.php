@@ -303,7 +303,16 @@ final class DdlRenderer
                         $clauses[] = 'ADD ' . $this->constraint($table, $constraint);
                     }
                 } else {
-                    array_push($clauses, ...$this->dialect->alterColumn(
+                    // the CHECK that keeps the column inside its type follows the type: the old one dropped first
+                    // (MySQL takes no name twice in one statement), the new one added where the dialect does not
+                    $check = $table->getName() . '_' . $name . '_type';
+
+                    if ($old !== null && $this->dialect->typeCheck($old->type, $this->dialect->quote($name)) !== null) {
+                        $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dialect->dropConstraint($check, $table->getName());
+                    }
+
+                    $newCheck = $this->dialect->typeCheck($column->type, $this->dialect->quote($name));
+                    $altered = $this->dialect->alterColumn(
                         $this->dialect->quote($name),
                         $definition,
                         $this->dialect->columnType($column->type),
@@ -314,7 +323,14 @@ final class DdlRenderer
                             $column->default instanceof Now,
                             $column->type,
                         ),
-                    ));
+                    );
+
+                    // a dialect that alters by the whole definition (MySQL's MODIFY) has the CHECK in it
+                    if ($newCheck !== null && !str_contains(implode(' ', $altered), 'CONSTRAINT ' . $this->dialect->quote($check))) {
+                        $altered[] = 'ADD CONSTRAINT ' . $this->dialect->quote($check) . ' CHECK (' . $newCheck . ')';
+                    }
+
+                    array_push($clauses, ...$altered);
                 }
             } elseif ($kind === 'dropColumn') {
                 $clauses[] = 'DROP COLUMN ' . $this->dialect->quote((string) $change[1]);
