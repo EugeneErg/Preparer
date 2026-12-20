@@ -73,6 +73,14 @@ final class Unnest implements Source
         return new self(array_map(static fn (Expression $e): ArrayType => new ArrayType($e), $this->arrays), $names);
     }
 
+    /** @internal What the value column of this name holds, when its elements are arrays. */
+    public function elementOf(string $name): ?ArrayOf
+    {
+        $i = array_search($name, $this->names, true);
+
+        return is_int($i) && isset($this->of[$i]) && $this->of[$i]->nested() ? $this->of[$i]->inner() : null;
+    }
+
     /** The column of this name: a value or the ordinality; null when there is none. */
     public function column(string $name): ?AbstractType
     {

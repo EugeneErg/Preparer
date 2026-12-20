@@ -297,4 +297,69 @@ abstract class ArraysResultsTestCase extends TestCase
             self::assertStringContainsString('collation', $e->getMessage());
         }
     }
+
+    #[TestDox('An array of arrays, the standard\'s T ARRAY ARRAY: inner arrays of their own lengths, empty, NULL; at, count, trim, ||, SET a[i], = down to the leaves, UNNEST, ARRAY_AGG; jsonb in PostgreSQL; read back from the schema')]
+    public function testNested(): void
+    {
+        $n = new Table('a_nested', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'm' => Column::array(Column::array(Column::decimal(10, 2), max: 3))->nullable(),
+            's' => Column::array(Column::array(Column::varchar(5)))->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$n], ifExists: true));
+        $this->db()->execute(new CreateTable($n));
+        $this->db()->execute(new InsertQuery($n, new Values(
+            ['id' => 1, 'm' => [[1, 2], [3], [], null, [null]], 's' => [['a', 'b c'], ['D"e']]],
+            ['id' => 2, 'm' => [], 's' => null],
+        )));
+
+        self::assertSame([
+            ['m' => [['1.00', '2.00'], ['3.00'], [], null, [null]], 's' => [['a', 'b c'], ['D"e']]],
+            ['m' => [], 's' => null],
+        ], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->id)->select(['m' => $n->m, 's' => $n->s])));
+
+        $row = $this->db()->fetchAll((new SelectQuery())->from($n)->where($n->id->equals(1))->select([
+            'second' => $n->m->at(2), 'cell' => $n->m->at(1)->at(2), 'none' => $n->m->at(4), 'count' => $n->m->count(), 'inner' => $n->m->at(1)->count(),
+            'trim' => $n->m->trim(3), 'concat' => $n->m->concat([[9]]), 'equal' => $n->s->equals([['a', 'b c'], ['D"e']]),
+            'unequal' => $n->s->equals([['a', 'x'], ['D"e']]), 'unknown' => $n->m->equals([[1, 2], [3], [], null, [null]]),
+            'set' => $n->s->with(4, ['z']), 'built' => Sql::array(Sql::array(1, 2), Sql::array(3)),
+        ]))[0] ?? [];
+
+        self::assertSame([
+            'second' => ['3.00'], 'cell' => '2.00', 'none' => null, 'count' => 5, 'inner' => 2,
+            'trim' => [['1.00', '2.00'], ['3.00']], 'concat' => [['1.00', '2.00'], ['3.00'], [], null, [null], ['9.00']],
+            // the NULL inner array and the NULL leaf decide: NULL, as the standard says
+            'equal' => true, 'unequal' => false, 'unknown' => null,
+            'set' => [['a', 'b c'], ['D"e'], null, ['z']], 'built' => [[1, 2], [3]],
+        ], $row);
+
+        $rows = Unnest::of($n->m);
+        self::assertSame(
+            [['v' => ['1.00', '2.00'], 'n' => 1], ['v' => ['3.00'], 'n' => 2], ['v' => [], 'n' => 3], ['v' => null, 'n' => 4], ['v' => [null], 'n' => 5]],
+            $this->db()->fetchAll((new SelectQuery())->from($n)->from($rows)->where($n->id->equals(1))->orderBy($rows->ordinality())->select(['v' => $rows->value(), 'n' => $rows->ordinality()])),
+        );
+
+        $all = (new SelectQuery())->from($copy = $n->copy());
+        self::assertSame([['all' => [[['a', 'b c'], ['D"e']], null]]], $this->db()->fetchAll($all->select(['all' => $all->arrayAgg($copy->s, [$copy->id])])));
+
+        $read = $this->db()->schema()->table('a_nested')?->getColumns() ?? [];
+        self::assertSame([TypeKind::Array, TypeKind::Array, TypeKind::Decimal, 3], [
+            $read['m']->type->kind, $read['m']->type->element?->kind, $read['m']->type->element?->element?->kind, $read['m']->type->element?->length,
+        ]);
+
+        $this->db()->execute(Sql::statement('DROP TABLE IF EXISTS a_grid'));
+        $this->db()->execute(Sql::statement('CREATE TABLE a_grid (id integer NOT NULL, g integer ARRAY[2] ARRAY NULL)'));
+        $this->db()->execute(Sql::statement('INSERT INTO a_grid (id, g) VALUES (1, ARRAY[ARRAY[1, 2], ARRAY[3], NULL])'));
+        $g = $this->db()->schema()->table('a_grid');
+        self::assertNotNull($g);
+        $this->db()->execute(Sql::statement("UPDATE {$g} SET g[4] = ARRAY[7] WHERE {$g}.id = 1"));
+        self::assertSame([['g' => [[1, 2], [3], null, [7]], 'x' => 2, 'c' => 1]], $this->db()->fetchAll(Sql::select("SELECT {$g}.g, {$g}.g[1][2] AS x, CARDINALITY({$g}.g[2]) AS c FROM {$g}")));
+
+        try {
+            $this->db()->execute(Sql::statement('INSERT INTO a_grid (id, g) VALUES (2, ARRAY[ARRAY[1, 2, 3]])'));
+            self::fail('An inner array longer than 2 went in.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+    }
 }

@@ -218,6 +218,11 @@ trait PostgresReading
                 : $type->limited(length: (int) $l[3], fixed: $l[2] === '=');
         }
 
+        // jsonb with our CHECK of an array of arrays: the type it names
+        if ($type->kind === TypeKind::Json && preg_match("/'([^']* ARRAY(?:\\[\\d+\\])?)'(?:::text)? IS NOT NULL/", $check, $s) === 1) {
+            return ArraySpelling::parse($s[1]) ?? $type;
+        }
+
         // (array_ndims(x) <= 1) AND (cardinality(x) <= 5): an array of ours, and its most elements
         if ($type->kind === TypeKind::Array && $type->element !== null && str_contains($check, 'array_ndims(')) {
             return ColumnType::array($type->element, preg_match('/cardinality\(.*\) <= (\d+)/', $check, $c) === 1 ? (int) $c[1] : null);

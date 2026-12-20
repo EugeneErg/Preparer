@@ -438,24 +438,23 @@ final class DdlBuilder
             };
         }
 
-        // T ARRAY[n] of the standard; T[] is how PostgreSQL writes it (its own text keeps it)
-        $array = $node->get('arrayOf');
-
+        // T ARRAY[n] ARRAY of the standard, inner first; T[] is how PostgreSQL writes one (its own text keeps it)
         if ($node->get('brackets') !== null) {
             $b->canonical($node, $name . ' ARRAY');
         }
 
-        if ($array instanceof Node || $node->get('brackets') !== null) {
-            $max = $array instanceof Node ? $array->get('max') : null;
+        $arrays = array_values(array_filter($node->children, static fn ($c): bool => $c instanceof Node && $c->name === 'arrayOf'));
 
-            try {
-                return ColumnType::array($type, $max instanceof Token ? (int) $max->value : null);
-            } catch (\InvalidArgumentException $e) {
-                throw $b->error($node, $e->getMessage());
+        try {
+            foreach ($arrays as $array) {
+                $max = $array->get('max');
+                $type = ColumnType::array($type, $max instanceof Token ? (int) $max->value : null);
             }
-        }
 
-        return $type;
+            return $node->get('brackets') !== null && $arrays === [] ? ColumnType::array($type) : $type;
+        } catch (\InvalidArgumentException $e) {
+            throw $b->error($node, $e->getMessage());
+        }
     }
 
     /**

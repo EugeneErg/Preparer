@@ -163,6 +163,11 @@ For now the elements are integers, decimals, floats, booleans and strings.
 | `->less($b)`, `->greater($b)`… | `a < b`, `a >= b`… | by the first elements that differ, NULL where a NULL decides, the shorter first; not for strings (collations differ) |
 | `->orderBy($t->a)` | `ORDER BY a` | the same order, a NULL element greatest; in MySQL a float array cannot be sorted (E15) |
 
+An array of arrays — `Column::array(Column::array(Column::integer(), max: 2))`, `integer ARRAY[2] ARRAY` — is
+the standard's: inner arrays of their own lengths, empty or NULL; jsonb in PostgreSQL (its `integer[][]` is a
+rectangle). `->at(1)->at(2)` / `a[1][2]`, `count()`, `trim()`, `concat()`, `with()` / `SET a[i] = ARRAY[…]`,
+`equals()` down to the leaves, UNNEST and ARRAY_AGG work on it; the other operations are not there yet (E15).
+
 PostgreSQL's other spellings — `integer[]`, `array_length`, `array_append`, `array_cat`… — are refused with the
 one to write (docs/syntax.md, C5). A hand-made `text[]` is read as an array; one holding a matrix fails rather
 than counting all its cells.

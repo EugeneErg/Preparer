@@ -457,6 +457,11 @@ final class MySqlDialect implements Dialect
         if (str_starts_with($fn->value, 'array_')) {
             $parts = explode('|', (string) $option);
             [$type, $decimal] = \EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[0]);
+            $of = \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[0]);
+
+            if ($of->nested()) {
+                return MySqlArrays::nested($fn, $of, $args, self::fail(...));
+            }
 
             return $fn === Func::ArrayCast
                 ? MySqlArrays::cast($a, $type, $decimal, ...\EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[1] ?? $parts[0]))

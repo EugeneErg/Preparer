@@ -23,6 +23,15 @@ final class ArrayText
         $items = str_starts_with($text, '[') ? self::json($text) : self::postgres($text);
         $type = $of->elementType();
 
+        if ($of->nested()) {
+            // the inner arrays came with the JSON: the same decoding, one level down
+            return array_map(static fn (mixed $item): ?array => match (true) {
+                $item === null => null,
+                is_array($item) => self::decode((string) json_encode($item), $of->inner()),
+                default => throw new UnexpectedValueException('An element of an array of arrays is not an array.'),
+            }, $items);
+        }
+
         return array_map(static fn (mixed $item): mixed => $item === null ? null : match ($type) {
             SqlType::Integer => (int) $item,
             SqlType::Numeric => (string) $item,

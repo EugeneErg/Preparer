@@ -30,20 +30,68 @@ final class MySqlArrays
             SqlType::Float => 'DOUBLE',
             SqlType::String => self::STRING,
             SqlType::Boolean => 'BOOLEAN',
+            SqlType::Array => 'JSON',
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
     }
 
-    /** An element as a JSON value of its kind: a number by CAST, a boolean as true / false. */
+    /** An element as a JSON value of its kind: a number by CAST, a boolean as true / false, an array as it is. */
     public static function json(string $value, SqlType $type, ?ColumnType $column = null): string
     {
         return match ($type) {
+            SqlType::Array => "COALESCE($value, CAST('null' AS JSON))",
             SqlType::Integer => "CAST($value AS SIGNED)",
             SqlType::Numeric => 'CAST(' . $value . ' AS ' . self::element($type, $column) . ')',
             SqlType::Float => "CAST($value AS DOUBLE)",
             SqlType::Boolean => "CASE WHEN $value THEN CAST('true' AS JSON) WHEN NOT $value THEN CAST('false' AS JSON) END",
             default => $value,
         };
+    }
+
+    /**
+     * An array of arrays: the same JSON, its elements arrays. At, count, trim, ||, SET a[i] as for any array;
+     * = element by element down to the leaves, as the standard says.
+     *
+     * @param list<string> $args
+     * @param \Closure(string, string): string $fail
+     */
+    public static function nested(Func $fn, ArrayOf $of, array $args, \Closure $fail): string
+    {
+        $a = $args[0] ?? 'NULL';
+        $b = $args[1] ?? 'NULL';
+
+        return match ($fn) {
+            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a)'
+                . " THEN NULLIF(JSON_EXTRACT(v.a, CONCAT('\$[', v.i - 1, ']')), CAST('null' AS JSON)) ELSE "
+                . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", 'JSON') . " END FROM (SELECT $a AS a, $b AS i) AS v)",
+            Func::ArrayCount, Func::ArrayTrim, Func::ArrayConcat => self::call($fn, SqlType::String, null, $args, $fail) ?? throw new \LogicException('No array function.'),
+            Func::ArrayWith => self::call($fn, SqlType::Array, null, $args, $fail) ?? throw new \LogicException('No array function.'),
+            Func::ArrayEquals => self::equal($a, $b, $of, 0),
+            default => throw new \EugeneErg\Preparer\Exception\PlacementException(
+                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
+                'This operation on an array of arrays: not yet (docs/arrays.md).',
+            ),
+        };
+    }
+
+    /** x = y of JSON arrays as the standard says: element by element, a NULL anywhere it decides — NULL. */
+    private static function equal(string $x, string $y, ArrayOf $of, int $level): string
+    {
+        $p = "p$level";
+        $e = "e$level";
+        $f = "f$level";
+        $leaf = $of->nested() ? 'JSON' : self::element($of->elementType(), $of->element);
+        $elements = $of->nested()
+            ? self::equal("$e.x", "$f.x", $of->inner(), $level + 1)
+            : "CASE WHEN $e.x IS NULL OR $f.x IS NULL THEN NULL ELSE $e.x = $f.x END";
+        $table = static fn (string $json, string $alias): string
+            => "JSON_TABLE($json, '\$[*]' COLUMNS (n FOR ORDINALITY, x $leaf PATH '\$' NULL ON EMPTY)) AS $alias";
+        $null = static fn (string $v): string => "($v IS NULL OR JSON_TYPE($v) = 'NULL')";
+
+        return '(SELECT CASE WHEN ' . $null("$p.x") . ' OR ' . $null("$p.y") . " THEN NULL WHEN JSON_LENGTH($p.x) <> JSON_LENGTH($p.y) THEN FALSE"
+            . " ELSE (SELECT CASE WHEN SUM(s$level.r = 0) > 0 THEN FALSE WHEN SUM(s$level.r IS NULL) > 0 THEN NULL ELSE TRUE END"
+            . " FROM (SELECT $elements AS r FROM " . $table("$p.x", $e) . ' JOIN ' . $table("$p.y", $f) . " ON $e.n = $f.n) AS s$level) END"
+            . " FROM (SELECT $x AS x, $y AS y) AS $p)";
     }
 
     /** @param list<string> $elements */
@@ -146,6 +194,13 @@ final class MySqlArrays
      */
     public static function sort(string $array, ArrayOf $of): string
     {
+        if ($of->nested()) {
+            throw new \EugeneErg\Preparer\Exception\PlacementException(
+                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
+                'Sorting by an array of arrays: not yet (docs/arrays.md).',
+            );
+        }
+
         $type = $of->elementType();
         $value = match ($type) {
             SqlType::Integer => "LPAD(HEX(CAST(j.x AS SIGNED) ^ 0x8000000000000000), 16, '0')",
@@ -174,13 +229,15 @@ final class MySqlArrays
      */
     public static function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string
     {
-        if (count($arrays) === 1) {
+        $nested = array_filter($of, static fn (ArrayOf $o): bool => $o->nested()) !== [];
+
+        if (count($arrays) === 1 && !$nested) {
             return 'JSON_TABLE(' . $arrays[0] . ", '\$[*]' COLUMNS ($ordinality FOR ORDINALITY, " . $values[0] . ' '
                 . self::element($of[0]->elementType(), $of[0]->element) . " PATH '\$' ERROR ON ERROR)) AS $alias";
         }
 
         $lengths = array_map(static fn (int $i): string => "COALESCE(JSON_LENGTH(w.a$i), 0)", array_keys($arrays));
-        $longest = 'CASE ' . implode(' ', array_map(
+        $longest = count($arrays) === 1 ? 'w.a0' : 'CASE ' . implode(' ', array_map(
             static fn (int $i): string => 'WHEN ' . $lengths[$i] . ' = GREATEST(' . implode(', ', $lengths) . ") THEN w.a$i",
             array_keys($arrays),
         )) . ' END';
@@ -189,7 +246,11 @@ final class MySqlArrays
                 . " PATH '\$' ERROR ON ERROR)) AS j$i ON j$i.n = k.n",
             array_keys($arrays),
         ));
-        $columns = implode(', ', array_map(static fn (int $i): string => "j$i.x AS " . $values[$i], array_keys($arrays)));
+        // an array of arrays gives each inner array as JSON; its null is no array: NULL
+        $columns = implode(', ', array_map(
+            static fn (int $i): string => ($of[$i]->nested() ? "NULLIF(j$i.x, CAST('null' AS JSON))" : "j$i.x") . ' AS ' . $values[$i],
+            array_keys($arrays),
+        ));
         $inputs = implode(', ', array_map(static fn (int $i): string => $arrays[$i] . " AS a$i", array_keys($arrays)));
 
         return "LATERAL (SELECT k.n AS $ordinality, $columns FROM (SELECT $inputs) AS w"
@@ -208,7 +269,16 @@ final class MySqlArrays
         $distinct = str_starts_with($value, 'DISTINCT ');
         $value = $distinct ? substr($value, 9) : $value;
         $type = $of->elementType();
+
+        if ($of->nested() && self::leaf($of) === SqlType::Numeric) {
+            throw new \EugeneErg\Preparer\Exception\PlacementException(
+                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
+                'ARRAY_AGG of arrays of decimals in MySQL: not yet (docs/arrays.md) — their digits would not survive.',
+            );
+        }
+
         $text = match ($type) {
+            SqlType::Array => "CAST($value AS CHAR)",
             SqlType::Integer, SqlType::Float => "CAST($value AS CHAR)",
             SqlType::Boolean => "CASE WHEN $value THEN 'true' WHEN NOT $value THEN 'false' END",
             default => "JSON_QUOTE(CAST($value AS CHAR))",
@@ -232,15 +302,22 @@ final class MySqlArrays
     public static function schema(ColumnType $type): string
     {
         $element = $type->element ?? throw new \LogicException('An array without elements.');
-        $items = match ($element->kind) {
+        $schema = ['type' => 'array', '$comment' => ArraySpelling::of($element), 'items' => self::items($element)] + ($type->length === null ? [] : ['maxItems' => $type->length]);
+
+        return (string) json_encode($schema, JSON_UNESCAPED_SLASHES);
+    }
+
+    /** @return array<string, mixed> the schema of one element, NULL allowed */
+    private static function items(ColumnType $element): array
+    {
+        return match ($element->kind) {
             TypeKind::Integer => ['type' => ['integer', 'null'], 'minimum' => $element->range()[0], 'maximum' => $element->range()[1]],
             TypeKind::Decimal, TypeKind::Float => ['type' => ['number', 'null']],
             TypeKind::Boolean => ['type' => ['boolean', 'null']],
+            TypeKind::Array => ['type' => ['array', 'null'], 'items' => self::items($element->element ?? throw new \LogicException('An array without elements.'))]
+                + ($element->length === null ? [] : ['maxItems' => $element->length]),
             default => ['type' => ['string', 'null']] + ($element->length === null ? [] : ['maxLength' => $element->length]),
         };
-        $schema = ['type' => 'array', '$comment' => self::name($element), 'items' => $items] + ($type->length === null ? [] : ['maxItems' => $type->length]);
-
-        return (string) json_encode($schema, JSON_UNESCAPED_SLASHES);
     }
 
     /** The array type a schema of ours describes; null when it is not one. */
@@ -252,33 +329,15 @@ final class MySqlArrays
             return null;
         }
 
-        $name = $data['$comment'];
-        $element = match (true) {
-            $name === 'smallint' => ColumnType::smallInt(),
-            $name === 'integer' => ColumnType::integer(),
-            $name === 'bigint' => ColumnType::bigInt(),
-            $name === 'real' => ColumnType::real(),
-            $name === 'double' => ColumnType::double(),
-            $name === 'boolean' => ColumnType::boolean(),
-            $name === 'text' => ColumnType::text(),
-            preg_match('/^decimal\((\d+),(\d+)\)$/', $name, $m) === 1 => ColumnType::decimal((int) $m[1], (int) $m[2]),
-            preg_match('/^varchar\((\d+)\)$/', $name, $m) === 1 => ColumnType::varchar((int) $m[1]),
-            default => null,
-        };
+        $element = ArraySpelling::parse($data['$comment']);
         $max = $data['maxItems'] ?? null;
 
         return $element === null ? null : ColumnType::array($element, is_int($max) ? $max : null);
     }
 
-    private static function name(ColumnType $element): string
+    private static function leaf(ArrayOf $of): SqlType
     {
-        return match ($element->kind) {
-            TypeKind::Integer => [2 => 'smallint', 4 => 'integer', 8 => 'bigint'][(int) $element->bytes],
-            TypeKind::Decimal => sprintf('decimal(%d,%d)', $element->precision, $element->scale),
-            TypeKind::Float => $element->bytes === 4 ? 'real' : 'double',
-            TypeKind::Boolean => 'boolean',
-            default => $element->length === null ? 'text' : sprintf('varchar(%d)', $element->length),
-        };
+        return $of->nested() ? self::leaf($of->inner()) : $of->elementType();
     }
 
     /** The CAST target of an element. */

@@ -38,8 +38,17 @@ final readonly class ArrayType extends AbstractType
      */
     public function at(NumericType|int $index): AbstractType
     {
+        $of = $this->elements();
+
+        if ($of->nested()) {
+            $inner = new ArrayCall(Func::ArrayAt, $of->inner(), $of->option(), $this->expression, self::number($index));
+
+            /** @var T */
+            return AbstractType::of($inner);
+        }
+
         /** @var T */
-        return AbstractType::of(new Call(Func::ArrayAt, $this->elements()->elementType(), $this->elements()->option(), $this->expression, self::number($index)));
+        return AbstractType::of(new Call(Func::ArrayAt, $of->elementType(), $of->option(), $this->expression, self::number($index)));
     }
 
     /** CARDINALITY: how many elements, NULLs among them. */
@@ -71,11 +80,19 @@ final readonly class ArrayType extends AbstractType
      *
      *     $update->set(['tags' => $t->tags->with(3, 'new')]);
      *
+     * @param AbstractType|list<mixed>|int|float|string|bool|null $value
      * @return self<T>
      */
-    public function with(NumericType|int $index, AbstractType|int|float|string|bool|null $value): self
+    public function with(NumericType|int $index, AbstractType|array|int|float|string|bool|null $value): self
     {
-        $element = $value instanceof AbstractType ? $value->expression : new Literal($value, $this->elements()->elementType());
+        $of = $this->elements();
+        $element = match (true) {
+            $value instanceof AbstractType => $value->expression,
+            is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
+            $of->nested() => $value === null ? new Literal(null, SqlType::Array) : throw new InvalidArgumentException('An element of an array of arrays is an array.'),
+            is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),
+            default => new Literal($value, $of->elementType()),
+        };
 
         return $this->arrayCall(Func::ArrayWith, self::number($index), $element);
     }
