@@ -17,7 +17,7 @@ final readonly class CompiledQuery
 {
     /**
      * @param list<int|float|string|bool|null|Param> $params
-     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf> $columns what the statement returns (select list or RETURNING): alias => type
+     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf> $columns what the statement returns (select list or RETURNING): alias => type
      * @param list<string> $statements when the dialect needs several statements for it (DDL): all of them, in order;
      *        $sql is then them joined by ";\n", for reading
      * @param list<int> $secretParams positions in $params of secret values
@@ -125,7 +125,7 @@ final readonly class CompiledQuery
             SqlType::Months, SqlType::Duration => is_int($value),
             SqlType::Interval => is_string($value) && preg_match('/^-?\d+$/', $value) === 1,
             SqlType::Unknown => true,
-            SqlType::Array => false, // an array is not a parameter: Sql::array() or a PHP list
+            SqlType::Array, SqlType::Range => false, // not a parameter: Sql::array() or a PHP list, a Range
         };
 
         return $fits ? $value : throw new LogicException(sprintf(

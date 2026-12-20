@@ -111,7 +111,7 @@ final class Compilation
     /** @var list<int|float|string|bool|null|Param> */
     private array $params = [];
 
-    /** @var array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf> result columns: alias => type */
+    /** @var array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf> result columns: alias => type */
     private array $columns = [];
 
     /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
@@ -2201,6 +2201,17 @@ final class Compilation
             $value = $value->retyped($of);
         }
 
+        // a range built of values takes the column's ends: decimals of its scale, int4range's integers
+        if ($value instanceof \EugeneErg\Preparer\Expression\Function\RangeCall && $type !== null && $type->kind === TypeKind::Range && $type->element !== null
+            && in_array($value->fn, [Func::RangeMake, Func::RangeEmpty], true)) {
+            $range = new \EugeneErg\Preparer\Expression\RangeOf($type->element);
+            $bounds = explode('|', (string) $value->option)[1] ?? null;
+            $value = new \EugeneErg\Preparer\Expression\Function\RangeCall($value->fn, $range, $range->option() . ($bounds === null ? '' : '|' . $bounds), ...array_map(
+                static fn (Expression $end): Expression => $end instanceof Literal && $type->element->timeZone ? $end->asMoment() : $end,
+                $value->arguments->toArray(),
+            ));
+        }
+
         // a matrix into an array of arrays of the standard, or such an array into a matrix: converted
         $from = \EugeneErg\Preparer\Expression\ArrayOf::of($value);
 
@@ -2234,6 +2245,7 @@ final class Compilation
             $type !== null && $type->kind === TypeKind::Enum => $this->dialect->enumSort($this->ref($q, $value), $type->values),
             // an array: by its elements, a NULL one greater than any value (docs/arrays.md)
             $of !== null => $this->arraySortKey($q, $value, $of),
+            ($range = \EugeneErg\Preparer\Expression\RangeOf::of($value)) !== null => $this->dialect->rangeSort($this->ref($q, $value), $range),
             default => $this->ref($q, $value),
         };
     }
@@ -2481,6 +2493,16 @@ final class Compilation
             $call instanceof Now => 'NOW()',
             $call instanceof Random => $this->dialect->random(),
             $call instanceof \EugeneErg\Preparer\Expression\Function\ArrayValue => $this->dialect->arrayValue($raw, $call->of),
+            $call instanceof \EugeneErg\Preparer\Expression\Function\RangeCall => $this->dialect->call(
+                $call->fn,
+                $call->option,
+                array_map(
+                    fn (string $sql, Expression $e): string => ($e instanceof Literal && !$e->moment) || $e instanceof Param ? $this->dialect->typedValue($sql, $e->sqlType()) : $sql,
+                    $raw,
+                    $call->arguments->toArray(),
+                ),
+                array_map(static fn (Expression $e): SqlType => $e->sqlType(), $call->arguments->toArray()),
+            ),
             $call instanceof \EugeneErg\Preparer\Expression\Function\ArrayCall => $this->dialect->call(
                 $call->fn,
                 $call->option,
@@ -2558,7 +2580,7 @@ final class Compilation
     }
 
     /** Placeholders are numbered in text order, whatever order they were created in. */
-    /** @return array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf> the columns a statement returns: its select list or RETURNING */
+    /** @return array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf> the columns a statement returns: its select list or RETURNING */
     private static function resultColumns(Statement $statement): array
     {
         $values = match (true) {
@@ -2568,7 +2590,7 @@ final class Compilation
         };
 
         return array_map(
-            static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression) ?? $v->expression->sqlType(),
+            static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression) ?? \EugeneErg\Preparer\Expression\RangeOf::of($v->expression) ?? $v->expression->sqlType(),
             $values,
         );
     }

@@ -417,6 +417,13 @@ final class DdlBuilder
             'jsonb' => ColumnType::json(),
             'json' => ColumnType::json(true),
             'uuid' => ColumnType::uuid(),
+            // PostgreSQL's ranges (docs/ranges.md)
+            'int4range' => ColumnType::rangeOf(ColumnType::integer()),
+            'int8range' => ColumnType::rangeOf(ColumnType::bigInt()),
+            'numrange' => ColumnType::rangeOf(ColumnType::decimal(65, 30)),
+            'daterange' => ColumnType::rangeOf(ColumnType::date()),
+            'tsrange' => ColumnType::rangeOf(ColumnType::dateTime()),
+            'tstzrange' => ColumnType::rangeOf(ColumnType::dateTime(true)),
             'bytea', 'longblob' => ColumnType::bytes(),
             'tinyblob' => ColumnType::bytes(255),
             'blob' => ColumnType::bytes(65535),

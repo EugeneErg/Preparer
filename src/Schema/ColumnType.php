@@ -250,6 +250,25 @@ final readonly class ColumnType
     }
 
     /**
+     * A range of $element (docs/ranges.md): of integers (int4range, int8range), decimals (numrange), dates
+     * (daterange), timestamps (tsrange) or moments (tstzrange); in MySQL a JSON value of ours.
+     */
+    public static function rangeOf(self $element): self
+    {
+        $ok = match ($element->kind) {
+            TypeKind::Integer => in_array($element->bytes, [2, 4, 8], true) && !$element->unsigned,
+            TypeKind::Decimal, TypeKind::Date, TypeKind::DateTime => true,
+            default => false,
+        };
+
+        if (!$ok) {
+            throw new InvalidArgumentException('A range is of integers, decimals, dates or timestamps — as PostgreSQL\'s range types (docs/ranges.md).');
+        }
+
+        return new self(TypeKind::Range, element: $element);
+    }
+
+    /**
      * An array of arrays kept as PostgreSQL's matrix (docs/arrays.md): T[] of two dimensions, as tables not
      * made by us may hold. Read, it is an array of arrays; written, its rows must be of one length, none
      * NULL or empty. $rows: the most rows. PostgreSQL only.
@@ -334,6 +353,7 @@ final readonly class ColumnType
             TypeKind::Duration => SqlType::Duration,
             TypeKind::Interval => SqlType::Interval,
             TypeKind::Array => SqlType::Array,
+            TypeKind::Range => SqlType::Range,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,

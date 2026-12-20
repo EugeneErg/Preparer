@@ -116,11 +116,18 @@ abstract readonly class AbstractType
      * A PHP value as a value of queries: a list is an array (docs/arrays.md), the rest a literal of its type.
      * A list of mixed kinds is taken unless $strict: going into a column, it gets the column's type.
      *
-     * @param int|float|string|bool|DateTimeInterface|\DateInterval|list<mixed>|null $value
+     * A Range is a range (docs/ranges.md); one of no ends to tell its type (empty, or two missing ends) gets it
+     * from the column it goes into.
+     *
+     * @param int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|list<mixed>|null $value
      */
-    public static function ofValue(int|float|string|bool|DateTimeInterface|\DateInterval|array|null $value, bool $strict = false): self
+    public static function ofValue(int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|array|null $value, bool $strict = false): self
     {
-        return is_array($value) ? new ArrayType(\EugeneErg\Preparer\Expression\Function\ArrayValue::ofList($value, null, $strict)) : self::of(new Literal($value));
+        return match (true) {
+            is_array($value) => new ArrayType(\EugeneErg\Preparer\Expression\Function\ArrayValue::ofList($value, null, $strict)),
+            $value instanceof \EugeneErg\Preparer\Range => RangeType::value($value, $value->lower === null && $value->upper === null ? \EugeneErg\Preparer\Schema\ColumnType::bigInt() : null),
+            default => self::of(new Literal($value)),
+        };
     }
 
     public static function of(Expression $expression): self
@@ -135,6 +142,7 @@ abstract readonly class AbstractType
             SqlType::Duration => new DurationType($expression),
             SqlType::Interval => new IntervalType($expression),
             SqlType::Array => new ArrayType($expression),
+            SqlType::Range => new RangeType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

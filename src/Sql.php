@@ -182,6 +182,7 @@ final class Sql
             SqlType::Duration => new \EugeneErg\Preparer\Type\DurationType($param),
             SqlType::Interval => new \EugeneErg\Preparer\Type\IntervalType($param),
             SqlType::Array => throw new \InvalidArgumentException('An array is not a parameter: pass a PHP list as a value (docs/arrays.md).'),
+            SqlType::Range => throw new \InvalidArgumentException('A range is not a parameter: pass a Range as a value (docs/ranges.md).'),
             SqlType::Unknown => new MixedType($param),
         };
     }

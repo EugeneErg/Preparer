@@ -29,6 +29,8 @@ enum TypeKind
     case Interval;
     /** A list of values of one type, the standard's T ARRAY[n] (docs/arrays.md). */
     case Array;
+    /** A range of values (docs/ranges.md): $element is what its ends are. */
+    case Range;
     case Uuid;
     /** A year, 1901…2155 (and 0, as MySQL keeps it). */
     case Year;

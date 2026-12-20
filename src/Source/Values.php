@@ -28,7 +28,7 @@ final class Values implements Source
     /** @var list<string> */
     public readonly array $columns;
 
-    /** @param array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType|list<mixed>> ...$rows */
+    /** @param array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType|\EugeneErg\Preparer\Range|list<mixed>> ...$rows */
     public function __construct(array ...$rows)
     {
         if ($rows === []) {
@@ -46,7 +46,7 @@ final class Values implements Source
 
         // a PHP list is an array (docs/arrays.md)
         $this->rows = array_map(
-            static fn (array $row): array => array_map(static fn (mixed $cell): mixed => is_array($cell) ? AbstractType::ofValue($cell) : $cell, $row),
+            static fn (array $row): array => array_map(static fn (mixed $cell): mixed => is_array($cell) || $cell instanceof \EugeneErg\Preparer\Range ? AbstractType::ofValue($cell) : $cell, $row),
             $rows,
         );
         $this->columns = array_map('strval', $columns);

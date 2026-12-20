@@ -1,0 +1,180 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Dialect;
+
+use Closure;
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Expression\RangeOf;
+use EugeneErg\Preparer\Schema\TypeKind;
+
+/**
+ * Ranges in MySQL (docs/ranges.md): a JSON value of ours, PostgreSQL's meaning — {"lower": 1, "upper": 4,
+ * "bounds": "[)"}, "empty" for the empty range, null for no end. Ends as arrays keep them (MySqlArrays::json):
+ * numbers, dates and times as text that sorts as they do, moments as seconds since 1970. A range of
+ * integers or dates is written as [a, b), as PostgreSQL writes it; the values a derived table takes from
+ * outside are subqueries of their own (MySqlArrays).
+ *
+ * @internal
+ */
+final class MySqlRanges
+{
+    /** The type an end is read as to be compared: a moment as its seconds. */
+    private static function compared(RangeOf $of): string
+    {
+        return match ($of->element->kind) {
+            TypeKind::Integer => 'SIGNED',
+            TypeKind::Decimal => 'DECIMAL(65, 30)',
+            TypeKind::Date => 'DATE',
+            default => $of->element->timeZone ? 'DECIMAL(17, 6)' : 'DATETIME(6)',
+        };
+    }
+
+    /** An end of $range, comparable: NULL for no end (and for an empty range). */
+    private static function end(string $range, string $which, RangeOf $of): string
+    {
+        return "JSON_VALUE($range, '\$.$which' RETURNING " . self::compared($of) . ')';
+    }
+
+    /** A value of the ends' type, comparable with ends: a moment as its seconds. */
+    private static function value(string $value, RangeOf $of): string
+    {
+        return $of->element->timeZone
+            ? MySqlArrays::json($value, $of->elementType(), $of->element)
+            : 'CAST(' . $value . ' AS ' . self::compared($of) . ')';
+    }
+
+    private static function empty(string $range): string
+    {
+        return "(JSON_TYPE($range) = 'STRING')";
+    }
+
+    private static function endless(string $range, string $which): string
+    {
+        return "(JSON_TYPE(JSON_EXTRACT($range, '\$.$which')) = 'NULL')";
+    }
+
+    private static function in(string $range, bool $lower): string
+    {
+        return "(JSON_UNQUOTE(JSON_EXTRACT($range, '\$.bounds')) LIKE '" . ($lower ? '[%' : '%]') . "')";
+    }
+
+    /** The lower ends of r and s: r's is not after s's — no end first; at one value, an end in it first. */
+    private static function lowerNotAfter(string $r, string $s, RangeOf $of): string
+    {
+        [$x, $y] = [self::end($r, 'lower', $of), self::end($s, 'lower', $of)];
+
+        return '(' . self::endless($r, 'lower') . ' OR NOT ' . self::endless($s, 'lower') . " AND ($x < $y OR $x = $y AND (" . self::in($r, true) . ' OR NOT ' . self::in($s, true) . ')))';
+    }
+
+    /** The upper ends of r and s: r's is not before s's — no end last; at one value, an end in it last. */
+    private static function upperNotBefore(string $r, string $s, RangeOf $of): string
+    {
+        [$x, $y] = [self::end($r, 'upper', $of), self::end($s, 'upper', $of)];
+
+        return '(' . self::endless($r, 'upper') . ' OR NOT ' . self::endless($s, 'upper') . " AND ($x > $y OR $x = $y AND (" . self::in($r, false) . ' OR NOT ' . self::in($s, false) . ')))';
+    }
+
+    /** r's lower end comes before s's upper end so that a value is in both sides. */
+    private static function reaches(string $r, string $s, RangeOf $of): string
+    {
+        [$x, $y] = [self::end($r, 'lower', $of), self::end($s, 'upper', $of)];
+
+        return '(' . self::endless($r, 'lower') . ' OR ' . self::endless($s, 'upper') . " OR $x < $y OR $x = $y AND " . self::in($r, true) . ' AND ' . self::in($s, false) . ')';
+    }
+
+    /**
+     * @param list<string> $args
+     * @param Closure(string, string): string $fail
+     */
+    public static function call(Func $fn, string $option, array $args, Closure $fail): string
+    {
+        [$range, $bounds] = array_pad(explode('|', $option), 2, '[)');
+        $of = RangeOf::parse($range);
+        [$a, $b] = array_pad($args, 2, 'NULL');
+        $with = static fn (string $expression): string => "(SELECT $expression FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS b) AS rg)";
+        [$r, $s] = ['rg.a', 'rg.b'];
+
+        return match ($fn) {
+            Func::RangeMake => self::make($a, $b, $bounds, $of, $fail),
+            Func::RangeEmpty => "CAST('\"empty\"' AS JSON)",
+            Func::RangeIsEmpty => $with("CASE WHEN $r IS NULL THEN NULL ELSE " . self::empty($r) . ' END'),
+            Func::RangeLower, Func::RangeUpper => MySqlArrays::read('CAST(' . self::end($a, $fn === Func::RangeLower ? 'lower' : 'upper', $of) . ' AS ' . self::compared($of) . ')', $of->element),
+            Func::RangeLowerIn, Func::RangeUpperIn => $with("CASE WHEN $r IS NULL THEN NULL WHEN " . self::empty($r) . ' THEN FALSE ELSE ' . self::in($r, $fn === Func::RangeLowerIn) . ' END'),
+            Func::RangeLowerEndless, Func::RangeUpperEndless => $with("CASE WHEN $r IS NULL THEN NULL WHEN " . self::empty($r) . ' THEN FALSE ELSE '
+                . self::endless($r, $fn === Func::RangeLowerEndless ? 'lower' : 'upper') . ' END'),
+            Func::RangeHas => self::has($a, $b, $of),
+            Func::RangeContains => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($s) . ' THEN TRUE WHEN ' . self::empty($r) . ' THEN FALSE ELSE '
+                . self::lowerNotAfter($r, $s, $of) . ' AND ' . self::upperNotBefore($r, $s, $of) . ' END'),
+            Func::RangeOverlaps => $with("CASE WHEN $r IS NULL OR $s IS NULL THEN NULL WHEN " . self::empty($r) . ' OR ' . self::empty($s) . ' THEN FALSE ELSE '
+                . self::reaches($r, $s, $of) . ' AND ' . self::reaches($s, $r, $of) . ' END'),
+            default => throw new \LogicException('Not a range function: ' . $fn->value),
+        };
+    }
+
+    /** An element is in the range: past its lower end (or at it, when it is in), before its upper. */
+    private static function has(string $range, string $value, RangeOf $of): string
+    {
+        $e = 'rg.e';
+        [$lo, $hi] = [self::end('rg.a', 'lower', $of), self::end('rg.a', 'upper', $of)];
+
+        return '(SELECT CASE WHEN rg.a IS NULL OR rg.e IS NULL THEN NULL WHEN ' . self::empty('rg.a') . ' THEN FALSE ELSE ('
+            . self::endless('rg.a', 'lower') . " OR $lo < $e OR $lo = $e AND " . self::in('rg.a', true) . ') AND ('
+            . self::endless('rg.a', 'upper') . " OR $e < $hi OR $e = $hi AND " . self::in('rg.a', false) . ') END'
+            . " FROM (SELECT (SELECT $range) AS a, (SELECT " . self::value($value, $of) . ') AS e) AS rg)';
+    }
+
+    /**
+     * A range of these ends, as PostgreSQL makes it: lower after upper fails; integers and dates as [a, b);
+     * nothing in it — "empty"; no end — null, and never in it.
+     *
+     * @param Closure(string, string): string $fail
+     */
+    private static function make(string $lower, string $upper, string $bounds, RangeOf $of, Closure $fail): string
+    {
+        [$l, $u] = ['mk.l', 'mk.u'];
+        $lowerIn = $bounds[0] === '[';
+        $upperIn = $bounds[1] === ']';
+        $next = static fn (string $x): string => $of->element->kind === TypeKind::Date ? "DATE_ADD($x, INTERVAL 1 DAY)" : "$x + 1";
+
+        if ($of->discrete()) {
+            [$lo, $hi] = [$lowerIn ? $l : $next($l), $upperIn ? $next($u) : $u];
+            [$loMark, $hiMark] = ["'['", "')'"];
+            $empty = "$l IS NOT NULL AND $u IS NOT NULL AND $lo >= $hi";
+        } else {
+            [$lo, $hi] = [$l, $u];
+            [$loMark, $hiMark] = [$lowerIn ? "'['" : "'('", $upperIn ? "']'" : "')'"];
+            $empty = "$l = $u AND NOT " . ($lowerIn && $upperIn ? 'TRUE' : 'FALSE');
+        }
+
+        $write = static fn (string $x): string => MySqlArrays::json($x, $of->elementType(), $of->element);
+        $object = "JSON_OBJECT('lower', " . $write($lo) . ", 'upper', " . $write($hi) . ", 'bounds', CONCAT(CASE WHEN $l IS NULL THEN '(' ELSE $loMark END, CASE WHEN $u IS NULL THEN ')' ELSE $hiMark END))";
+        $type = self::compared($of) === 'DECIMAL(17, 6)' ? 'DATETIME(6)' : self::compared($of);
+
+        return "(SELECT CASE WHEN $l > $u THEN " . $fail("CONCAT('range lower bound must be less than or equal to range upper bound: ', $l, ' > ', $u)", 'JSON')
+            . " WHEN $empty THEN CAST('\"empty\"' AS JSON) ELSE $object END"
+            . " FROM (SELECT (SELECT CAST($lower AS $type)) AS l, (SELECT CAST($upper AS $type)) AS u) AS mk)";
+    }
+
+    /**
+     * What a range sorts by, as PostgreSQL sorts ranges: the empty one first, then by the lower end (none
+     * first; at one value, an end in it first), then by the upper (none last; at one value, an end out first).
+     */
+    public static function sort(string $range, RangeOf $of): string
+    {
+        $key = static fn (string $x): string => match ($of->element->kind) {
+            TypeKind::Integer => "LPAD(HEX(CAST($x AS SIGNED) ^ 0x8000000000000000), 16, '0')",
+            TypeKind::Decimal => "CONCAT(IF($x < 0, '0', '1'), LPAD(CAST(ABS($x) + IF($x < 0, -1e35, 0) AS CHAR), 66, '0'))",
+            TypeKind::Date => "DATE_FORMAT($x, '%Y-%m-%d')",
+            default => $of->element->timeZone ? "LPAD(CAST($x AS CHAR), 18, '0')" : "DATE_FORMAT($x, '%Y-%m-%d %H:%i:%s.%f')",
+        };
+        $r = 'rs.r';
+        [$lo, $hi] = [self::end($r, 'lower', $of), self::end($r, 'upper', $of)];
+
+        return "(SELECT CASE WHEN $r IS NULL THEN NULL WHEN " . self::empty($r) . " THEN CAST('0' AS BINARY) ELSE CAST(CONCAT('1',"
+            . ' CASE WHEN ' . self::endless($r, 'lower') . " THEN '0' ELSE CONCAT('1', " . $key($lo) . ', CASE WHEN ' . self::in($r, true) . " THEN '0' ELSE '1' END) END,"
+            . ' CASE WHEN ' . self::endless($r, 'upper') . " THEN '2' ELSE CONCAT('1', " . $key($hi) . ', CASE WHEN ' . self::in($r, false) . " THEN '1' ELSE '0' END) END) AS BINARY) END"
+            . " FROM (SELECT (SELECT $range) AS r) AS rs)";
+    }
+}

@@ -63,7 +63,7 @@ final class MySqlDialect implements Dialect
             SqlType::Json => 'JSON',
             SqlType::Months, SqlType::Duration => 'SIGNED',
             SqlType::Interval => 'DECIMAL(65, 0)',
-            SqlType::Array => 'JSON',
+            SqlType::Array, SqlType::Range => 'JSON',
         };
     }
 
@@ -212,6 +212,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
             TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
+            TypeKind::Range => 'JSON', // a JSON value of ours (MySqlRanges), kept by a CHECK
             TypeKind::Array => $type->matrix
                 ? throw new PlacementException(PlacementError::FeatureNotSupported, 'A matrix is PostgreSQL\'s own: in MySQL an array of arrays is Column::array(Column::array(…)) (docs/arrays.md).')
                 : 'JSON', // a JSON array; its elements kept by a CHECK of ours (typeCheck)
@@ -316,6 +317,7 @@ final class MySqlDialect implements Dialect
             $type->kind === TypeKind::Duration => sprintf('%s BETWEEN %d AND %d', $column, -self::MICROSECONDS, self::MICROSECONDS),
             $type->kind === TypeKind::Interval => sprintf("REGEXP_LIKE(%s, '%s')", $column, self::INTERVAL_TEXT),
             $type->kind === TypeKind::Array => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->literal(MySqlArrays::schema($type)), $column),
+            $type->kind === TypeKind::Range => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->literal(MySqlArrays::rangeSchema($type)), $column),
             default => null,
         };
     }
@@ -468,6 +470,10 @@ final class MySqlDialect implements Dialect
         $a = $args[0] ?? '';
         $b = $args[1] ?? '';
 
+        if (str_starts_with($fn->value, 'range_')) {
+            return MySqlRanges::call($fn, (string) $option, $args, self::fail(...));
+        }
+
         if (str_starts_with($fn->value, 'array_')) {
             $parts = explode('|', (string) $option);
             [$type, $decimal] = \EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[0]);
@@ -600,6 +606,11 @@ final class MySqlDialect implements Dialect
         $plain = $key . ($descending ? ' DESC' : '');
 
         return $nulls === $own || !$nullable ? $plain : "$key IS NULL" . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
+    }
+
+    public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string
+    {
+        return MySqlRanges::sort($range, $of);
     }
 
     /** MySQL 8.0.19+ reads the offset and gives the time in the session's zone, as a TIMESTAMP column shows it. */

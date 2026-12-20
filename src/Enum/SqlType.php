@@ -23,6 +23,7 @@ enum SqlType: string
     case Interval = 'interval';
     /** A list of values of one type (docs/arrays.md); the element type travels as ArrayOf. A PHP list. */
     case Array = 'array';
+    case Range = 'range';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 
