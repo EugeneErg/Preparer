@@ -505,7 +505,7 @@ final class MySqlDialect implements Dialect
         }
 
         if (str_starts_with($fn->value, 'inet_')) {
-            return MySqlInet::call($fn, $args);
+            return MySqlInet::call($fn, $args, self::fail(...));
         }
 
         if (str_starts_with($fn->value, 'array_')) {

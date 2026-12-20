@@ -1210,6 +1210,7 @@ final class Builder
             'int4range' => [2, 3], 'int8range' => [2, 3], 'numrange' => [2, 3], 'daterange' => [2, 3], 'tsrange' => [2, 3], 'tstzrange' => [2, 3],
             'int4multirange' => [0, null], 'int8multirange' => [0, null], 'nummultirange' => [0, null], 'datemultirange' => [0, null], 'tsmultirange' => [0, null],
             'tstzmultirange' => [0, null], 'multirange' => [1, 1], 'range_merge' => [1, 1], 'host' => [1, 1], 'masklen' => [1, 1], 'family' => [1, 1],
+            'network' => [1, 1], 'broadcast' => [1, 1], 'netmask' => [1, 1], 'hostmask' => [1, 1], 'set_masklen' => [2, 2],
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
         ][$name];
 
@@ -1240,6 +1241,11 @@ final class Builder
             },
             'int4range', 'int8range', 'numrange', 'daterange', 'tsrange', 'tstzrange' => $this->range($node, $name, $arguments),
             'int4multirange', 'int8multirange', 'nummultirange', 'datemultirange', 'tsmultirange', 'tstzmultirange', 'multirange' => $this->multirange($node, $name, $arguments),
+            'network', 'broadcast', 'netmask', 'hostmask' => $first->sqlType() === SqlType::Inet
+                ? (new InetType($first))->{$name}()->expression : throw $this->error($node, strtoupper($name) . ' takes an address: CAST(x AS inet) (docs/inet.md).'),
+            'set_masklen' => $first->sqlType() === SqlType::Inet && in_array(($arguments[1] ?? $first)->sqlType(), [SqlType::Integer, SqlType::Numeric], true)
+                ? (new InetType($first))->withMasklen(new NumericType($arguments[1] ?? $first))->expression
+                : throw $this->error($node, 'SET_MASKLEN takes an address and a number: set_masklen(ip, 16) (docs/inet.md).'),
             'host', 'masklen', 'family' => $first->sqlType() === SqlType::Inet
                 ? (new InetType($first))->{$name}()->expression : throw $this->error($node, strtoupper($name) . ' takes an address: CAST(x AS inet) (docs/inet.md).'),
             'range_merge' => $first->sqlType() === SqlType::MultiRange ? (new MultiRangeType($first))->merge()->expression : throw $this->error($node, 'RANGE_MERGE takes a multirange (docs/ranges.md).'),
@@ -2067,6 +2073,19 @@ final class Builder
             $value = $this->expr($child, $scope);
             if ($result !== null && $op === '||' && ($result->sqlType() === SqlType::Array || $value->sqlType() === SqlType::Array)) {
                 $result = $this->array($child, $result)->concat($this->array($child, $value))->expression;
+                continue;
+            }
+
+            // addresses: ip + n, n + ip, ip - n, ip - ip (docs/inet.md)
+            if ($result !== null && ($result->sqlType() === SqlType::Inet || $value->sqlType() === SqlType::Inet)) {
+                $number = static fn (Expression $e): bool => in_array($e->sqlType(), [SqlType::Integer, SqlType::Numeric], true);
+                $result = match (true) {
+                    $result->sqlType() === SqlType::Inet && $value->sqlType() === SqlType::Inet && $op === '-' => (new InetType($result))->distance(new InetType($value))->expression,
+                    $result->sqlType() === SqlType::Inet && $number($value) && $op === '+' => (new InetType($result))->plus(new NumericType($value))->expression,
+                    $result->sqlType() === SqlType::Inet && $number($value) && $op === '-' => (new InetType($result))->minus(new NumericType($value))->expression,
+                    $value->sqlType() === SqlType::Inet && $number($result) && $op === '+' => (new InetType($value))->plus(new NumericType($result))->expression,
+                    default => throw $this->error($child, 'An address takes + and - of a number, and - of an address (docs/inet.md).'),
+                };
                 continue;
             }
 
