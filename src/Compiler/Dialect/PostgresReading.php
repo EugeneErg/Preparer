@@ -41,7 +41,8 @@ trait PostgresReading
                     WHERE t.oid = a.atttypid) AS enum,
                 (SELECT et.typname FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_name,
                 (SELECT NULLIF(tn.nspname, n.nspname) FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid)
-                    JOIN pg_namespace tn ON tn.oid = et.typnamespace WHERE t.oid = a.atttypid) AS type_schema, c.relname AS table_name
+                    JOIN pg_namespace tn ON tn.oid = et.typnamespace WHERE t.oid = a.atttypid) AS type_schema,
+                (SELECT obj_description(et.oid, 'pg_type') FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_comment
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -120,8 +121,8 @@ trait PostgresReading
 
     public function readType(array $column): ColumnType
     {
-        // PostgreSQL's own enum: its values in their order, its type by name (docs/ddl.md, Т1); an array of
-        // the enum of its own column (<table>_<column>[]) is a set of ours (docs/set.md)
+        // PostgreSQL's own enum: its values in their order, its type by name (docs/ddl.md, Т1); an array of an
+        // enum marked 'set' is a set of ours (docs/set.md), any other an array of enums
         if (is_string($column['enum'] ?? null)) {
             $values = array_values(array_map(strval(...), (array) json_decode($column['enum'], true)));
             $name = (string) ($column['type_name'] ?? '');
@@ -132,7 +133,7 @@ trait PostgresReading
                 return ColumnType::enum($values)->named($name, $schema);
             }
 
-            if ($values !== [] && $name === ($column['table_name'] ?? '') . '_' . ($column['name'] ?? '')) {
+            if ($values !== [] && ($column['type_comment'] ?? null) === 'set') {
                 return ColumnType::set($values)->named($name, $schema);
             }
         }

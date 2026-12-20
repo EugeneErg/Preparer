@@ -260,7 +260,8 @@ final class PostgresDialect implements Dialect
                 ? PostgresRanges::retypedMulti($sql, 'int8multirange', 'int8range', 'bigint', 'int4multirange') : $sql,
             // uuid[] is text[] in queries, as a uuid is a string: compared and joined with strings
             TypeKind::Array => match ($type->element?->kind) {
-                TypeKind::Uuid => "CAST($sql AS text[])",
+                // enum[] as text[]: compared as text, as an enum (docs/ddl.md, Т1)
+                TypeKind::Uuid, TypeKind::Enum => "CAST($sql AS text[])",
                 // a time of day as text: 03:04:05, with six digits when it keeps them — as MySQL's
                 TypeKind::Time => PostgresArrays::timeText($sql, (int) $type->element->fraction),
                 // an interval[] as the numbers of queries, element by element
@@ -294,6 +295,7 @@ final class PostgresDialect implements Dialect
                 ? PostgresRanges::retypedMulti($sql, 'int4multirange', 'int4range', 'integer', 'int8multirange') : $sql,
             TypeKind::Array => match ($type->element?->kind) {
                 TypeKind::Uuid => "CAST($sql AS uuid[])",
+                TypeKind::Enum => "CAST(CAST($sql AS text[]) AS " . $this->enumType($type->element) . '[])',
                 TypeKind::Time => sprintf('CAST(%s AS time(%d)[])', $sql, $type->element->fraction),
                 TypeKind::Months, TypeKind::Duration, TypeKind::Interval => "(SELECT CASE WHEN q.a IS NOT NULL THEN ARRAY(SELECT " . $this->writeColumn($type->element, 'u.e')
                     . ' FROM unnest(q.a) WITH ORDINALITY AS u(e, n) ORDER BY u.n) END FROM (SELECT CAST(' . $sql . ' AS ' . PostgresArrays::element($type->element->sqlType()) . '[]) AS a) AS q)',
@@ -611,6 +613,12 @@ final class PostgresDialect implements Dialect
         return 'CAST(ARRAY[' . implode(', ', array_map(static fn (string $v): string => "'" . str_replace("'", "''", $v) . "'", $values)) . '] AS text[])';
     }
 
+    public function enumPositions(string $array, array $values): string
+    {
+        return '(SELECT CASE WHEN q.a IS NOT NULL THEN ARRAY(SELECT CAST(array_position(' . self::textArray($values) . ', u.e) AS bigint)'
+            . " FROM unnest(q.a) WITH ORDINALITY AS u(e, n) ORDER BY u.n) END FROM (SELECT CAST($array AS text[]) AS a) AS q)";
+    }
+
     public function setSort(string $set): string
     {
         // the sign bit turned over: a bigint sorts as an unsigned number
@@ -637,6 +645,11 @@ final class PostgresDialect implements Dialect
      */
     public function columnTypes(ColumnType $type): array
     {
+        // an array of enums: its elements' type
+        if ($type->kind === TypeKind::Array && $type->element !== null && $type->element->kind === TypeKind::Enum) {
+            return $this->columnTypes($type->element);
+        }
+
         if (!self::nativeEnum($type) && $type->kind !== TypeKind::Set) {
             return ['create' => [], 'drop' => []];
         }
@@ -644,7 +657,9 @@ final class PostgresDialect implements Dialect
         $name = $this->enumType($type);
 
         return [
-            'create' => ["CREATE TYPE $name AS ENUM (" . implode(', ', array_map($this->literal(...), $type->values)) . ')'],
+            // the enum of a set is marked so: an array of an enum is a set only by it (docs/set.md)
+            'create' => ["CREATE TYPE $name AS ENUM (" . implode(', ', array_map($this->literal(...), $type->values)) . ')',
+                ...($type->kind === TypeKind::Set ? ["COMMENT ON TYPE $name IS 'set'"] : [])],
             'drop' => ["DROP TYPE IF EXISTS $name"],
         ];
     }
@@ -657,14 +672,14 @@ final class PostgresDialect implements Dialect
      */
     public function retypeEnum(string $table, string $column, ColumnType $type): array
     {
+        // a set, an array of enums: arrays of them
+        $array = $type->kind === TypeKind::Set || $type->kind === TypeKind::Array ? '[]' : '';
+        $type = $type->kind === TypeKind::Array ? ($type->element ?? throw new \LogicException('An array without elements.')) : $type;
         $name = $type->raw ?? throw new \LogicException('An enum of no type name.');
         $new = $type->named($name . '_new', $type->typeSchema);
 
-        // a set: arrays of them
-        $array = $type->kind === TypeKind::Set ? '[]' : '';
-
         return [
-            $this->columnTypes($new)['create'][0],
+            ...$this->columnTypes($new)['create'],
             "ALTER TABLE $table ALTER COLUMN $column TYPE " . $this->enumType($new) . "$array USING CAST(CAST($column AS text$array) AS " . $this->enumType($new) . "$array)",
             "DROP TYPE IF EXISTS {$this->enumType($type)}",
             'ALTER TYPE ' . $this->enumType($new) . ' RENAME TO ' . $this->quote($name),

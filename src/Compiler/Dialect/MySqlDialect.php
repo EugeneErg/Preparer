@@ -678,6 +678,16 @@ final class MySqlDialect implements Dialect
         return MySqlInet::sort($inet);
     }
 
+    public function enumPositions(string $array, array $values): string
+    {
+        $field = 'FIELD(j.e, ' . implode(', ', array_map($this->literal(...), $values)) . ')';
+
+        // in their order: JSON_ARRAYAGG of a window ordered by the elements' numbers
+        return "(SELECT CASE WHEN q.a IS NULL THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG(CASE WHEN j.e IS NULL THEN NULL ELSE $field END)"
+            . " OVER (ORDER BY j.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM JSON_TABLE(q.a, '\$[*]' COLUMNS (n FOR ORDINALITY, e VARCHAR(16383) PATH '\$')) AS j LIMIT 1), JSON_ARRAY()) END"
+            . " FROM (SELECT (SELECT $array) AS a) AS q)";
+    }
+
     public function setSort(string $set): string
     {
         return $set; // an unsigned number

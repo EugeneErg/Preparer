@@ -592,6 +592,7 @@ final class MySqlArrays
             TypeKind::DateTime => $element->timeZone ? ['type' => ['number', 'null'], 'minimum' => 1] : ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'],
             TypeKind::Time => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{6})?$'],
             TypeKind::Uuid => ['type' => ['string', 'null'], 'pattern' => '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'],
+            TypeKind::Enum => ['enum' => [...$element->values, null]],
             TypeKind::Array => ['type' => ['array', 'null'], 'items' => self::items($element->element ?? throw new \LogicException('An array without elements.'))]
                 + ($element->length === null ? [] : ['maxItems' => $element->length]),
             default => ['type' => ['string', 'null']] + ($element->length === null ? [] : ['maxLength' => $element->length]),
