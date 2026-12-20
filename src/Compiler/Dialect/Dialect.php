@@ -52,6 +52,12 @@ interface Dialect extends SchemaReading
     /** What a range sorts by: PostgreSQL's order of ranges (docs/ranges.md). */
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string;
 
+    /** RANGE_AGG of $value (ranges or multiranges, $of): a multirange; $filter where the dialect has no FILTER. */
+    public function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string;
+
+    /** UNNEST(m) WITH ORDINALITY AS $alias($value, $ordinality) of a multirange: its ranges, in order. */
+    public function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string;
+
     /** A subquery of EXISTS or IN, as the dialect has to have it. */
     public function semijoin(string $query): string;
 

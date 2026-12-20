@@ -18,6 +18,7 @@ use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\RangeType;
@@ -260,6 +261,64 @@ abstract class RangesResultsTestCase extends TestCase
 
         $columns = $this->db()->schema()->table('r_multi')?->getColumns() ?? [];
         self::assertSame([TypeKind::MultiRange, TypeKind::Integer], [$columns['m']->type->kind, $columns['m']->type->element?->kind]);
+    }
+
+    #[TestDox('Multiranges, step 2: before, after, adjacent, no further right or left; range_merge; RANGE_AGG of ranges and multiranges, with a filter; UNNEST of a multirange')]
+    public function testMultirangeAggregates(): void
+    {
+        $t = new Table('r_magg', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'g' => Column::integer(),
+            'r' => Column::range(Column::integer())->nullable(),
+            'm' => Column::multirange(Column::integer())->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'g' => 1, 'r' => Range::of(1, 3), 'm' => MultiRange::of(Range::of(1, 3), Range::of(5, 8))],
+            ['id' => 2, 'g' => 1, 'r' => Range::of(2, 5), 'm' => MultiRange::of(Range::of(10, 12))],
+            ['id' => 3, 'g' => 1, 'r' => Range::of(7, 9), 'm' => MultiRange::empty()],
+            ['id' => 4, 'g' => 2, 'r' => null, 'm' => null],
+        )));
+
+        self::assertSame([
+            ['before' => true, 'after' => true, 'adjacent' => true, 'ends' => true, 'starts' => true, 'merged' => '[1,8)'],
+            ['before' => false, 'after' => true, 'adjacent' => true, 'ends' => false, 'starts' => true, 'merged' => '[10,12)'],
+            ['before' => false, 'after' => false, 'adjacent' => false, 'ends' => false, 'starts' => false, 'merged' => 'empty'],
+            ['before' => null, 'after' => null, 'adjacent' => null, 'ends' => null, 'starts' => null, 'merged' => null],
+        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'before' => $t->m->before(Range::of(9, 10)), 'after' => $t->m->after(Range::of(0, 1)), 'adjacent' => $t->m->adjacent(Range::of(8, 10)),
+            'ends' => $t->m->endsNotAfter(Range::of(0, 8)), 'starts' => $t->m->startsNotBefore(Range::of(1, 2)), 'merged' => $t->m->merge(),
+        ]))));
+
+        $q = (new SelectQuery())->from($t)->groupBy($t->g)->orderBy($t->g);
+        self::assertSame([
+            ['g' => 1, 'ranges' => '{[1,5),[7,9)}', 'multiranges' => '{[1,3),[5,8),[10,12)}', 'some' => '{[2,5),[7,9)}'],
+            ['g' => 2, 'ranges' => null, 'multiranges' => null, 'some' => null],
+        ], self::show($this->db()->fetchAll($q->select([
+            'g' => $t->g, 'ranges' => $q->rangeAgg($t->r), 'multiranges' => $q->rangeAgg($t->m), 'some' => $q->rangeAgg($t->r, $t->id->greater(1)),
+        ]))));
+
+        $u = Unnest::ranges($t->m);
+        self::assertSame([
+            ['id' => 1, 'range' => '[1,3)', 'n' => 1, 'lower' => 1],
+            ['id' => 1, 'range' => '[5,8)', 'n' => 2, 'lower' => 5],
+            ['id' => 2, 'range' => '[10,12)', 'n' => 1, 'lower' => 10],
+        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->from($u)->orderBy($t->id)->orderBy($u->ordinality())->select([
+            'id' => $t->id, 'range' => $u->value(), 'n' => $u->ordinality(), 'lower' => $u->value()->lower(),
+        ]))));
+
+        // the same in the string syntax
+        self::assertSame([
+            ['id' => 1, 'b' => true, 'adj' => true, 'whole' => '[1,8)'],
+            ['id' => 2, 'b' => false, 'adj' => true, 'whole' => '[10,12)'],
+            ['id' => 3, 'b' => false, 'adj' => false, 'whole' => 'empty'],
+            ['id' => 4, 'b' => null, 'adj' => null, 'whole' => null],
+        ], self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.id, {$t}.m << int4range(9, 10) AS b, {$t}.m -|- int4range(8, 10) AS adj, range_merge({$t}.m) AS whole FROM {$t} ORDER BY {$t}.id"))));
+        self::assertSame([['g' => 1, 'rs' => '{[1,5),[7,9)}', 'some' => '{[2,5),[7,9)}'], ['g' => 2, 'rs' => null, 'some' => null]],
+            self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.g, range_agg({$t}.r) AS rs, range_agg({$t}.r) FILTER (WHERE {$t}.id > 1) AS some FROM {$t} GROUP BY {$t}.g ORDER BY {$t}.g"))));
+        self::assertSame([['id' => 1, 'r' => '[1,3)', 'n' => 1], ['id' => 1, 'r' => '[5,8)', 'n' => 2], ['id' => 2, 'r' => '[10,12)', 'n' => 1]],
+            self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.id, u.r, u.n FROM {$t}, UNNEST({$t}.m) WITH ORDINALITY AS u(r, n) ORDER BY {$t}.id, u.n"))));
     }
 
     #[TestDox('Multiranges in the string syntax: int4multirange(…), multirange(r), @>, <@, &&, +, -, lower, isempty — and in CREATE TABLE')]

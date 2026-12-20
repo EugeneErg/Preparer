@@ -61,6 +61,9 @@ final readonly class RangeOf
     {
         return match (true) {
             $expression instanceof RangeCall => $expression->of,
+            $expression instanceof Aggregate\RangeAgg => $expression->of->multi(),
+            $expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Unnest => $expression->source->ranges !== null
+                && $expression->name !== $expression->source->names[1] ? $expression->source->ranges->multi(false) : null,
             $expression instanceof ColumnValue => self::column($expression->column),
             $expression instanceof Field && $expression->source instanceof Table => self::column($expression->source->getColumns()[$expression->name]->type ?? null),
             default => null,

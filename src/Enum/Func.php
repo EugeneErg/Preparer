@@ -87,6 +87,7 @@ enum Func: string
     case RangeIntersect = 'range_intersect';
     case RangeMinus = 'range_minus';
     case MultiMake = 'range_multi_make';
+    case RangeMerge = 'range_merge';
     case IsJson = 'is_json';
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */

@@ -8,9 +8,12 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\RangeOf;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\ArrayType;
+use EugeneErg\Preparer\Type\MultiRangeType;
 use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\RangeType;
 use InvalidArgumentException;
 
 /**
@@ -20,6 +23,8 @@ use InvalidArgumentException;
  *
  *     $tag = Unnest::of($t->tags);
  *     $q->from($t)->from($tag)->select(['tag' => $tag->value(), 'n' => $tag->ordinality()]);
+ *
+ * A multirange gives its ranges, in order (docs/ranges.md): Unnest::ranges($t->busy).
  *
  * @template T of AbstractType = AbstractType the type of the first array's elements
  */
@@ -34,6 +39,9 @@ final class Unnest implements Source
     /** @var list<string> the value columns' names, then the ordinality's */
     public readonly array $names;
 
+    /** @var RangeOf|null the multirange unnested, when it is one; its expression is the one of $arrays */
+    public readonly ?RangeOf $ranges;
+
     /**
      * @template E of AbstractType
      * @param ArrayType<E> $array
@@ -47,13 +55,36 @@ final class Unnest implements Source
     }
 
     /**
-     * @param list<ArrayType<AbstractType>> $arrays
+     * The ranges of a multirange, in order: UNNEST(m) WITH ORDINALITY.
+     *
+     * @template E of AbstractType
+     * @param MultiRangeType<E> $multirange
+     * @return self<RangeType<E>>
+     */
+    public static function ranges(MultiRangeType $multirange): self
+    {
+        /** @var self<RangeType<E>> */
+        return new self([$multirange]);
+    }
+
+    /**
+     * @param list<ArrayType<AbstractType>|MultiRangeType<AbstractType>> $arrays
      * @param list<string> $names
      */
     private function __construct(array $arrays, array $names = [])
     {
-        $this->arrays = array_map(static fn (ArrayType $a): Expression => $a->expression, $arrays);
-        $this->of = array_map(static fn (ArrayType $a): ArrayOf => $a->elements(), $arrays);
+        $first = $arrays[0] ?? null;
+        $this->ranges = $first instanceof MultiRangeType ? $first->ends() : null;
+
+        if ($this->ranges !== null && count($arrays) !== 1) {
+            throw new InvalidArgumentException('UNNEST of a multirange takes it alone.');
+        }
+
+        $this->arrays = array_map(static fn (ArrayType|MultiRangeType $a): Expression => $a->expression, $arrays);
+        $this->of = array_map(
+            static fn (ArrayType|MultiRangeType $a): ArrayOf => $a instanceof ArrayType ? $a->elements() : throw new InvalidArgumentException('UNNEST of a multirange takes it alone.'),
+            $this->ranges === null ? $arrays : [],
+        );
         $this->names = $names === [] ? [...array_map(self::defaultName(...), array_keys($arrays)), 'ordinality'] : $names;
 
         if (count($this->names) !== count($arrays) + 1 || count(array_unique(array_map('strtolower', $this->names))) !== count($this->names)) {
@@ -70,7 +101,7 @@ final class Unnest implements Source
     public function named(array $names): self
     {
         /** @var self<T> */
-        return new self(array_map(static fn (Expression $e): ArrayType => new ArrayType($e), $this->arrays), $names);
+        return new self(array_map(fn (Expression $e): ArrayType|MultiRangeType => $this->ranges !== null ? new MultiRangeType($e) : new ArrayType($e), $this->arrays), $names);
     }
 
     /** @internal What the value column of this name holds, when its elements are arrays. */
@@ -108,6 +139,11 @@ final class Unnest implements Source
      */
     public function value(int $array = 0): AbstractType
     {
+        if ($this->ranges !== null && $array === 0) {
+            /** @var T */
+            return AbstractType::of(new Field($this, $this->names[0], SqlType::Range));
+        }
+
         $of = $this->of[$array] ?? throw new InvalidArgumentException(sprintf('UNNEST of %d arrays has no array %d.', count($this->of), $array));
 
         /** @var T */
