@@ -107,6 +107,26 @@ final class SearchSyntaxTest extends TestCase
         (new MySqlCompiler())->compile((new SelectQuery())->from($t)->select(['r' => $body->searchRank('кот')]));
     }
 
+    #[TestDox('A tsvector column: generated of its columns in PostgreSQL, the same document as Sql::search(); tsvector in the string; E15 in MySQL')]
+    public function testTextVector(): void
+    {
+        $t = new \EugeneErg\Preparer\Source\Table('posts', columns: [
+            'title' => \EugeneErg\Preparer\Schema\Column::text(),
+            'doc' => \EugeneErg\Preparer\Schema\Column::textVector('russian', ['title', 'body']),
+            'other' => \EugeneErg\Preparer\Schema\Column::textVector(null)->nullable(),
+        ]);
+        $sql = (new PostgresCompiler())->compile(new \EugeneErg\Preparer\Ddl\CreateTable($t))->sql;
+
+        self::assertStringContainsString("\"doc\" tsvector GENERATED ALWAYS AS (ts_delete(to_tsvector('russian', COALESCE(\"title\", '')) || '''|'':1'::tsvector || to_tsvector('russian', COALESCE(\"body\", '')), '|')) STORED NOT NULL", $sql);
+        self::assertStringContainsString('"other" tsvector)', $sql);
+        $read = Sql::statement('CREATE TABLE v (doc tsvector NULL)');
+        self::assertInstanceOf(\EugeneErg\Preparer\Ddl\CreateTable::class, $read);
+        self::assertSame(\EugeneErg\Preparer\Schema\TypeKind::TextVector, $read->table->getColumns()['doc']->type->kind);
+
+        $this->expectException(PlacementException::class);
+        (new MySqlCompiler())->compile(new \EugeneErg\Preparer\Ddl\CreateTable($t));
+    }
+
     #[TestDox('Refused: no \'simple\', @@ of anything else, a word too short for the MySQL index, a search of an expression in MySQL')]
     public function testRefused(): void
     {

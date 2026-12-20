@@ -124,6 +124,12 @@ final class SchemaReader
         foreach ($this->rows($this->dialect->indexesSql(), [$schema, $table]) as $row) {
             $fulltext = $this->dialect->fulltextColumn($row);
 
+            // GIN of a column: ours only of a tsvector one, in the language it is made in
+            if ($fulltext !== null && $fulltext[1] === '') {
+                $type = ($source->getColumns()[$fulltext[0][0]] ?? null)?->type;
+                $fulltext = $type?->kind === \EugeneErg\Preparer\Schema\TypeKind::TextVector ? [$fulltext[0], $type->language ?? 'simple'] : null;
+            }
+
             if ($fulltext !== null && array_diff($fulltext[0], array_keys($source->getColumns())) === []) {
                 $indexes[] = new CreateIndex(
                     (string) $row['name'],

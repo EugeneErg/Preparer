@@ -27,6 +27,7 @@ enum SqlType: string
     case MultiRange = 'multirange';
     case Inet = 'inet';
     case Set = 'set';
+    case TextVector = 'tsvector';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 

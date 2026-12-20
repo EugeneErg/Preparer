@@ -452,6 +452,8 @@ final class DdlBuilder
             'money' => ColumnType::money(),
             'macaddr' => ColumnType::macaddr(),
             'macaddr8' => ColumnType::macaddr(8),
+            // filled by others, its language not known (docs/search.md); generated ones are made by objects
+            'tsvector' => ColumnType::textVector(null),
             // not a type we know: as written, the dialect's own (ColumnType::raw)
             default => ColumnType::raw($written . ($sizes === [] ? '' : '(' . implode(', ', $sizes) . ')'), SqlType::Unknown),
         };

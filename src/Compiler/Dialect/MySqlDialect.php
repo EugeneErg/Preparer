@@ -42,6 +42,21 @@ final class MySqlDialect implements Dialect
         return $this->inTransaction;
     }
 
+    public function vectorSearch(string $vector, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $rank): string
+    {
+        throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).');
+    }
+
+    public function vectorIndex(string $name, string $table, string $column): string
+    {
+        throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).');
+    }
+
+    public function generatedClause(ColumnType $type): ?string
+    {
+        return null;
+    }
+
     /**
      * occurrences: each match replaced by a mark (U+E000, private use), the marks counted — those the text
      * had of its own taken off. rank is PostgreSQL's: MATCH's weight depends on the other rows (docs/search.md).
@@ -233,6 +248,7 @@ final class MySqlDialect implements Dialect
             SqlType::Array, SqlType::Range, SqlType::MultiRange => 'JSON',
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
             SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
+            SqlType::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).'),
         };
     }
 
@@ -422,6 +438,8 @@ final class MySqlDialect implements Dialect
             TypeKind::Macaddr => ($type->bytes === 8 ? 'CHAR(23)' : 'CHAR(17)') . ' COLLATE utf8mb4_bin', // one spelling, kept by writeColumn and a CHECK
             TypeKind::Enum => 'ENUM(' . implode(', ', array_map($this->literal(...), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
+            // the words of a text with their places: in MySQL its FULLTEXT index, no value (docs/search.md)
+            TypeKind::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector: Sql::search() over the text columns, with a FULLTEXT index of them (docs/search.md).'),
         };
     }
 

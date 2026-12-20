@@ -256,6 +256,23 @@ interface Dialect extends SchemaReading
      */
     public function textScore(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string;
 
+    /**
+     * The search in PostgreSQL's tsvector $vector (docs/search.md): whether it has it, false for NULL; with
+     * $rank, its ts_rank, 0 for NULL. MySQL has no tsvector: E15.
+     *
+     * @param \Closure(string): string $param
+     */
+    public function vectorSearch(string $vector, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $rank): string;
+
+    /** CREATE INDEX of a tsvector column for its search (docs/search.md); E15 in MySQL. */
+    public function vectorIndex(string $name, string $table, string $column): string;
+
+    /**
+     * The clause that makes a column generated (GENERATED ALWAYS AS (…) STORED), null for none: a tsvector
+     * of its source columns (docs/search.md).
+     */
+    public function generatedClause(\EugeneErg\Preparer\Schema\ColumnType $type): ?string;
+
     /** Whether textMatch() finds rows the running transaction has not committed yet. */
     public function searchSeesUncommitted(): bool;
 

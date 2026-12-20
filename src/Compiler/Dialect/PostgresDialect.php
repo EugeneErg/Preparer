@@ -71,6 +71,7 @@ final class PostgresDialect implements Dialect
             SqlType::Array => throw new \LogicException('An array is cast by arrayType().'),
             SqlType::Inet => 'inet',
             SqlType::Set => 'bigint', // its bits in queries (docs/set.md)
+            SqlType::TextVector => 'tsvector',
             SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
     }
@@ -217,6 +218,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Macaddr => $type->bytes === 8 ? 'macaddr8' : 'macaddr',
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
+            TypeKind::TextVector => 'tsvector',
             // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
             TypeKind::Enum => self::nativeEnum($type) ? $this->enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
             // an array of its own enum: PostgreSQL has no set (docs/set.md)
@@ -241,8 +243,9 @@ final class PostgresDialect implements Dialect
     }
 
     /**
-     * The document: to_tsvector of one text; of several, each with NULL as '' and a lexeme | between them —
-     * it takes a position, so no phrase runs from one text into the next, as in MySQL (docs/search.md).
+     * The document: to_tsvector of one text; of several, each with NULL as '' and a lexeme | between them,
+     * then taken out (ts_delete): its position stays empty, so no phrase runs from one text into the next,
+     * as in MySQL (docs/search.md).
      *
      * @param non-empty-list<string> $texts
      */
@@ -252,7 +255,7 @@ final class PostgresDialect implements Dialect
             return "to_tsvector('$language', $texts[0])";
         }
 
-        return '(' . implode(" || '''|'':1'::tsvector || ", array_map(static fn (string $t): string => "to_tsvector('$language', COALESCE($t, ''))", $texts)) . ')';
+        return 'ts_delete(' . implode(" || '''|'':1'::tsvector || ", array_map(static fn (string $t): string => "to_tsvector('$language', COALESCE($t, ''))", $texts)) . ", '|')";
     }
 
     /**
@@ -306,12 +309,42 @@ final class PostgresDialect implements Dialect
         return true;
     }
 
+    public function vectorSearch(string $vector, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $rank): string
+    {
+        if ($search->isEmpty()) {
+            return $rank ? 'CAST(0 AS real)' : 'FALSE';
+        }
+
+        $query = $this->tsQuery($search, $param);
+
+        // AND … IS NOT NULL rather than COALESCE: a GIN index of the column still serves
+        return $rank ? "COALESCE(ts_rank($vector, ($query)), 0)" : "($vector @@ ($query) AND $vector IS NOT NULL)";
+    }
+
+    public function vectorIndex(string $name, string $table, string $column): string
+    {
+        return 'CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gin (' . $this->quote($column) . ')';
+    }
+
+    public function generatedClause(ColumnType $type): ?string
+    {
+        if ($type->kind !== TypeKind::TextVector) {
+            return null;
+        }
+
+        return match (true) {
+            $type->sources !== [] => 'GENERATED ALWAYS AS (' . self::tsVector(array_map($this->quote(...), $type->sources), (string) $type->language) . ') STORED',
+            $type->generated !== null => 'GENERATED ALWAYS AS (' . $type->generated . ') STORED',
+            default => null,
+        };
+    }
+
     /** @return non-empty-list<string> */
     public function fulltextIndex(string $name, string $table, array $columns, string $language): array
     {
         $vector = self::tsVector(array_map($this->quote(...), $columns), $language);
 
-        return ['CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gin (' . (count($columns) === 1 ? $vector : '(' . $vector . ')') . ')'];
+        return ['CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gin (' . $vector . ')'];
     }
 
     /** citext for a case-insensitive string (the extension must be there); accents have no such type. */

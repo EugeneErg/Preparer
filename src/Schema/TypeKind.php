@@ -46,6 +46,8 @@ enum TypeKind
     case Inet;
     case Set;
     case Cidr;
+    /** PostgreSQL's tsvector: a text's words with their places, for full-text search (docs/search.md). */
+    case TextVector;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }
