@@ -39,6 +39,11 @@ final class Types
             return $value;
         }
 
+        // a set: the values of its bits (docs/set.md)
+        if ($type instanceof \EugeneErg\Preparer\Schema\ColumnType && $type->kind === \EugeneErg\Preparer\Schema\TypeKind::Set) {
+            return (new \EugeneErg\Preparer\Expression\SetOf($type->values))->names((string) $value);
+        }
+
         // an element of an array or a range of numeric(): its digits, no zeros after the point
         if ($type instanceof \EugeneErg\Preparer\Schema\ColumnType) {
             return self::trimmed(is_float($value) ? self::decimal($value) : (string) $value);
@@ -58,6 +63,7 @@ final class Types
             SqlType::Float => (float) $value,
             SqlType::String, SqlType::Json => (string) $value,
             SqlType::Inet => \EugeneErg\Preparer\Inet::of((string) $value),
+            SqlType::Set => $value, // its values come by its list (a ColumnType of the result)
             SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,
             SqlType::DateTime => new DateTimeImmutable((string) $value),
             SqlType::Months => Intervals::months((int) $value),

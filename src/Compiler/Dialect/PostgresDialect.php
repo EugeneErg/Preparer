@@ -70,6 +70,7 @@ final class PostgresDialect implements Dialect
             SqlType::Interval => 'numeric',
             SqlType::Array => throw new \LogicException('An array is cast by arrayType().'),
             SqlType::Inet => 'inet',
+            SqlType::Set => 'bigint', // its bits in queries (docs/set.md)
             SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
     }
@@ -213,6 +214,8 @@ final class PostgresDialect implements Dialect
             TypeKind::Cidr => 'cidr',
             // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
             TypeKind::Enum => self::nativeEnum($type) ? $this->enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
+            // an array of its own enum: PostgreSQL has no set (docs/set.md)
+            TypeKind::Set => $this->enumType($type) . '[]',
             TypeKind::Raw => (string) $type->raw,
         };
     }
@@ -247,6 +250,9 @@ final class PostgresDialect implements Dialect
             TypeKind::Cidr => "CAST($sql AS inet)",
             // an enum as text, as MySQL compares one: = 'other' is false, not an error
             TypeKind::Enum => self::nativeEnum($type) ? "CAST($sql AS text)" : $sql,
+            // the array as the bits of its values: the first 1, the second 2 (docs/set.md)
+            TypeKind::Set => "(SELECT CASE WHEN sv.s IS NULL THEN NULL ELSE COALESCE((SELECT bit_or(CAST(1 AS bigint) << (array_position("
+                . self::textArray($type->values) . ', CAST(u.v AS text)) - 1)) FROM unnest(sv.s) AS u(v)), 0) END FROM (SELECT ' . $sql . ' AS s) AS sv)',
             // int4range as the int8range of queries
             TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')) === 'int4range'
                 ? PostgresRanges::retyped($sql, 'int8range', 'bigint', 'int4range') : $sql,
@@ -280,6 +286,10 @@ final class PostgresDialect implements Dialect
             TypeKind::Cidr => "CAST(CAST($sql AS text) AS cidr)",
             // text is not assigned to an enum: cast
             TypeKind::Enum => self::nativeEnum($type) ? "CAST(CAST($sql AS text) AS " . $this->enumType($type) . ')' : $sql,
+            // the bits as the array of their values, in the list's order
+            TypeKind::Set => '(SELECT CASE WHEN sw.m IS NULL THEN NULL ELSE CAST(ARRAY(SELECT u.v FROM unnest(' . self::textArray($type->values)
+                . ') WITH ORDINALITY AS u(v, i) WHERE (sw.m & (CAST(1 AS bigint) << CAST(u.i - 1 AS integer))) <> 0 ORDER BY u.i) AS ' . $this->enumType($type)
+                . '[]) END FROM (SELECT CAST(' . $sql . ' AS bigint) AS m) AS sw)',
             TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true) === 'int4multirange'
                 ? PostgresRanges::retypedMulti($sql, 'int4multirange', 'int4range', 'integer', 'int8multirange') : $sql,
             TypeKind::Array => match ($type->element?->kind) {
@@ -423,6 +433,21 @@ final class PostgresDialect implements Dialect
     {
         if (str_starts_with($fn->value, 'range_')) {
             return PostgresRanges::call($fn, (string) $option, $args);
+        }
+
+        if (str_starts_with($fn->value, 'set_')) {
+            [$a, $b] = array_pad($args, 2, 'NULL');
+
+            return match ($fn) {
+                // the bits as a signed number of 64: the 64th value's bit is the sign's
+                Func::SetMask => "CAST($a AS bigint)",
+                Func::SetHasAny => "(($a & $b) <> 0)",
+                Func::SetHasAll => "(($a & $b) = $b)",
+                Func::SetWith => "($a | $b)",
+                Func::SetWithout => "($a & ~$b)",
+                Func::SetCount => "bit_count(CAST($a AS bit(64)))",
+                default => throw new \LogicException('Not a set function: ' . $fn->value),
+            };
         }
 
         if (str_starts_with($fn->value, 'inet_')) {
@@ -580,6 +605,18 @@ final class PostgresDialect implements Dialect
         return $range;
     }
 
+    /** @param list<string> $values */
+    private static function textArray(array $values): string
+    {
+        return 'CAST(ARRAY[' . implode(', ', array_map(static fn (string $v): string => "'" . str_replace("'", "''", $v) . "'", $values)) . '] AS text[])';
+    }
+
+    public function setSort(string $set): string
+    {
+        // the sign bit turned over: a bigint sorts as an unsigned number
+        return "($set # CAST(-9223372036854775808 AS bigint))";
+    }
+
     /** Whether an enum is PostgreSQL's own type: not one of case insensitive values (citext and a CHECK). */
     private static function nativeEnum(ColumnType $type): bool
     {
@@ -600,7 +637,7 @@ final class PostgresDialect implements Dialect
      */
     public function columnTypes(ColumnType $type): array
     {
-        if (!self::nativeEnum($type)) {
+        if (!self::nativeEnum($type) && $type->kind !== TypeKind::Set) {
             return ['create' => [], 'drop' => []];
         }
 
@@ -623,9 +660,12 @@ final class PostgresDialect implements Dialect
         $name = $type->raw ?? throw new \LogicException('An enum of no type name.');
         $new = $type->named($name . '_new', $type->typeSchema);
 
+        // a set: arrays of them
+        $array = $type->kind === TypeKind::Set ? '[]' : '';
+
         return [
             $this->columnTypes($new)['create'][0],
-            "ALTER TABLE $table ALTER COLUMN $column TYPE " . $this->enumType($new) . " USING CAST(CAST($column AS text) AS " . $this->enumType($new) . ')',
+            "ALTER TABLE $table ALTER COLUMN $column TYPE " . $this->enumType($new) . "$array USING CAST(CAST($column AS text$array) AS " . $this->enumType($new) . "$array)",
             "DROP TYPE IF EXISTS {$this->enumType($type)}",
             'ALTER TYPE ' . $this->enumType($new) . ' RENAME TO ' . $this->quote($name),
         ];

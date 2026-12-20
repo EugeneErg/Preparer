@@ -178,6 +178,7 @@ final class Sql
             SqlType::Boolean => new BooleanType($param),
             SqlType::DateTime => new DateTimeType($param),
             SqlType::Json => new JsonType($param),
+            SqlType::Set => throw new \InvalidArgumentException('A set is not a parameter: its values are a list, of a column (docs/set.md).'),
             // an address is given as text and checked by the database (docs/inet.md)
             SqlType::Inet => new \EugeneErg\Preparer\Type\InetType(new Call(Func::Cast, SqlType::Inet, SqlType::Inet->value, $param)),
             SqlType::Months => new \EugeneErg\Preparer\Type\MonthsType($param),

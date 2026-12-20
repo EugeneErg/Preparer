@@ -67,6 +67,9 @@ interface Dialect extends SchemaReading
      */
     public function retypeEnum(string $table, string $column, \EugeneErg\Preparer\Schema\ColumnType $type): array;
 
+    /** What a set sorts by: its bits as an unsigned number, as MySQL sorts a SET (docs/set.md). */
+    public function setSort(string $set): string;
+
     /** What an address sorts by, as PostgreSQL sorts inet (MySqlInet). */
     public function inetSort(string $inet): string;
 

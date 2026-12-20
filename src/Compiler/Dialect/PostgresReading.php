@@ -37,9 +37,11 @@ trait PostgresReading
     {
         return "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,
                 pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation,
-                (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = a.atttypid) AS enum,
-                (SELECT t.typname FROM pg_type t WHERE t.oid = a.atttypid) AS type_name,
-                (SELECT NULLIF(tn.nspname, n.nspname) FROM pg_type t JOIN pg_namespace tn ON tn.oid = t.typnamespace WHERE t.oid = a.atttypid) AS type_schema
+                (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_type t JOIN pg_enum e ON e.enumtypid = COALESCE(NULLIF(t.typelem, 0), t.oid)
+                    WHERE t.oid = a.atttypid) AS enum,
+                (SELECT et.typname FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_name,
+                (SELECT NULLIF(tn.nspname, n.nspname) FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid)
+                    JOIN pg_namespace tn ON tn.oid = et.typnamespace WHERE t.oid = a.atttypid) AS type_schema, c.relname AS table_name
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -118,12 +120,20 @@ trait PostgresReading
 
     public function readType(array $column): ColumnType
     {
-        // PostgreSQL's own enum: its values in their order, its type by name (docs/ddl.md, Т1)
-        if (is_string($column['enum'] ?? null) && !str_ends_with((string) $column['type'], '[]')) {
-            $values = json_decode($column['enum'], true);
+        // PostgreSQL's own enum: its values in their order, its type by name (docs/ddl.md, Т1); an array of
+        // the enum of its own column (<table>_<column>[]) is a set of ours (docs/set.md)
+        if (is_string($column['enum'] ?? null)) {
+            $values = array_values(array_map(strval(...), (array) json_decode($column['enum'], true)));
+            $name = (string) ($column['type_name'] ?? '');
+            $schema = is_string($column['type_schema'] ?? null) ? $column['type_schema'] : null;
+            $array = str_ends_with((string) $column['type'], '[]');
 
-            if (is_array($values) && $values !== [] && array_is_list($values)) {
-                return ColumnType::enum(array_map(strval(...), $values))->named((string) ($column['type_name'] ?? ''), is_string($column['type_schema'] ?? null) ? $column['type_schema'] : null);
+            if ($values !== [] && !$array) {
+                return ColumnType::enum($values)->named($name, $schema);
+            }
+
+            if ($values !== [] && $name === ($column['table_name'] ?? '') . '_' . ($column['name'] ?? '')) {
+                return ColumnType::set($values)->named($name, $schema);
             }
         }
 

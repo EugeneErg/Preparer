@@ -26,6 +26,7 @@ final class ExtensionTest extends TestCase
             'arrays keep the type of their elements' => ['arrays.php'],
             'a range ends in its own type' => ['ranges.php'],
             'an address is compared with addresses' => ['inet.php'],
+            'a set takes its values as text or a list' => ['set.php'],
         ];
     }
 

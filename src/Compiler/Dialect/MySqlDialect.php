@@ -65,6 +65,7 @@ final class MySqlDialect implements Dialect
             SqlType::Interval => 'DECIMAL(65, 0)',
             SqlType::Array, SqlType::Range, SqlType::MultiRange => 'JSON',
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
+            SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
         };
     }
 
@@ -235,6 +236,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
             TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
+            TypeKind::Set => 'SET(' . implode(', ', array_map($this->literal(...), $type->values)) . ')',
             TypeKind::Inet, TypeKind::Cidr => 'VARBINARY(17)', // the address's bytes and the mask's (MySqlInet)
             TypeKind::Range, TypeKind::MultiRange => 'JSON', // a JSON value of ours (MySqlRanges, MySqlMultiRanges), kept by a CHECK
             TypeKind::Array => $type->matrix
@@ -286,6 +288,8 @@ final class MySqlDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => "($sql + 0)", // BIT comes as bytes otherwise
             TypeKind::Inet, TypeKind::Cidr => MySqlInet::read($sql),
+            // its bits, as an unsigned number: | 0 — + 0 gives a double, which drops bits of a set of 64 values
+            TypeKind::Set => "($sql | 0)",
             TypeKind::Interval => "(CAST(SUBSTRING_INDEX($sql, ' ', 1) AS DECIMAL(65, 0)) * " . self::SHIFT
                 . " + CAST(ROUND(CAST(SUBSTRING_INDEX($sql, ' ', -1) AS DECIMAL(30, 6)) * 1000000) AS DECIMAL(65, 0)))",
             default => $sql,
@@ -508,6 +512,21 @@ final class MySqlDialect implements Dialect
             return MySqlInet::call($fn, $args, self::fail(...));
         }
 
+        if (str_starts_with($fn->value, 'set_')) {
+            [$a, $b] = array_pad($args, 2, 'NULL');
+
+            return match ($fn) {
+                // a signed number of 64 bits as its bits: a negative one wraps
+                Func::SetMask => "CAST($a AS UNSIGNED)",
+                Func::SetHasAny => "(($a & $b) <> 0)",
+                Func::SetHasAll => "(($a & $b) = $b)",
+                Func::SetWith => "($a | $b)",
+                Func::SetWithout => "($a & ~$b)",
+                Func::SetCount => "BIT_COUNT($a)",
+                default => throw new \LogicException('Not a set function: ' . $fn->value),
+            };
+        }
+
         if (str_starts_with($fn->value, 'array_')) {
             $parts = explode('|', (string) $option);
             [$type, $decimal] = \EugeneErg\Preparer\Expression\ArrayOf::fromOption($parts[0]);
@@ -657,6 +676,11 @@ final class MySqlDialect implements Dialect
     public function inetSort(string $inet): string
     {
         return MySqlInet::sort($inet);
+    }
+
+    public function setSort(string $set): string
+    {
+        return $set; // an unsigned number
     }
 
     public function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string
