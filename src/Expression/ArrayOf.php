@@ -91,7 +91,8 @@ final readonly class ArrayOf
             SqlType::Float => ColumnType::double(),
             SqlType::String => ColumnType::text(),
             SqlType::Boolean => ColumnType::boolean(),
-            default => throw new InvalidArgumentException('An array holds, for now, numbers, strings and booleans (docs/arrays.md).'),
+            SqlType::DateTime => ColumnType::dateTime(),
+            default => throw new InvalidArgumentException('An array holds, for now, numbers, strings, booleans and dates (docs/arrays.md).'),
         });
     }
 
@@ -120,7 +121,8 @@ final readonly class ArrayOf
                 is_float($value) => 'float',
                 is_string($value) => 'string',
                 is_bool($value) => 'bool',
-                default => throw new InvalidArgumentException('An array element is an integer, a float, a string, a boolean or null (docs/arrays.md).'),
+                $value instanceof \DateTimeInterface => 'date',
+                default => throw new InvalidArgumentException('An array element is an integer, a float, a string, a boolean, a date or null (docs/arrays.md).'),
             }] = true;
         }
 
@@ -134,6 +136,7 @@ final readonly class ArrayOf
             ['int'] => ColumnType::bigInt(),
             ['float'], ['float', 'int'] => ColumnType::double(),
             ['bool'] => ColumnType::boolean(),
+            ['date'] => ColumnType::dateTime(),
             ['string'], [] => ColumnType::text(),
             default => $strict ? throw new InvalidArgumentException('An array holds values of one type: ' . implode(', ', $kinds) . ' given.') : ColumnType::text(),
         });
@@ -161,7 +164,11 @@ final readonly class ArrayOf
 
         return $this->nested()
             ? 'array<' . $this->inner()->option() . '>'
-            : $this->elementType()->value . ($e->kind === TypeKind::Decimal ? sprintf('(%d,%d)', $e->precision, $e->scale) : '');
+            : $this->elementType()->value . match (true) {
+                $e->kind === TypeKind::Decimal => sprintf('(%d,%d)', $e->precision, $e->scale),
+                $e->kind === TypeKind::DateTime && $e->timeZone => '(tz)', // a moment, not a wall-clock time
+                default => '',
+            };
     }
 
     /** The array an option describes: its elements of the widest type of their kind, a decimal's digits kept. */
@@ -171,7 +178,7 @@ final readonly class ArrayOf
             return new self(ColumnType::array(self::parse($m[1])->element));
         }
 
-        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\))?$/', $option, $m) !== 1) {
+        if (preg_match('/^(\w+)(?:\((\d+),(\d+)\)|(\(tz\)))?$/', $option, $m) !== 1) {
             throw new \LogicException('Not an array option: ' . $option);
         }
 
@@ -180,16 +187,17 @@ final readonly class ArrayOf
             SqlType::Numeric => isset($m[2], $m[3]) && $m[2] !== '' ? ColumnType::decimal((int) $m[2], (int) $m[3]) : ColumnType::decimal(65, 30),
             SqlType::Float => ColumnType::double(),
             SqlType::Boolean => ColumnType::boolean(),
+            SqlType::DateTime => ColumnType::dateTime(timeZone: ($m[4] ?? '') !== ''),
             default => ColumnType::text(),
         });
     }
 
-    /** @return array{SqlType, ?ColumnType} the element type of an option, and the decimal it names */
+    /** @return array{SqlType, ?ColumnType} the element type of an option, and the decimal or the moment it names */
     public static function fromOption(string $option): array
     {
         $of = self::parse($option);
 
-        return [$of->elementType(), $of->element->kind === TypeKind::Decimal ? $of->element : null];
+        return [$of->elementType(), $of->element->kind === TypeKind::Decimal || $of->element->timeZone ? $of->element : null];
     }
 
     public function identity(): string

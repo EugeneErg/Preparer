@@ -80,10 +80,10 @@ final readonly class ArrayType extends AbstractType
      *
      *     $update->set(['tags' => $t->tags->with(3, 'new')]);
      *
-     * @param AbstractType|list<mixed>|int|float|string|bool|null $value
+     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool|null $value
      * @return self<T>
      */
-    public function with(NumericType|int $index, AbstractType|array|int|float|string|bool|null $value): self
+    public function with(NumericType|int $index, AbstractType|array|DateTimeInterface|int|float|string|bool|null $value): self
     {
         $of = $this->elements();
         $element = match (true) {
@@ -168,7 +168,7 @@ final readonly class ArrayType extends AbstractType
     }
 
     /** x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN. */
-    public function has(AbstractType|int|float|string|bool $value): BooleanType
+    public function has(AbstractType|DateTimeInterface|int|float|string|bool $value): BooleanType
     {
         $element = $value instanceof AbstractType ? $value->expression : new Literal($value, $this->elements()->elementType());
 
@@ -204,7 +204,8 @@ final readonly class ArrayType extends AbstractType
     /** @param self<AbstractType>|list<mixed> $other */
     private function ordered(Func $fn, self|array $other): BooleanType
     {
-        if ($this->elements()->elementType() === SqlType::String) {
+        // a uuid is small hex digits and dashes in their places: ordered alike by every collation
+        if ($this->elements()->elementType() === SqlType::String && $this->elements()->element->kind !== \EugeneErg\Preparer\Schema\TypeKind::Uuid) {
             throw new InvalidArgumentException('Arrays of strings have no < and >: the order of strings is each database\'s collation (docs/functions.md).');
         }
 

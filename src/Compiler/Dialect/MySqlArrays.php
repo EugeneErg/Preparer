@@ -21,6 +21,27 @@ final class MySqlArrays
 {
     private const STRING = 'LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs';
 
+    /** A moment in an array: seconds since 1970, the same for one moment in any zone (docs/arrays.md). */
+    private const MOMENT = 'DECIMAL(17, 6)';
+
+    /**
+     * A moment as seconds since 1970: the session's zone says which moment a local time is, as for a
+     * TIMESTAMP column. Before 1970 or past MySQL's TIMESTAMP — an error, as such a column gives; not 0.
+     */
+    private static function moment(string $value): string
+    {
+        $time = "CAST($value AS DATETIME(6))";
+
+        return "CASE WHEN $time IS NULL THEN NULL WHEN UNIX_TIMESTAMP($time) > 0 THEN CAST(UNIX_TIMESTAMP($time) AS " . self::MOMENT . ')'
+            . " ELSE CAST(UUID_TO_BIN(CONCAT('timestamp out of range: ', $time)) AS " . self::MOMENT . ') END';
+    }
+
+    /** An element as read from the array, as a value: a moment back in the session's zone. */
+    public static function read(string $x, ?ColumnType $column): string
+    {
+        return $column !== null && $column->kind === TypeKind::DateTime && $column->timeZone ? "FROM_UNIXTIME($x)" : $x;
+    }
+
     /** The type an element is read as by JSON_TABLE. */
     public static function element(SqlType $type, ?ColumnType $column = null): string
     {
@@ -30,6 +51,11 @@ final class MySqlArrays
             SqlType::Float => 'DOUBLE',
             SqlType::String => self::STRING,
             SqlType::Boolean => 'BOOLEAN',
+            SqlType::DateTime => match (true) {
+                $column?->kind === TypeKind::Date => 'DATE',
+                $column !== null && $column->timeZone => self::MOMENT,
+                default => 'DATETIME(6)',
+            },
             SqlType::Array => 'JSON',
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
@@ -40,6 +66,14 @@ final class MySqlArrays
     {
         return match ($type) {
             SqlType::Array => "COALESCE($value, CAST('null' AS JSON))",
+            // dates as text of one width: they sort and compare as text too
+            SqlType::DateTime => match (true) {
+                $column?->kind === TypeKind::Date => "DATE_FORMAT(CAST($value AS DATE), '%Y-%m-%d')",
+                $column !== null && $column->timeZone => self::moment($value),
+                default => "DATE_FORMAT(CAST($value AS DATETIME(6)), '%Y-%m-%d %H:%i:%s.%f')",
+            },
+            // a uuid as PostgreSQL writes it: in small letters
+            SqlType::String => $column?->kind === TypeKind::Uuid ? "LOWER($value)" : $value,
             SqlType::Integer => "CAST($value AS SIGNED)",
             SqlType::Numeric => 'CAST(' . $value . ' AS ' . self::element($type, $column) . ')',
             SqlType::Float => "CAST($value AS DOUBLE)",
@@ -115,7 +149,7 @@ final class MySqlArrays
             => "(SELECT CASE WHEN SUM(p.x = $value) > 0 THEN 1 WHEN SUM(p.x IS NULL OR $value IS NULL) > 0 THEN NULL ELSE 0 END FROM " . $table($array, 'p') . ')';
 
         return match ($fn) {
-            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a) THEN (SELECT j.x FROM '
+            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a) THEN (SELECT ' . self::read('j.x', $decimal) . ' FROM '
                 . $table('v.a', 'j') . ' WHERE j.n = v.i) ELSE ' . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", $type === SqlType::Numeric ? $x : self::castName($type))
                 . " END FROM (SELECT $a AS a, $b AS i) AS v)",
             Func::ArrayCount => "JSON_LENGTH($a)",
@@ -135,7 +169,11 @@ final class MySqlArrays
                 . $table('v.a', 'p') . ' JOIN ' . $table('v.b', 'q') . " ON p.n = q.n) END FROM (SELECT $a AS a, $b AS b) AS v)",
             Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => self::ordered($fn, $a, $b, $table),
             Func::ArrayHas => "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE " . $has('v.a', 'v.y') . ' = 1 END FROM (SELECT ' . $a . ' AS a, '
-                . ($type === SqlType::String ? $b : 'CAST(' . $b . ' AS ' . self::castName($type) . ')') . ' AS y) AS v)',
+                . match (true) {
+                    $type === SqlType::String => $b,
+                    $decimal !== null && $decimal->timeZone => self::moment($b),
+                    default => 'CAST(' . $b . ' AS ' . self::castName($type) . ')',
+                } . ' AS y) AS v)',
             Func::ArrayContains, Func::ArrayOverlaps => '(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE (SELECT '
                 . ($fn === Func::ArrayContains
                     ? 'CASE WHEN SUM(s.r = 0) > 0 THEN FALSE WHEN SUM(s.r IS NULL) > 0 THEN NULL ELSE TRUE END'
@@ -148,7 +186,7 @@ final class MySqlArrays
     /** CAST(a AS T ARRAY): each element read as the old type, written as the new, in its order. */
     public static function cast(string $array, SqlType $from, ?ColumnType $fromDecimal, SqlType $to, ?ColumnType $toDecimal): string
     {
-        $value = self::json(self::convert('j.x', $from, $to), $to, $toDecimal);
+        $value = self::json(self::convert(self::read('j.x', $fromDecimal), $from, $to), $to, $toDecimal);
 
         return "(SELECT CASE WHEN v.a IS NULL THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG($value) OVER (ORDER BY j.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM "
             . "JSON_TABLE(v.a, '\$[*]' COLUMNS (n FOR ORDINALITY, x " . self::element($from, $fromDecimal) . " PATH '\$' ERROR ON ERROR)) AS j LIMIT 1), JSON_ARRAY()) END FROM (SELECT $array AS a) AS v)";
@@ -207,6 +245,7 @@ final class MySqlArrays
             SqlType::Numeric => "CONCAT(IF(j.x < 0, '0', '1'), LPAD(CAST(IF(j.x < 0, CAST('100000000000000000000000000000000000' AS DECIMAL(65, 30)) + j.x, j.x) AS DECIMAL(65, 30)), 66, '0'))",
             SqlType::String => "CONCAT(HEX(WEIGHT_STRING(j.x)), ' ')",
             SqlType::Boolean => "IF(j.x, '1', '0')",
+            SqlType::DateTime => $of->element->timeZone ? "LPAD(CAST(j.x AS CHAR), 18, '0')" : "DATE_FORMAT(j.x, '%Y-%m-%d %H:%i:%s.%f')",
             default => throw new \EugeneErg\Preparer\Exception\PlacementException(
                 \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
                 'Sorting by an array of floats in MySQL (docs/arrays.md).',
@@ -231,7 +270,10 @@ final class MySqlArrays
     {
         $nested = array_filter($of, static fn (ArrayOf $o): bool => $o->nested()) !== [];
 
-        if (count($arrays) === 1 && !$nested) {
+        // a moment is read back from its seconds: by an expression, which JSON_TABLE's columns cannot be
+        $moments = array_filter($of, static fn (ArrayOf $o): bool => $o->element->timeZone) !== [];
+
+        if (count($arrays) === 1 && !$nested && !$moments) {
             return 'JSON_TABLE(' . $arrays[0] . ", '\$[*]' COLUMNS ($ordinality FOR ORDINALITY, " . $values[0] . ' '
                 . self::element($of[0]->elementType(), $of[0]->element) . " PATH '\$' ERROR ON ERROR)) AS $alias";
         }
@@ -248,7 +290,7 @@ final class MySqlArrays
         ));
         // an array of arrays gives each inner array as JSON; its null is no array: NULL
         $columns = implode(', ', array_map(
-            static fn (int $i): string => ($of[$i]->nested() ? "NULLIF(j$i.x, CAST('null' AS JSON))" : "j$i.x") . ' AS ' . $values[$i],
+            static fn (int $i): string => ($of[$i]->nested() ? "NULLIF(j$i.x, CAST('null' AS JSON))" : self::read("j$i.x", $of[$i]->element)) . ' AS ' . $values[$i],
             array_keys($arrays),
         ));
         $inputs = implode(', ', array_map(static fn (int $i): string => $arrays[$i] . " AS a$i", array_keys($arrays)));
@@ -279,6 +321,11 @@ final class MySqlArrays
 
         $text = match ($type) {
             SqlType::Array => "CAST($value AS CHAR)",
+            SqlType::DateTime => 'JSON_QUOTE(' . match (true) {
+                $of->element->kind === TypeKind::Date => "DATE_FORMAT($value, '%Y-%m-%d')",
+                $of->element->timeZone => 'CAST(' . self::moment($value) . ' AS CHAR)', // a string, made a number after: as a double it would lose microseconds
+                default => "DATE_FORMAT($value, '%Y-%m-%d %H:%i:%s.%f')",
+            } . ')',
             SqlType::Integer, SqlType::Float => "CAST($value AS CHAR)",
             SqlType::Boolean => "CASE WHEN $value THEN 'true' WHEN NOT $value THEN 'false' END",
             default => "JSON_QUOTE(CAST($value AS CHAR))",
@@ -287,7 +334,7 @@ final class MySqlArrays
         $text = $filter === null ? $text : "CASE WHEN $filter THEN $text END";
         $json = "CAST(CONCAT('[', GROUP_CONCAT(" . ($distinct ? 'DISTINCT ' : '') . $text . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . " SEPARATOR ','), ']') AS JSON)";
 
-        if ($type !== SqlType::Numeric) {
+        if ($type !== SqlType::Numeric && !$of->element->timeZone) {
             return $json;
         }
 
@@ -314,6 +361,9 @@ final class MySqlArrays
             TypeKind::Integer => ['type' => ['integer', 'null'], 'minimum' => $element->range()[0], 'maximum' => $element->range()[1]],
             TypeKind::Decimal, TypeKind::Float => ['type' => ['number', 'null']],
             TypeKind::Boolean => ['type' => ['boolean', 'null']],
+            TypeKind::Date => ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'],
+            TypeKind::DateTime => $element->timeZone ? ['type' => ['number', 'null'], 'minimum' => 1] : ['type' => ['string', 'null'], 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$'],
+            TypeKind::Uuid => ['type' => ['string', 'null'], 'pattern' => '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'],
             TypeKind::Array => ['type' => ['array', 'null'], 'items' => self::items($element->element ?? throw new \LogicException('An array without elements.'))]
                 + ($element->length === null ? [] : ['maxItems' => $element->length]),
             default => ['type' => ['string', 'null']] + ($element->length === null ? [] : ['maxLength' => $element->length]),
