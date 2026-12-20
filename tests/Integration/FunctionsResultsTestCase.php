@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Database\Intervals;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\JsonShape;
+use EugeneErg\Preparer\Enum\JsonWrapper;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\TimeUnit;
@@ -635,6 +636,38 @@ abstract class FunctionsResultsTestCase extends TestCase
 
         $this->expectExceptionMessage('JSON_VALUE: an array is not a scalar');
         $this->rows((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['tags' => $t->doc->path('user', 'tags')->value(SqlType::String)]));
+    }
+
+    #[TestDox('JSON_QUERY: the one item a path finds, or all in an array with a wrapper, the same in both databases')]
+    public function testJsonQuery(): void
+    {
+        $t = $this->jsonTable();
+        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'user' => $t->doc->path('user')->query(),
+            'tags' => $t->doc->path('user', 'tags')->query(),
+            'age' => $t->doc->path('user', 'age')->query(),
+            'wrapped' => $t->doc->path('user', 'age')->query(JsonWrapper::Unconditional),
+            'kept' => $t->doc->path('user', 'tags')->query(JsonWrapper::Conditional),
+            'ok' => $t->doc->path('ok')->query(),
+        ]);
+
+        // rows() reads text of digits as a number: the JSON 18 is '18'
+        self::assertSame([
+            ['user' => '{"age": 18, "name": "Ann", "tags": ["a", "b"]}', 'tags' => '["a", "b"]', 'age' => 18.0, 'wrapped' => '[18]', 'kept' => '["a", "b"]', 'ok' => 'true'],
+            ['user' => '{"age": "18", "name": 5}', 'tags' => null, 'age' => '"18"', 'wrapped' => '["18"]', 'kept' => null, 'ok' => 'null'],
+            ['user' => '{"age": 30.5}', 'tags' => null, 'age' => 30.5, 'wrapped' => '[30.5]', 'kept' => null, 'ok' => null],
+        ], $this->rows($q));
+
+        // a lax path through an array finds an item in each element: one item expected without a wrapper
+        $two = Sql::json(['list' => [['n' => 1], ['n' => 2]]]);
+        self::assertSame([['all' => '[1, 2]', 'none' => null]], $this->rows((new SelectQuery())->select([
+            'all' => $two->path('list', 'n')->query(JsonWrapper::Unconditional),
+            'none' => $two->path('list', 'n')->query(nullOnError: true),
+        ])));
+        self::assertSame([['x' => '[1, 2]']], $this->rows(Sql::select("SELECT JSON_QUERY(CAST('{\"a\": [{\"n\": 1}, {\"n\": 2}]}' AS jsonb), '$.a.n' WITH WRAPPER ERROR ON ERROR) AS x")));
+
+        $this->expectExceptionMessage('JSON_QUERY: 2 items, one expected');
+        $this->rows((new SelectQuery())->select(['x' => $two->path('list', 'n')->query()]));
     }
 
     #[TestDox('JSON in the string syntax: -> and casts as in PostgreSQL, JSON_VALUE / JSON_EXISTS / IS JSON of the standard')]

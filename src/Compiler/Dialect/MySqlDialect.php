@@ -527,6 +527,7 @@ final class MySqlDialect implements Dialect
             Func::JsonBool => self::jsonCast($a, 'boolean', "$a = CAST('true' AS JSON)", 'boolean', 'SIGNED'),
             Func::JsonValue => self::jsonValue($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
             Func::JsonExists => self::jsonExists($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
+            Func::JsonQuery => self::jsonQuery($a, array_slice($args, 1), array_slice($types, 1), self::jsonOption($option)),
             Func::IsJson => self::isJson($a, (string) $option),
             Func::JsonKind => self::jsonKind($a),
             Func::CurrentDate => 'CURRENT_DATE',
@@ -771,6 +772,27 @@ final class MySqlDialect implements Dialect
     }
 
     /**
+     * JSON_QUERY: the items of the path, one or wrapped (JsonWrapper); none — NULL.
+     *
+     * @param list<string> $steps
+     * @param list<SqlType> $types
+     * @param array{strict: bool, wrapper?: string, null?: bool} $option
+     */
+    private static function jsonQuery(string $json, array $steps, array $types, array $option): string
+    {
+        $null = (bool) ($option['null'] ?? false);
+        $items = 'json.items';
+        $count = "JSON_LENGTH($items)";
+        $item = "JSON_EXTRACT($items, '\$[0]')";
+
+        return "(SELECT CASE WHEN json.missing OR $count = 0 THEN NULL " . match ($option['wrapper'] ?? 'without') {
+            'unconditional' => "ELSE $items",
+            'conditional' => "WHEN $count = 1 AND JSON_TYPE($item) IN ('OBJECT', 'ARRAY') THEN $item ELSE $items",
+            default => "WHEN $count > 1 THEN " . ($null ? 'NULL' : self::fail("CONCAT('JSON_QUERY: ', $count, ' items, one expected: a wrapper puts them in an array')", 'JSON')) . " ELSE $item",
+        } . " END FROM (SELECT (SELECT $json IS NULL) AS missing, (SELECT " . self::jsonItems($json, $steps, $types, $option['strict']) . ') AS items) AS json)';
+    }
+
+    /**
      * JSON_EXISTS, FALSE ON ERROR; NULL for NULL.
      *
      * @param list<string> $steps
@@ -795,10 +817,10 @@ final class MySqlDialect implements Dialect
         };
     }
 
-    /** @return array{strict: bool, type?: string, null?: bool} */
+    /** @return array{strict: bool, type?: string, null?: bool, wrapper?: string} */
     private static function jsonOption(?string $option): array
     {
-        /** @var array{strict: bool, type?: string, null?: bool} */
+        /** @var array{strict: bool, type?: string, null?: bool, wrapper?: string} */
         return json_decode((string) $option, true, flags: JSON_THROW_ON_ERROR);
     }
 

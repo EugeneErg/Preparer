@@ -261,7 +261,18 @@ Two families, each meaning what it means at its source:
 | `->path('user', 'age')->value(SqlType::Integer, nullOnError: true)` | `… NULL ON ERROR` |
 | `->path('user', 'age')->strict()->value(…)` | `JSON_VALUE(doc, 'strict $.user.age' …)` |
 | `->path('user', 'tags')->exists()` | `JSON_EXISTS(doc, '$.user.tags')` (FALSE ON ERROR) |
+| `->path('user')->query()` | `JSON_QUERY(doc, '$.user' ERROR ON ERROR)` — the one item: object, array, scalar, JSON null |
+| `->path('list', 'n')->query(JsonWrapper::Unconditional)` | `JSON_QUERY(doc, '$.list.n' WITH WRAPPER ERROR ON ERROR)` — all the items in an array |
+| `->path('a')->query(JsonWrapper::Conditional)` | `… WITH CONDITIONAL WRAPPER …` — one object or array as it is, else in an array |
+| `->path('a')->query(nullOnError: true)` | `… NULL ON ERROR` |
 | `$t->text->isJson(JsonShape::Object)` | `text IS JSON OBJECT` (`VALUE`, `ARRAY`, `SCALAR`) |
+
+JSON_QUERY gives a part of JSON as JSON: nothing at the path is NULL (the standard's NULL ON EMPTY, the only
+one supported), more than one item without a wrapper fails — "JSON_QUERY: 2 items, one expected" — or is NULL
+with NULL ON ERROR (written in the string, as for JSON_VALUE). A lax path through an array finds an item in
+each element, so `$.list.n` of `{"list": [{"n": 1}, {"n": 2}]}` is two items: WITH WRAPPER gives `[1, 2]`.
+OMIT QUOTES (a string's text) is JSON_VALUE's job, and refused; so are EMPTY ARRAY / EMPTY OBJECT ON EMPTY.
+PostgreSQL before 17 has no JSON_QUERY: both databases get it from their path functions.
 
 JSON_VALUE converts as the standard casts: a string of digits is a number (`"18"` → 18), `"true"` a boolean,
 a number has a text (`1.50` → `'1.5'`: zeros after the point dropped, as both databases agree only on that);
@@ -279,7 +290,7 @@ Wildcards, filters, `last` and item methods are refused.
 
 Refused with a hint: `->>` (the text of any value — the databases write numbers differently: use JSON_VALUE),
 `#>`, `#>>`, `->'$.a'` (a key in PostgreSQL, a path in MySQL), MySQL's `JSON_EXTRACT`, `JSON_UNQUOTE`,
-`JSON_CONTAINS`; `JSON_QUERY` — not yet. JSON values have no order (`between()`, `greater()` are not offered).
+`JSON_CONTAINS`. JSON values have no order (`between()`, `greater()` are not offered).
 
 A JSON value comes back to PHP as its text: keys sorted, `", "` and `": "` in both; numbers as each database
 keeps them (PostgreSQL `1.50`, MySQL `1.5`).

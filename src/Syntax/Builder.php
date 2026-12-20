@@ -852,11 +852,11 @@ final class Builder
             'access' => $this->access($node, $scope),
             'sum', 'product' => $this->arithmetic($node, $scope),
             'jsonValue' => $this->jsonValue($node, $scope),
+            'jsonQuery' => $this->jsonQuery($node, $scope),
             'trimFrom' => $this->trimFrom($node, $scope),
             'regexFunction' => $this->regexFunction($node, $scope),
             'jsonExists' => $this->jsonExists($node, $scope),
             'jsonRefused' => throw $this->error($node, match (strtolower($this->token($node, 'function')->value)) {
-                'json_query' => 'JSON_QUERY is not supported yet: read a part of JSON by ->, a scalar by JSON_VALUE.',
                 'json_contains' => "JSON_CONTAINS is MySQL's: compare as JSON, x -> 'tags' = CAST('[1, 2]' AS jsonb).",
                 default => "JSON_VALUE(json, '\$.a.b' RETURNING type ERROR ON ERROR) reads a scalar, json -> 'a' -> 'b' a part of JSON.",
             }),
@@ -1452,6 +1452,40 @@ final class Builder
 
         return $this->pathOf($node, $scope)->value(
             $type === SqlType::Unknown ? SqlType::String : $type,
+            nullOnError: str_starts_with(strtolower(trim($onError->value)), 'null'),
+        )->expression;
+    }
+
+    /** JSON_QUERY of the standard; ON ERROR is written, as for JSON_VALUE. */
+    private function jsonQuery(Node $node, Scope $scope): Expression
+    {
+        $onEmpty = $node->get('onEmpty');
+
+        if ($onEmpty instanceof Token && !preg_match('/^null\b/i', trim($onEmpty->value))) {
+            throw $this->error($node, 'Only NULL ON EMPTY (the default) is supported: nothing at the path is NULL.');
+        }
+
+        $onError = $node->get('onError');
+
+        if (!$onError instanceof Token || !preg_match('/^(?:null|error)\b/i', trim($onError->value))) {
+            throw $this->error($node, 'JSON_QUERY needs ERROR ON ERROR or NULL ON ERROR: the standard\'s default (NULL) would hide what is wrong.');
+        }
+
+        $quotes = $node->get('quotes');
+
+        if ($quotes instanceof Token && preg_match('/^omit\b/i', trim($quotes->value))) {
+            throw $this->error($node, 'OMIT QUOTES gives a string\'s text, not JSON: JSON_VALUE(json, \'$.a\' RETURNING text ERROR ON ERROR).');
+        }
+
+        $wrapper = $node->get('wrapper');
+        $text = $wrapper instanceof Token ? strtolower((string) preg_replace('/\s+/', ' ', trim($wrapper->value))) : 'without wrapper';
+
+        return $this->pathOf($node, $scope)->query(
+            match (true) {
+                str_starts_with($text, 'without') => \EugeneErg\Preparer\Enum\JsonWrapper::Without,
+                str_contains($text, ' conditional') => \EugeneErg\Preparer\Enum\JsonWrapper::Conditional,
+                default => \EugeneErg\Preparer\Enum\JsonWrapper::Unconditional,
+            },
             nullOnError: str_starts_with(strtolower(trim($onError->value)), 'null'),
         )->expression;
     }

@@ -65,6 +65,7 @@ enum Func: string
     // SQL/JSON of the standard; the option is JSON: {"strict": bool, "type": SqlType, "null": bool}
     case JsonValue = 'json_value';
     case JsonExists = 'json_exists';
+    case JsonQuery = 'json_query';
     case IsJson = 'is_json';
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */
