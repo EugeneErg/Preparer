@@ -132,7 +132,7 @@ trait PostgresReading
         $range = match ($type) {
             'int4range' => ColumnType::integer(),
             'int8range' => ColumnType::bigInt(),
-            'numrange' => ColumnType::decimal(65, 30),
+            'numrange' => ColumnType::numeric(),
             'daterange' => ColumnType::date(),
             'tsrange' => ColumnType::dateTime(),
             'tstzrange' => ColumnType::dateTime(timeZone: true),

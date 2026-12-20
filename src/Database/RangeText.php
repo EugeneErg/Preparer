@@ -58,7 +58,7 @@ final class RangeText
 
         return match ($of->element->kind) {
             TypeKind::Integer => (int) $end,
-            TypeKind::Decimal => $end,
+            TypeKind::Decimal => $of->element->unscaled() ? Types::trimmed($end) : $end,
             // MySQL keeps a moment as seconds since 1970: in PHP's own zone, as other dates
             default => $json && $of->element->timeZone
                 ? (new DateTimeImmutable('@' . $end))->setTimezone(new DateTimeZone(date_default_timezone_get()))

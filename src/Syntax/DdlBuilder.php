@@ -420,7 +420,7 @@ final class DdlBuilder
             // PostgreSQL's ranges (docs/ranges.md)
             'int4range' => ColumnType::rangeOf(ColumnType::integer()),
             'int8range' => ColumnType::rangeOf(ColumnType::bigInt()),
-            'numrange' => ColumnType::rangeOf(ColumnType::decimal(65, 30)),
+            'numrange' => ColumnType::rangeOf(ColumnType::numeric()),
             'daterange' => ColumnType::rangeOf(ColumnType::date()),
             'tsrange' => ColumnType::rangeOf(ColumnType::dateTime()),
             'tstzrange' => ColumnType::rangeOf(ColumnType::dateTime(true)),

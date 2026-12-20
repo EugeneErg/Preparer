@@ -20,7 +20,7 @@ final class Types
 {
     /**
      * @param array<string, mixed> $row
-     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf> $columns
+     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> $columns
      * @return array<string, mixed>
      */
     public static function row(array $row, array $columns): array
@@ -33,10 +33,15 @@ final class Types
         return $row;
     }
 
-    private static function value(mixed $value, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf $type): mixed
+    private static function value(mixed $value, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType $type): mixed
     {
         if (!is_scalar($value)) {
             return $value;
+        }
+
+        // an element of an array or a range of numeric(): its digits, no zeros after the point
+        if ($type instanceof \EugeneErg\Preparer\Schema\ColumnType) {
+            return self::trimmed(is_float($value) ? self::decimal($value) : (string) $value);
         }
 
         if ($type instanceof \EugeneErg\Preparer\Expression\ArrayOf) {
@@ -65,6 +70,23 @@ final class Types
     private static function decimal(float $value): string
     {
         $text = rtrim(rtrim(sprintf('%.15F', $value), '0'), '.');
+
+        return $text === '-0' ? '0' : $text;
+    }
+
+    /**
+     * A decimal of no set digits (ColumnType::numeric()) as every database gives it: 18.500 is 18.5, 18.000 is
+     * 18 — MySQL keeps 30 digits after the point, PostgreSQL as many as were written or counted.
+     *
+     * @internal
+     */
+    public static function trimmed(string $value): string
+    {
+        if (!str_contains($value, '.') || preg_match('/[eE]/', $value) === 1) {
+            return $value;
+        }
+
+        $text = rtrim(rtrim($value, '0'), '.');
 
         return $text === '-0' ? '0' : $text;
     }

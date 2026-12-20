@@ -191,6 +191,22 @@ abstract class RangesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('Decimals of no set digits — numrange, ARRAY[1.5, 2] — come back without zeros after the point in both databases, as do their ends, elements and what is counted from them')]
+    public function testUnscaled(): void
+    {
+        $this->db()->execute(Sql::statement('DROP TABLE IF EXISTS r_num'));
+        $this->db()->execute(Sql::statement('CREATE TABLE r_num (id integer NOT NULL, r numrange NULL)'));
+        $t = $this->db()->schema()->table('r_num') ?? throw new \LogicException('No table.');
+        $this->db()->execute(Sql::statement("INSERT INTO {$t} (id, r) VALUES (1, numrange(1.25, 3)), (2, numrange(0.5, 2, '[]') + numrange(2, 4.75))"));
+
+        self::assertSame([
+            ['r' => '[1.25,3)', 'lower' => '1.25', 'upper' => '3', 'twice' => '2.5', 'a' => ['1.5', '2'], 'first' => '1.5', 'total' => '3.5'],
+            ['r' => '[0.5,4.75)', 'lower' => '0.5', 'upper' => '4.75', 'twice' => '1', 'a' => ['1.5', '2'], 'first' => '1.5', 'total' => '3.5'],
+        ], self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.r, lower({$t}.r) AS lower, upper({$t}.r) AS upper, lower({$t}.r) * 2 AS twice,
+            ARRAY[1.5, 2] AS a, (ARRAY[1.5, 2])[1] AS first, (ARRAY[1.5, 2])[1] + (ARRAY[1.5, 2])[2] AS total FROM {$t} ORDER BY {$t}.id"))));
+        self::assertSame([['x' => '1.5'], ['x' => '2']], $this->db()->fetchAll(Sql::select('SELECT u.x FROM UNNEST(ARRAY[1.5, 2]) AS u(x)')));
+    }
+
     #[TestDox('Ranges in the string syntax: int4range(1, 3, \'[]\'), @>, <@, &&, lower, upper, isempty — and in CREATE TABLE')]
     public function testStringSyntax(): void
     {

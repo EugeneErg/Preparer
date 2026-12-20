@@ -95,7 +95,7 @@ final readonly class ArrayOf
 
         return new self(match ($element->sqlType()) {
             SqlType::Integer => ColumnType::bigInt(),
-            SqlType::Numeric => ColumnType::decimal(65, 30),
+            SqlType::Numeric => ColumnType::numeric(),
             SqlType::Float => ColumnType::double(),
             SqlType::String => ColumnType::text(),
             SqlType::Boolean => ColumnType::boolean(),
@@ -216,7 +216,7 @@ final readonly class ArrayOf
 
         return new self(match (SqlType::from($m[1])) {
             SqlType::Integer => ColumnType::bigInt(),
-            SqlType::Numeric => isset($m[2], $m[3]) && $m[2] !== '' ? ColumnType::decimal((int) $m[2], (int) $m[3]) : ColumnType::decimal(65, 30),
+            SqlType::Numeric => isset($m[2], $m[3]) && $m[2] !== '' ? ColumnType::decimal((int) $m[2], (int) $m[3]) : ColumnType::numeric(),
             SqlType::Float => ColumnType::double(),
             SqlType::Boolean => ColumnType::boolean(),
             SqlType::Months => ColumnType::months(),

@@ -17,7 +17,7 @@ final readonly class CompiledQuery
 {
     /**
      * @param list<int|float|string|bool|null|Param> $params
-     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf> $columns what the statement returns (select list or RETURNING): alias => type
+     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> $columns what the statement returns (select list or RETURNING): alias => type
      * @param list<string> $statements when the dialect needs several statements for it (DDL): all of them, in order;
      *        $sql is then them joined by ";\n", for reading
      * @param list<int> $secretParams positions in $params of secret values

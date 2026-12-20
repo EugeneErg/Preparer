@@ -39,7 +39,7 @@ final class PostgresRanges
         return match ($of->element->kind) {
             TypeKind::Integer => 'bigint',
             // a decimal of its scale, as MySQL keeps it: [1.50, 2.25), not [1.5, 2.25)
-            TypeKind::Decimal => $of->element->precision === 65 && $of->element->scale === 30 ? 'numeric' : sprintf('numeric(%d, %d)', $of->element->precision, $of->element->scale),
+            TypeKind::Decimal => $of->element->unscaled() ? 'numeric' : sprintf('numeric(%d, %d)', $of->element->precision, $of->element->scale),
             TypeKind::Date => 'date',
             default => $of->element->timeZone ? 'timestamptz' : 'timestamp(6)',
         };
