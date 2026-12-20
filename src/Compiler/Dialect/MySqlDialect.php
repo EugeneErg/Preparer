@@ -643,6 +643,17 @@ final class MySqlDialect implements Dialect
         return $nulls === $own || !$nullable ? $plain : "$key IS NULL" . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
     }
 
+    /** MySQL's ENUM is in the column: no type of its own. */
+    public function columnTypes(ColumnType $type): array
+    {
+        return ['create' => [], 'drop' => []];
+    }
+
+    public function retypeEnum(string $table, string $column, ColumnType $type): array
+    {
+        return [];
+    }
+
     public function inetSort(string $inet): string
     {
         return MySqlInet::sort($inet);

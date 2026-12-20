@@ -52,7 +52,56 @@ final class DdlRenderer
     /** @return non-empty-list<string> one statement, or several when the dialect needs them */
     public function render(DdlStatement $statement): array
     {
-        return $statement instanceof AlterTable ? $this->alterTable($statement) : [$this->single($statement)];
+        return match (true) {
+            $statement instanceof AlterTable => $this->alterTable($statement),
+            // the types of its columns first, dropped after it (docs/ddl.md, Т1)
+            $statement instanceof CreateTable => [...$this->types($statement->table, 'create'), $this->single($statement)],
+            $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
+            $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
+            default => [$this->single($statement)],
+        };
+    }
+
+    /**
+     * The types of a table's columns, to make or to drop.
+     *
+     * @param 'create'|'drop' $which
+     * @return list<string>
+     */
+    private function types(Table $table, string $which): array
+    {
+        $statements = [];
+
+        foreach ($table->getColumns() as $column) {
+            array_push($statements, ...$this->dialect->columnTypes($column->type)[$which]);
+        }
+
+        return $statements;
+    }
+
+    /**
+     * Types named by their table and column (<table>_<column>) follow them when one is renamed; others keep theirs.
+     *
+     * @param array{string, string}|null $column a column renamed: from, to; null — the table renamed
+     * @return list<string>
+     */
+    private function renameTypes(Table $table, string $newTable, ?array $column): array
+    {
+        $statements = [];
+
+        foreach ($table->getColumns() as $name => $definition) {
+            $type = $definition->type;
+            $newName = $column === null ? $newTable . '_' . $name : ($column[0] === $name ? $table->getName() . '_' . $column[1] : null);
+
+            if ($newName === null || $this->dialect->columnTypes($type)['create'] === [] || $type->raw !== $table->getName() . '_' . $name) {
+                continue;
+            }
+
+            $statements[] = 'ALTER TYPE ' . ($type->typeSchema === null ? '' : $this->dialect->quote($type->typeSchema) . '.') . $this->dialect->quote($type->raw)
+                . ' RENAME TO ' . $this->dialect->quote($newName);
+        }
+
+        return $statements;
     }
 
     private function single(DdlStatement $statement): string
@@ -223,6 +272,9 @@ final class DdlRenderer
         $table = $statement->table;
         $groups = [[]];
         $clauses = &$groups[0];
+        // the types of columns (docs/ddl.md, Т1): made before the ALTER TABLE, dropped after it
+        $before = [];
+        $after = [];
 
         foreach ($statement->getChanges() as $change) {
             $kind = $change[0];
@@ -230,6 +282,18 @@ final class DdlRenderer
             if ($kind === 'addColumn' || $kind === 'alterColumn') {
                 [, $name, $column] = $change;
                 assert(is_string($name) && $column instanceof Column);
+                // a column given here is named as one of the table
+                $column = (new Table($table->getName(), $table->getSchema(), [$name => $column]))->getColumns()[$name];
+                $old = $table->getColumns()[$name] ?? null;
+
+                if ($kind === 'addColumn') {
+                    array_push($before, ...$this->dialect->columnTypes($column->type)['create']);
+                } elseif ($this->dialect->columnTypes($column->type)['create'] !== []) {
+                    array_push($before, ...$this->dialect->retypeEnum($this->name($table), $this->dialect->quote($name), $column->type));
+                } elseif ($old !== null) {
+                    array_push($after, ...$this->dialect->columnTypes($old->type)['drop']);
+                }
+
                 $definition = $this->columnDefinition($table, $name, $column);
 
                 if ($kind === 'addColumn') {
@@ -254,7 +318,10 @@ final class DdlRenderer
                 }
             } elseif ($kind === 'dropColumn') {
                 $clauses[] = 'DROP COLUMN ' . $this->dialect->quote((string) $change[1]);
+                $old = $table->getColumns()[(string) $change[1]] ?? null;
+                array_push($after, ...($old === null ? [] : $this->dialect->columnTypes($old->type)['drop']));
             } elseif ($kind === 'renameColumn') {
+                array_push($after, ...$this->renameTypes($table, $table->getName(), [(string) $change[1], (string) $change[2]]));
                 $rename = 'RENAME COLUMN ' . $this->dialect->quote((string) $change[1]) . ' TO ' . $this->dialect->quote((string) $change[2]);
 
                 if ($this->dialect->supports(DdlFeature::RenameWithOtherChanges)) {
@@ -283,7 +350,7 @@ final class DdlRenderer
             }
         }
 
-        return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
+        return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : [...$before, ...$statements, ...$after];
     }
 
     private function createIndex(CreateIndex $statement): string

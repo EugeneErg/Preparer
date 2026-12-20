@@ -36,7 +36,10 @@ trait PostgresReading
     public function columnsSql(): string
     {
         return "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,
-                pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation
+                pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation,
+                (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = a.atttypid) AS enum,
+                (SELECT t.typname FROM pg_type t WHERE t.oid = a.atttypid) AS type_name,
+                (SELECT NULLIF(tn.nspname, n.nspname) FROM pg_type t JOIN pg_namespace tn ON tn.oid = t.typnamespace WHERE t.oid = a.atttypid) AS type_schema
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -115,6 +118,15 @@ trait PostgresReading
 
     public function readType(array $column): ColumnType
     {
+        // PostgreSQL's own enum: its values in their order, its type by name (docs/ddl.md, Т1)
+        if (is_string($column['enum'] ?? null) && !str_ends_with((string) $column['type'], '[]')) {
+            $values = json_decode($column['enum'], true);
+
+            if (is_array($values) && $values !== [] && array_is_list($values)) {
+                return ColumnType::enum(array_map(strval(...), $values))->named((string) ($column['type_name'] ?? ''), is_string($column['type_schema'] ?? null) ? $column['type_schema'] : null);
+            }
+        }
+
         // integer[]: an array of what is before the brackets, when we hold such an array (docs/arrays.md)
         if (str_ends_with((string) $column['type'], '[]')) {
             $element = $this->readType(['type' => substr((string) $column['type'], 0, -2)] + $column);
@@ -281,7 +293,8 @@ trait PostgresReading
                 return null;
             }
 
-            $enum = ColumnType::enum($values);
+            // an enum the library made as text and a CHECK before its own type (docs/ddl.md, Т1)
+            $enum = ColumnType::enum($values)->textual();
 
             return $type->caseInsensitive ? $enum->caseInsensitive() : $enum;
         }
