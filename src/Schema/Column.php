@@ -259,6 +259,19 @@ final readonly class Column
     }
 
     /**
+     * A multirange of these ends (docs/ranges.md): Column::multirange(Column::date()).
+     *
+     * @template E of AbstractType
+     * @param self<E> $element
+     * @return self<\EugeneErg\Preparer\Type\MultiRangeType<E>>
+     */
+    public static function multirange(self $element): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\MultiRangeType<E>> */
+        return new self(ColumnType::multirangeOf($element->type));
+    }
+
+    /**
      * PostgreSQL's matrix, an array of arrays as such a table keeps it (docs/arrays.md):
      * Column::matrix(Column::integer()) for a column integer[] holding {{1,2},{3,4}}.
      *

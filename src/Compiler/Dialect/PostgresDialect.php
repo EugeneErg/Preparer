@@ -69,7 +69,7 @@ final class PostgresDialect implements Dialect
             SqlType::Duration => 'bigint',
             SqlType::Interval => 'numeric',
             SqlType::Array => throw new \LogicException('An array is cast by arrayType().'),
-            SqlType::Range => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
+            SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
     }
 
@@ -195,6 +195,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Interval => 'interval',
             // an array of arrays is jsonb: T[] can only be a matrix
             TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')),
+            TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true),
             TypeKind::Array => match (true) {
                 // a matrix: T[] of two dimensions (docs/arrays.md)
                 $type->matrix => $this->columnType($type->element->element ?? throw new \LogicException('A matrix without elements.')) . '[]',
@@ -241,6 +242,8 @@ final class PostgresDialect implements Dialect
             // int4range as the int8range of queries
             TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')) === 'int4range'
                 ? PostgresRanges::retyped($sql, 'int8range', 'bigint') : $sql,
+            TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true) === 'int4multirange'
+                ? PostgresRanges::retypedMulti($sql, 'int8multirange', 'int8range', 'bigint') : $sql,
             // uuid[] is text[] in queries, as a uuid is a string: compared and joined with strings
             TypeKind::Array => match ($type->element?->kind) {
                 TypeKind::Uuid => "CAST($sql AS text[])",
@@ -265,6 +268,8 @@ final class PostgresDialect implements Dialect
             TypeKind::Interval => '(' . self::intervalMonths($sql) . " * INTERVAL '1 month' + " . self::intervalTime($sql) . " * INTERVAL '1 microsecond')",
             TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')) === 'int4range'
                 ? PostgresRanges::retyped($sql, 'int4range', 'integer') : $sql,
+            TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true) === 'int4multirange'
+                ? PostgresRanges::retypedMulti($sql, 'int4multirange', 'int4range', 'integer') : $sql,
             TypeKind::Array => match ($type->element?->kind) {
                 TypeKind::Uuid => "CAST($sql AS uuid[])",
                 TypeKind::Time => sprintf('CAST(%s AS time(%d)[])', $sql, $type->element->fraction),

@@ -139,6 +139,21 @@ trait PostgresReading
             default => null,
         };
 
+        // and its multirange
+        $multi = match ($type) {
+            'int4multirange' => ColumnType::integer(),
+            'int8multirange' => ColumnType::bigInt(),
+            'nummultirange' => ColumnType::numeric(),
+            'datemultirange' => ColumnType::date(),
+            'tsmultirange' => ColumnType::dateTime(),
+            'tstzmultirange' => ColumnType::dateTime(timeZone: true),
+            default => null,
+        };
+
+        if ($multi !== null) {
+            return ColumnType::multirangeOf($multi);
+        }
+
         if ($range !== null) {
             return ColumnType::rangeOf($range);
         }

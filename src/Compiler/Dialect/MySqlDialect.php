@@ -63,7 +63,7 @@ final class MySqlDialect implements Dialect
             SqlType::Json => 'JSON',
             SqlType::Months, SqlType::Duration => 'SIGNED',
             SqlType::Interval => 'DECIMAL(65, 0)',
-            SqlType::Array, SqlType::Range => 'JSON',
+            SqlType::Array, SqlType::Range, SqlType::MultiRange => 'JSON',
         };
     }
 
@@ -234,7 +234,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
             TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
-            TypeKind::Range => 'JSON', // a JSON value of ours (MySqlRanges), kept by a CHECK
+            TypeKind::Range, TypeKind::MultiRange => 'JSON', // a JSON value of ours (MySqlRanges, MySqlMultiRanges), kept by a CHECK
             TypeKind::Array => $type->matrix
                 ? throw new PlacementException(PlacementError::FeatureNotSupported, 'A matrix is PostgreSQL\'s own: in MySQL an array of arrays is Column::array(Column::array(…)) (docs/arrays.md).')
                 : 'JSON', // a JSON array; its elements kept by a CHECK of ours (typeCheck)
@@ -339,7 +339,7 @@ final class MySqlDialect implements Dialect
             $type->kind === TypeKind::Duration => sprintf('%s BETWEEN %d AND %d', $column, -self::MICROSECONDS, self::MICROSECONDS),
             $type->kind === TypeKind::Interval => sprintf("REGEXP_LIKE(%s, '%s')", $column, self::INTERVAL_TEXT),
             $type->kind === TypeKind::Array => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->literal(MySqlArrays::schema($type)), $column),
-            $type->kind === TypeKind::Range => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->literal(MySqlArrays::rangeSchema($type)), $column),
+            in_array($type->kind, [TypeKind::Range, TypeKind::MultiRange], true) => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->literal(MySqlArrays::rangeSchema($type)), $column),
             default => null,
         };
     }
@@ -632,7 +632,7 @@ final class MySqlDialect implements Dialect
 
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string
     {
-        return MySqlRanges::sort($range, $of);
+        return $of->multi ? MySqlMultiRanges::sort($range, $of) : MySqlRanges::sort($range, $of);
     }
 
     /** MySQL 8.0.19+ reads the offset and gives the time in the session's zone, as a TIMESTAMP column shows it. */

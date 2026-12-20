@@ -283,6 +283,12 @@ final readonly class ColumnType
         return new self(TypeKind::Range, element: $element);
     }
 
+    /** A multirange: ranges of these ends, apart (docs/ranges.md) — PostgreSQL's multirange types. */
+    public static function multirangeOf(self $element): self
+    {
+        return new self(TypeKind::MultiRange, element: self::rangeOf($element)->element);
+    }
+
     /**
      * An array of arrays kept as PostgreSQL's matrix (docs/arrays.md): T[] of two dimensions, as tables not
      * made by us may hold. Read, it is an array of arrays; written, its rows must be of one length, none
@@ -369,6 +375,7 @@ final readonly class ColumnType
             TypeKind::Interval => SqlType::Interval,
             TypeKind::Array => SqlType::Array,
             TypeKind::Range => SqlType::Range,
+            TypeKind::MultiRange => SqlType::MultiRange,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,

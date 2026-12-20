@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\Bounds;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\MultiRange;
 use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -64,6 +65,7 @@ abstract class RangesResultsTestCase extends TestCase
 
         return match (true) {
             is_array($value) => array_map(self::show(...), $value),
+            $value instanceof \EugeneErg\Preparer\MultiRange => '{' . implode(',', array_map(self::show(...), $value->ranges)) . '}',
             $value instanceof Range => $value->empty ? 'empty' : $value->bounds->value[0] . $end($value->lower) . ',' . $end($value->upper) . $value->bounds->value[1],
             $value instanceof DateTimeInterface => $value->format('Y-m-d H:i:s'),
             default => $value,
@@ -205,6 +207,74 @@ abstract class RangesResultsTestCase extends TestCase
         ], self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.r, lower({$t}.r) AS lower, upper({$t}.r) AS upper, lower({$t}.r) * 2 AS twice,
             ARRAY[1.5, 2] AS a, (ARRAY[1.5, 2])[1] AS first, (ARRAY[1.5, 2])[1] + (ARRAY[1.5, 2])[2] AS total FROM {$t} ORDER BY {$t}.id"))));
         self::assertSame([['x' => '1.5'], ['x' => '2']], $this->db()->fetchAll(Sql::select('SELECT u.x FROM UNNEST(ARRAY[1.5, 2]) AS u(x)')));
+    }
+
+    #[TestDox('Multiranges: written in any order, read back as the databases keep them — in order, joined, none empty; contains, within, overlaps, union, intersection, difference that leaves two, ends, sorting')]
+    public function testMultiranges(): void
+    {
+        $t = new Table('r_multi', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'm' => Column::multirange(Column::integer())->nullable(),
+            'n' => Column::multirange(Column::decimal(10, 2))->nullable(),
+            'w' => Column::multirange(Column::dateTime(timeZone: true))->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $at = static fn (string $s): DateTimeImmutable => new DateTimeImmutable($s);
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'm' => MultiRange::of(Range::of(5, 8), Range::of(1, 3), Range::of(3, 4)), 'n' => MultiRange::of(Range::of('1.5', '2', Bounds::Closed), Range::of('2', '3', Bounds::Open)),
+                'w' => MultiRange::of(Range::of($at('2026-01-01 12:00+03:00'), $at('2026-01-01 10:00Z')), Range::of($at('2026-01-01 08:00Z'), $at('2026-01-01 09:30Z')))],
+            ['id' => 2, 'm' => MultiRange::empty(), 'n' => MultiRange::of(Range::of(null, '0'), Range::empty()), 'w' => null],
+            ['id' => 3, 'm' => MultiRange::of(Range::of(1, 9)), 'n' => null, 'w' => null],
+        )));
+
+        self::assertSame([
+            ['m' => '{[1,4),[5,8)}', 'n' => '{[1.50,3.00)}'],
+            ['m' => '{}', 'n' => '{(,0.00)}'],
+            ['m' => '{[1,9)}', 'n' => null],
+        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['m' => $t->m, 'n' => $t->n]))));
+
+        $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('H:i') : 'not a date';
+        $w = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['w' => $t->w]))[0]['w'] ?? null;
+        self::assertInstanceOf(MultiRange::class, $w);
+        self::assertSame([['08:00', '10:00']], array_map(static fn (Range $r): array => [$utc($r->lower), $utc($r->upper)], $w->ranges));
+
+        self::assertSame([
+            ['minus' => '{[1,4),[6,8)}', 'union' => '{[0,4),[5,10)}', 'inter' => '{[2,4),[5,6)}', 'has 7' => true, 'has 4' => false, 'holds' => true, 'within' => true,
+                'overlaps' => true, 'lower' => 1, 'upper' => 8, 'empty' => false, 'same' => true],
+            ['minus' => '{}', 'union' => '{[0,1),[8,10)}', 'inter' => '{}', 'has 7' => false, 'has 4' => false, 'holds' => false, 'within' => true,
+                'overlaps' => false, 'lower' => null, 'upper' => null, 'empty' => true, 'same' => false],
+            ['minus' => '{[1,4),[6,9)}', 'union' => '{[0,10)}', 'inter' => '{[2,6)}', 'has 7' => true, 'has 4' => true, 'holds' => true, 'within' => true,
+                'overlaps' => true, 'lower' => 1, 'upper' => 9, 'empty' => false, 'same' => false],
+        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            'minus' => $t->m->minus(Range::of(4, 6)), 'union' => $t->m->union(MultiRange::of(Range::of(8, 10), Range::of(0, 1))), 'inter' => $t->m->intersect(Range::of(2, 6)),
+            'has 7' => $t->m->contains(7), 'has 4' => $t->m->contains(4), 'holds' => $t->m->contains(Range::of(1, 3)), 'within' => $t->m->within(Range::of(0, 10)),
+            'overlaps' => $t->m->overlaps(Range::of(3, 5)), 'lower' => $t->m->lower(), 'upper' => $t->m->upper(), 'empty' => $t->m->isEmpty(),
+            'same' => $t->m->equals(\EugeneErg\Preparer\Type\MultiRangeType::value(MultiRange::of(Range::of(1, 4), Range::of(5, 8)), \EugeneErg\Preparer\Schema\ColumnType::integer())),
+        ]))));
+
+        // what a range cannot answer, its multirange can
+        self::assertSame([['x' => '{[1,4),[5,9)}']], self::show($this->db()->fetchAll((new SelectQuery())->select(['x' => RangeType::make(1, 9)->multi()->minus(Range::of(4, 5))]))));
+        // {} first, then range by range
+        self::assertSame([['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->m)->select(['id' => $t->id])));
+
+        $columns = $this->db()->schema()->table('r_multi')?->getColumns() ?? [];
+        self::assertSame([TypeKind::MultiRange, TypeKind::Integer], [$columns['m']->type->kind, $columns['m']->type->element?->kind]);
+    }
+
+    #[TestDox('Multiranges in the string syntax: int4multirange(…), multirange(r), @>, <@, &&, +, -, lower, isempty — and in CREATE TABLE')]
+    public function testMultirangeSyntax(): void
+    {
+        $this->db()->execute(Sql::statement('DROP TABLE IF EXISTS r_mtext'));
+        $this->db()->execute(Sql::statement('CREATE TABLE r_mtext (id integer NOT NULL, m int4multirange NULL)'));
+        $t = $this->db()->schema()->table('r_mtext') ?? throw new \LogicException('No table.');
+        $this->db()->execute(Sql::statement("INSERT INTO {$t} (id, m) VALUES (1, int4multirange(int4range(5, 8), int4range(1, 3))), (2, int4multirange())"));
+
+        self::assertSame([
+            ['id' => 2, 'm' => '{}', 'has' => false, 'inside' => false, 'overlaps' => false, 'cut' => '{}', 'joined' => '{[3,5)}', 'lower' => null, 'empty' => true],
+            ['id' => 1, 'm' => '{[1,3),[5,8)}', 'has' => true, 'inside' => false, 'overlaps' => true, 'cut' => '{[1,2),[6,8)}', 'joined' => '{[1,8)}', 'lower' => 1, 'empty' => false],
+        ], self::show($this->db()->fetchAll(Sql::select("SELECT {$t}.id, {$t}.m, {$t}.m @> 2 AS has, int4range(0, 9) <@ {$t}.m AS inside, {$t}.m && int4range(2, 6) AS overlaps,
+            {$t}.m - int4range(2, 6) AS cut, {$t}.m + multirange(int4range(3, 5)) AS joined, lower({$t}.m) AS lower, isempty({$t}.m) AS empty FROM {$t} ORDER BY {$t}.m"))));
     }
 
     #[TestDox('Ranges in the string syntax: int4range(1, 3, \'[]\'), @>, <@, &&, lower, upper, isempty — and in CREATE TABLE')]

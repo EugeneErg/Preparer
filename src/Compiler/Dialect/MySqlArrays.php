@@ -606,12 +606,13 @@ final class MySqlArrays
     {
         $element = $type->element ?? throw new \LogicException('A range without ends.');
         $end = self::items($element);
-        $schema = ['$comment' => 'range of ' . ArraySpelling::of($element), 'anyOf' => [
-            ['enum' => ['empty']],
-            ['type' => 'object', 'required' => ['lower', 'upper', 'bounds'], 'additionalProperties' => false, 'properties' => [
-                'lower' => $end, 'upper' => $end, 'bounds' => ['enum' => ['[)', '[]', '()', '(]']],
-            ]],
+        $range = ['type' => 'object', 'required' => ['lower', 'upper', 'bounds'], 'additionalProperties' => false, 'properties' => [
+            'lower' => $end, 'upper' => $end, 'bounds' => ['enum' => ['[)', '[]', '()', '(]']],
         ]];
+        // a multirange: an array of ranges, none empty (MySqlMultiRanges)
+        $schema = $type->kind === TypeKind::MultiRange
+            ? ['$comment' => 'multirange of ' . ArraySpelling::of($element), 'type' => 'array', 'items' => $range]
+            : ['$comment' => 'range of ' . ArraySpelling::of($element), 'anyOf' => [['enum' => ['empty']], $range]];
 
         return (string) json_encode($schema, JSON_UNESCAPED_SLASHES);
     }
@@ -620,6 +621,12 @@ final class MySqlArrays
     public static function fromSchema(string $schema): ?ColumnType
     {
         $data = json_decode($schema, true);
+
+        if (is_array($data) && is_string($data['$comment'] ?? null) && str_starts_with($data['$comment'], 'multirange of ')) {
+            $element = ArraySpelling::parse(substr($data['$comment'], 14));
+
+            return $element === null ? null : ColumnType::multirangeOf($element);
+        }
 
         if (is_array($data) && is_string($data['$comment'] ?? null) && str_starts_with($data['$comment'], 'range of ')) {
             $element = ArraySpelling::parse(substr($data['$comment'], 9));

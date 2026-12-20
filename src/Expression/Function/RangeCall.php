@@ -23,7 +23,7 @@ final readonly class RangeCall extends FunctionCall
 
     public function sqlType(): SqlType
     {
-        return SqlType::Range;
+        return $this->of->multi ? SqlType::MultiRange : SqlType::Range;
     }
 
     public function identity(): string
