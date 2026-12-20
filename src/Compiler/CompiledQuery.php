@@ -23,6 +23,9 @@ final readonly class CompiledQuery
      * @param list<int> $secretParams positions in $params of secret values
      * @param list<string> $secretTexts secret values written into the text (passwords in DDL), as written
      * @param (Closure(int|float|string|bool|null): string)|null $literal how the dialect writes a value
+     * @param bool|null $searchSeesUncommitted a full-text search is in it (docs/search.md): whether it finds rows
+     *        not yet committed by the transaction it runs in (MySQL's index does not: compiled outside one it is
+     *        refused inside one); null — no search
      */
     public function __construct(
         public string $sql,
@@ -32,6 +35,7 @@ final readonly class CompiledQuery
         public array $secretParams = [],
         public array $secretTexts = [],
         public ?Closure $literal = null,
+        public ?bool $searchSeesUncommitted = null,
     ) {
     }
 
@@ -100,7 +104,7 @@ final readonly class CompiledQuery
             throw new LogicException('No value for: ' . implode(', ', $missing) . '.');
         }
 
-        return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal);
+        return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted);
     }
 
     /** A value of the kind its parameter was declared with (Sql::param('n', SqlType::Integer)): not converted, refused. */

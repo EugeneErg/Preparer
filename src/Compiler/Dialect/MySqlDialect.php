@@ -27,9 +27,19 @@ final class MySqlDialect implements Dialect
     /**
      * @param array{int, int} $searchWords the shortest and the longest word the server's full-text indexes keep
      *        (innodb_ft_min_token_size, innodb_ft_max_token_size; docs/search.md)
+     * @param bool $inTransaction the query runs in an open transaction: a FULLTEXT index sees only committed
+     *        rows, so a search there reads the text itself (REGEXP_LIKE), without the index
      */
-    public function __construct(private readonly string $version = '8.0.19', private readonly array $searchWords = [3, 84])
+    public function __construct(
+        private readonly string $version = '8.0.19',
+        private readonly array $searchWords = [3, 84],
+        private readonly bool $inTransaction = false,
+    ) {
+    }
+
+    public function searchSeesUncommitted(): bool
     {
+        return $this->inTransaction;
     }
 
     /**
@@ -45,6 +55,10 @@ final class MySqlDialect implements Dialect
 
         if ($search->isEmpty()) {
             return 'FALSE';
+        }
+
+        if ($this->inTransaction) {
+            return $this->textRegex($text, $search, $param);
         }
 
         $groups = [];
@@ -73,6 +87,24 @@ final class MySqlDialect implements Dialect
         }
 
         return count($parts) === 1 && $groups !== [] ? '(' . $parts[0] . ')' : '((' . implode(') OR (', $parts) . '))';
+    }
+
+    /**
+     * The search read from the text itself, in a transaction (docs/search.md): each term a regular
+     * expression of its words between word boundaries, without regard to case, as the index finds it.
+     *
+     * @param \Closure(string): string $param
+     */
+    private function textRegex(string $text, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param): string
+    {
+        $branches = array_map(fn (array $branch): string => implode(' AND ', array_map(function (array $term) use ($text, $param): string {
+            $this->searchTerm($term['words']); // the same words refused as with the index
+            $pattern = '(?<![\\p{L}\\p{N}_])' . implode('[^\\p{L}\\p{N}_]+', $term['words']) . '(?![\\p{L}\\p{N}_])';
+
+            return ($term['negated'] ? 'NOT ' : '') . "REGEXP_LIKE($text, " . $param($pattern) . ", 'i')";
+        }, $branch)), $search->branches);
+
+        return '((' . implode(') OR (', $branches) . ") AND $text IS NOT NULL)";
     }
 
     /** @param non-empty-list<string> $words */

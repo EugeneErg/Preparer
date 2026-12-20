@@ -49,9 +49,19 @@ final class SearchSyntaxTest extends TestCase
         self::assertStringContainsString('WHERE (MATCH (`t1`.`body`) AGAINST (? IN BOOLEAN MODE) > 0)', $mysql->sql);
         self::assertSame(['(+"серый" +"кот" -"чёрный кот") (+"мышь")'], $mysql->params);
 
+        self::assertFalse($mysql->searchSeesUncommitted);
+
+        // in a transaction: the text itself, the index would not see the transaction's own rows
+        $open = (new MySqlCompiler())->inTransaction()->compile($objects);
+        self::assertStringContainsString("REGEXP_LIKE(`t1`.`body`, ?, 'i')", $open->sql);
+        self::assertTrue($open->searchSeesUncommitted);
+        self::assertSame('(?<![\\p{L}\\p{N}_])чёрный[^\\p{L}\\p{N}_]+кот(?![\\p{L}\\p{N}_])', $open->params[2]);
+
         $pg = (new PostgresCompiler())->compile($objects);
         self::assertStringContainsString("to_tsvector('simple', \"t1\".\"body\") @@ ", $pg->sql);
         self::assertSame(['серый', 'кот', 'чёрный кот', 'мышь'], $pg->params);
+        self::assertTrue($pg->searchSeesUncommitted);
+        self::assertNull((new PostgresCompiler())->compile((new SelectQuery())->from($t)->select(['id' => $t->getNumeric('id')]))->searchSeesUncommitted);
     }
 
     #[TestDox('Refused: no \'simple\', @@ of anything else, a word too short for the MySQL index, a search of an expression in MySQL')]
