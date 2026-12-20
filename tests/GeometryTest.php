@@ -61,4 +61,32 @@ final class GeometryTest extends TestCase
         );
         self::assertSame('CREATE TABLE `v` (`a` POINT SRID 4326 NOT NULL, `b` GEOMETRY)', (new MySqlCompiler())->compile($create)->sql);
     }
+
+    #[TestDox('Functions: the string\'s ST_… are the objects\' SQL; on the Earth PostgreSQL measures by geography, a column of any SRID chooses when run')]
+    public function testFunctions(): void
+    {
+        $t = new \EugeneErg\Preparer\Source\Table('places', columns: [
+            'at' => \EugeneErg\Preparer\Schema\Column::geometry('Point', 4326),
+            'shape' => \EugeneErg\Preparer\Schema\Column::geometry(),
+        ]);
+        $at = \EugeneErg\Preparer\Type\GeometryType::of($t->at->expression);
+        $shape = \EugeneErg\Preparer\Type\GeometryType::of($t->shape->expression);
+        self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $at);
+        self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $shape);
+        $objects = (new \EugeneErg\Preparer\Query\SelectQuery())->from($t)->select([
+            'd' => $at->distance(Geometry::point(30.3, 59.94, 4326)),
+            'a' => $shape->area(),
+            'c' => $shape->contains(Geometry::of('POINT(1 1)')),
+        ]);
+        $string = Sql::select("SELECT ST_Distance(at, ST_GeomFromText('POINT(30.3 59.94)', 4326)) AS d, ST_Area(shape) AS a, ST_Contains(shape, ST_GeomFromText('POINT(1 1)')) AS c FROM {$t}");
+
+        foreach ([new PostgresCompiler(), new MySqlCompiler()] as $compiler) {
+            self::assertSame($compiler->compile($objects)->sql, $compiler->compile($string)->sql);
+        }
+
+        $pg = (new PostgresCompiler())->compile($objects)->sql;
+        self::assertStringContainsString('ST_Distance(CAST("t1"."at" AS geography), CAST(ST_GeomFromWKB(', $pg);
+        self::assertStringContainsString('CASE WHEN ST_SRID("t1"."shape") = 4326 THEN ST_Area(CAST("t1"."shape" AS geography)) ELSE ST_Area("t1"."shape") END', $pg);
+        self::assertStringContainsString('ST_X(ST_SRID(`t1`.`at`, 0))', (new MySqlCompiler())->compile((new \EugeneErg\Preparer\Query\SelectQuery())->from($t)->select(['x' => $at->x()]))->sql);
+    }
 }

@@ -102,6 +102,56 @@ abstract class GeometryResultsTestCase extends TestCase
         $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->shape)->select(['id' => $t->id]));
     }
 
+    #[TestDox('functions: on a plane the same in both; on the Earth metres, edges along the Earth, x the longitude; the sphere the same to a millimetre')]
+    public function testFunctions(): void
+    {
+        $t = $this->places();
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'at' => Geometry::point(37.6, 55.75, 4326), 'shape' => Geometry::of('POLYGON((0 0, 4 0, 4 3, 0 3, 0 0))')],
+            ['id' => 2, 'at' => Geometry::point(30.3, 59.94, 4326), 'shape' => Geometry::of('LINESTRING(0 0, 3 4)')],
+        )));
+        $spb = Geometry::point(30.3, 59.94, 4326);
+        $shape = \EugeneErg\Preparer\Type\GeometryType::of($t->shape->expression);
+        $at = \EugeneErg\Preparer\Type\GeometryType::of($t->at->expression);
+        self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $shape);
+        self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $at);
+        $box = 'SRID=4326;POLYGON((0 0, 90 0, 90 60, 0 60, 0 0))';
+        $row = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+            'plane_distance' => $shape->distance('POINT(7 7)'),
+            'area' => $shape->area(),
+            'length' => $shape->length(),
+            'inside' => $shape->contains('POINT(1 1)'),
+            'edge' => $shape->contains('POINT(4 1)'),
+            'meets' => $shape->intersects('LINESTRING(4 1, 9 9)'),
+            'within' => \EugeneErg\Preparer\Type\GeometryType::value('POINT(1 1)')->within($shape),
+            'metres' => $at->distance($spb),
+            'sphere' => $at->sphereDistance($spb),
+            'x' => $at->x(),
+            'y' => $at->y(),
+            'srid' => $at->srid(),
+            'north' => \EugeneErg\Preparer\Type\GeometryType::value($box)->contains('SRID=4326;POINT(45 61)'),
+            'border' => \EugeneErg\Preparer\Type\GeometryType::value($box)->contains('SRID=4326;POINT(90 30)'),
+            'earth_area' => \EugeneErg\Preparer\Type\GeometryType::value($box)->area(),
+            'earth_length' => \EugeneErg\Preparer\Type\GeometryType::value('SRID=4326;LINESTRING(37.6 55.75, 30.3 59.94)')->length(),
+        ]));
+
+        self::assertNotNull($row);
+        self::assertEqualsWithDelta(5.0, (float) $row['plane_distance'], 1e-9);
+        self::assertEqualsWithDelta(12.0, (float) $row['area'], 1e-9);
+        self::assertEqualsWithDelta(0.0, (float) $row['length'], 1e-9);
+        self::assertSame([true, false, true, true], array_map(static fn (mixed $v): bool => (bool) $v, [$row['inside'], $row['edge'], $row['meets'], $row['within']]));
+        // the ellipsoid: PostGIS 636 254.79, MySQL 636 255.16 — formulas differ by 37 cm here
+        self::assertEqualsWithDelta(636255.0, (float) $row['metres'], 1.0);
+        self::assertEqualsWithDelta(634669.986, (float) $row['sphere'], 0.001);
+        self::assertSame([37.6, 55.75, 4326], [(float) $row['x'], (float) $row['y'], (int) $row['srid']]);
+        self::assertSame([true, false], [(bool) $row['north'], (bool) $row['border']], 'an edge along the Earth bulges north; the boundary is no inside');
+        self::assertEqualsWithDelta(57897795e6, (float) $row['earth_area'], 2e7);
+        self::assertEqualsWithDelta(636255.0, (float) $row['earth_length'], 1.0);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $at->distance('POINT(1 1)');
+    }
+
     #[TestDox('the columns and the spatial index are read back as ours; MySQL\'s SPATIAL index of a nullable column is refused')]
     public function testSchema(): void
     {
