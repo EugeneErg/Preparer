@@ -222,6 +222,9 @@ interface Dialect extends SchemaReading
     /** GROUP BY ROLLUP (…) / CUBE / GROUPING SETS; otherwise only … WITH ROLLUP. */
     public function supportsGroupingSets(): bool;
 
+    /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
+    public function moment(string $sql): string;
+
     /** A bare value (a parameter) where a function needs its type: PostgreSQL cannot resolve EXTRACT(YEAR FROM $1). */
     public function typedValue(string $sql, SqlType $type): string;
 }

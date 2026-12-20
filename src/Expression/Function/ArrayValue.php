@@ -37,7 +37,7 @@ final readonly class ArrayValue extends FunctionCall
                 is_array($value) && $of->nested() => self::ofList($value, $of->inner(), $strict),
                 $value === null && $of->nested() => new Literal(null, SqlType::Array),
                 is_int($value) || is_float($value) || is_string($value) || is_bool($value) || $value === null => new Literal($value, $type),
-                $value instanceof \DateTimeInterface => new Literal($value),
+                $value instanceof \DateTimeInterface => $of->element->timeZone ? (new Literal($value))->asMoment() : new Literal($value),
                 default => throw new \InvalidArgumentException('An array element is an integer, a float, a string, a boolean or null (docs/arrays.md).'),
             },
             $values,
@@ -50,7 +50,7 @@ final readonly class ArrayValue extends FunctionCall
         return self::fitted($of, ...array_map(
             static fn (Expression $e): Expression => match (true) {
                 $e instanceof self && $of->nested() => $e->retyped($of->inner()),
-                $e instanceof Literal && !$of->nested() => new Literal($e->value, $of->elementType()),
+                $e instanceof Literal && !$of->nested() => $of->element->timeZone ? $e->retyped($of->elementType())->asMoment() : $e->retyped($of->elementType()),
                 default => $e,
             },
             $this->arguments->toArray(),

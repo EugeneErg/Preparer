@@ -503,6 +503,11 @@ final class PostgresDialect implements Dialect
         return $key . ($descending ? ' DESC' : '') . ($nulls === $own || !$nullable ? '' : ' NULLS ' . strtoupper($nulls->value));
     }
 
+    public function moment(string $sql): string
+    {
+        return "CAST($sql AS timestamptz)";
+    }
+
     public function typedValue(string $sql, SqlType $type): string
     {
         return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;

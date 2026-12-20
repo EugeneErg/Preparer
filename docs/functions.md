@@ -100,6 +100,19 @@ always works.
 
 `calendarDiff()` counts boundaries: January 31 → February 1 is 1 month, 23:59 → 00:01 is 1 day.
 
+A date of PHP has a zone; what it means depends on what it meets:
+
+| It meets | It is | `new DateTimeImmutable('2026-01-02 03:00+03:00')` |
+|---|---|---|
+| a column with a time zone (`timestamptz`, MySQL's `TIMESTAMP`), an element of an array of them: written, compared, searched | a **moment**, sent with its offset | 2026-01-02 00:00 UTC, in a session of any zone |
+| a column without one (`timestamp`, `DATETIME`) | its **time on its own clock**; the zone is not used | 03:00 |
+| nothing that says (a value alone, a function's argument) | its time on its own clock, as before | 03:00 |
+
+Neither is guessed: a time without a zone is never shifted to the session's zone, and a moment never loses its
+offset. PostgreSQL itself takes a time with an offset so; MySQL shifts any to the session's zone, so the offset
+is sent only where a moment is meant (`CAST(? AS DATETIME(6))` there — MySQL 8.0.19+ reads it).
+Parameters of string syntax (`:at`) are bound as they come: the column is not known there.
+
 ## Intervals
 
 Three types (the math: docs/intervals.md). Months (`Column::months()`, INTERVAL YEAR TO MONTH) and durations

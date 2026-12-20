@@ -81,6 +81,14 @@ final class Unnest implements Source
         return is_int($i) && isset($this->of[$i]) && $this->of[$i]->nested() ? $this->of[$i]->inner() : null;
     }
 
+    /** @internal The array the value column of this name is taken from; null for the ordinality. */
+    public function arrayOf(string $name): ?ArrayOf
+    {
+        $i = array_search($name, $this->names, true);
+
+        return is_int($i) ? $this->of[$i] ?? null : null;
+    }
+
     /** The column of this name: a value or the ordinality; null when there is none. */
     public function column(string $name): ?AbstractType
     {

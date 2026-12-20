@@ -35,6 +35,8 @@ abstract class FunctionsResultsTestCase extends TestCase
 {
     private ?Connection $db = null;
 
+    private ?PDO $pdo = null;
+
     abstract protected static function connect(): ?PDO;
 
     abstract protected static function prepare(PDO $pdo): void;
@@ -50,6 +52,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         static::prepare($pdo);
         $this->db = new Connection($pdo);
+        $this->pdo = $pdo;
         $t = self::table();
         $this->db->execute(new DropTable([$t], ifExists: true));
         $this->db->execute(new CreateTable($t));
@@ -122,6 +125,41 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['greatest' => 2.0, 'least' => -2.5, 'b' => 'false'],
             ['greatest' => 3.0, 'least' => 3.0, 'b' => null],
         ], $this->rows($q));
+    }
+
+    #[TestDox('A date of PHP into a column with a time zone is the same moment whatever the session\'s zone; into one without — its time on its own clock')]
+    public function testMoments(): void
+    {
+        $t = new Table('f_moments', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'm' => Column::timestampTz()->nullable(),
+            'w' => Column::timestamp()->nullable(),
+        ]);
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $pdo = $this->pdo ?? throw new \LogicException('No connection.');
+        // PostgreSQL reads '+03:00' as POSIX does, west of Greenwich: its zones by name
+        $zone = static fn (bool $moscow) => $pdo->exec($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql'
+            ? "SET TIME ZONE '" . ($moscow ? 'Europe/Moscow' : 'UTC') . "'"
+            : "SET time_zone = '" . ($moscow ? '+03:00' : '+00:00') . "'");
+        $midnight = new DateTimeImmutable('2026-01-02 00:00:00+00:00');
+
+        $zone(true);
+        $db->execute(new InsertQuery($t, new Values(['id' => 1, 'm' => $midnight, 'w' => $midnight])));
+        $zone(false);
+
+        $three = new DateTimeImmutable('2026-01-02 03:00:00+03:00');
+        $row = $db->fetchAll((new SelectQuery())->from($t)->select([
+            'm' => $t->m, 'w' => $t->w, 'equal' => $t->m->equals($three), 'later' => $t->m->greater($three->modify('-1 second')),
+            'between' => $t->m->between($three->modify('-1 hour'), $three), 'clock' => $t->w->equals(new DateTimeImmutable('2026-01-02 00:00:00+05:00')),
+        ]))[0] ?? [];
+        $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s') : 'not a date';
+
+        self::assertSame(
+            ['2026-01-02 00:00:00', '2026-01-02 00:00:00', true, true, true, true],
+            [$utc($row['m'] ?? null), $utc($row['w'] ?? null), $row['equal'] ?? null, $row['later'] ?? null, $row['between'] ?? null, $row['clock'] ?? null],
+        );
     }
 
     #[TestDox('Dates: truncation (weeks from Monday), months added to the 31st, whole-unit differences, ISO day of week')]

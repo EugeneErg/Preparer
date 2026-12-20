@@ -462,7 +462,7 @@ abstract class ArraysResultsTestCase extends TestCase
                 ? "SET TIME ZONE '" . ($offset === '+03:00' ? 'Europe/Moscow' : 'UTC') . "'"
                 : "SET time_zone = '$offset'");
         };
-        $three = new DateTimeImmutable('2026-01-02 03:00:00');
+        $three = new DateTimeImmutable('2026-01-02 03:00:00+03:00'); // a moment: written with its offset, whatever the session's zone
 
         $zone('+03:00');
         $this->db()->execute(new InsertQuery($m, new Values(['id' => 1, 'm' => [$three], 'n' => [[$three], []]])));

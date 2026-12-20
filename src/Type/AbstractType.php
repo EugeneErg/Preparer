@@ -103,10 +103,13 @@ abstract readonly class AbstractType
             return $value->expression;
         }
 
-        return new Literal(
+        $literal = new Literal(
             $value,
             is_int($value) || is_float($value) || $value instanceof DateTimeInterface ? null : $this->expression->sqlType(),
         );
+
+        // a date against a moment: the same moment, its offset kept (docs/functions.md)
+        return \EugeneErg\Preparer\Expression\Moment::literal($literal, $this->expression);
     }
 
     /**
