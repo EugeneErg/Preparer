@@ -475,7 +475,9 @@ final class MySqlDialect implements Dialect
             self::noMatrix(\EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]));
 
             if ($of->nested()) {
-                return MySqlArrays::nested($fn, $of, $args, self::fail(...));
+                return $fn === Func::ArrayCast
+                    ? MySqlArrays::castNested($a, $of, \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]))
+                    : MySqlArrays::nested($fn, $of, $args, self::fail(...));
             }
 
             return $fn === Func::ArrayCast

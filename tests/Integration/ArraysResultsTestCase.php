@@ -303,6 +303,58 @@ abstract class ArraysResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('An array of arrays compared and searched as the standard says: has / contains / overlaps by =, < by the first unequal inner arrays, ORDER BY, CAST of the leaves, ARRAY_AGG of decimals')]
+    public function testNestedOrder(): void
+    {
+        $n = new Table('a_nested_order', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'm' => Column::array(Column::array(Column::decimal(10, 2)))->nullable(),
+            's' => Column::array(Column::array(Column::text()))->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$n], ifExists: true));
+        $this->db()->execute(new CreateTable($n));
+        $this->db()->execute(new InsertQuery($n, new Values(
+            ['id' => 1, 'm' => [[1, 2], [3], [], null, [null]], 's' => [['b'], ['a', 'c']]],
+            ['id' => 2, 'm' => [[1, 2], [4]], 's' => [['a']]],
+            ['id' => 3, 'm' => [[1]], 's' => null],
+            ['id' => 4, 'm' => [[1, 2]], 's' => [['a'], null]],
+            ['id' => 5, 'm' => [[1, null]], 's' => []],
+        )));
+        // a table never analyzed is taken for ~1300 rows: PostgreSQL would compile these queries by JIT (docs/arrays.md)
+        if ($this->pdo?->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql') {
+            $this->pdo->exec('ANALYZE a_nested_order');
+        }
+
+        self::assertSame([
+            ['id' => 1, 'has' => true, 'empty' => true, 'none' => null, 'all' => true, 'some' => null, 'less' => true, 'more' => true, 'cast' => [[1, 2], [3], [], null, [null]]],
+            ['id' => 2, 'has' => false, 'empty' => false, 'none' => false, 'all' => false, 'some' => true, 'less' => false, 'more' => true, 'cast' => [[1, 2], [4]]],
+            ['id' => 3, 'has' => false, 'empty' => false, 'none' => false, 'all' => false, 'some' => false, 'less' => true, 'more' => false, 'cast' => [[1]]],
+            ['id' => 4, 'has' => false, 'empty' => false, 'none' => false, 'all' => false, 'some' => false, 'less' => true, 'more' => true, 'cast' => [[1, 2]]],
+            // [1, NULL] against [1, 2]: unknown, as the standard says
+            ['id' => 5, 'has' => false, 'empty' => false, 'none' => false, 'all' => false, 'some' => false, 'less' => null, 'more' => null, 'cast' => [[1, null]]],
+        ], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->id)->select([
+            'id' => $n->id, 'has' => $n->m->has([3]), 'empty' => $n->m->has([]), 'none' => $n->m->has([9]),
+            'all' => $n->m->contains([[1, 2], [3]]), 'some' => $n->m->overlaps([[4], [7]]),
+            'less' => $n->m->less([[1, 2], [4]]), 'more' => $n->m->greaterOrEquals([[1, 2]]),
+            'cast' => $n->m->cast(ColumnType::array(ColumnType::integer())),
+        ])));
+
+        // the shorter first, a NULL after all — inner arrays as elements: [1] < [1, 2] < [1, NULL]
+        self::assertSame([['id' => 3], ['id' => 4], ['id' => 1], ['id' => 2], ['id' => 5]], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->m)->select(['id' => $n->id])));
+        self::assertSame([['id' => 5], ['id' => 2], ['id' => 4], ['id' => 1], ['id' => 3]], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->s)->orderBy($n->id)->select(['id' => $n->id])));
+
+        $all = (new SelectQuery())->from($copy = $n->copy());
+        self::assertSame([['all' => [[['1.00', '2.00'], ['4.00']], [['1.00']]]]], $this->db()->fetchAll(
+            $all->where($copy->id->in(2, 3))->select(['all' => $all->arrayAgg($copy->m, [$copy->id])]),
+        ));
+
+        try {
+            $n->m->cast(ColumnType::integer());
+            self::fail('An array of arrays was cast to an array of values.');
+        } catch (\InvalidArgumentException) {
+        }
+    }
+
     #[TestDox('An array of arrays, the standard\'s T ARRAY ARRAY: inner arrays of their own lengths, empty, NULL; at, count, trim, ||, SET a[i], = down to the leaves, UNNEST, ARRAY_AGG; jsonb in PostgreSQL; read back from the schema')]
     public function testDates(): void
     {
@@ -466,6 +518,12 @@ abstract class ArraysResultsTestCase extends TestCase
             'concat' => [[7, 8], [9, 10], [11]], 'with' => [[0], [9, 10]],
             'equal' => true, 'unequal' => false,
         ], $row);
+
+        // what is no matrix's own goes through the standard's array of arrays: has, <, ORDER BY, CAST
+        self::assertSame([['has' => true, 'less' => true, 'cast' => [['7', '8'], ['9', '10']]]], $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(3))->select([
+            'has' => $m->g->has([9, 10]), 'less' => $m->g->less([[7, 9]]), 'cast' => $m->g->cast(ColumnType::array(ColumnType::text())),
+        ])));
+        self::assertSame([['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll((new SelectQuery())->from($m)->orderBy($m->g)->select(['id' => $m->id])));
 
         $rows = Unnest::of($m->g);
         self::assertSame([['v' => [7, 8], 'n' => 1], ['v' => [9, 10], 'n' => 2]], $this->db()->fetchAll(

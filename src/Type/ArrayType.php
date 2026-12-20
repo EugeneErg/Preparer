@@ -124,8 +124,17 @@ final readonly class ArrayType extends AbstractType
      */
     public function cast(ColumnType $element): self
     {
+        if ($this->elements()->matrix) {
+            return $this->loose()->cast($element);
+        }
+
         ColumnType::array($element); // refuses an element an array cannot hold
         $of = new ArrayOf($element);
+
+        // an array of arrays: the leaves are cast, the arrays stay as they are — of the same depth
+        if ($of->depth() !== $this->elements()->depth()) {
+            throw new InvalidArgumentException('An array is cast to an array of the same depth: ' . $this->elements()->depth() . ' levels here, ' . $of->depth() . ' asked (docs/arrays.md).');
+        }
 
         return new self(new ArrayCall(Func::ArrayCast, $of, $this->elements()->option() . '|' . $of->option(), $this->expression));
     }
@@ -180,10 +189,29 @@ final readonly class ArrayType extends AbstractType
         return $this->ordered(Func::ArrayGreaterOrEquals, $other);
     }
 
-    /** x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN. */
-    public function has(AbstractType|DateTimeInterface|int|float|string|bool $value): BooleanType
+    /**
+     * x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN.
+     * In an array of arrays $value is an array, equal as equals() says.
+     *
+     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool $value
+     */
+    public function has(AbstractType|array|DateTimeInterface|int|float|string|bool $value): BooleanType
     {
-        $element = $value instanceof AbstractType ? $value->expression : new Literal($value, $this->elements()->elementType());
+        $of = $this->elements();
+
+        if ($of->matrix) {
+            return $this->loose()->has($value);
+        }
+
+        $element = match (true) {
+            $value instanceof self => $value->loose()->expression,
+            $value instanceof AbstractType => $value->expression,
+            // in an array of arrays, an element is an array: equal as = says, down to the leaves
+            is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
+            is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),
+            $of->nested() => throw new InvalidArgumentException('An element of an array of arrays is an array.'),
+            default => new Literal($value, $of->elementType()),
+        };
 
         return new BooleanType(new Call(Func::ArrayHas, SqlType::Boolean, $this->elements()->option(), $this->expression, $element));
     }
@@ -195,6 +223,10 @@ final readonly class ArrayType extends AbstractType
      */
     public function contains(self|array $other): BooleanType
     {
+        if ($this->elements()->matrix) {
+            return $this->loose()->contains($other);
+        }
+
         return new BooleanType(new Call(Func::ArrayContains, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
     }
 
@@ -205,6 +237,10 @@ final readonly class ArrayType extends AbstractType
      */
     public function overlaps(self|array $other): BooleanType
     {
+        if ($this->elements()->matrix) {
+            return $this->loose()->overlaps($other);
+        }
+
         return new BooleanType(new Call(Func::ArrayOverlaps, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
     }
 
@@ -217,8 +253,14 @@ final readonly class ArrayType extends AbstractType
     /** @param self<AbstractType>|list<mixed> $other */
     private function ordered(Func $fn, self|array $other): BooleanType
     {
+        if ($this->elements()->matrix) {
+            return $this->loose()->ordered($fn, $other);
+        }
+
         // a uuid is small hex digits and dashes in their places: ordered alike by every collation
-        if ($this->elements()->elementType() === SqlType::String && $this->elements()->element->kind !== \EugeneErg\Preparer\Schema\TypeKind::Uuid) {
+        $leaf = $this->elements()->leaf();
+
+        if ($leaf->sqlType() === SqlType::String && $leaf->kind !== \EugeneErg\Preparer\Schema\TypeKind::Uuid) {
             throw new InvalidArgumentException('Arrays of strings have no < and >: the order of strings is each database\'s collation (docs/functions.md).');
         }
 

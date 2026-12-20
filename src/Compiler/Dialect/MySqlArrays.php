@@ -101,11 +101,74 @@ final class MySqlArrays
             Func::ArrayCount, Func::ArrayTrim, Func::ArrayConcat => self::call($fn, SqlType::String, null, $args, $fail) ?? throw new \LogicException('No array function.'),
             Func::ArrayWith => self::call($fn, SqlType::Array, null, $args, $fail) ?? throw new \LogicException('No array function.'),
             Func::ArrayEquals => self::equal($a, $b, $of, 0),
+            Func::ArrayHas => '(SELECT CASE WHEN ' . self::isNull('hv.a') . ' THEN NULL ELSE ' . self::has('hv.a', 'hv.y', $of, 0) . " END FROM (SELECT $a AS a, $b AS y) AS hv)",
+            Func::ArrayContains, Func::ArrayOverlaps => '(SELECT CASE WHEN ' . self::isNull('cv.a') . ' OR ' . self::isNull('cv.b') . ' THEN NULL ELSE (SELECT '
+                . ($fn === Func::ArrayContains
+                    ? 'CASE WHEN SUM(c.r = 0) > 0 THEN FALSE WHEN SUM(c.r IS NULL) > 0 THEN NULL ELSE TRUE END'
+                    : 'CASE WHEN SUM(c.r = 1) > 0 THEN TRUE WHEN SUM(c.r IS NULL) > 0 THEN NULL ELSE FALSE END')
+                . ' FROM (SELECT ' . self::has('cv.a', 'q.x', $of, 0) . " AS r FROM JSON_TABLE(cv.b, '\$[*]' COLUMNS (x JSON PATH '\$' NULL ON EMPTY)) AS q) AS c) END"
+                . " FROM (SELECT $a AS a, $b AS b) AS cv)",
+            Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => '(' . self::compare($a, $b, $of, 0) . ' ' . PostgresArrays::operators($fn)[0] . ' 0)',
             default => throw new \EugeneErg\Preparer\Exception\PlacementException(
                 \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
                 'This operation on an array of arrays: not yet (docs/arrays.md).',
             ),
         };
+    }
+
+    /** A JSON value that is no array: SQL's NULL or JSON's null. */
+    private static function isNull(string $v): string
+    {
+        return "($v IS NULL OR JSON_TYPE($v) = 'NULL')";
+    }
+
+    /** Some element of JSON array $a equals $y, as = says: TRUE; none, but one is unknown: NULL; else FALSE. */
+    private static function has(string $a, string $y, ArrayOf $of, int $level): string
+    {
+        return "(SELECT CASE WHEN SUM(t$level.r = 1) > 0 THEN TRUE WHEN SUM(t$level.r IS NULL) > 0 THEN NULL ELSE FALSE END"
+            . ' FROM (SELECT ' . self::equal("h$level.x", $y, $of->inner(), $level + 1) . " AS r FROM JSON_TABLE($a, '\$[*]' COLUMNS (x JSON PATH '\$' NULL ON EMPTY)) AS h$level) AS t$level)";
+    }
+
+    /**
+     * How JSON arrays x and y compare, as the standard orders rows: -1, 0, 1 at the first elements that are
+     * not equal; NULL when one of those is NULL or unknown; all equal up to the shorter — by their counts.
+     * The first such element: its comparison, or 9 for NULL, as LIMIT 1 gives NULL for none too.
+     */
+    private static function compare(string $x, string $y, ArrayOf $of, int $level): string
+    {
+        $m = "m$level";
+        $e = "ce$level";
+        $f = "cf$level";
+        $leaf = $of->nested() ? 'JSON' : self::element($of->elementType(), $of->element);
+        $element = $of->nested()
+            ? self::compare("$e.x", "$f.x", $of->inner(), $level + 1)
+            : "CASE WHEN $e.x IS NULL OR $f.x IS NULL THEN NULL WHEN $e.x < $f.x THEN -1 WHEN $e.x > $f.x THEN 1 ELSE 0 END";
+        $table = static fn (string $json, string $alias): string => "JSON_TABLE($json, '\$[*]' COLUMNS (n FOR ORDINALITY, x $leaf PATH '\$' NULL ON EMPTY)) AS $alias";
+        $first = "(SELECT COALESCE(d$level.c, 9) FROM (SELECT $e.n, $element AS c FROM " . $table("w$level.x", $e) . ' JOIN ' . $table("w$level.y", $f)
+            . " ON $e.n = $f.n) AS d$level WHERE NOT (d$level.c <=> 0) ORDER BY d$level.n LIMIT 1)";
+
+        return '(SELECT CASE WHEN ' . self::isNull("$m.x") . ' OR ' . self::isNull("$m.y") . ' THEN NULL'
+            . " WHEN $m.k = 9 THEN NULL ELSE COALESCE($m.k, SIGN(CAST(JSON_LENGTH($m.x) AS SIGNED) - JSON_LENGTH($m.y))) END"
+            . " FROM (SELECT w$level.x, w$level.y, $first AS k FROM (SELECT $x AS x, $y AS y) AS w$level) AS $m)";
+    }
+
+    /** CAST of an array of arrays: the leaves cast, the arrays kept — NULL ones too; in their order. */
+    public static function castNested(string $json, ArrayOf $from, ArrayOf $to, int $level = 0): string
+    {
+        [$f, $t] = [$from->inner(), $to->inner()];
+        $value = $f->nested()
+            ? self::castNested("x$level.v", $f, $t, $level + 1)
+            : self::cast("x$level.v", $f->elementType(), $f->element, $t->elementType(), $t->element);
+        $value = 'CASE WHEN ' . self::isNull("x$level.v") . " THEN CAST('null' AS JSON) ELSE $value END";
+
+        return '(SELECT CASE WHEN ' . self::isNull("y$level.j") . ' THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG(' . $value . ") OVER (ORDER BY x$level.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
+            . " FROM JSON_TABLE(y$level.j, '\$[*]' COLUMNS (n FOR ORDINALITY, v JSON PATH '\$' NULL ON EMPTY)) AS x$level LIMIT 1), JSON_ARRAY()) END FROM (SELECT $json AS j) AS y$level)";
+    }
+
+    /** The same arrays with leaves of another type. */
+    private static function withLeaf(ArrayOf $of, ColumnType $leaf): ArrayOf
+    {
+        return new ArrayOf($of->nested() ? ColumnType::array(self::withLeaf($of->inner(), $leaf)->element) : $leaf);
     }
 
     /** x = y of JSON arrays as the standard says: element by element, a NULL anywhere it decides — NULL. */
@@ -230,13 +293,16 @@ final class MySqlArrays
      * a boolean as 0 or 1. The shorter array is a prefix of the longer: it comes first. A float has no
      * such text here.
      */
-    public static function sort(string $array, ArrayOf $of): string
+    public static function sort(string $array, ArrayOf $of, int $level = 0): string
     {
+        // an inner array: its key between '1' and '0', which sorts before any element's mark — shorter first
         if ($of->nested()) {
-            throw new \EugeneErg\Preparer\Exception\PlacementException(
-                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
-                'Sorting by an array of arrays: not yet (docs/arrays.md).',
-            );
+            $inner = $of->inner();
+            $key = self::sort("k$level.x", $inner, $level + 1);
+
+            return '(SELECT CASE WHEN ' . self::isNull("z$level.j") . " THEN NULL ELSE CAST(COALESCE((SELECT GROUP_CONCAT(CASE WHEN " . self::isNull("k$level.x")
+                . " THEN '2' ELSE CONCAT('1', $key, '0') END ORDER BY k$level.n SEPARATOR '') FROM JSON_TABLE(z$level.j, '\$[*]' COLUMNS (n FOR ORDINALITY, x JSON PATH '\$' NULL ON EMPTY)) AS k$level), '') AS BINARY) END"
+                . " FROM (SELECT $array AS j) AS z$level)";
         }
 
         $type = $of->elementType();
@@ -312,11 +378,11 @@ final class MySqlArrays
         $value = $distinct ? substr($value, 9) : $value;
         $type = $of->elementType();
 
+        // arrays of decimals: as arrays of strings through the text, back to decimals after — their digits kept
         if ($of->nested() && self::leaf($of) === SqlType::Numeric) {
-            throw new \EugeneErg\Preparer\Exception\PlacementException(
-                \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
-                'ARRAY_AGG of arrays of decimals in MySQL: not yet (docs/arrays.md) — their digits would not survive.',
-            );
+            $text = self::withLeaf($of, ColumnType::text());
+
+            return self::castNested(self::aggregate(($distinct ? 'DISTINCT ' : '') . self::castNested($value, $of->inner(), $text->inner()), $order, $text, $filter), $text, $of);
         }
 
         $text = match ($type) {

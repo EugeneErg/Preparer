@@ -17,6 +17,14 @@ use EugeneErg\Preparer\Expression\ArrayOf;
  */
 final class PostgresArrays
 {
+    /*
+     * The elements of jsonb are gone through as unnest(ARRAY(SELECT jsonb_array_elements(…))): the same
+     * rows, but PostgreSQL takes an unnest() of an array for 10 rows and any other set function for 100 or
+     * 1000 — in arrays of arrays, levels deep, its cost then passes jit_above_cost, and compiling the query
+     * takes ~250 ms of a query of a millisecond. Two arrays side by side: one gone through, the other's
+     * element taken by its number (y -> n), not a join of two such sets.
+     */
+
     /** The element type arrays are taken as in queries: one for each SqlType, so that any two meet. */
     public static function element(SqlType $type, ?\EugeneErg\Preparer\Schema\ColumnType $column = null): string
     {
@@ -71,7 +79,7 @@ final class PostgresArrays
         $e = self::element($inner->elementType(), $inner->element);
 
         return "(SELECT CASE WHEN x.m IS NULL THEN CAST('null' AS jsonb) ELSE COALESCE((SELECT jsonb_agg(" . self::toJson(self::row('x.m', 'g.k', $e), $inner)
-            . ' ORDER BY g.k) FROM generate_subscripts(x.m, 1) AS g(k)), CAST(\'[]\' AS jsonb)) END FROM (SELECT ' . self::checked($matrix) . ' AS m) AS x)';
+            . ' ORDER BY g.k) FROM unnest(ARRAY(SELECT generate_subscripts(x.m, 1))) AS g(k)), CAST(\'[]\' AS jsonb)) END FROM (SELECT ' . self::checked($matrix) . ' AS m) AS x)';
     }
 
     /**
@@ -86,9 +94,9 @@ final class PostgresArrays
             . " WHEN jsonb_typeof(z.j -> 0) <> 'array' THEN TRUE ELSE jsonb_array_length(r.v) <> jsonb_array_length(z.j -> 0) END";
 
         return "(SELECT CASE WHEN z.j IS NULL OR jsonb_typeof(z.j) = 'null' THEN NULL WHEN jsonb_array_length(z.j) = 0 THEN CAST(ARRAY[] AS {$e}[])"
-            . " WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(z.j) AS r(v) WHERE $bad)"
+            . " WHEN EXISTS (SELECT 1 FROM unnest(ARRAY(SELECT jsonb_array_elements(z.j))) AS r(v) WHERE $bad)"
             . " THEN ARRAY[ARRAY[CAST(CAST(CAST('not a matrix — rows of one length, none NULL or empty: ' || CAST(z.j AS text) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS $e)]]"
-            . ' ELSE ARRAY(SELECT ' . self::fromJson('r.v', $inner) . " FROM jsonb_array_elements(z.j) WITH ORDINALITY AS r(v, n) ORDER BY r.n) END FROM (SELECT $json AS j) AS z)";
+            . ' ELSE ARRAY(SELECT ' . self::fromJson('r.v', $inner) . " FROM unnest(ARRAY(SELECT jsonb_array_elements(z.j))) WITH ORDINALITY AS r(v, n) ORDER BY r.n) END FROM (SELECT $json AS j) AS z)";
     }
 
     /** An array as jsonb: an array of arrays is one already; a NULL is JSON's null. */
@@ -135,7 +143,7 @@ final class PostgresArrays
 
         $e = self::element($of->elementType(), $of->element);
 
-        return "(SELECT CASE WHEN jsonb_typeof(z.j) = 'array' THEN ARRAY(SELECT CAST(t.v AS $e) FROM jsonb_array_elements_text(z.j) WITH ORDINALITY AS t(v, n) ORDER BY t.n) END"
+        return "(SELECT CASE WHEN jsonb_typeof(z.j) = 'array' THEN ARRAY(SELECT CAST(t.v AS $e) FROM unnest(ARRAY(SELECT jsonb_array_elements_text(z.j))) WITH ORDINALITY AS t(v, n) ORDER BY t.n) END"
             . " FROM (SELECT $json AS j) AS z)";
     }
 
@@ -234,7 +242,7 @@ final class PostgresArrays
                 $values,
             );
 
-            return 'LATERAL (SELECT ' . implode(', ', $columns) . ", k.n AS $ordinality FROM generate_series(1, GREATEST(" . implode(', ', $lengths) . ")) AS k(n)) AS $alias";
+            return 'LATERAL (SELECT ' . implode(', ', $columns) . ", k.n AS $ordinality FROM unnest(ARRAY(SELECT generate_series(1, GREATEST(" . implode(', ', $lengths) . ")))) AS k(n)) AS $alias";
         }
 
         $flat = array_map(static function (string $a, ArrayOf $o): string {
@@ -327,7 +335,7 @@ final class PostgresArrays
             Func::ArrayCount => "jsonb_array_length($a)",
             Func::ArrayTrim => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i < 0 OR v.i > jsonb_array_length(v.a) THEN '
                 . $fail("'array element error: trim ' || v.i || ' of ' || jsonb_array_length(v.a)", 'jsonb')
-                . " ELSE COALESCE((SELECT jsonb_agg(t.v ORDER BY t.n) FROM jsonb_array_elements(v.a) WITH ORDINALITY AS t(v, n) WHERE t.n <= jsonb_array_length(v.a) - v.i), CAST('[]' AS jsonb)) END"
+                . " ELSE COALESCE((SELECT jsonb_agg(t.v ORDER BY t.n) FROM unnest(ARRAY(SELECT jsonb_array_elements(v.a))) WITH ORDINALITY AS t(v, n) WHERE t.n <= jsonb_array_length(v.a) - v.i), CAST('[]' AS jsonb)) END"
                 . " FROM (SELECT $a AS a, CAST($b AS bigint) AS i) AS v)",
             Func::ArrayConcat => "(SELECT CASE WHEN v.a IS NULL OR v.b IS NULL THEN NULL ELSE v.a || v.b END FROM (SELECT $a AS a, $b AS b) AS v)",
             Func::ArrayWith => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL OR v.i < 1 THEN '
@@ -336,6 +344,14 @@ final class PostgresArrays
                 . " ELSE v.a || COALESCE((SELECT jsonb_agg(CAST(NULL AS integer)) FROM generate_series(1, v.i - jsonb_array_length(v.a) - 1)), CAST('[]' AS jsonb)) || jsonb_build_array(v.x) END"
                 . " FROM (SELECT $a AS a, CAST($b AS bigint) AS i, " . self::toJson($args[2] ?? 'NULL', $inner) . ' AS x) AS v)',
             Func::ArrayEquals => self::equalJson($a, $b, $of, 0),
+            Func::ArrayHas => "(SELECT CASE WHEN jsonb_typeof(hv.a) IS DISTINCT FROM 'array' THEN NULL ELSE " . self::hasJson('hv.a', 'hv.y', $of, 0)
+                . " END FROM (SELECT $a AS a, " . self::toJson($b, $inner) . ' AS y) AS hv)',
+            Func::ArrayContains, Func::ArrayOverlaps => "(SELECT CASE WHEN jsonb_typeof(cv.a) IS DISTINCT FROM 'array' OR jsonb_typeof(cv.b) IS DISTINCT FROM 'array' THEN NULL ELSE (SELECT "
+                . ($fn === Func::ArrayContains
+                    ? 'CASE WHEN bool_or(c.r IS FALSE) THEN FALSE WHEN bool_or(c.r IS NULL) THEN NULL ELSE TRUE END'
+                    : 'CASE WHEN bool_or(c.r) THEN TRUE WHEN bool_or(c.r IS NULL) THEN NULL ELSE FALSE END')
+                . ' FROM (SELECT ' . self::hasJson('cv.a', 'q.v', $of, 0) . " AS r FROM unnest(ARRAY(SELECT jsonb_array_elements(cv.b))) AS q(v)) AS c) END FROM (SELECT $a AS a, $b AS b) AS cv)",
+            Func::ArrayLess, Func::ArrayLessOrEquals, Func::ArrayGreater, Func::ArrayGreaterOrEquals => '(' . self::compareJson($a, $b, $of, 0) . ' ' . self::operators($fn)[0] . ' 0)',
             default => throw new \EugeneErg\Preparer\Exception\PlacementException(
                 \EugeneErg\Preparer\Exception\PlacementError::FeatureNotSupported,
                 'This operation on an array of arrays: not yet (docs/arrays.md).',
@@ -369,6 +385,64 @@ final class PostgresArrays
         };
     }
 
+    /** Some element of jsonb array $a equals $y, as = says: TRUE; none, but one is unknown: NULL; else FALSE. */
+    private static function hasJson(string $a, string $y, ArrayOf $of, int $level): string
+    {
+        return "(SELECT CASE WHEN bool_or(t$level.r) THEN TRUE WHEN bool_or(t$level.r IS NULL) THEN NULL ELSE FALSE END"
+            . ' FROM (SELECT ' . self::equalJson("h$level.v", $y, $of->inner(), $level + 1) . " AS r FROM unnest(ARRAY(SELECT jsonb_array_elements($a))) AS h$level(v)) AS t$level)";
+    }
+
+    /**
+     * How jsonb arrays x and y compare, as the standard orders rows: -1, 0, 1 at the first elements that are
+     * not equal; NULL when one of those is NULL (or unknown, down in arrays of arrays); all equal up to the
+     * shorter — by their counts.
+     */
+    private static function compareJson(string $x, string $y, ArrayOf $of, int $level): string
+    {
+        $m = "m$level";
+        $e = "ce$level";
+        $f = "cf$level";
+
+        if ($of->nested()) {
+            $element = self::compareJson("$e.v", "$f.v", $of->inner(), $level + 1);
+        } else {
+            $type = self::element($of->elementType(), $of->element);
+            $p = "CAST($e.v #>> '{}' AS $type)";
+            $q = "CAST($f.v #>> '{}' AS $type)";
+            $element = "CASE WHEN $p IS NULL OR $q IS NULL THEN NULL WHEN $p < $q THEN -1 WHEN $p > $q THEN 1 ELSE 0 END";
+        }
+
+        return "(SELECT CASE WHEN jsonb_typeof($m.x) IS DISTINCT FROM 'array' OR jsonb_typeof($m.y) IS DISTINCT FROM 'array' THEN NULL"
+            . " ELSE (SELECT CASE WHEN count(*) = 0 THEN sign(jsonb_array_length($m.x) - jsonb_array_length($m.y)) ELSE (array_agg(d$level.c ORDER BY d$level.n))[1] END"
+            . " FROM (SELECT $e.n, $element AS c FROM unnest(ARRAY(SELECT jsonb_array_elements($m.x))) WITH ORDINALITY AS $e(v, n)"
+            . " CROSS JOIN LATERAL (SELECT $m.y -> CAST($e.n - 1 AS integer) AS v) AS $f WHERE $e.n <= jsonb_array_length($m.y)) AS d$level WHERE d$level.c IS DISTINCT FROM 0) END"
+            . " FROM (SELECT $x AS x, $y AS y) AS $m)";
+    }
+
+    /**
+     * What an array of arrays sorts by: an array of rows, each holding an inner array — PostgreSQL orders
+     * those as ours: element by element, the shorter first, NULL after all.
+     */
+    public static function sortKey(string $json, ArrayOf $of, int $level = 0): string
+    {
+        $inner = $of->inner();
+        $value = $inner->nested() ? self::sortKey("k$level.v", $inner, $level + 1) : self::fromJson("k$level.v", $inner);
+
+        return "(SELECT CASE WHEN jsonb_typeof(z$level.j) = 'array' THEN ARRAY(SELECT ROW($value) FROM unnest(ARRAY(SELECT jsonb_array_elements(z$level.j))) WITH ORDINALITY AS k$level(v, n) ORDER BY k$level.n) END"
+            . " FROM (SELECT $json AS j) AS z$level)";
+    }
+
+    /** CAST of an array of arrays: the leaves cast, the arrays kept — NULL ones too. */
+    public static function castJson(string $json, ArrayOf $from, ArrayOf $to, int $level = 0): string
+    {
+        $value = $from->inner()->nested()
+            ? self::castJson("x$level.v", $from->inner(), $to->inner(), $level + 1)
+            : self::toJson('CAST(' . self::fromJson("x$level.v", $from->inner()) . ' AS ' . self::type($to->inner()) . ')', $to->inner());
+        $array = "COALESCE((SELECT jsonb_agg($value ORDER BY x$level.n) FROM unnest(ARRAY(SELECT jsonb_array_elements(y$level.j))) WITH ORDINALITY AS x$level(v, n)), CAST('[]' AS jsonb))";
+
+        return "(SELECT CASE WHEN jsonb_typeof(y$level.j) = 'array' THEN $array END FROM (SELECT $json AS j) AS y$level)";
+    }
+
     /** x = y of jsonb arrays as the standard says: element by element, a NULL anywhere it decides — NULL. */
     private static function equalJson(string $x, string $y, ArrayOf $of, int $level): string
     {
@@ -380,8 +454,8 @@ final class PostgresArrays
         return "(SELECT CASE WHEN $p.x IS NULL OR $p.y IS NULL OR jsonb_typeof($p.x) = 'null' OR jsonb_typeof($p.y) = 'null' THEN NULL"
             . " WHEN jsonb_array_length($p.x) <> jsonb_array_length($p.y) THEN FALSE"
             . " ELSE (SELECT CASE WHEN bool_or(s$level.r IS FALSE) THEN FALSE WHEN bool_or(s$level.r IS NULL) THEN NULL ELSE TRUE END"
-            . " FROM (SELECT $elements AS r FROM jsonb_array_elements($p.x) WITH ORDINALITY AS e$level(v, n)"
-            . " JOIN jsonb_array_elements($p.y) WITH ORDINALITY AS f$level(v, n) ON e$level.n = f$level.n) AS s$level) END"
+            . " FROM (SELECT $elements AS r FROM unnest(ARRAY(SELECT jsonb_array_elements($p.x))) WITH ORDINALITY AS e$level(v, n)"
+            . " CROSS JOIN LATERAL (SELECT $p.y -> CAST(e$level.n - 1 AS integer) AS v) AS f$level) AS s$level) END"
             . " FROM (SELECT $x AS x, $y AS y) AS $p)";
     }
 
