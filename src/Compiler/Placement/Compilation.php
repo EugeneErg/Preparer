@@ -2232,6 +2232,10 @@ final class Compilation
             ));
         }
 
+        if (($type === null || $type->sqlType() === SqlType::Unknown) && self::isDate($value)) {
+            throw self::dateOfUnknown($column, 'written into', 'Column::timestampTz()->value($date) or Column::timestamp()->value($date)');
+        }
+
         $of = $type === null ? null : \EugeneErg\Preparer\Expression\ArrayOf::ofColumn($type);
 
         // a date into a column with a time zone: the same moment, its offset kept (docs/functions.md)
@@ -2530,10 +2534,48 @@ final class Compilation
         return $texts !== [] ? $texts : throw new LogicException('A search without text.');
     }
 
+    /** A date of PHP next to a column of unknown type: with a zone it is a moment, without — the time on its clock. */
+    private function checkDates(FunctionCall $call): void
+    {
+        $unknown = null;
+        $date = false;
+
+        foreach ($call->arguments->toArray() as $argument) {
+            if ($argument instanceof Field && $argument->source instanceof Table && $argument->type === SqlType::Unknown) {
+                $unknown = $argument;
+            }
+
+            $date = $date || self::isDate($argument);
+        }
+
+        if ($unknown !== null && $date) {
+            throw self::dateOfUnknown($unknown->name, 'compared with', "\$table->column('$unknown->name', Column::timestampTz()) or Column::timestamp()");
+        }
+    }
+
+    private static function isDate(Expression $value): bool
+    {
+        return $value instanceof Literal && $value->instant !== null && !$value->moment;
+    }
+
+    private static function dateOfUnknown(string $column, string $how, string $say): PlacementException
+    {
+        return new PlacementException(PlacementError::TypeUnknown, sprintf(
+            'A date is %s "%s", a column of unknown type: with a time zone it takes the moment, without — the time on the clock; say which: %s.',
+            $how,
+            $column,
+            $say,
+        ));
+    }
+
     private function renderFunction(Node $q, FunctionCall $call): string
     {
         $first = $call->arguments->toArray()[0] ?? null;
         $text = $first instanceof Literal && is_string($first->value) ? $first->value : null;
+
+        if ($call instanceof Operator || $call instanceof In || $call instanceof Call && in_array($call->fn, [Func::Same, Func::Nullif], true)) {
+            $this->checkDates($call);
+        }
 
         if ($call instanceof TypedValue) {
             throw new LogicException('Column::…->value(…) is a value to write: it stands alone in set() of INSERT or UPDATE. In conditions the column says its type: $table->column(\'at\', Column::point()).');

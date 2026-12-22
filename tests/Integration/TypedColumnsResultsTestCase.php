@@ -163,6 +163,36 @@ abstract class TypedColumnsResultsTestCase extends TestCase
         Sql::select("SELECT ST_X({$t}.at) AS v FROM {$t}");
     }
 
+    #[TestDox('a date of PHP and a column of unknown type: with a time zone or without is said, not guessed')]
+    public function testDates(): void
+    {
+        $t = new Table('u_places');
+        $date = new \DateTimeImmutable('2026-01-01 00:00:00+03');
+        $moment = $t->column('moment', Column::timestampTz());
+
+        foreach ([
+            'written into "moment"' => fn () => $this->db()->execute((new UpdateQuery($t))->set(['moment' => $date])),
+            'inserted' => fn () => $this->db()->execute((new InsertQuery($t))->set(['moment' => $date])),
+            'equals' => fn () => $this->read($t, $t->moment->equals($date)),
+            'greater' => fn () => $this->read($t, $t->moment->greater(Sql::value($date))),
+            'in' => fn () => $this->read($t, $t->moment->in($date)),
+            'between' => fn () => $this->read($t, $t->moment->between($date, $date)),
+            'same' => fn () => $this->read($t, $t->moment->same($date)),
+        ] as $name => $call) {
+            try {
+                $call();
+                self::fail($name);
+            } catch (PlacementException $e) {
+                self::assertStringContainsString('"moment", a column of unknown type', $e->getMessage(), $name);
+            }
+        }
+
+        self::assertSame(1, $this->db()->execute((new UpdateQuery($t))->set(['moment' => Column::timestampTz()->value($date->modify('+1 day'))])));
+        self::assertTrue($this->read($t, $moment->equals($date->modify('+1 day'))));
+        self::assertTrue($this->read($t, $moment->equals($date->modify('+1 day')->setTimezone(new \DateTimeZone('UTC')))));
+        self::assertNotNull($this->read($t, $t->moment->greater('2025-01-01 00:00:00'))); // a text is as written
+    }
+
     #[TestDox('a described table knows its columns: another type is an error, the same one is not')]
     public function testDescribed(): void
     {
