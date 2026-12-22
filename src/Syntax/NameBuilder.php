@@ -98,7 +98,7 @@ final class NameBuilder
         return $this->builder->calls->method($query, $this->tree->unquote($this->tree->token($parts[1], 'name')->value), $parts[1], $scope);
     }
 
-    public function property(object $object, string $name, Node $node): Expression
+    public function property(object $object, string $name, Node|Token $node): Expression
     {
         return match (true) {
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
@@ -135,7 +135,8 @@ final class NameBuilder
         $selected = $scope->reading ? $scope->selected[strtolower($names[0])] ?? null : null;
 
         if ($selected !== null) {
-            $own = $selected instanceof Field && strtolower($selected->name) === strtolower($names[0]);
+            $own = $selected instanceof Field && strtolower($selected->name) === strtolower($names[0])
+                || $selected === ($scope->common[strtolower($names[0])] ?? null)?->value;
 
             foreach ($own ? [] : $scope->sources as $source) {
                 if (($source instanceof Table && $source->getColumns() !== [] || $source instanceof View) && isset($source->{$names[0]})
@@ -147,10 +148,68 @@ final class NameBuilder
             return $selected;
         }
 
-        if (count($scope->sources) !== 1) {
-            throw $this->tree->error($node, sprintf('Column "%s" is ambiguous here: write source.%1$s.', $names[0]));
+        // the nearest query that has it, as in SQL; the names of a query around are read from inside
+        for ($at = $scope; $at !== null; $at = $at->parent) {
+            $found = $this->among($node, $names[0], $at->sources, $at->common);
+
+            if ($found !== null) {
+                return $found;
+            }
         }
 
-        return $this->property($scope->sources[0], $names[0], $node);
+        return count($scope->sources) === 1
+            ? $this->property($scope->sources[0], $names[0], $node) // says what it has not
+            : throw $this->tree->error($node, sprintf('No source here has a column "%s".', $names[0]));
+    }
+
+    /**
+     * The column that a name alone means among these sources: null when none has it, an error when it may be of two.
+     *
+     * @param list<Source> $sources
+     * @param array<string, CommonColumn> $common
+     */
+    public function among(Node|Token $at, string $name, array $sources, array $common): ?Expression
+    {
+        $one = $common[strtolower($name)] ?? null;
+        $rest = $one === null ? $sources : array_values(array_filter($sources, static fn (Source $s): bool => !in_array($s, $one->of, true)));
+        $has = array_values(array_filter($rest, fn (Source $s): bool => $this->has($s, $name) === true));
+        $may = array_values(array_filter($rest, fn (Source $s): bool => $this->has($s, $name) === null));
+
+        return match (true) {
+            count($has) + count($may) + ($one === null ? 0 : 1) > 1 => throw $this->tree->error($at, sprintf(
+                $may === [] ? 'Column "%s" is ambiguous here: write source.%1$s.' : 'Column "%s" is ambiguous here, not every table is described: write source.%1$s.',
+                $name,
+            )),
+            $one !== null => $one->value,
+            $has !== [], $may !== [] => $this->property($has[0] ?? $may[0], $name, $at),
+            default => null,
+        };
+    }
+
+    /** Whether the source has the column; null — a table that is not described may have any. */
+    public function has(Source $source, string $name): ?bool
+    {
+        $names = $this->known($source);
+
+        return $names === null ? null : in_array($name, $names, true);
+    }
+
+    /** @return list<string>|null the columns of the source, null when they are not known */
+    public function known(Source $source): ?array
+    {
+        $names = match (true) {
+            $source instanceof Table => array_keys($source->getColumns()),
+            $source instanceof View => array_keys($source->all()),
+            // (FROM orders o …) x: without a list its columns are those of its source
+            $source instanceof SelectQuery && $source->getSelect() === [] && count($source->getJoins()) === 1 => $this->known($source->getJoins()[0]->source) ?? [],
+            $source instanceof SelectQuery => array_keys($source->getSelect()),
+            $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
+            $source instanceof Values => $source->columns,
+            $source instanceof Union => array_keys($source->all()),
+            $source instanceof Unnest => $source->names,
+            default => [],
+        };
+
+        return $names === [] ? null : array_map(static fn (int|string $n): string => (string) $n, $names);
     }
 }

@@ -513,7 +513,10 @@ final class SqlGrammar
                     ),
                 ),
                 Peg::ref('source'),
-                Peg::optional(self::kw('on'), Peg::node('on', Peg::ref('expr'))),
+                Peg::optional(Peg::choice(
+                    Peg::seq(self::kw('on'), Peg::node('on', Peg::ref('expr'))),
+                    Peg::seq(self::kw('using'), Peg::node('common', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')'))),
+                )),
             ),
 
             // INSERT / UPDATE / DELETE

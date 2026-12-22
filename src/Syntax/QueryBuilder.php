@@ -15,13 +15,9 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\Join;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
-use EugeneErg\Preparer\Source\Unnest;
-use EugeneErg\Preparer\Source\Values;
-use EugeneErg\Preparer\Source\View;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 
@@ -378,9 +374,16 @@ final class QueryBuilder
                 throw $this->tree->error($item, 'SELECT * is of what FROM has, and there is no FROM.');
             }
 
+            // of USING: one column of both, before the others, as the standard has it
+            foreach ($of === null ? $scope->common : [] as $common) {
+                $result[] = [AbstractType::of($common->value), $common->name];
+            }
+
             foreach ($of === null ? $all : [$of] as $source) {
                 foreach ($this->allColumns($source, $item) as $column => $value) {
-                    $result[] = [$value, (string) $column];
+                    if ($of !== null || !in_array($source, ($scope->common[strtolower((string) $column)] ?? null)->of ?? [], true)) {
+                        $result[] = [$value, (string) $column];
+                    }
                 }
             }
         }
@@ -391,21 +394,17 @@ final class QueryBuilder
     /** @return array<string, AbstractType> */
     private function allColumns(Source $source, Node $at): array
     {
-        try {
-            $names = match (true) {
-                $source instanceof Table, $source instanceof View => array_keys($source->all()),
-                $source instanceof SelectQuery => array_keys($source->getSelect()),
-                $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
-                $source instanceof Values => $source->columns,
-                $source instanceof Union => array_keys($source->all()),
-                $source instanceof Unnest => $source->names,
-                default => [],
-            };
-        } catch (\InvalidArgumentException $e) {
-            throw $this->tree->error($at, $e->getMessage());
-        }
+        $names = $this->builder->names->known($source);
 
-        if ($names === []) {
+        if ($names === null) {
+            if ($source instanceof Table) {
+                try {
+                    $source->all(); // says how to describe it
+                } catch (\InvalidArgumentException $e) {
+                    throw $this->tree->error($at, $e->getMessage());
+                }
+            }
+
             throw $this->tree->error($at, 'What * stands for is not known here: name the columns.');
         }
 

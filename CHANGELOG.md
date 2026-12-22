@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`JOIN … USING (a, b)` in the string syntax**, as the standard has it: the name alone is then the one column of both sides (COALESCE of both in a FULL JOIN), `SELECT *` gives it once. A column without its source is allowed wherever it can only be of one of the described tables; otherwise it is ambiguous, an error (docs/syntax.md, §3а).
+
 - **Changed:** `Grant::$to` and `Revoke::$from` are `Grantees`, an immutable typed list of eugeneerg/collections that is never empty: a GRANT or REVOKE to no one fails when it is made, not when it is compiled. The constructors take a list as before, or `Grantees` (docs/access.md, §2).
 
 - **Arrays of arrays** (docs/arrays.md), the standard's `T ARRAY ARRAY`: `Column::array(Column::array(Column::integer(), max: 2))`, inner arrays of their own lengths, empty or NULL; jsonb with a CHECK in PostgreSQL, nested JSON schema in MySQL; read back from both schemas. `->at(1)->at(2)` / `a[1][2]`, `count()`, `maxCount()`, `trim()`, `concat()`, `with()` / `SET a[i] = ARRAY[…]`, `equals()` down to the leaves (NULL where a NULL decides), `Unnest`, `arrayAgg()`, `ARRAY[ARRAY[…], …]`, `T ARRAY[n] ARRAY` in strings. Not yet: CAST, has / contains / overlaps, `<` / `>`, ORDER BY (E15).
