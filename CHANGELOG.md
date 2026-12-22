@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: `FROM users NATURAL JOIN orders` read NATURAL as another name of `users` and joined every row with every row. NATURAL JOIN is refused with a hint to write USING, `JOIN LATERAL (…)` with a hint that LATERAL is not needed; both words need quotes to be names, as in the databases.
+- The typical queries of an application are a test on both databases (tests/Integration/TypicalQueriesResultsTestCase.php).
+
 - **`JOIN … USING (a, b)` in the string syntax**, as the standard has it: the name alone is then the one column of both sides (COALESCE of both in a FULL JOIN), `SELECT *` gives it once. A column without its source is allowed wherever it can only be of one of the described tables; otherwise it is ambiguous, an error (docs/syntax.md, §3а).
 
 - **Changed:** `Grant::$to` and `Revoke::$from` are `Grantees`, an immutable typed list of eugeneerg/collections that is never empty: a GRANT or REVOKE to no one fails when it is made, not when it is compiled. The constructors take a list as before, or `Grantees` (docs/access.md, §2).

@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral';
 
     private static ?Grammar $statement = null;
 
@@ -480,6 +480,7 @@ final class SqlGrammar
             ),
             'source' => Peg::node(
                 'source',
+                Peg::optional(self::ws(Peg::token('lateral', self::kw('lateral')))), // refused: every subquery is
                 Peg::choice(
                     // UNNEST(a, b) [WITH ORDINALITY] AS u(x, y[, n]) of the standard
                     Peg::node(
@@ -502,6 +503,7 @@ final class SqlGrammar
             ),
             'join' => Peg::node(
                 'join',
+                Peg::optional(self::ws(Peg::token('natural', self::kw('natural')))), // refused with USING
                 Peg::choice(
                     Peg::token('type', self::sym(','), 'cross'),
                     // CORRELATE orders o ON …: ours — the rows of each row (docs/syntax.md)

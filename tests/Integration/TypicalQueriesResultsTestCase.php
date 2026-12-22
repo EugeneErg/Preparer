@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestDox;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The queries an application usually makes, written as strings over tables that are not described: the same rows
+ * in both databases. The rows are compared sorted, as strings.
+ */
+abstract class TypicalQueriesResultsTestCase extends TestCase
+{
+    private ?PDO $pdo = null;
+
+    abstract protected static function connect(): ?PDO;
+
+    /** A clean place for the tables of this test. */
+    abstract protected static function prepare(PDO $pdo): void;
+
+    protected function setUp(): void
+    {
+        $this->pdo = static::connect();
+
+        if ($this->pdo === null) {
+            self::markTestSkipped('No database configured for ' . static::class . '.');
+        }
+
+        $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        static::prepare($this->pdo);
+
+        foreach ([
+            'DROP TABLE IF EXISTS orders',
+            'DROP TABLE IF EXISTS users',
+            'CREATE TABLE users (id int PRIMARY KEY, name varchar(20))',
+            'CREATE TABLE orders (id int PRIMARY KEY, user_id int, total int)',
+            "INSERT INTO users VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+            'INSERT INTO orders VALUES (1, 1, 10), (2, 1, 20), (3, 2, 5)',
+        ] as $sql) {
+            $this->pdo->exec($sql);
+        }
+    }
+
+    /** @param list<list<string|null>> $rows */
+    #[DataProvider('selects')]
+    #[TestDox('Read: $_dataName')]
+    public function testSelect(string $sql, array $rows): void
+    {
+        self::assertSame($rows, self::sorted($this->db()->fetchAll(Sql::statement($sql)))); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+    }
+
+    /** @param list<list<string|null>> $rows of the table after it */
+    #[DataProvider('changes')]
+    #[TestDox('Change: $_dataName')]
+    public function testChange(string $sql, array $rows): void
+    {
+        $this->db()->execute(Sql::statement($sql)); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+        self::assertSame($rows, $this->table(str_contains($sql, 'INTO users') ? 'users' : 'orders'));
+    }
+
+    #[TestDox('What needs the columns of a table: * and an upsert in MySQL')]
+    public function testDescribed(): void
+    {
+        $users = new Table('users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()]);
+        self::assertSame([['1', 'a'], ['2', 'b'], ['3', 'c']], self::sorted($this->db()->fetchAll(Sql::select("SELECT * FROM {$users}"))));
+        $this->db()->execute(Sql::insert("INSERT INTO {$users} (id, name) VALUES (1, 'z') ON CONFLICT (id) DO UPDATE SET name = excluded.name"));
+        self::assertSame([['1', 'z'], ['2', 'b'], ['3', 'c']], $this->table('users'));
+    }
+
+    #[DataProvider('refused')]
+    #[TestDox('Refused, with what to write: $_dataName')]
+    public function testRefused(string $sql, string $hint): void
+    {
+        $this->expectException(SyntaxException::class);
+        $this->expectExceptionMessage($hint);
+        Sql::statement($sql); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+    }
+
+    /** @return iterable<string, array{string, list<list<string|null>>}> */
+    public static function selects(): iterable
+    {
+        yield 'join+group+having' => ['SELECT u.name, COUNT(*) AS n FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.name HAVING COUNT(*) > 1 ORDER BY n DESC LIMIT 5 OFFSET 0', [['a', '2']]];
+        yield 'left join null' => ['SELECT u.name FROM users u LEFT JOIN orders o ON o.user_id = u.id WHERE o.id IS NULL', [['c']]];
+        yield 'right join' => ['SELECT u.name, o.id FROM orders o RIGHT JOIN users u ON o.user_id = u.id', [['a', '1'], ['a', '2'], ['b', '3'], ['c', null]]];
+        yield 'full join' => ['SELECT u.name, o.id FROM orders o FULL JOIN users u ON o.user_id = u.id', [['a', '1'], ['a', '2'], ['b', '3'], ['c', null]]];
+        yield 'join using' => ['SELECT u.name FROM users u JOIN orders o USING (id)', [['a'], ['b'], ['c']]];
+        yield 'comma from' => ['SELECT u.name FROM users u, orders o WHERE o.user_id = u.id', [['a'], ['a'], ['b']]];
+        yield 'distinct' => ['SELECT DISTINCT user_id FROM orders', [['1'], ['2']]];
+        yield 'distinct on' => ['SELECT DISTINCT ON (user_id) id, total FROM orders ORDER BY user_id, total DESC', [['2', '20'], ['3', '5']]];
+        yield 'count distinct' => ['SELECT COUNT(DISTINCT user_id) AS c FROM orders', [['2']]];
+        yield 'in subquery' => ['SELECT name FROM users WHERE id IN (SELECT user_id FROM orders)', [['a'], ['b']]];
+        yield 'not exists' => ['SELECT u.name FROM users u WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)', [['c']]];
+        yield 'scalar subquery' => ['SELECT u.name, (SELECT MAX(o.total) FROM orders o WHERE o.user_id = u.id) AS m FROM users u', [['a', '20'], ['b', '5'], ['c', null]]];
+        yield 'row in list' => ['SELECT id FROM orders WHERE (user_id, total) IN ((1, 10), (2, 5))', [['1'], ['3']]];
+        yield 'row in subq' => ['SELECT id FROM orders WHERE (user_id, total) IN (SELECT user_id, MAX(total) FROM orders GROUP BY user_id)', [['2'], ['3']]];
+        yield 'row compare' => ['SELECT id FROM orders WHERE (user_id, id) > (1, 1)', [['2'], ['3']]];
+        yield 'union' => ['SELECT id FROM users UNION SELECT user_id FROM orders', [['1'], ['2'], ['3']]];
+        yield 'union all order' => ['SELECT id FROM users UNION ALL SELECT id FROM orders ORDER BY id LIMIT 3', [['1'], ['1'], ['2']]];
+        yield 'intersect' => ['SELECT id FROM users INTERSECT SELECT id FROM orders', [['1'], ['2'], ['3']]];
+        yield 'except' => ['SELECT id FROM users EXCEPT SELECT user_id FROM orders', [['3']]];
+        yield 'from union' => ['SELECT x.id FROM (SELECT id FROM users UNION ALL SELECT id FROM orders) x', [['1'], ['1'], ['2'], ['2'], ['3'], ['3']]];
+        yield 'cte' => ['WITH t AS (SELECT user_id, SUM(total) AS s FROM orders GROUP BY user_id) SELECT u.name, t.s FROM users u JOIN t ON t.user_id = u.id', [['a', '30'], ['b', '5']]];
+        yield 'recursive' => ['WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n', [['1'], ['2'], ['3']]];
+        yield 'window' => ['SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY total DESC) AS r, SUM(total) OVER (PARTITION BY user_id) AS s FROM orders', [['1', '2', '30'], ['2', '1', '30'], ['3', '1', '5']]];
+        yield 'filter' => ['SELECT COUNT(*) FILTER (WHERE total > 5) AS c FROM orders', [['2']]];
+        yield 'case' => ["SELECT CASE WHEN total > 5 THEN 'a' ELSE 'b' END AS k FROM orders", [['a'], ['a'], ['b']]];
+        yield 'simple case' => ["SELECT CASE user_id WHEN 1 THEN 'a' ELSE 'b' END AS k FROM orders", [['a'], ['a'], ['b']]];
+        yield 'order by ordinal' => ['SELECT name FROM users ORDER BY 1', [['a'], ['b'], ['c']]];
+        yield 'group ordinal' => ['SELECT name, COUNT(*) AS c FROM users GROUP BY 1', [['a', '1'], ['b', '1'], ['c', '1']]];
+        yield 'group by alias' => ['SELECT LOWER(name) AS l, COUNT(*) AS c FROM users GROUP BY l', [['a', '1'], ['b', '1'], ['c', '1']]];
+        yield 'fetch first' => ['SELECT id FROM orders ORDER BY id FETCH FIRST 2 ROWS ONLY', [['1'], ['2']]];
+        yield 'no from' => ['SELECT 1 + 1 AS x', [['2']]];
+        yield 'like escape' => ["SELECT name FROM users WHERE name LIKE 'a!%' ESCAPE '!'", []];
+        yield 'between' => ['SELECT id FROM orders WHERE total BETWEEN 1 AND 10', [['1'], ['3']]];
+        yield 'is distinct' => ['SELECT id FROM orders WHERE total IS DISTINCT FROM 5', [['1'], ['2']]];
+        yield 'grouping sets' => ['SELECT user_id, SUM(total) AS s FROM orders GROUP BY ROLLUP (user_id)', [[null, '35'], ['1', '30'], ['2', '5']]];
+        yield 'for update' => ['SELECT id FROM orders WHERE id = 1 FOR UPDATE SKIP LOCKED', [['1']]];
+        yield 'any row of a subquery' => ['SELECT u.name FROM users u WHERE (SELECT o.user_id FROM orders o).some(o.user_id = u.id)', [['a'], ['b']]];
+        yield 'the last order of each user' => ['SELECT u.name, x.total FROM users u JOIN (SELECT o.total FROM orders o WHERE o.user_id = u.id ORDER BY o.total DESC LIMIT 1) x', [['a', '20'], ['b', '5']]];
+        yield 'correlate' => ['SELECT u.name, o.count() n, o.sum(o.total) s FROM users u CORRELATE orders o ON o.user_id = u.id', [['a', '2', '30'], ['b', '1', '5'], ['c', '0', null]]];
+    }
+
+    /** @return iterable<string, array{string, list<list<string|null>>}> */
+    public static function changes(): iterable
+    {
+        yield 'insert select' => ['INSERT INTO users (id, name) SELECT id + 100, name FROM users', [['1', 'a'], ['2', 'b'], ['3', 'c'], ['101', 'a'], ['102', 'b'], ['103', 'c']]];
+        yield 'insert multi' => ["INSERT INTO users (id, name) VALUES (50, 'x'), (51, 'y')", [['1', 'a'], ['2', 'b'], ['3', 'c'], ['50', 'x'], ['51', 'y']]];
+        yield 'insert default' => ['INSERT INTO users (id, name) VALUES (60, DEFAULT)', [['1', 'a'], ['2', 'b'], ['3', 'c'], ['60', null]]];
+        yield 'update join' => ["UPDATE orders SET total = 0 FROM users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20'], ['3', '2', '0']]];
+        yield 'update subq' => ['UPDATE orders SET total = (SELECT MAX(id) FROM users) WHERE id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
+        yield 'delete using' => ["DELETE FROM orders USING users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20']]];
+        yield 'delete in' => ["DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE name = 'b')", [['1', '1', '10'], ['2', '1', '20']]];
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function refused(): iterable
+    {
+        yield 'natural join' => ['SELECT u.name FROM users u NATURAL JOIN orders o', 'write JOIN x USING (id)'];
+        yield 'natural join without another name' => ['SELECT orders.total FROM users NATURAL LEFT JOIN orders', 'write JOIN x USING (id)'];
+        yield 'lateral' => ['SELECT u.name, x.total FROM users u JOIN LATERAL (SELECT o.total FROM orders o WHERE o.user_id = u.id LIMIT 1) x ON TRUE', 'LATERAL is not needed'];
+        yield 'any' => ['SELECT name FROM users WHERE id = ANY (SELECT user_id FROM orders)', '.some(x = col)'];
+        yield 'all' => ['SELECT id FROM orders WHERE total >= ALL (SELECT total FROM orders)', '.every(x < col)'];
+        yield '* of a table that is not described' => ['SELECT * FROM users', 'name the columns, or describe it'];
+    }
+
+    /** @return list<list<string|null>> */
+    private function table(string $name): array
+    {
+        /** @var list<array<string, mixed>> $rows */
+        $rows = ($this->pdo?->query('SELECT * FROM ' . $name) ?: throw new \LogicException('No connection.'))->fetchAll(PDO::FETCH_ASSOC);
+
+        return self::sorted($rows);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @return list<list<string|null>>
+     */
+    private static function sorted(array $rows): array
+    {
+        $result = array_map(
+            static fn (array $row): array => array_map(static fn (mixed $v): ?string => is_scalar($v) ? (string) $v : null, array_values($row)),
+            $rows,
+        );
+        sort($result);
+
+        return $result;
+    }
+
+    private function db(): Connection
+    {
+        return new Connection($this->pdo ?? throw new \LogicException('No connection.'));
+    }
+}
