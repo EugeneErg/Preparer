@@ -150,7 +150,7 @@ abstract readonly class AbstractType
             SqlType::Inet => new InetType($expression),
             SqlType::Set => new SetType($expression),
             SqlType::TextVector => new TextVectorType($expression),
-            SqlType::Geometry => new GeometryType($expression),
+            SqlType::Geometry, SqlType::Point => new GeometryType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

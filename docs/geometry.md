@@ -3,7 +3,8 @@
 Решено 2026-12-21. Стандарт — SQL/MM Part 3 Spatial (ISO/IEC 13249-3), он же OGC Simple Features: фигуры
 `POINT`, `LINESTRING`, `POLYGON`, `MULTI…`, `GEOMETRYCOLLECTION` и функции `ST_…`. MySQL 8 его реализует;
 PostgreSQL — через расширение **PostGIS** (ставится отдельно, как `citext`: `CREATE EXTENSION postgis`).
-Свои типы ядра PostgreSQL (`point`, `box`, `circle`, `polygon`, `path`, `lseg`, `line`) — отдельный шаг (Т1).
+Точка на плоскости хранится в родном `point` PostgreSQL, без PostGIS (Т2, docs/ddl.md). Остальные типы ядра
+(`box`, `circle`, `polygon`, `path`, `lseg`, `line`) — следующие шаги.
 
 ## 1. Колонка и значение
 
@@ -22,6 +23,7 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 | | PostgreSQL (PostGIS) | MySQL |
 |---|---|---|
 | `geometry('Point', 4326)` | `geometry(Point, 4326)` + CHECK границ Земли | `POINT SRID 4326` |
+| `geometry('Point', 0)`, строкой `point` | `point` — без PostGIS | `POINT SRID 0` |
 | `geometry()` | `geometry` | `GEOMETRY` |
 | индекс `spatial: true` | `USING gist (col)` | `SPATIAL`, колонка `NOT NULL` (иначе E15) |
 | значение туда | `ST_GeomFromWKB(…, srid)` | `ST_GeomFromWKB(…, srid, 'axis-order=long-lat')` |
@@ -39,10 +41,21 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 - **`=`** — та же фигура: точка в точку, в том же порядке, в той же системе координат (в обеих базах).
 - **Порядка у фигур нет**: PostGIS сортирует по рамкам, MySQL по байтам — `ORDER BY` фигуры — E15.
   Сортируйте по мере: координате, площади, расстоянию (функции — следующий шаг).
-- Строкой — `geometry(Point, 4326)`, запись PostGIS. `point`, `polygon` строкой — это типы ядра PostgreSQL,
-  не наши фигуры.
+- Строкой — `geometry(Point, 4326)`, запись PostGIS; точка на плоскости — `point`.
 - Из схемы читаются фигура, SRID и индекс; колонка `geography` PostGIS читается как фигура (в запросах —
   `geometry`).
+
+### Точка на плоскости
+
+`geometry('Point', 0)` — `point` PostgreSQL. В запросе это её точный текст `(1,2)`, поэтому работают `=`, `IN`,
+`GROUP BY`, `DISTINCT`, которых у `point` нет. Функции — операторами ядра (`<->`, координаты), PostGIS не нужен;
+`withinDistance()` — по GiST самой колонки (`at <@ circle(…)`, затем точное расстояние: у круга допуск 0.000001).
+
+- С другой фигурой (полигон содержит точку, колонка `geometry()`) — обе как фигуры стандарта, тут PostGIS нужен.
+- В колонку пишется только точка в SRID 0; другая фигура или SRID — ошибка, как в MySQL.
+- `geometry('Point')` без SRID — точка в любой системе координат: это PostGIS, не `point`.
+- Колонка PostGIS `geometry(Point)` из существующей базы читается именно так, без SRID.
+- `COALESCE`, `CASE`, `UNION` точки на плоскости с фигурой PostGIS — ошибка базы: это разные типы.
 
 ## 2. Функции
 
@@ -59,7 +72,7 @@ SELECT ST_Distance(at, ST_GeomFromText('POINT(30.3 59.94)', 4326)) FROM places
 |---|---|---|---|
 | `distance()` | `ST_Distance` | в единицах плоскости | метры по эллипсоиду |
 | `sphereDistance()` | `ST_DistanceSphere` (PostGIS) | E15 | метры по шару R = 6 371 008.7714 м, только точки (MySQL) |
-| `area()`, `length()` | `ST_Area`, `ST_Length` | в единицах плоскости | м², м |
+| `area()`, `length()` | `ST_Area`, `ST_Length` | в единицах плоскости; 0, если площади (длины) нет; коллекция в MySQL — ошибка | м², м |
 | `contains()`, `within()` | `ST_Contains`, `ST_Within` | | края — по Земле |
 | `intersects()` | `ST_Intersects` | | края — по Земле |
 | `withinDistance($p, 20000)` | `ST_DWithin(at, p, 20000)` (PostGIS) | в единицах плоскости | не дальше N метров; вторая фигура — точка (MySQL) |

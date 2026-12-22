@@ -220,7 +220,7 @@ final class Sql
             SqlType::Json => new JsonType($param),
             SqlType::Set => throw new \InvalidArgumentException('A set is not a parameter: its values are a list, of a column (docs/set.md).'),
             SqlType::TextVector => throw new \InvalidArgumentException('A text vector is not a parameter: the database makes it from text (docs/search.md).'),
-            SqlType::Geometry => throw new \InvalidArgumentException('A figure is no parameter: a Geometry value, GeometryType::value() (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point => throw new \InvalidArgumentException('A figure is no parameter: a Geometry value, GeometryType::value() (docs/geometry.md).'),
             // an address is given as text and checked by the database (docs/inet.md)
             SqlType::Inet => new \EugeneErg\Preparer\Type\InetType(new Call(Func::Cast, SqlType::Inet, SqlType::Inet->value, $param)),
             SqlType::Months => new \EugeneErg\Preparer\Type\MonthsType($param),

@@ -392,7 +392,8 @@ final readonly class ColumnType
     /**
      * A figure of SQL/MM Spatial (docs/geometry.md): $shape one of Geometry::TYPES ('Point', 'Polygon'…),
      * null for any; $srid its coordinate system — 4326 the Earth in longitude and latitude, 0 a plane —
-     * null for any. PostgreSQL: PostGIS's geometry(Point, 4326), the extension installed; MySQL: POINT SRID 4326.
+     * null for any. PostgreSQL: PostGIS's geometry(Point, 4326), the extension installed — but ('Point', 0),
+     * a point of a plane, is its own point, without PostGIS (docs/ddl.md, Т2); MySQL: POINT SRID 4326.
      */
     public static function geometry(?string $shape = null, ?int $srid = null, bool $geography = false): self
     {
@@ -405,6 +406,12 @@ final readonly class ColumnType
         }
 
         return new self(TypeKind::Geometry, shape: $shape, srid: $srid, geography: $geography);
+    }
+
+    /** A point of a plane, geometry('Point', 0): PostgreSQL's own point (docs/ddl.md, Т2). */
+    public function planePoint(): bool
+    {
+        return $this->kind === TypeKind::Geometry && $this->shape === 'Point' && $this->srid === 0 && !$this->geography;
     }
 
     /** A network (docs/inet.md): an address whose bits past the mask are zero — PostgreSQL's cidr. */
@@ -488,7 +495,7 @@ final readonly class ColumnType
             TypeKind::Inet, TypeKind::Cidr => SqlType::Inet,
             TypeKind::Set => SqlType::Set,
             TypeKind::TextVector => SqlType::TextVector,
-            TypeKind::Geometry => SqlType::Geometry,
+            TypeKind::Geometry => $this->planePoint() ? SqlType::Point : SqlType::Geometry,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,

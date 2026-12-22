@@ -73,6 +73,7 @@ final class PostgresDialect implements Dialect
             SqlType::Set => 'bigint', // its bits in queries (docs/set.md)
             SqlType::TextVector => 'tsvector',
             SqlType::Geometry => 'geometry',
+            SqlType::Point => 'text', // its text in queries: point has no = nor GROUP BY of its own (docs/geometry.md)
             SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
     }
@@ -220,8 +221,8 @@ final class PostgresDialect implements Dialect
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
             TypeKind::TextVector => 'tsvector',
-            // PostGIS: geometry(Point, 4326); geography only as read from a database
-            TypeKind::Geometry => ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
+            // a point of a plane: PostgreSQL's own (Т2); else PostGIS: geometry(Point, 4326); geography only as read
+            TypeKind::Geometry => $type->planePoint() ? 'point' : ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
                 : '(' . ($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
             // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
             TypeKind::Enum => self::nativeEnum($type) ? $this->enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
@@ -335,6 +336,11 @@ final class PostgresDialect implements Dialect
     private function geo(Func $fn, ?string $option, array $args): string
     {
         [$a, $b] = array_pad($args, 2, 'NULL');
+
+        if ($option === 'points') {
+            return self::pointCall($fn, $a, $b, $args[2] ?? 'NULL');
+        }
+
         $g = static fn (string $x): string => "CAST($x AS geography)";
         $earth = match ($fn) {
             Func::GeoDistance => "ST_Distance({$g($a)}, {$g($b)})",
@@ -367,6 +373,32 @@ final class PostgresDialect implements Dialect
             $earth === null || $option === 'plane' => $plane ?? throw new PlacementException(PlacementError::FeatureNotSupported, 'sphereDistance() is on the Earth: SRID 4326 (docs/geometry.md).'),
             $option === 'earth' || $plane === null => $earth,
             default => "CASE WHEN ST_SRID($a) = 4326 THEN $earth ELSE $plane END",
+        };
+    }
+
+    /** A point of a plane, text in queries, as point: a column as it is, for its index to serve. */
+    private static function point(string $sql): string
+    {
+        return preg_match('/^CAST\(((?:"(?:[^"]|"")+"\.)?"(?:[^"]|"")+") AS text\)$/', $sql, $m) === 1 ? $m[1] : "CAST($sql AS point)";
+    }
+
+    /** A function of points of a plane, by PostgreSQL's own point, as the standard says it (docs/ddl.md, Т2). */
+    private static function pointCall(Func $fn, string $a, string $b, string $distance): string
+    {
+        [$p, $q] = [self::point($a), self::point($b)];
+        $of = static fn (string $value): string => "CASE WHEN $a IS NOT NULL THEN $value END";
+
+        return match ($fn) {
+            Func::GeoDistance => "($p <-> $q)",
+            // the circle is for a GiST index of the column, a hair wider (its tolerance); the distance decides
+            Func::GeoWithinDistance => "($p <@ circle($q, CAST($distance AS double precision)) AND ($p <-> $q) <= $distance)",
+            Func::GeoContains, Func::GeoIntersects => "(($p)[0] = ($q)[0] AND ($p)[1] = ($q)[1])",
+            Func::GeoX => "($p)[0]",
+            Func::GeoY => "($p)[1]",
+            Func::GeoArea, Func::GeoLength => $of('CAST(0 AS double precision)'),
+            Func::GeoSrid => $of('0'),
+            Func::GeoSphereDistance => throw new PlacementException(PlacementError::FeatureNotSupported, 'sphereDistance() is on the Earth: SRID 4326 (docs/geometry.md).'),
+            default => throw new \LogicException('Not a function of figures: ' . $fn->value),
         };
     }
 
@@ -428,7 +460,7 @@ final class PostgresDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
             // geography read as the geometry of queries (docs/geometry.md)
-            TypeKind::Geometry => $type->geography ? "CAST($sql AS geometry)" : $sql,
+            TypeKind::Geometry => $type->planePoint() ? "CAST($sql AS text)" : ($type->geography ? "CAST($sql AS geometry)" : $sql),
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
             // an interval is a number in queries, as in MySQL: months, microseconds
             TypeKind::Months => "CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS integer)",
@@ -471,7 +503,7 @@ final class PostgresDialect implements Dialect
 
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
-            TypeKind::Geometry => $type->geography ? "CAST($sql AS geography)" : $sql,
+            TypeKind::Geometry => $type->planePoint() ? self::point($sql) : ($type->geography ? "CAST($sql AS geography)" : $sql),
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
@@ -730,9 +762,14 @@ final class PostgresDialect implements Dialect
             // the option is 'i' or 'c' (case), for a replacement followed by the replacement in our $1 syntax
             Func::RegexMatch => '(' . $a . ($option === 'i' ? ' ~* ' : ' ~ ') . $b . ')',
             Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",
-            // SUBSTRING … FROM gives the first group: the whole pattern is made that group
             // a figure from its WKB, x before y (docs/geometry.md)
+            Func::PointValue => "CAST(point(CAST($a AS double precision), CAST($b AS double precision)) AS text)",
+            Func::PointToGeometry => 'CAST(' . self::point($a) . ' AS geometry)',
+            // point has no SRID: a figure of another is refused, as MySQL's POINT SRID 0 does; no point — PostGIS refuses
+            Func::GeometryToPoint => "CAST(CASE WHEN ST_SRID($a) <> 0 THEN CAST(CAST('not in SRID 0: ' || ST_AsEWKT($a) AS integer) AS text)"
+                . " ELSE CAST(CAST($a AS point) AS text) END AS text)",
             Func::GeometryValue => "ST_GeomFromWKB(decode($a, 'hex'), CAST($b AS integer))",
+            // SUBSTRING … FROM gives the first group: the whole pattern is made that group
             Func::RegexSubstr => "SUBSTRING($a FROM " . ($option === 'i' ? "'(?i)(' || " : "'(' || ") . "$b || ')')",
             Func::Cast => ($types[0] ?? null) === SqlType::DateTime && $option === SqlType::String->value
                 ? "TO_CHAR($a, 'YYYY-MM-DD HH24:MI:SS')" // Y-m-d H:i:s whatever fractions the column keeps

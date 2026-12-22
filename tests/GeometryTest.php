@@ -89,4 +89,20 @@ final class GeometryTest extends TestCase
         self::assertStringContainsString('CASE WHEN ST_SRID("t1"."shape") = 4326 THEN ST_Area(CAST("t1"."shape" AS geography)) ELSE ST_Area("t1"."shape") END', $pg);
         self::assertStringContainsString('ST_X(ST_SRID(`t1`.`at`, 0))', (new MySqlCompiler())->compile((new \EugeneErg\Preparer\Query\SelectQuery())->from($t)->select(['x' => $at->x()]))->sql);
     }
+
+    #[TestDox('point in the string is geometry(\'Point\', 0): PostgreSQL\'s own point; = by its text, its functions without PostGIS')]
+    public function testPlanePoint(): void
+    {
+        $create = Sql::statement('CREATE TABLE v (at point NOT NULL)');
+        self::assertInstanceOf(\EugeneErg\Preparer\Ddl\CreateTable::class, $create);
+        self::assertSame('CREATE TABLE "v" ("at" point NOT NULL)', (new PostgresCompiler())->compile($create)->sql);
+        self::assertSame('CREATE TABLE `v` (`at` POINT SRID 0 NOT NULL)', (new MySqlCompiler())->compile($create)->sql);
+
+        $t = $create->table;
+        $sql = (new PostgresCompiler())->compile(Sql::select("SELECT ST_X(at) AS x FROM {$t} WHERE at = ST_GeomFromText('POINT(1 2)') AND ST_DWithin(at, ST_GeomFromText('POINT(1 2)'), 5)"))->sql;
+        self::assertStringNotContainsString('ST_', $sql);
+        self::assertStringContainsString('CAST("t1"."at" AS text) = CAST(point(', $sql);
+        self::assertStringContainsString('"t1"."at" <@ circle(', $sql, 'the column itself, for its index');
+        self::assertSame('POINT(0.30000000000000004 1)', Geometry::fromDatabase('(0.30000000000000004,1)')->wkt());
+    }
 }
