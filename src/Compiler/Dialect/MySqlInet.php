@@ -85,10 +85,12 @@ final class MySqlInet
     public static function write(string $text, bool $cidr, Closure $fail): string
     {
         $bytes = 'CONCAT(w.a, CHAR(w.m USING binary))';
+        // a string of the program may have no mask: it is all of the address then
+        $mask = "CASE WHEN INSTR(v.t, '/') > 0 THEN " . self::mask('v.t') . ' ELSE LENGTH(' . self::address('v.t') . ') * 8 END';
 
         return '(SELECT CASE WHEN w.t IS NULL THEN NULL' . ($cidr ? ' WHEN w.a <> ' . self::network('w.a', 'w.m') . ' THEN '
             . $fail("CONCAT('invalid cidr value: \"', w.t, '\" has bits set to right of mask')", 'BINARY') : '')
-            . " ELSE $bytes END FROM (SELECT v.t, " . self::address('v.t') . ' AS a, ' . self::mask('v.t') . " AS m FROM (SELECT (SELECT $text) AS t) AS v) AS w)";
+            . " ELSE $bytes END FROM (SELECT v.t, " . self::address('v.t') . ' AS a, ' . $mask . " AS m FROM (SELECT (SELECT $text) AS t) AS v) AS w)";
     }
 
     /** The address's bytes as a number: up to 2^128, as DECIMAL; two halves of 64 bits for IPv6. */
