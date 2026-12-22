@@ -104,7 +104,9 @@ final class NameBuilder
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
             $object instanceof Unnest => ($object->column($name) ?? throw $this->tree->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
             $object instanceof Union => ($object->all()[$name] ?? throw $this->tree->error($node, sprintf('The union selects no "%s".', $name)))->expression,
-            $object instanceof Values => new Field($object, $name, SqlType::Unknown),
+            $object instanceof Values => in_array($name, $object->columns, true)
+                ? new Field($object, $name, $object->typical($name)?->sqlType() ?? SqlType::Unknown)
+                : throw $this->tree->error($node, sprintf('The rows have no column "%s".', $name)),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
             // A second reading of a query (WITH read twice): its own column, not the first reading's sources.
             $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() => new Field(

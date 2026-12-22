@@ -521,6 +521,12 @@ final class PostgresWriter extends Writer
         return 'CAST(' . $sql . ' AS ' . ($type === SqlType::Integer ? 'bigint' : 'numeric') . ')';
     }
 
+    protected function rowCell(string $sql, SqlType $type): string
+    {
+        // any whole number PHP has, not only what 4 bytes hold
+        return $type === SqlType::Integer ? 'CAST(' . $sql . ' AS bigint)' : parent::rowCell($sql, $type);
+    }
+
     protected function typedValue(string $sql, SqlType $type): string
     {
         return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;

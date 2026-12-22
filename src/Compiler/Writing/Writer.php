@@ -320,7 +320,13 @@ abstract class Writer
 
         if ($source instanceof Plain\Rows) {
             [$rows, $columns] = $this->values(
-                array_map(fn (array $row, int $i): array => array_map(fn (Plain\Value $cell): string => $i === 0 ? $this->typedCell($cell) : $this->value($cell), $row), $source->rows, array_keys($source->rows)),
+                array_map(
+                    fn (array $row, int $i): array => $i === 0
+                        ? array_map(fn (Plain\Value $cell, ?Expression $typical): string => $this->typedCell($cell, $typical), $row, $source->typical)
+                        : array_map(fn (Plain\Value $cell): string => $this->value($cell), $row),
+                    $source->rows,
+                    array_keys($source->rows),
+                ),
                 $source->columns,
             );
 
@@ -363,14 +369,16 @@ abstract class Writer
             : $this->compared($union->operator, $union->distinct, $parts, array_map(fn ($c): string => $this->spelling->quote((string) $c), array_keys($union->columns)), fn (): string => $this->alias());
     }
 
-    private function typedCell(Plain\Value $cell): string
+    private function typedCell(Plain\Value $cell, ?Expression $typical): string
     {
-        $type = $cell->of->sqlType();
+        $type = $typical?->sqlType() ?? SqlType::Unknown;
         $sql = $this->value($cell);
 
-        return $type === SqlType::Unknown ? $sql : 'CAST(' . $sql . ' AS ' . ($type === SqlType::Array
-            ? $this->arrayType(ArrayOf::of($cell->of) ?? throw new LogicException('An array of unknown elements in Values.'))
-            : $this->castType($type)) . ')';
+        return match (true) {
+            $typical === null, $type === SqlType::Unknown => $sql,
+            $type === SqlType::Array => 'CAST(' . $sql . ' AS ' . $this->arrayType(ArrayOf::of($typical) ?? throw new LogicException('An array of unknown elements in Values.')) . ')',
+            default => $this->rowCell($sql, $type),
+        };
     }
 
     /**
@@ -1116,6 +1124,12 @@ abstract class Writer
 
     /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
     abstract protected function moment(string $sql): string;
+
+    /** A cell of the first row of VALUES: it gives its column the type. */
+    protected function rowCell(string $sql, SqlType $type): string
+    {
+        return 'CAST(' . $sql . ' AS ' . $this->castType($type) . ')';
+    }
 
     /** A bare value (a parameter) where a function needs its type: PostgreSQL cannot resolve EXTRACT(YEAR FROM $1). */
     abstract protected function typedValue(string $sql, SqlType $type): string;

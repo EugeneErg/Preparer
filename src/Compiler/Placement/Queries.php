@@ -184,7 +184,7 @@ final class Queries
                 $this->unwinding->values->all($node->parent ?? throw new LogicException('UNNEST at the root.'), $source->arrays),
             ),
             $source instanceof Recursive => $this->unwinding->entries->recursive($source),
-            $source instanceof Values => new Plain\Rows(array_map(fn (array $row): array => array_map(fn (mixed $cell): Plain\Value => $this->cell($cell), array_values($row)), $source->rows), $source->columns),
+            $source instanceof Values => new Plain\Rows(array_map(fn (array $row): array => array_map(fn (mixed $cell): Plain\Value => $this->cell($cell), array_values($row)), $source->rows), $source->columns, array_map(fn (string $column): ?Expression => $source->typical($column), $source->columns)),
             $source instanceof Union => $this->union($node, $source),
             $source instanceof SelectQuery && $node->sharedWith !== null => $this->unwinding->entries->entry(
                 spl_object_id($node->sharedWith),

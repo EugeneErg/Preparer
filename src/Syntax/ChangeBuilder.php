@@ -59,13 +59,7 @@ final class ChangeBuilder
             } else {
                 // several rows: an insert from Values, a PHP value where the cell is one
                 $insert = new InsertQuery($table, new Values(...array_map(
-                    static fn (array $cells): array => array_combine($columns, array_map(
-                        static fn (AbstractType $cell): mixed => $cell->expression instanceof Literal && !$cell->expression->secret
-                            && ($cell->expression->value === null || $cell->expression->type === SqlType::ofValue($cell->expression->value))
-                            ? $cell->expression->value
-                            : $cell,
-                        $cells,
-                    )),
+                    static fn (array $cells): array => array_combine($columns, array_map(static fn (AbstractType $cell): mixed => self::cell($cell), $cells)),
                     $rows,
                 )));
                 $expressions = [];
@@ -148,6 +142,15 @@ final class ChangeBuilder
         } finally {
             $this->conflicting = null;
         }
+    }
+
+    /** A cell of Values: a PHP value where it is one. */
+    public static function cell(AbstractType $cell): mixed
+    {
+        return $cell->expression instanceof Literal && !$cell->expression->secret
+            && ($cell->expression->value === null || $cell->expression->type === SqlType::ofValue($cell->expression->value))
+            ? $cell->expression->value
+            : $cell;
     }
 
     public function modifying(Node $node): ModifyingQuery

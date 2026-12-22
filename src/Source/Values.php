@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use InvalidArgumentException;
@@ -50,6 +54,42 @@ final class Values implements Source
             $rows,
         );
         $this->columns = array_map('strval', $columns);
+    }
+
+    /**
+     * The cell that says the type of the column, not its first one: NULL has none, and of 1 and 1.5 the numeric does.
+     * Null when no cell has a type.
+     */
+    public function typical(string $column): ?Expression
+    {
+        $numbers = [SqlType::Integer, SqlType::Numeric, SqlType::Float];
+        $typical = null;
+
+        foreach ($this->rows as $row) {
+            $cell = $row[$column] instanceof AbstractType ? $row[$column]->expression : new Literal($row[$column]);
+            $type = $cell->sqlType();
+
+            if ($type === SqlType::Unknown || $cell instanceof Literal && $cell->value === null) {
+                continue;
+            }
+
+            $known = $typical?->sqlType() ?? $type;
+            $wider = array_search($type, $numbers, true);
+            $so = array_search($known, $numbers, true);
+
+            if ($type !== $known && ($wider === false || $so === false)) {
+                throw new PlacementException(PlacementError::TypeUnknown, sprintf(
+                    'The cells of "%s" in Values are of different types, %s and %s: a column has one.',
+                    $column,
+                    $known->value,
+                    $type->value,
+                ));
+            }
+
+            $typical = $typical === null || $type !== $known && $wider > $so ? $cell : $typical;
+        }
+
+        return $typical;
     }
 
     protected function field(string $name, SqlType $type): Field
