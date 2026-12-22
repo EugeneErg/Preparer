@@ -191,6 +191,23 @@ final class SelectQuery implements Source, Statement
         return $this;
     }
 
+    /**
+     * The rows of $source that are of each row of this query: attached, they neither filter it nor multiply it. What is
+     * returned is these rows, to be asked in select() and where():
+     *
+     *     $orders = $q->correlate($o, $o->user_id->equals($u->id));
+     *     $q->where($orders->exists())->select(['orders' => $orders->count(), 'spent' => $orders->sum($o->total)]);
+     *
+     * Rows of an order and a number — a SelectQuery with orderBy() and limit, its link in its own where() (docs/queries.md).
+     */
+    public function correlate(Source $source, ?BooleanType $on = null): self
+    {
+        $rows = $source instanceof self ? $source : (new self())->from($source);
+        $this->from($rows, $on, JoinType::Correlate);
+
+        return $rows;
+    }
+
     /** A condition on an aggregate of this query goes to HAVING by itself (П5). */
     public function where(BooleanType $condition): self
     {

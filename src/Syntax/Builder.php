@@ -102,6 +102,9 @@ use EugeneErg\Preparer\Schema\ColumnType;
  */
 final class Builder
 {
+    /** The SELECT written in EXISTS (…), its list of 1 or * not read. */
+    private ?Node $existsSelect = null;
+
     /** @var array<string, true> */
     private array $usedBindings = [];
 
@@ -266,7 +269,7 @@ final class Builder
         $first = $node->get('first');
 
         if (($offset instanceof Token && count($rows) < ($first instanceof Token ? 2 : 1))
-            || in_array('row', $rows, true)
+            || $rows !== [] && in_array('row', $rows, true) && !($first instanceof Token && end($rows) === 'row' && ($limits[0]->value ?? '') === '1' && !in_array('row', array_slice($rows, 0, -1), true))
             || ($first instanceof Token && strtolower($first->value) === 'next')) {
             $this->canonical($offset ?? $first, 'OFFSET n ROWS FETCH FIRST n ROWS ONLY');
         }
@@ -285,12 +288,23 @@ final class Builder
             ($offset = $node->get('offset')) instanceof Token ? (int) $offset->value : 0,
         );
         $scope = new Scope($query, $outer);
+        $exists = $node === $this->existsSelect;
+
+        // * and 1 in EXISTS (SELECT * …) say nothing: there is a row, or there is none
+        if ($node->get('allColumns') !== null && !$exists) {
+            throw $this->error($node, 'SELECT * is not read here yet: name the columns.');
+        }
+
         $this->sources($node, $scope, static fn (Source $s, ?BooleanType $on, JoinType $t) => $query->from($s, $on, $t));
 
         $list = [];
 
         foreach ($this->all($this->first($node, 'items', false), 'item') as $item) {
-            $list[] = [AbstractType::of($this->expr($this->nodes($item)[0], $scope)), $this->nameOf($item)];
+            $value = AbstractType::of($this->expr($this->nodes($item)[0], $scope));
+
+            if (!$exists || !$value->expression instanceof Literal) {
+                $list[] = [$value, $this->nameOf($item)];
+            }
         }
 
         if ($items !== null) {
@@ -774,6 +788,20 @@ final class Builder
         };
         $source = $this->source($this->first($node, 'source'), $scope);
         $on = $this->first($node, 'on', false);
+
+        if (($word = $node->get('correlateJoin')) instanceof Token) {
+            $this->canonical($word, 'CORRELATE x ON …');
+        }
+
+        // the rows of each row: what o.count() counts and EXISTS o asks of
+        if ($joinType === JoinType::Correlate && !$source instanceof SelectQuery) {
+            $rows = (new SelectQuery())->from($source);
+            $scope->correlated($source, $rows);
+            $add($rows, $on === null ? null : $this->condition($on, $scope), $joinType);
+
+            return;
+        }
+
         $add($source, $on === null ? null : $this->condition($on, $scope), $joinType);
     }
 
@@ -875,6 +903,7 @@ final class Builder
             'unary' => $this->unary($node, $parts, $scope),
             'paren' => $this->expr($parts[0], $scope),
             'exists' => $this->exists($node, $scope),
+            'rowsCall' => $this->rowsCall($node, $scope),
             'window' => $this->window($node, $scope),
             'call' => $this->call($node, $scope),
             'cast' => $this->cast($node, $scope),
@@ -1167,6 +1196,18 @@ final class Builder
             return $subquery instanceof SelectQuery
                 ? new InQuery($left, $subquery)
                 : throw $this->error($node, 'IN of a UNION is not supported.');
+        }
+
+        // x IN o.user_id: some of the rows has it. Written by us, so NULL is no trap of NOT IN: it is no match
+        if (($rows = $this->first($node, 'inRows', false)) !== null) {
+            $column = $this->first($rows, 'column');
+            $names = $this->tokens($column, 'name');
+            $source = count($names) === 2 ? $this->sourceNamed($column, $this->unquote($names[0]->value), $scope) : null;
+            $of = $source === null ? null : $scope->rowsOf($source);
+
+            return $of !== null
+                ? $of->some(new BooleanType(new Equals($this->expr($column, $scope), $left)))->expression
+                : throw $this->error($node, 'IN takes a list, a query in brackets, or a column of a source attached by CORRELATE.');
         }
 
         return new In($left, ...$this->each($this->nodes($node), $scope));
@@ -2382,14 +2423,45 @@ final class Builder
         $first = $node->children[0];
 
         if ($first instanceof Token) {
-            $query = $this->object($first);
+            $source = $first->name === 'name' ? $this->sourceNamed($node, $this->unquote($first->value), $scope) : $this->object($first);
+            $query = $source instanceof Source ? $scope->rowsOf($source) : null;
 
-            return $query instanceof SelectQuery ? new Exists($query) : throw $this->error($node, 'EXISTS needs a query.');
+            return $query !== null ? new Exists($query) : throw $this->error($node, 'EXISTS asks of a query or of a source attached by CORRELATE.');
         }
 
-        $query = $this->query($this->first($first, 'query'), $scope);
+        $written = $this->first($first, 'query');
+        $before = $this->existsSelect;
+        $this->existsSelect = $this->first($written, 'select');
+
+        try {
+            $query = $this->query($written, $scope);
+        } finally {
+            $this->existsSelect = $before;
+        }
 
         return $query instanceof SelectQuery ? new Exists($query) : throw $this->error($node, 'EXISTS of a UNION is not supported.');
+    }
+
+    /** o.count(), o.sum(o.total), o.some(…): of the rows attached by CORRELATE, or of a subquery named so. */
+    private function rowsCall(Node $node, Scope $scope): Expression
+    {
+        $name = $this->unquote($this->tokens($node, 'name')[0]->value);
+        $member = $this->nodes($node)[0];
+        $rows = $scope->rowsOf($this->sourceNamed($node, $name, $scope)) ?? throw $this->error($node, sprintf(
+            '"%s" is joined, its rows are those of this query: COUNT(*), SUM(…). The rows of each row are attached by CORRELATE %1$s ON ….',
+            $name,
+        ));
+
+        return $this->method($rows, $this->unquote($this->token($member, 'name')->value), $member, $scope);
+    }
+
+    private function sourceNamed(Node $node, string $name, Scope $scope): Source
+    {
+        $sources = $scope->find($name);
+
+        return count($sources) === 1 ? $sources[0] : throw $this->error($node, $sources === []
+            ? sprintf('No source named "%s".', $name)
+            : sprintf('"%s" names a source in several subqueries: use the objects or other aliases.', $name));
     }
 
     /** COUNT(*), SUM(x)… without an object: an aggregate of the query being written. */
@@ -2535,8 +2607,10 @@ final class Builder
             return $this->property($object, $name, $node);
         }
 
-        if (!$object instanceof SelectQuery) {
-            throw $this->error($node, 'Methods are called on queries: {$query}.count().');
+        $object = $object instanceof Source ? $scope->rowsOf($object) : null;
+
+        if ($object === null) {
+            throw $this->error($node, 'Methods are called on queries and on sources attached by CORRELATE: {$query}.count().');
         }
 
         return $this->method($object, $name, $member, $scope);
@@ -2637,20 +2711,12 @@ final class Builder
         }
 
         if (count($names) === 2) {
-            $sources = $scope->find($names[0]);
-
-            if (count($sources) !== 1) {
-                throw $this->error($node, $sources === []
-                    ? sprintf('No source named "%s".', $names[0])
-                    : sprintf('"%s" names a source in several subqueries: use the objects or other aliases.', $names[0]));
-            }
-
-            return $this->property($sources[0], $names[1], $node);
+            return $this->property($this->sourceNamed($node, $names[0], $scope), $names[1], $node);
         }
 
         $tables = array_values(array_filter(
             $scope->sources,
-            static fn (Source $s): bool => $s instanceof Table || $s instanceof Values,
+            static fn (Source $s): bool => $s instanceof Table || $s instanceof Values || $s instanceof View || $s instanceof Recursive,
         ));
 
         if (count($tables) !== 1 || count($scope->sources) !== 1) {

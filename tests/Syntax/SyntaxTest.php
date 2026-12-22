@@ -113,7 +113,7 @@ final class SyntaxTest extends TestCase
         );
     }
 
-    #[TestDox('C8. CORRELATE JOIN and {$query}.count()')]
+    #[TestDox('C8. CORRELATE and {$query}.count()')]
     public function testC8(): void
     {
         [$u, $o, $p] = [$this->users, $this->orders, $this->payments];
@@ -122,8 +122,8 @@ final class SyntaxTest extends TestCase
         $string = Sql::select("
             SELECT {$u}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
             FROM {$u}
-            CORRELATE JOIN {$ordersQ}
-            CORRELATE JOIN {$paymentsQ}
+            CORRELATE {$ordersQ}
+            CORRELATE {$paymentsQ}
         ");
 
         $this->assertSql(
@@ -142,8 +142,8 @@ final class SyntaxTest extends TestCase
     {
         [$u, $o, $oi] = [$this->users, $this->orders, $this->oi];
         $itemsQ = Sql::select("SELECT FROM {$oi} WHERE {$oi}.order_id = {$o}.id");
-        $ordersQ = Sql::select("SELECT FROM {$o} CORRELATE JOIN {$itemsQ} WHERE {$o}.user_id = {$u}.id");
-        $string = Sql::select("SELECT {$u}.name, {$ordersQ}.sum({$itemsQ}.count()) AS items FROM {$u} CORRELATE JOIN {$ordersQ}");
+        $ordersQ = Sql::select("SELECT FROM {$o} CORRELATE {$itemsQ} WHERE {$o}.user_id = {$u}.id");
+        $string = Sql::select("SELECT {$u}.name, {$ordersQ}.sum({$itemsQ}.count()) AS items FROM {$u} CORRELATE {$ordersQ}");
 
         $this->assertSql(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "items" FROM "users" AS "t1"
@@ -206,7 +206,27 @@ final class SyntaxTest extends TestCase
         );
     }
 
-    #[TestDox('C19, C20. CORRELATE JOIN on a table; S1. EXISTS')]
+    #[TestDox('CORRELATE in the wrong place says what to write')]
+    public function testCorrelateErrors(): void
+    {
+        foreach ([
+            'SELECT u.name FROM users u CORRELATE JOIN orders o ON o.user_id = u.id' => 'Write CORRELATE x ON …',
+            'SELECT o.count() AS n FROM users u JOIN orders o ON o.user_id = u.id' => 'attached by CORRELATE o ON',
+            'SELECT u.name FROM users u JOIN orders o ON o.user_id = u.id WHERE u.id IN o.user_id' => 'a column of a source attached by CORRELATE',
+            'SELECT u.name FROM users u JOIN orders o ON o.user_id = u.id WHERE EXISTS o' => 'a source attached by CORRELATE',
+            'SELECT z.count() AS n FROM users u' => 'No source named "z"',
+            'SELECT * FROM users u' => 'name the columns',
+        ] as $sql => $message) {
+            try {
+                Sql::select($sql);
+                self::fail($sql);
+            } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
+
+    #[TestDox('C19, C20. CORRELATE on a table; S1. EXISTS')]
     public function testCorrelateTableAndExists(): void
     {
         $emp = new Table('employees');
@@ -214,7 +234,7 @@ final class SyntaxTest extends TestCase
         $this->assertSql(
             'SELECT "t1"."name" AS "name", (SELECT "t3"."name" FROM "employees" AS "t3" WHERE "t3"."id" = "t1"."boss_id") AS "boss"
              FROM "employees" AS "t1"',
-            Sql::select("SELECT {$emp}.name, {$boss}.name AS boss FROM {$emp} CORRELATE JOIN {$boss} ON {$boss}.id = {$emp}.boss_id"),
+            Sql::select("SELECT {$emp}.name, {$boss}.name AS boss FROM {$emp} CORRELATE {$boss} ON {$boss}.id = {$emp}.boss_id"),
         );
 
         [$u, $o] = [$this->users, $this->orders];
@@ -246,7 +266,7 @@ final class SyntaxTest extends TestCase
         $ordersQ = Sql::select("SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id");
         $this->assertSql(
             'UPDATE "dml_users" AS "t1" SET "orders_count" = (SELECT COUNT(*) FROM "dml_orders" AS "t3" WHERE "t3"."user_id" = "t1"."id")',
-            Sql::update("UPDATE {$u} CORRELATE JOIN {$ordersQ} SET orders_count = {$ordersQ}.count()"),
+            Sql::update("UPDATE {$u} CORRELATE {$ordersQ} SET orders_count = {$ordersQ}.count()"),
         );
 
         [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
@@ -268,7 +288,7 @@ final class SyntaxTest extends TestCase
         $ordersQ = Sql::select("SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id");
         $this->assertSql(
             'DELETE FROM "dml_users" AS "t1" WHERE (SELECT COUNT(*) FROM "dml_orders" AS "t3" WHERE "t3"."user_id" = "t1"."id") = $1',
-            Sql::delete("DELETE FROM {$u} CORRELATE JOIN {$ordersQ} WHERE {$ordersQ}.count() = 0"),
+            Sql::delete("DELETE FROM {$u} CORRELATE {$ordersQ} WHERE {$ordersQ}.count() = 0"),
             [0],
         );
     }

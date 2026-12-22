@@ -414,10 +414,16 @@ final class SqlGrammar
             ),
             'select' => Peg::node(
                 'select',
-                self::kw('select'),
-                Peg::optional(Peg::token('distinct', self::kw('distinct'))),
-                Peg::optional(Peg::ref('items')),
-                Peg::optional(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
+                // (FROM orders o WHERE …): a subquery needs no list, what is taken of it is seen outside
+                Peg::choice(
+                    Peg::seq(
+                        Peg::token('selectWord', self::kw('select')),
+                        Peg::optional(Peg::token('distinct', self::kw('distinct'))),
+                        Peg::optional(Peg::choice(self::ws(Peg::token('allColumns', Peg::pattern('\*(?=\s*(?:from\b|\)|$))', 'i'))), Peg::ref('items'))),
+                        Peg::optional(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
+                    ),
+                    Peg::seq(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
+                ),
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
                 Peg::optional(Peg::node('group', self::kw('group'), self::kw('by'), Peg::choice(
                     Peg::node('rollup', self::ws(Peg::token('mode', Peg::pattern('(?:rollup|cube)(?=\s*\()', 'i'))), self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
@@ -486,8 +492,10 @@ final class SqlGrammar
                 'join',
                 Peg::choice(
                     Peg::token('type', self::sym(','), 'cross'),
+                    // CORRELATE orders o ON …: ours — the rows of each row (docs/syntax.md)
+                    Peg::seq(self::ws(Peg::token('type', Peg::pattern('correlate\b', 'i'))), Peg::optional(Peg::token('correlateJoin', self::kw('join')))),
                     Peg::seq(
-                        Peg::optional(self::ws(Peg::token('type', Peg::pattern('(?:inner|left|right|full|cross|correlate)\b', 'i')))),
+                        Peg::optional(self::ws(Peg::token('type', Peg::pattern('(?:inner|left|right|full|cross)\b', 'i')))),
                         Peg::optional(self::kw('outer')),
                         self::kw('join'),
                     ),
@@ -585,6 +593,8 @@ final class SqlGrammar
                                 Peg::ref('object'),
                                 Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')),
                                 Peg::seq(self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
+                                // x IN o.user_id: some row of the correlated o has it
+                                Peg::node('inRows', Peg::ref('column')),
                             )),
                             Peg::node('like', self::kw('like'), Peg::ref('sum')),
                             Peg::node('ilike', self::kw('ilike'), Peg::ref('sum')),
@@ -614,7 +624,7 @@ final class SqlGrammar
             ),
             'primary' => Peg::choice(
                 Peg::ref('window'),
-                Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')))),
+                Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name'))),
                 Peg::node(
                     'call',
                     self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
@@ -806,6 +816,7 @@ final class SqlGrammar
                 // (SELECT …).every(condition), (SELECT …).some(…): a query written in place, then its method
                 Peg::node('subqueryCall', self::sym('('), Peg::ref('query'), self::sym(')'), Peg::some(Peg::ref('member'))),
                 Peg::node('paren', self::sym('('), Peg::ref('expr'), self::sym(')')),
+                Peg::ref('rowsCall'),
                 Peg::ref('column'),
             ),
             // name(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS|RANGE …]): over the rows of the query it is in
@@ -838,6 +849,8 @@ final class SqlGrammar
                 Peg::node('method', self::sym('.'), Peg::ref('member name'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::node('property', self::sym('.'), Peg::ref('member name')),
             ),
+            // o.count(), o.sum(o.total), o.some(…): of the rows of a correlated source
+            'rowsCall' => Peg::node('rowsCall', Peg::ref('name'), Peg::node('method', self::sym('.'), Peg::ref('member name'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')'))),
             'column' => Peg::node('column', Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'))),
             // after a dot any word is a name: {$t}.order, {$q}.count()
             'member name' => self::ws(Peg::token('name', Peg::pattern('[A-Za-z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`'))),

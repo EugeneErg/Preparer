@@ -5,11 +5,11 @@ Typed SQL query builder for PHP 8.2+. Sources (tables, arrays, unions, subquerie
 Status: SELECT (with query copies and recursion, INTERSECT/EXCEPT, window functions, locking), INSERT (with upsert), UPDATE, DELETE, DDL (tables, views, indexes, schemas) and access (users, roles, rights) compile for PostgreSQL and MySQL 8.0; every case of the spec is also run on real PostgreSQL 16 and MySQL 8.0.
 
 ```php
-$ordersQ = Sql::select("SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
 $query = Sql::select("
-    SELECT {$users}.name, {$ordersQ}.count() AS orders
-    FROM {$users} CORRELATE JOIN {$ordersQ}
-    WHERE {$users}.status = :status
+    SELECT u.name, o.count() AS orders
+    FROM users u
+    CORRELATE orders o ON o.user_id = u.id     -- the orders of each user: they neither filter nor multiply
+    WHERE u.status = :status
 ", ['status' => $status]);
 
 $db = new Connection($pdo);                // PostgreSQL or MySQL, version from the connection

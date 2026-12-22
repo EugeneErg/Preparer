@@ -1111,6 +1111,11 @@ final class MySqlDialect implements Dialect
         return new PlacementException(PlacementError::FeatureNotSupported, 'MySQL keeps x and y of a point only, no height nor measure (docs/geometry.md).');
     }
 
+    public function constant(string $sql, SqlType $type): string
+    {
+        return $sql;
+    }
+
     public function typedValue(string $sql, SqlType $type): string
     {
         return $sql;
