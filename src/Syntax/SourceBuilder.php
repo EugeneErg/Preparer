@@ -127,7 +127,7 @@ final class SourceBuilder
     private function source(Node $node, Scope $scope): Source
     {
         if (($lateral = $node->get('lateral')) instanceof Token) {
-            throw $this->tree->error($lateral, 'LATERAL is not needed: JOIN (SELECT …) x reads the tables before it as it is.');
+            throw $this->tree->error($lateral, 'LATERAL is not needed: JOIN (FROM … WHERE …) x reads the tables before it as it is.');
         }
 
         $first = $node->children[0];

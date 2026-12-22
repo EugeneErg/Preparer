@@ -125,7 +125,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'grouping sets' => ['SELECT user_id, SUM(total) AS s FROM orders GROUP BY ROLLUP (user_id)', [[null, '35'], ['1', '30'], ['2', '5']]];
         yield 'for update' => ['SELECT id FROM orders WHERE id = 1 FOR UPDATE SKIP LOCKED', [['1']]];
         yield 'any row of a subquery' => ['SELECT u.name FROM users u WHERE (SELECT o.user_id FROM orders o).some(o.user_id = u.id)', [['a'], ['b']]];
-        yield 'the last order of each user' => ['SELECT u.name, x.total FROM users u JOIN (SELECT o.total FROM orders o WHERE o.user_id = u.id ORDER BY o.total DESC LIMIT 1) x', [['a', '20'], ['b', '5']]];
+        yield 'the last order of each user' => ['SELECT u.name, x.total FROM users u JOIN (FROM orders o WHERE o.user_id = u.id ORDER BY o.total DESC LIMIT 1) x', [['a', '20'], ['b', '5']]];
         yield 'correlate' => ['SELECT u.name, o.count() n, o.sum(o.total) s FROM users u CORRELATE orders o ON o.user_id = u.id', [['a', '2', '30'], ['b', '1', '5'], ['c', '0', null]]];
     }
 
