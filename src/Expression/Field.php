@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Union;
 
-/** A column of a table, a Values array or a union. */
+/** A column of a table, a Values array, a union, or a subquery (what it selects under the name). */
 final readonly class Field implements Expression
 {
     public function __construct(
@@ -33,6 +35,16 @@ final readonly class Field implements Expression
     public function columnType(): ?ColumnType
     {
         return $this->named ?? ($this->source instanceof Table ? ($this->source->getColumns()[$this->name] ?? null)?->type : null);
+    }
+
+    /** What a column of a union or of a subquery is made of: it says what an array, a range or a set there holds. */
+    public function madeOf(): ?Expression
+    {
+        return match (true) {
+            $this->source instanceof Union => $this->source->first($this->name),
+            $this->source instanceof SelectQuery => ($this->source->getSelect()[$this->name] ?? null)?->expression,
+            default => null,
+        };
     }
 
     public function sqlType(): SqlType

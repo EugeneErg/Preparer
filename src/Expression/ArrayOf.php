@@ -61,10 +61,10 @@ final readonly class ArrayOf
             return null;
         }
 
-        if ($expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Union) {
-            $first = $expression->source->first($expression->name);
+        $of = $expression instanceof Field ? $expression->madeOf() : null;
 
-            return $first === null ? null : self::of($first);
+        if ($of !== null) {
+            return self::of($of);
         }
 
         return match (true) {

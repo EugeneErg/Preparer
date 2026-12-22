@@ -42,6 +42,7 @@ $q = Sql::select("
 | `CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)` | одна строка по порядку: последний заказ каждого; связь — внутри | `$q->correlate((new SelectQuery(limit: 1))->from(…)->where(…)->orderBy(…))` |
 | `(FROM orders o WHERE …)` | подзапрос без списка: что из него нужно, видно снаружи. Список нужен там, где он что-то значит: `IN (SELECT id …)`, части `UNION`, `DISTINCT` | `(new SelectQuery())->from(…)` |
 | `(SELECT MAX(o.total) FROM orders o WHERE …)` | подзапрос как значение: один столбец, одна строка; нет строк — NULL, больше одной — ошибка базы. Там же, где любое значение: `SELECT`, `WHERE`, `SET`, `VALUES`. Для «заказов каждого» короче `CORRELATE` | `$query->value()` |
+| `x.t`, где `x` — подзапрос `(SELECT COALESCE(o.total, 0) AS t …) x` | сам столбец подзапроса, а не повторное вычисление: `LEFT JOIN` без пары даёт NULL | `$x->column('t')` |
 | `EXISTS (FROM …)`; `EXISTS (SELECT 1 …)`, `EXISTS (SELECT * …)` | список в `EXISTS` ничего не значит и не читается | `->exists()` |
 | `x IN o.col`, `x NOT IN o.col` | есть ли такое значение среди связанных строк; NULL — просто не совпадение, ловушки `NOT IN` нет | `$o->some($orders->col->equals($x))` |
 | `(a, b) IN ((1, 10), (2, 5))`, `(a, b) IN (SELECT x, y …)`, `NOT IN` | несколько значений сравниваются как одно; столбцы `IN (SELECT …)` именовать не нужно | `Sql::row($a, $b)->in([1, 10], [2, 5])`, `->in($query)` |
