@@ -90,6 +90,25 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         (new DeleteQuery($orders))->orderBy($orders->id);
     }
 
+    /** @param list<list<string|null>> $rows */
+    #[TestDox('A described table changed by what it holds itself: $_dataName')]
+    #[DataProvider('ownChanges')]
+    public function testOwnChange(string $change, array $rows): void
+    {
+        $orders = new Table('orders', columns: ['id' => Column::integer()->primaryKey(), 'user_id' => Column::integer(), 'total' => Column::integer()]);
+        $this->db()->execute(Sql::statement(str_replace('{orders}', (string) $orders, $change))); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+        self::assertSame($rows, $this->table('orders'));
+    }
+
+    /** @return iterable<string, array{string, list<list<string|null>>}> */
+    public static function ownChanges(): iterable
+    {
+        yield 'duplicates' => ['DELETE FROM {orders} a USING orders b WHERE b.user_id = a.user_id AND b.id < a.id', [['1', '1', '10'], ['3', '2', '5']]];
+        yield 'a sum' => ['UPDATE {orders} a SET total = (SELECT SUM(o.total) FROM orders o WHERE o.id <= a.id) WHERE a.id > 1', [['1', '1', '10'], ['2', '1', '30'], ['3', '2', '35']]];
+        yield 'a portion' => ['UPDATE {orders} a SET total = 0 WHERE total < (SELECT MAX(o.total) FROM orders o) ORDER BY total DESC LIMIT 1', [['1', '1', '0'], ['2', '1', '20'], ['3', '2', '5']]];
+        yield 'two columns changing places' => ['UPDATE {orders} a SET user_id = total, total = user_id WHERE id = 1', [['1', '10', '1'], ['2', '1', '20'], ['3', '2', '5']]];
+    }
+
     #[DataProvider('refused')]
     #[TestDox('Refused, with what to write: $_dataName')]
     public function testRefused(string $sql, string $hint): void
@@ -153,6 +172,12 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'update subq' => ['UPDATE orders SET total = (SELECT MAX(id) FROM users) WHERE id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
         yield 'delete using' => ["DELETE FROM orders USING users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20']]];
         yield 'delete in' => ["DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE name = 'b')", [['1', '1', '10'], ['2', '1', '20']]];
+        // of the table being changed: as it was before the statement
+        yield 'delete by its own average' => ['DELETE FROM orders WHERE total < (SELECT AVG(o.total) FROM orders o)', [['2', '1', '20']]];
+        yield 'delete duplicates' => ['DELETE FROM orders USING orders b WHERE b.user_id = orders.user_id AND b.id < orders.id', [['1', '1', '10'], ['3', '2', '5']]];
+        yield 'delete what its number says' => ['DELETE FROM orders WHERE id = 1 OR id = 3 AND (SELECT COUNT(*) FROM orders o) = 3', [['2', '1', '20']]];
+        yield 'update by its own sum' => ['UPDATE orders SET total = (SELECT SUM(o.total) FROM orders o WHERE o.id <= orders.id)', [['1', '1', '10'], ['2', '1', '30'], ['3', '2', '35']]];
+        yield 'update by the next row' => ['UPDATE orders a SET total = b.total FROM orders b WHERE b.id = a.id + 1', [['1', '1', '20'], ['2', '1', '5'], ['3', '2', '5']]];
         yield 'delete a portion' => ['DELETE FROM orders ORDER BY total DESC LIMIT 2', [['3', '2', '5']]];
         yield 'delete a portion of some' => ['DELETE FROM orders WHERE user_id = 1 ORDER BY id LIMIT 1', [['2', '1', '20'], ['3', '2', '5']]];
         yield 'delete a portion by another table' => ["DELETE FROM orders o USING users u WHERE u.id = o.user_id AND u.name = 'a' ORDER BY o.id DESC LIMIT 1", [['1', '1', '10'], ['3', '2', '5']]];

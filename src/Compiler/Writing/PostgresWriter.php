@@ -588,15 +588,8 @@ final class PostgresWriter extends Writer
      */
     protected function firstRows(Table $table, string $from, string $where, array $order, int $limit): string
     {
-        $key = null;
-
-        foreach ($table->getKeys() as $names) {
-            $nullable = array_filter($names, static fn (string $n): bool => !isset($table->getColumns()[$n]) || $table->getColumns()[$n]->nullable && !$table->getColumns()[$n]->primaryKey);
-            $key ??= $nullable === [] ? array_map(fn (string $n): string => $this->spelling->quote($n), $names) : null;
-        }
-
         // ctid is the place in one table: of a partitioned one the partition is said too
-        $key = implode(', ', $key ?? ['tableoid', 'ctid']);
+        $key = implode(', ', $this->rowKey($table) ?? ['tableoid', 'ctid']);
 
         return ' WHERE (' . $key . ') IN (WITH r AS' . $this->withMaterialized(true) . ' (SELECT ' . $key . ' FROM ' . $from . ($where === '' ? '' : ' WHERE ' . $where)
             . $this->orderBy($order) . $this->limitOffset($limit, 0) . ' FOR UPDATE) SELECT ' . $key . ' FROM r)';

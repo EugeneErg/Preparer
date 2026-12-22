@@ -109,13 +109,24 @@ abstract class Writer
             return $this->hinted($this->insert($body, $statement)); // WITH goes where the database wants it
         }
 
-        $sql = $body instanceof Plain\Select ? $this->select($body) : $this->modify($body);
+        if ($body instanceof Plain\Modify) {
+            return $this->change($body, $statement);
+        }
+
+        $sql = $this->select($body);
+
+        return $this->with($statement) . $this->hinted($sql);
+    }
+
+    protected function change(Plain\Modify $modify, Plain\Statement $statement): string
+    {
+        $sql = $this->modify($modify);
 
         return $this->with($statement) . $this->hinted($sql);
     }
 
     /** The database's hint for the whole statement, after its first word (MySQL: SET_VAR). */
-    private function hinted(string $sql): string
+    protected function hinted(string $sql): string
     {
         $hint = $this->longConcat ? $this->longConcatHint() : '';
 
@@ -184,6 +195,20 @@ abstract class Writer
         return ($where === '' ? '' : ' WHERE ' . $where) . $this->orderBy($order) . $this->limitOffset($limit, 0);
     }
 
+    /** @return list<string>|null the columns that tell a row of the table, quoted; null when no key without NULL is known */
+    protected function rowKey(Table $table): ?array
+    {
+        $columns = $table->getColumns();
+
+        foreach ($table->getKeys() as $names) {
+            if (array_filter($names, static fn (string $n): bool => !isset($columns[$n]) || $columns[$n]->nullable && !$columns[$n]->primaryKey) === []) {
+                return array_map(fn (string $n): string => $this->spelling->quote($n), $names);
+            }
+        }
+
+        return null;
+    }
+
     /**
      * @param array<string, Plain\Value> $set
      *
@@ -212,19 +237,25 @@ abstract class Writer
         return $items === [] ? '' : $this->returningClause($items);
     }
 
-    private function table(Table|View $table): string
+    /** A table read under $alias, in FROM. */
+    protected function read(Table|View $table, string $alias): string
+    {
+        return $this->table($table);
+    }
+
+    protected function table(Table|View $table): string
     {
         return ($table->getSchema() === null ? '' : $this->spelling->quote($table->getSchema()) . '.') . $this->spelling->quote($table->getName());
     }
 
-    private function place(Plain\Place $place): string
+    protected function place(Plain\Place $place): string
     {
         return $place->table === null ? $this->spelling->quote((string) $place->alias) : $this->table($place->table);
     }
 
     // ---------------------------------------------------------------- WITH
 
-    private function with(Plain\Statement $query): string
+    protected function with(Plain\Statement $query): string
     {
         $items = [];
 
@@ -360,7 +391,7 @@ abstract class Writer
         }
 
         return match (true) {
-            $source instanceof Table, $source instanceof View => $this->table($source),
+            $source instanceof Table, $source instanceof View => $this->read($source, $alias),
             $source instanceof Plain\With => $this->spelling->quote($source->name),
             $source instanceof Plain\Select => '(' . $this->select($source) . ')',
             $source instanceof Plain\Union => '(' . $this->union($source) . ')',
@@ -403,7 +434,7 @@ abstract class Writer
      *
      * @param list<Plain\Value> $conditions
      */
-    private function allOf(array $conditions): string
+    protected function allOf(array $conditions): string
     {
         return implode(' AND ', array_map(
             fn (Plain\Value $c): string => count($conditions) > 1 && ($c->of instanceof F\AnyOf || $c->of instanceof RawSql) ? '(' . $this->value($c) . ')' : $this->value($c),
@@ -414,7 +445,7 @@ abstract class Writer
     // ---------------------------------------------------------------- ORDER BY
 
     /** @param array<string, array{int, string}> $positions values of the select list to be named by their number */
-    private function key(Plain\Order $order, array $positions = [], bool $grouped = false, bool $distinct = false, bool $inSets = false): SortKey
+    protected function key(Plain\Order $order, array $positions = [], bool $grouped = false, bool $distinct = false, bool $inSets = false): SortKey
     {
         $of = $order->value->of;
         $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
@@ -494,7 +525,7 @@ abstract class Writer
         return "\0" . (count($this->params) - 1) . "\0";
     }
 
-    private function value(Plain\Value $v): string
+    protected function value(Plain\Value $v): string
     {
         return match (true) {
             $v instanceof Plain\Constant => $this->given($v->of),
@@ -531,10 +562,16 @@ abstract class Writer
     private function column(Plain\Column $column): string
     {
         $place = $column->place;
-        $sql = ($place->alias === null && $place->table === null ? '' : $this->place($place) . '.') . $this->spelling->quote($column->name);
+        $sql = $this->columnOf($place->alias === null && $place->table === null ? null : $this->place($place), $this->spelling->quote($column->name));
 
         // a column kept in another form is read as what its type says (bit(n) as a number…)
         return $column->kept === null ? $sql : $this->readColumn($column->kept, $sql);
+    }
+
+    /** A column of what is read under $alias, both quoted. */
+    protected function columnOf(?string $alias, string $name): string
+    {
+        return ($alias === null ? '' : $alias . '.') . $name;
     }
 
     /** CUBE, GROUPING SETS by hand: a value outside the set of this row is NULL. */
