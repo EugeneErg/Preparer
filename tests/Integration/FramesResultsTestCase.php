@@ -62,7 +62,12 @@ abstract class FramesResultsTestCase extends TestCase
                     $q = (new SelectQuery())->from($f);
                     $w = $q->window()->orderBy($kind === 'DAYS' ? $f->getDateTime('d') : $f->getInteger('k'));
                     $w = $kind === 'ROWS' ? $w->orderBy($f->getInteger('id')) : $w;
-                    $days = static fn (?int $n): DateInterval|int|null => $n === null || $n === 0 ? $n : DateInterval::createFromDateString("$n days");
+                    $days = static function (?int $n): DateInterval|int|null {
+                        $interval = new DateInterval('P' . abs($n ?? 0) . 'D');
+                        $interval->invert = $n < 0 ? 1 : 0;
+
+                        return $n === null || $n === 0 ? $n : $interval;
+                    };
                     $w = match ($kind) {
                         'ROWS' => $w->rows($start, $end, $exclude),
                         'GROUPS' => $w->groups($start, $end, $exclude),
