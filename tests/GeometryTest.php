@@ -90,7 +90,7 @@ final class GeometryTest extends TestCase
         self::assertStringContainsString('ST_X(ST_SRID(`t1`.`at`, 0))', (new MySqlCompiler())->compile((new \EugeneErg\Preparer\Query\SelectQuery())->from($t)->select(['x' => $at->x()]))->sql);
     }
 
-    #[TestDox('point in the string is geometry(\'Point\', 0): PostgreSQL\'s own point; = by its text, its functions without PostGIS')]
+    #[TestDox('point in the string is PostgreSQL\'s own point; = by its text, its functions without PostGIS')]
     public function testPlanePoint(): void
     {
         $create = Sql::statement('CREATE TABLE v (at point NOT NULL)');
@@ -103,7 +103,8 @@ final class GeometryTest extends TestCase
         self::assertStringNotContainsString('ST_', $sql);
         self::assertStringContainsString('CAST("t1"."at" AS text) = CAST(point(', $sql);
         self::assertStringContainsString('"t1"."at" <@ circle(', $sql, 'the column itself, for its index');
-        self::assertSame('POINT(0.30000000000000004 1)', Geometry::fromDatabase('(0.30000000000000004,1)')->wkt());
+        self::assertSame('POINT(0.30000000000000004 1)', \EugeneErg\Preparer\Point::fromDatabase('(0.30000000000000004,1)')->geometry()->wkt());
+        self::assertSame('(1,2.5)', (string) \EugeneErg\Preparer\Point::of(1, 2.5));
     }
 
     #[TestDox('A solid polygon: vertices once each, a closed outline taken as such; polygon in the string is it, geometry(Polygon, 0) the standard\'s; = without PostGIS')]

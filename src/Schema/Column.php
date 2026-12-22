@@ -146,6 +146,17 @@ final readonly class Column
     }
 
     /**
+     * A point of a plane, x and y (docs/geometry.md): PostgreSQL's own point. With a coordinate system — geometry('Point', 4326).
+     *
+     * @return self<\EugeneErg\Preparer\Type\PointType>
+     */
+    public static function point(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\PointType> */
+        return new self(ColumnType::point());
+    }
+
+    /**
      * One outline on a plane, no holes (docs/geometry.md): PostgreSQL's polygon. With holes — geometry('Polygon', 0).
      *
      * @return self<\EugeneErg\Preparer\Type\SolidPolygonType>

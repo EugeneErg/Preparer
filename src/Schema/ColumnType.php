@@ -392,8 +392,8 @@ final readonly class ColumnType
     /**
      * A figure of SQL/MM Spatial (docs/geometry.md): $shape one of Geometry::TYPES ('Point', 'Polygon'…),
      * null for any; $srid its coordinate system — 4326 the Earth in longitude and latitude, 0 a plane —
-     * null for any. PostgreSQL: PostGIS's geometry(Point, 4326), the extension installed — but ('Point', 0),
-     * a point of a plane, is its own point, without PostGIS (docs/ddl.md, Т2); MySQL: POINT SRID 4326.
+     * null for any. PostgreSQL: PostGIS's geometry(Point, 4326), the extension installed; MySQL: POINT SRID 4326.
+     * PostgreSQL's own point is another type, point().
      */
     public static function geometry(?string $shape = null, ?int $srid = null, bool $geography = false): self
     {
@@ -432,11 +432,12 @@ final readonly class ColumnType
         return new self(TypeKind::Box);
     }
 
-    /** A point of a plane, geometry('Point', 0): PostgreSQL's own point (docs/ddl.md, Т2). */
-    public function planePoint(): bool
+    /** A point of a plane (docs/geometry.md): x and y — PostgreSQL's own point, no PostGIS. */
+    public static function point(): self
     {
-        return $this->kind === TypeKind::Geometry && $this->shape === 'Point' && $this->srid === 0 && !$this->geography;
+        return new self(TypeKind::Point);
     }
+
 
     /** A network (docs/inet.md): an address whose bits past the mask are zero — PostgreSQL's cidr. */
     public static function cidr(): self
@@ -523,7 +524,8 @@ final readonly class ColumnType
             TypeKind::Path => SqlType::Path,
             TypeKind::Segment => SqlType::Segment,
             TypeKind::Box => SqlType::Box,
-            TypeKind::Geometry => $this->planePoint() ? SqlType::Point : SqlType::Geometry,
+            TypeKind::Geometry => SqlType::Geometry,
+            TypeKind::Point => SqlType::Point,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,

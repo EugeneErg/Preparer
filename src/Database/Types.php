@@ -68,7 +68,8 @@ final class Types
             SqlType::Box => \EugeneErg\Preparer\Box::fromDatabase((string) $value),
             SqlType::Segment => \EugeneErg\Preparer\Segment::fromDatabase((string) $value),
             SqlType::SolidPolygon => \EugeneErg\Preparer\SolidPolygon::fromDatabase((string) $value),
-            SqlType::Geometry, SqlType::Point => \EugeneErg\Preparer\Geometry::fromDatabase((string) $value),
+            SqlType::Point => \EugeneErg\Preparer\Point::fromDatabase((string) $value),
+            SqlType::Geometry => \EugeneErg\Preparer\Geometry::fromDatabase((string) $value),
             SqlType::Set => $value, // its values come by its list (a ColumnType of the result)
             SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,
             SqlType::DateTime => new DateTimeImmutable((string) $value),

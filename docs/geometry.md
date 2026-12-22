@@ -3,9 +3,9 @@
 Решено 2026-12-21. Стандарт — SQL/MM Part 3 Spatial (ISO/IEC 13249-3), он же OGC Simple Features: фигуры
 `POINT`, `LINESTRING`, `POLYGON`, `MULTI…`, `GEOMETRYCOLLECTION` и функции `ST_…`. MySQL 8 его реализует;
 PostgreSQL — через расширение **PostGIS** (ставится отдельно, как `citext`: `CREATE EXTENSION postgis`).
-Точка на плоскости хранится в родном `point` PostgreSQL, без PostGIS (Т2, docs/ddl.md). `polygon` PostgreSQL
-— цельный полигон `solidPolygon()`, `path` — ломаная `path()`, `lseg` — отрезок `segment()`, `box` —
-прямоугольник `box()`. Остальные типы ядра (`circle`, `line`) — следующие шаги.
+Родные фигуры PostgreSQL — отдельные типы (Т2, docs/ddl.md), в MySQL повторены: `point` — `point()`, `polygon` —
+цельный полигон `solidPolygon()`, `path` — ломаная `path()`, `lseg` — отрезок `segment()`, `box` — прямоугольник
+`box()`. `circle` и `line` — следующие шаги.
 
 ## 1. Колонка и значение
 
@@ -24,7 +24,7 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 | | PostgreSQL (PostGIS) | MySQL |
 |---|---|---|
 | `geometry('Point', 4326)` | `geometry(Point, 4326)` + CHECK границ Земли | `POINT SRID 4326` |
-| `geometry('Point', 0)`, строкой `point` | `point` — без PostGIS | `POINT SRID 0` |
+| `point()`, строкой `point` | `point` — без PostGIS | `POINT SRID 0` |
 | `solidPolygon()`, строкой `polygon` | `polygon` | `POLYGON SRID 0` + CHECK `ST_NumInteriorRings = 0` |
 | `path()`, строкой `path` | `path` | `GEOMETRY SRID 0` + CHECK: `LINESTRING`, замкнутая — одна замкнутая линия в `MULTILINESTRING` |
 | `segment()`, строкой `lseg` | `lseg` | `LINESTRING SRID 0` + CHECK двух точек |
@@ -44,6 +44,7 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 - **Границы Земли** (SRID 4326): долгота в ±180, широта в ±90. MySQL проверяет сам; в PostgreSQL у нашей
   колонки — CHECK; `Geometry` проверяет при создании.
 - **`=`** — та же фигура: точка в точку, в том же порядке, в той же системе координат (в обеих базах).
+- **SRID 0** у колонки PostGIS держит CHECK `ST_SRID(…) = 0`: сам PostGIS пускает в `geometry(…, 0)` любой SRID.
 - **Порядка у фигур нет**: PostGIS сортирует по рамкам, MySQL по байтам — `ORDER BY` фигуры — E15.
   Сортируйте по мере: координате, площади, расстоянию (функции — следующий шаг).
 - Строкой — `geometry(Point, 4326)`, запись PostGIS; точка на плоскости — `point`.
@@ -52,17 +53,23 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 
 ### Точка на плоскости
 
-`geometry('Point', 0)` — `point` PostgreSQL. В запросе это её точный текст `(1,2)`, поэтому работают `=`, `IN`,
-`GROUP BY`, `DISTINCT`, которых у `point` нет. Функции — операторами ядра (`<->`, координаты), PostGIS не нужен;
-`withinDistance()` — по GiST самой колонки (`at <@ circle(…)`, затем точное расстояние: у круга допуск 0.000001).
+`point()` — `point` PostgreSQL: `x` и `y`, без системы координат и высоты. Точка стандарта — `geometry('Point', srid)`.
 
-- С другой фигурой (полигон содержит точку, колонка `geometry()`) — обе как фигуры стандарта, тут PostGIS нужен.
-- В колонку пишется только точка в SRID 0; другая фигура, SRID или `POINT EMPTY` — ошибка, как в MySQL.
-- Чем `point` отличался от точки стандарта: поведением (нет `=`, у `~=` допуск, нет группировки) — дотянуто. Значения
-  на плоскости хранит все; лишнее — `NaN` и `Infinity`, из существующих баз они читаются.
-- `geometry('Point')` без SRID — точка в любой системе координат: это PostGIS, не `point`.
-- Колонка PostGIS `geometry(Point)` из существующей базы читается именно так, без SRID.
-- `COALESCE`, `CASE`, `UNION` точки на плоскости с фигурой PostGIS — ошибка базы: это разные типы.
+```php
+'at' => Column::point()
+Point::of(1, 2.5)                              // ->x, ->y
+$t->at->withinDistance(Point::of(0, 0), 5);    // по индексу колонки, PostGIS не нужен
+$t->at->figure();                              // она же точкой стандарта, SRID 0
+```
+
+В запросе это её точный текст `(1,2)`, поэтому работают `=`, `IN`, `GROUP BY`, `DISTINCT`, которых у `point` нет. С
+другими точками меряется операторами ядра; `withinDistance()` — по GiST колонки (`at <@ circle(…)`, затем точное
+расстояние: у круга допуск 0.000001). С другой фигурой (полигон содержит точку) — обе как фигуры стандарта, тут нужен PostGIS.
+
+- Из фигуры стандарта записывается только точка в SRID 0 без высоты; другая фигура, SRID, высота, `POINT EMPTY` —
+  ошибка: PostGIS отбросил бы их молча.
+- `NaN` и `Infinity` из существующих баз читаются.
+- MySQL: `POINT SRID 0`. Прочитанная из схемы MySQL, такая колонка — `geometry('Point', 0)`: там это одно и то же.
 
 ### Цельный полигон
 

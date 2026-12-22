@@ -293,7 +293,7 @@ trait PostgresReading
             'money' => ColumnType::money(),
             'macaddr' => ColumnType::macaddr(),
             'macaddr8' => ColumnType::macaddr(8),
-            'point' => ColumnType::geometry('Point', 0),
+            'point' => ColumnType::point(),
             'polygon' => ColumnType::solidPolygon(),
             'path' => ColumnType::path(),
             'lseg' => ColumnType::segment(),
@@ -397,6 +397,11 @@ trait PostgresReading
         // (array_ndims(x) <= 1) AND (cardinality(x) <= 5): an array of ours, and its most elements
         if ($type->kind === TypeKind::Array && $type->element !== null && str_contains($check, 'array_ndims(')) {
             return ColumnType::array($type->element, preg_match('/cardinality\(.*\) <= (\d+)/', $check, $c) === 1 ? (int) $c[1] : null);
+        }
+
+        // PostGIS does not hold a column to SRID 0: our CHECK does
+        if ($type->kind === TypeKind::Geometry && $type->srid === null && preg_match('/^\(*st_srid\([^()]+\) = 0\)*$/', $check) === 1) {
+            return ColumnType::geometry($type->shape, 0);
         }
 
         if ($type->kind === TypeKind::Geometry && $type->srid === 4326 && str_contains($check, 'st_xmin(')) {

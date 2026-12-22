@@ -454,8 +454,8 @@ final class DdlBuilder
             'macaddr8' => ColumnType::macaddr(8),
             // filled by others, its language not known (docs/search.md); generated ones are made by objects
             'tsvector' => ColumnType::textVector(null),
-            // a point of a plane: PostgreSQL's own, MySQL's POINT SRID 0 (docs/ddl.md, Т2)
-            'point' => ColumnType::geometry('Point', 0),
+            // PostgreSQL's own figures of a plane (docs/geometry.md)
+            'point' => ColumnType::point(),
             // PostgreSQL's: one outline, no holes; the standard's — geometry(Polygon, 0)
             'polygon' => ColumnType::solidPolygon(),
             'path' => ColumnType::path(),

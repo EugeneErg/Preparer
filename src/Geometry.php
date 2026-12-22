@@ -86,8 +86,7 @@ final readonly class Geometry implements \Stringable
     }
 
     /**
-     * From what a database returns: PostgreSQL's EWKB as hex text or its own point's text, MySQL's SRID
-     * (4 bytes) and WKB.
+     * From what a database returns: PostgreSQL's EWKB as hex text, MySQL's SRID (4 bytes) and WKB.
      */
     public static function fromDatabase(string $value): self
     {
@@ -95,16 +94,6 @@ final readonly class Geometry implements \Stringable
             $at = 0;
 
             return self::readWkb((string) hex2bin($value), $at, null);
-        }
-
-        // PostgreSQL's own point, of a plane: (1,2)
-        if (preg_match('/^\(([^,()]+),([^,()]+)\)$/', $value, $m) === 1) {
-            $number = static fn (string $n): float => match ($n) {
-                'NaN' => NAN, 'Infinity' => INF, '-Infinity' => -INF,
-                default => is_numeric($n) ? (float) $n : throw new InvalidArgumentException(sprintf('Not a coordinate: %s', $n)),
-            };
-
-            return new self('Point', [$number($m[1]), $number($m[2])]);
         }
 
         $srid = unpack('V', substr($value, 0, 4));
