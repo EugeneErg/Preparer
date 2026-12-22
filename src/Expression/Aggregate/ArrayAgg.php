@@ -33,6 +33,11 @@ final readonly class ArrayAgg extends Aggregate
         return [...parent::parts(), ...array_map(static fn (Order $o): Expression => $o->value, $this->order)];
     }
 
+    public function sorted(): array
+    {
+        return $this->order;
+    }
+
     public function sqlType(): SqlType
     {
         return SqlType::Array;

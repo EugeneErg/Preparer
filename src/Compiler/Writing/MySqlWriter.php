@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlDates;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlInet;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlJson;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlMultiRanges;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlPercentile;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
@@ -544,6 +545,13 @@ final class MySqlWriter extends Writer
     protected function boolAggregate(bool $and): string
     {
         return $and ? 'MIN' : 'MAX';
+    }
+
+    protected function percentile(\EugeneErg\Preparer\Expression\Aggregate\Percentile $of, string $value, array $order, ?string $filter): string
+    {
+        $this->longConcat = true;
+
+        return MySqlPercentile::of($of, $value, $order, $filter);
     }
 
     /** GROUP_CONCAT stops at group_concat_max_len (1024 by default): lifted for this statement only. */

@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
+use EugeneErg\Preparer\Expression\Aggregate\Percentile;
 use EugeneErg\Preparer\Expression\Aggregate\StdDev;
 use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
@@ -153,8 +154,31 @@ final class CallBuilder
 
         $within = $this->tree->first($node, 'withinGroup', false);
 
+        if ($function === 'median') {
+            throw $this->tree->error($node, 'Write PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) (one spelling per operation: docs/syntax.md, C5).');
+        }
+
+        if ($function === 'percentile_cont' || $function === 'percentile_disc') {
+            $items = $within === null ? [] : $this->tree->all($this->tree->first($within, 'order', false), 'orderItem');
+
+            if (count($items) !== 1 || $distinct || $this->tree->first($node, 'separator', false) !== null || $this->tree->first($node, 'order', false) !== null) {
+                throw $this->tree->error($node, sprintf('%s(0.5) WITHIN GROUP (ORDER BY x): the fraction, then the one value it is of.', strtoupper($function)));
+            }
+
+            $direction = $items[0]->get('direction');
+
+            return $this->percentile(
+                $node,
+                $query,
+                new Order($this->builder->expressions->expr($this->tree->nodes($items[0])[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc'),
+                $value,
+                $function === 'percentile_cont',
+                $filter,
+            );
+        }
+
         if ($within !== null && $function !== 'listagg') {
-            throw $this->tree->error($within, 'WITHIN GROUP is for LISTAGG.');
+            throw $this->tree->error($within, 'WITHIN GROUP is for LISTAGG, PERCENTILE_CONT and PERCENTILE_DISC.');
         }
 
         if ($function === 'listagg') {
@@ -229,6 +253,19 @@ final class CallBuilder
         return $this->aggregate($function, $query, $value, $distinct, $node, $filter);
     }
 
+    private function percentile(Node $node, SelectQuery $query, Order $order, ?Expression $fraction, bool $continuous, ?Expression $filter = null): Percentile
+    {
+        if (!$fraction instanceof Literal || !is_int($fraction->value) && !is_float($fraction->value)) {
+            throw $this->tree->error($node, 'The fraction of a percentile is a number from 0 to 1: 0.5 is the median.');
+        }
+
+        try {
+            return new Percentile($query, $order, (float) $fraction->value, $continuous, $filter);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
     private function aggregate(string $function, SelectQuery $query, ?Expression $value, bool $distinct, Node $node, ?Expression $filter = null): Expression
     {
         if ($function !== 'count' && $value === null) {
@@ -270,6 +307,17 @@ final class CallBuilder
             $condition = new BooleanType($arguments[0]);
 
             return (strtolower($name) === 'every' ? $object->every($condition) : $object->some($condition))->expression;
+        }
+
+        // as in objects: $o->median($x), $o->percentileCont($x, 0.9)
+        if (in_array(strtolower($name), ['median', 'percentile_cont', 'percentile_disc'], true)) {
+            $median = strtolower($name) === 'median';
+
+            if (count($arguments) !== ($median ? 1 : 2)) {
+                throw $this->tree->error($member, $median ? 'median takes one value: o.median(o.total).' : sprintf('%s takes the value and the fraction: o.%1$s(o.total, 0.9).', strtolower($name)));
+            }
+
+            return $this->percentile($member, $object, new Order($arguments[0]), $arguments[1] ?? new Literal(0.5), strtolower($name) !== 'percentile_disc');
         }
 
         return $this->aggregate(strtolower($name), $object, $arguments[0] ?? null, false, $member);

@@ -663,7 +663,7 @@ final class SqlGrammar
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name'))),
                 Peg::node(
                     'call',
-                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|percentile_cont|percentile_disc|median|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::choice(
                         Peg::token('star', self::sym('*')),
@@ -676,7 +676,7 @@ final class SqlGrammar
                         ),
                     ),
                     self::sym(')'),
-                    // LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)
+                    // LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …), PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY …)
                     Peg::optional(Peg::node(
                         'withinGroup',
                         self::kw('within'),

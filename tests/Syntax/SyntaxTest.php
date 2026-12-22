@@ -447,6 +447,21 @@ final class SyntaxTest extends TestCase
         new \EugeneErg\Preparer\Query\SelectQuery(ties: true);
     }
 
+    #[TestDox('PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x): the fraction from 0 to 1, one value, a number for CONT')]
+    public function testPercentiles(): void
+    {
+        $this->assertSql(
+            'SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY "t1"."total") FILTER (WHERE "t1"."id" > $1) AS "m" FROM "orders" AS "t1"',
+            Sql::select('SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total) FILTER (WHERE id > 7) m FROM orders'),
+            [7],
+        );
+        $this->assertSyntaxError('from 0 to 1', 'SELECT PERCENTILE_CONT(50) WITHIN GROUP (ORDER BY total) m FROM orders');
+        $this->assertSyntaxError('is a number from 0 to 1', 'SELECT PERCENTILE_CONT(total) WITHIN GROUP (ORDER BY total) m FROM orders');
+        $this->assertSyntaxError('the fraction, then the one value', 'SELECT PERCENTILE_DISC(0.5) m FROM orders');
+        $this->assertSyntaxError('of numbers, not of string', "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY LOWER(code)) m FROM orders");
+        $this->assertSyntaxError('Write PERCENTILE_CONT(0.5)', 'SELECT MEDIAN(total) m FROM orders');
+    }
+
     #[TestDox('USING: the name alone is the one column of both sides; two on the left are ambiguous')]
     public function testUsing(): void
     {

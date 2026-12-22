@@ -81,6 +81,38 @@ abstract class QueriesResultsTestCase extends TestCase
         ]);
     }
 
+    #[TestDox('PERCENTILE_CONT, PERCENTILE_DISC, median(): in a group, with a filter, of the rows of each row, over no rows')]
+    public function testPercentiles(): void
+    {
+        $s = self::staff();
+        $all = fn (SelectQuery $q): array => $this->db()->fetchAll($q);
+
+        // salaries: a — 10, 30, 50; b — 20, 30
+        self::assertEquals(
+            [['team' => 'a', 'middle' => 30, 'top' => 46, 'one' => 50, 'name' => 'Dev'], ['team' => 'b', 'middle' => 25, 'top' => 29, 'one' => 30, 'name' => 'Ops']],
+            $all(Sql::select(<<<SQL
+                SELECT team, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary) middle, PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY salary) top,
+                    PERCENTILE_DISC(0.9) WITHIN GROUP (ORDER BY salary) one, PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY name) name
+                FROM {$s} GROUP BY team HAVING PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary) > 20 ORDER BY team
+                SQL)),
+        );
+        $q = (new SelectQuery())->from($s);
+        self::assertEquals(
+            [['m' => 30, 'low' => 20, 'high' => 40, 'few' => 20, 'none' => null]],
+            $all($q->select([
+                'm' => $q->median($s->salary),
+                'low' => $q->percentileDisc($s->salary, 0.4),
+                'high' => $q->percentileCont($s->salary, 0.125, desc: true),
+                'few' => $q->median($s->salary, $s->salary->less(30)->and($s->salary->greater(10))),
+                'none' => $q->median($s->salary, $s->salary->greater(100)),
+            ])),
+        );
+        self::assertEquals(
+            [['name' => 'Boss', 'm' => 30, 'd' => 'Ops'], ['name' => 'Dev', 'm' => 10, 'd' => 'Jr'], ['name' => 'Jr', 'm' => null, 'd' => null]],
+            $all(Sql::select("SELECT s.name, x.median(x.salary) m, x.percentile_disc(x.name, 1) d FROM {$s} s CORRELATE {$s->copy()} x ON x.boss_id = s.id WHERE s.team = 'a' ORDER BY s.id")),
+        );
+    }
+
     #[TestDox('WITH TIES: the first rows and all equal to the last of them')]
     public function testWithTies(): void
     {

@@ -230,6 +230,7 @@ Every aggregate takes `filter:`, `FILTER (WHERE …)` in the string. PostgreSQL 
 | `count()`, `sum()`, `avg()`, `min()`, `max()` | the same | |
 | `stringAgg($s, ', ', [[$t->id, true]], distinct: …)` | `LISTAGG(s, ', ') WITHIN GROUP (ORDER BY id DESC)` | NULLs skipped, NULL over no rows. MySQL's 1024-byte cut of GROUP_CONCAT is lifted for the statement (`SET_VAR` hint), so nothing is cut silently |
 | `boolAnd()`, `boolOr()` | `EVERY(b)`, `SOME(b)` | MySQL: MIN / MAX of the booleans |
+| `median($x)`, `percentileCont($x, 0.9)`, `percentileDisc($x, 0.9)` | `PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY x)`, `PERCENTILE_DISC(…)`; of a source's rows — `o.median(o.total)`, `o.percentile_cont(o.total, 0.9)` | NULLs skipped, NULL over no rows. CONT: a number, between two values where it falls so (10, 20 → 15). DISC: one of the values, so also a date or a text. The fraction is a constant from 0 to 1. MySQL has neither: the ordered values are joined by GROUP_CONCAT and the one at its place is taken; more than `max_allowed_packet` holds is an error, not another value. DISC there needs the type of the value (E14) |
 | `stdDev()`, `variance()` | `STDDEV_SAMP`, `VAR_SAMP` | the sample forms |
 
 ## Grouping

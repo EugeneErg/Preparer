@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression\Aggregate;
 
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\SelectQuery;
 
 /**
@@ -26,6 +27,12 @@ abstract readonly class Aggregate implements Expression
     public function parts(): array
     {
         return array_values(array_filter([$this->value, $this->filter]));
+    }
+
+    /** @return list<Order> what its rows are ordered by, where the order says something */
+    public function sorted(): array
+    {
+        return [];
     }
 
     public function identity(): string
