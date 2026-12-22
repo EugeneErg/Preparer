@@ -159,7 +159,9 @@ abstract class Writer
             $rows = $this->conflicting($rows, $values);
         }
 
-        return $this->inserted('INSERT INTO ' . $this->table($insert->into) . ' (' . $this->names($insert->columns) . ')', $this->with($statement), $rows)
+        [$names, $rows] = $insert->columns === [] ? ['', $this->defaultValues()] : [' (' . $this->names($insert->columns) . ')', $rows];
+
+        return $this->inserted('INSERT INTO ' . $this->table($insert->into) . $names, $this->with($statement), $rows)
             . $end . $this->returning($insert->returning);
     }
 
@@ -1366,6 +1368,12 @@ abstract class Writer
     abstract protected function jsonArrayAgg(string $value, array $order, array $types, bool $nulls, ?string $filter): string;
 
     abstract protected function jsonObjectAgg(string $key, string $value, ?string $filter): string;
+
+    /** A row of defaults only. */
+    protected function defaultValues(): string
+    {
+        return ' DEFAULT VALUES';
+    }
 
     /** A cell of the first row of VALUES: it gives its column the type. */
     protected function rowCell(string $sql, SqlType $type): string

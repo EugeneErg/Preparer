@@ -29,6 +29,8 @@
 
 - In the string syntax: tables in a schema, `FROM shop.users u`, in every statement; `DATE '2026-01-02'` and `TIMESTAMP '2026-01-02 10:20:30[+02:00]'` of the standard.
 
+- More of the standard in the string syntax: `IS [NOT] TRUE / FALSE / UNKNOWN`, `BETWEEN SYMMETRIC`, `OVERLAPS`, `(SELECT …) x (a, b)`, joins in brackets, `INSERT INTO t VALUES (…)` of a described table, `INSERT INTO t DEFAULT VALUES` (`new InsertQuery($t)` failed in PostgreSQL). `default` as a name takes quotes now, as in the databases.
+
 - **JSON made in the query**: `JSON_OBJECT('id' VALUE x)`, `JSON_ARRAY`, `JSON_ARRAYAGG(x ORDER BY …)`, `JSON_OBJECTAGG(k VALUE x)` of the standard, `Sql::jsonObject()`, `$q->jsonArrayAgg()`: the same JSON from both databases — booleans, dates, digits, the order of rows (docs/functions.md).
 
 - **Intervals of the SQL standard**: `Column::months()` (YEAR TO MONTH) and `Column::duration()` (DAY TO SECOND, a day of 24 hours), `DateInterval` in PHP both ways; compared, added, multiplied and divided within a family (months stay whole); `Sql::months()`, `Sql::seconds()`; `$date->plus($interval)`, `$date->since($other)` (an exact duration). In the string syntax `INTERVAL '1-2' YEAR TO MONTH`, `INTERVAL '3 04:05:06' DAY TO SECOND`, `d1 - d2`, `interval * n`. Stored as PostgreSQL's intervals, in MySQL as numbers with a CHECK of ours: docs/functions.md.

@@ -168,6 +168,17 @@ final class SourceBuilder
             $source = $this->rows($first, $scope);
             $named = $this->tree->first($first, 'rowsAlias', false);
             $alias = $named === null ? null : $this->tree->unquote($this->tree->token($named, 'name')->value);
+        } elseif ($first instanceof Node && $first->name === 'joined') {
+            // their names are seen outside, as those of any subquery
+            $source = new SelectQuery();
+            $this->sources($first, new Scope($source, $scope), static fn (Source $s, ?BooleanType $on, JoinType $type) => $source->from($s, $on, $type));
+        } elseif ($first instanceof Node && $first->name === 'subquery' && ($columns = $this->tree->first($first, 'columns', false)) !== null) {
+            $source = $this->builder->with->columnsNamed(
+                $this->tree->first($first, 'query'),
+                array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name')),
+                $scope,
+            );
+            $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'rowsAlias'), 'name')->value);
         } elseif ($first instanceof Node && $first->name === 'inSchema') {
             $source = $this->tree->tableInSchema($first);
             $alias ??= $source->getName();

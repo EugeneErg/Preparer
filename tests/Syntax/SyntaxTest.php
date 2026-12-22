@@ -454,6 +454,17 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('JSON_OBJECTAGG has no order and keeps NULLs', 'SELECT JSON_OBJECTAGG(code VALUE id ABSENT ON NULL) j FROM orders');
     }
 
+    #[TestDox('INSERT … DEFAULT VALUES; IS TRUE in brackets of its own')]
+    public function testSmallStandard(): void
+    {
+        $this->assertSql('INSERT INTO "logs" DEFAULT VALUES', Sql::insert('INSERT INTO logs DEFAULT VALUES'));
+        self::assertSame('INSERT INTO `logs` () VALUES ()', (new \EugeneErg\Preparer\Compiler\MySqlCompiler())->compile(Sql::insert('INSERT INTO logs DEFAULT VALUES'))->sql);
+        $this->assertSql('SELECT "t1"."id" AS "id" FROM "orders" AS "t1" WHERE NOT ("t1"."paid" IS TRUE)', Sql::select('SELECT id FROM orders WHERE paid IS NOT TRUE'));
+        $this->assertSyntaxError('no names before it', 'INSERT INTO logs (id) DEFAULT VALUES');
+        $this->assertSyntaxError('2 column names for 1 columns', 'SELECT x.a FROM (SELECT id FROM users) x (a, b)');
+        $this->assertSyntaxError('OVERLAPS is of periods of time', 'SELECT (1, 2) OVERLAPS (3, 4) r');
+    }
+
     #[TestDox('Errors: position of a syntax error, unused binding, ambiguous column, unknown name')]
     public function testErrors(): void
     {

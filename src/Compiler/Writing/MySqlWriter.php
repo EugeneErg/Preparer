@@ -639,6 +639,11 @@ final class MySqlWriter extends Writer
             Func::IntervalMonths => MySqlDates::intervalMonths($a),
             Func::IntervalTime => MySqlDates::intervalTime($a),
             Func::IntervalCompare => IntervalOrder::compare((string) $option, $a, $b, 'DECIMAL(65, 0)', MySqlDates::monthDays(...)),
+            Func::Is => "($a IS $option)",
+            // the standard's own words for it: a period turned about if need be, its first moment in it, its last one not
+            Func::Overlaps => "(SELECT p.a > p.c AND NOT (p.a >= p.d AND p.b >= p.d) OR p.c > p.a AND NOT (p.c >= p.b AND p.d >= p.b) OR p.a = p.c AND (p.b <> p.d OR p.b = p.d)"
+                . " FROM (SELECT COALESCE(LEAST(o.a, o.b), o.a, o.b) AS a, GREATEST(o.a, o.b) AS b, COALESCE(LEAST(o.c, o.d), o.c, o.d) AS c, GREATEST(o.c, o.d) AS d"
+                . ' FROM (SELECT ' . implode(', ', array_map(static fn (string $v, string $n): string => "CAST($v AS DATETIME(6)) AS $n", $args, ['a', 'b', 'c', 'd'])) . ') AS o) AS p)',
             Func::Whole => "CASE WHEN $a = TRUNCATE($a, 0) THEN CAST($a AS SIGNED) ELSE CAST(UUID_TO_BIN(CONCAT('not a whole number of months: ', $a)) AS SIGNED) END",
             Func::Diff => match ($option) {
                 'month', 'quarter', 'year' => WholeMonths::diff(MySqlDates::months($b, $a), (string) $option, 'DIV'),
@@ -921,6 +926,11 @@ final class MySqlWriter extends Writer
     protected function jsonObjectAgg(string $key, string $value, ?string $filter): string
     {
         return $filter === null ? "JSON_OBJECTAGG($key, $value)" : MySqlJsonBuild::object($key, $value, $filter);
+    }
+
+    protected function defaultValues(): string
+    {
+        return ' () VALUES ()';
     }
 
     protected function rowCell(string $sql, SqlType $type): string

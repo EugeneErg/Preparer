@@ -76,6 +76,12 @@ $q = Sql::select("
 | `f(…) OVER w … WINDOW w AS (PARTITION BY …), v AS (w ORDER BY …)` | окно с именем: описано один раз, после `HAVING` и до `ORDER BY`. `OVER (w ORDER BY … ROWS …)` добавляет к нему порядок или рамку, которых у него нет; `PARTITION BY` — только у него самого. Окно может стоять на объявленном раньше | `$w = $q->window()->…` — просто переменная |
 | `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
 | `DELETE FROM t … ORDER BY x LIMIT n`, `UPDATE t SET … ORDER BY x LIMIT n` | изменить порцию: первые `n` строк по порядку (docs/queries.md, §11) | `(new DeleteQuery($t, limit: n))->orderBy($t->x)` |
+| `(x > 1) IS [NOT] TRUE / FALSE / UNKNOWN` | да или нет, даже когда условие неизвестно | `->isTrue()`, `->isFalse()`, `->isNull()` |
+| `x BETWEEN SYMMETRIC b AND a` | границы в любом порядке | `between(a, b)` или `between(b, a)` |
+| `(a, b) OVERLAPS (c, d)` | два периода пересекаются; вместо конца можно `INTERVAL`; конец в период не входит | `Sql::overlaps(a, b, c, d)` |
+| `(SELECT …) x (a, b)` | имена колонок подзапроса по местам, вычисленным — тоже | — |
+| `u LEFT JOIN (orders o JOIN items i ON …) ON …` | сначала соединить то, что в скобках; `o` и `i` видны снаружи | подзапрос без списка |
+| `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `new InsertQuery($t)` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |
 | `to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -собака')` | полнотекстовый поиск (docs/search.md); конфигурация обязательна: `'simple'` или язык PostgreSQL (`'russian'`) | `$t->body->search('…'[, 'russian'])` |

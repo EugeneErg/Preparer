@@ -229,6 +229,15 @@ final class Sql
         return array_map(static fn (StringType $t): \EugeneErg\Preparer\Expression\Expression => $t->expression, $texts);
     }
 
+    /**
+     * (start, end) OVERLAPS (start, end) of the standard: the two periods share a moment. The end is not of a period,
+     * unless it is its start too; ends in the wrong order are turned about.
+     */
+    public static function overlaps(DateTimeType $start, DateTimeType $end, DateTimeType $otherStart, DateTimeType $otherEnd): BooleanType
+    {
+        return new BooleanType(new Call(Func::Overlaps, SqlType::Boolean, null, $start->expression, $end->expression, $otherStart->expression, $otherEnd->expression));
+    }
+
     /** A random number from 0 to 1, new for each row: random() / RAND(). */
     public static function random(): NumericType
     {

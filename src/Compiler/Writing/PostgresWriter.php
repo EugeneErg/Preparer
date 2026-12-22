@@ -356,6 +356,8 @@ final class PostgresWriter extends Writer
             Func::IntervalMonths => PostgresDates::intervalMonths($a),
             Func::IntervalTime => PostgresDates::intervalTime($a),
             Func::IntervalCompare => IntervalOrder::compare((string) $option, $a, $b, 'numeric', PostgresDates::monthDays(...)),
+            Func::Is => "($a IS $option)",
+            Func::Overlaps => "(($args[0], $args[1]) OVERLAPS ($args[2], $args[3]))",
             Func::Whole => "CASE WHEN CAST($a AS numeric) = TRUNC(CAST($a AS numeric)) THEN CAST($a AS bigint) ELSE CAST('not a whole number of months: ' || CAST($a AS text) AS bigint) END",
             Func::Diff => match ($option) {
                 'month', 'quarter', 'year' => WholeMonths::diff(PostgresDates::months($b, $a), (string) $option, '/'),

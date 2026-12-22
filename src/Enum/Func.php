@@ -147,6 +147,10 @@ enum Func: string
     case SetWithout = 'set_without';
     case SetCount = 'set_count';
     case IsJson = 'is_json';
+    /** x IS TRUE, x IS FALSE of the standard, the option: never unknown. */
+    case Is = 'is';
+    /** (start, end) OVERLAPS (start, end) of the standard. */
+    case Overlaps = 'overlaps';
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */
     case ArrayAt = 'array_at';
