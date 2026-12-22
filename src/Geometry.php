@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer;
 
+use EugeneErg\Preparer\Enum\Dimension;
 use InvalidArgumentException;
 
 /**
  * A figure of SQL/MM Spatial (docs/geometry.md): a point, a line, a polygon, several of one of them, or a
- * collection; flat, x and y — on the Earth (SRID 4326) longitude and latitude, in this order in both
- * databases. $srid: its coordinate system, 0 — a plane of no particular one.
+ * collection. A point is x and y — on the Earth (SRID 4326) longitude and latitude, in this order in both
+ * databases — and, in PostGIS, a height (Z) and a measure (M): $dimension, one for the whole figure.
+ * $srid: its coordinate system, 0 — a plane of no particular one.
  */
 final readonly class Geometry implements \Stringable
 {
@@ -17,59 +19,124 @@ final readonly class Geometry implements \Stringable
 
     /**
      * @param value-of<self::TYPES> $type
-     * @param list<mixed> $coordinates a point [x, y]; a line a list of points; a polygon a list of rings
+     * @param list<mixed> $coordinates a point [x, y], [x, y, z]…; a line a list of points; a polygon a list of rings
      *        (the outer one first, each closed); Multi… a list of those; a collection — empty, see $parts
      * @param list<self> $parts the figures of a collection
      */
-    private function __construct(public string $type, public array $coordinates, public int $srid = 0, public array $parts = [])
+    private function __construct(public string $type, public array $coordinates, public int $srid = 0, public array $parts = [], public Dimension $dimension = Dimension::XY)
     {
     }
 
-    public static function point(float $x, float $y, int $srid = 0): self
+    /** @param float|null $z its height, @param float|null $m its measure: PostGIS only */
+    public static function point(float $x, float $y, int $srid = 0, ?float $z = null, ?float $m = null): self
     {
-        return self::earth(new self('Point', [self::number($x), self::number($y)], $srid));
+        $numbers = array_values(array_filter([$x, $y, $z, $m], static fn (?float $n): bool => $n !== null));
+
+        return self::earth(new self('Point', array_map(self::number(...), $numbers), $srid, [], Dimension::of($z !== null, $m !== null)));
     }
 
-    /** @param list<array{float, float}> $points */
-    public static function lineString(array $points, int $srid = 0): self
+    /** x of a point; on the Earth its longitude. */
+    public function x(): ?float
     {
-        return self::earth(new self('LineString', self::points($points, 2), $srid));
+        return $this->coordinate(0);
     }
 
-    /** @param list<list<array{float, float}>> $rings the outer ring first, then the holes; each closed */
-    public static function polygon(array $rings, int $srid = 0): self
+    /** y of a point; on the Earth its latitude. */
+    public function y(): ?float
     {
-        return self::earth(new self('Polygon', self::rings($rings), $srid));
+        return $this->coordinate(1);
     }
 
-    /** @param list<array{float, float}> $points */
-    public static function multiPoint(array $points, int $srid = 0): self
+    /** The height of a point, null for one without it. */
+    public function z(): ?float
     {
-        return self::earth(new self('MultiPoint', self::points($points, 0), $srid));
+        return $this->dimension->hasZ() ? $this->coordinate(2) : null;
     }
 
-    /** @param list<list<array{float, float}>> $lines */
-    public static function multiLineString(array $lines, int $srid = 0): self
+    /** The measure of a point, null for one without it. */
+    public function m(): ?float
     {
-        return self::earth(new self('MultiLineString', array_map(static fn (array $l): array => self::points($l, 2), $lines), $srid));
+        return $this->dimension->hasM() ? $this->coordinate($this->dimension->size() - 1) : null;
     }
 
-    /** @param list<list<list<array{float, float}>>> $polygons */
-    public static function multiPolygon(array $polygons, int $srid = 0): self
+    private function coordinate(int $i): ?float
     {
-        return self::earth(new self('MultiPolygon', array_map(self::rings(...), $polygons), $srid));
+        $n = $this->type === 'Point' ? $this->coordinates[$i] ?? null : throw new InvalidArgumentException(sprintf('Coordinates of a point, not of a %s: see $coordinates.', $this->type));
+
+        return is_float($n) ? $n : null;
+    }
+
+    /**
+     * @param list<list<float>> $points
+     * @param Dimension|null $dimension what the numbers past x and y are: by their count when null — 3 are x, y, z
+     */
+    public static function lineString(array $points, int $srid = 0, ?Dimension $dimension = null): self
+    {
+        $dimension ??= self::counted($points);
+
+        return self::earth(new self('LineString', self::points($points, 2, $dimension), $srid, [], $dimension));
+    }
+
+    /**
+     * @param list<list<list<float>>> $rings the outer ring first, then the holes; each closed
+     * @param Dimension|null $dimension what the numbers past x and y are: by their count when null — 3 are x, y, z
+     */
+    public static function polygon(array $rings, int $srid = 0, ?Dimension $dimension = null): self
+    {
+        $dimension ??= self::counted($rings);
+
+        return self::earth(new self('Polygon', self::rings($rings, $dimension), $srid, [], $dimension));
+    }
+
+    /**
+     * @param list<list<float>> $points
+     * @param Dimension|null $dimension what the numbers past x and y are: by their count when null — 3 are x, y, z
+     */
+    public static function multiPoint(array $points, int $srid = 0, ?Dimension $dimension = null): self
+    {
+        $dimension ??= self::counted($points);
+
+        return self::earth(new self('MultiPoint', self::points($points, 0, $dimension), $srid, [], $dimension));
+    }
+
+    /**
+     * @param list<list<list<float>>> $lines
+     * @param Dimension|null $dimension what the numbers past x and y are: by their count when null — 3 are x, y, z
+     */
+    public static function multiLineString(array $lines, int $srid = 0, ?Dimension $dimension = null): self
+    {
+        $dimension ??= self::counted($lines);
+
+        return self::earth(new self('MultiLineString', array_map(static fn (array $l): array => self::points($l, 2, $dimension), $lines), $srid, [], $dimension));
+    }
+
+    /**
+     * @param list<list<list<list<float>>>> $polygons
+     * @param Dimension|null $dimension what the numbers past x and y are: by their count when null — 3 are x, y, z
+     */
+    public static function multiPolygon(array $polygons, int $srid = 0, ?Dimension $dimension = null): self
+    {
+        $dimension ??= self::counted($polygons);
+
+        return self::earth(new self('MultiPolygon', array_map(static fn (array $p): array => self::rings($p, $dimension), $polygons), $srid, [], $dimension));
     }
 
     /** @param list<self> $parts of the same SRID */
     public static function collection(array $parts, int $srid = 0): self
     {
+        $dimension = $parts[0]->dimension ?? Dimension::XY;
+
         foreach ($parts as $part) {
+            if ($part->dimension !== $dimension) {
+                throw new InvalidArgumentException(sprintf('A collection of figures %s and %s: one dimension for all.', $dimension->value, $part->dimension->value));
+            }
+
             if ($part->srid !== $srid && $part->srid !== 0) {
                 throw new InvalidArgumentException(sprintf('A collection in SRID %d of a figure in SRID %d.', $srid, $part->srid));
             }
         }
 
-        return self::earth(new self('GeometryCollection', [], $srid, array_map(static fn (self $p): self => new self($p->type, $p->coordinates, $srid, $p->parts), $parts)));
+        return self::earth(new self('GeometryCollection', [], $srid, array_map(static fn (self $p): self => new self($p->type, $p->coordinates, $srid, $p->parts, $p->dimension), $parts), $dimension));
     }
 
     /** From WKT, the standard's text: POINT(1 2), POLYGON((0 0, 4 0, 4 4, 0 0)); 'SRID=4326;…' too. */
@@ -111,21 +178,22 @@ final readonly class Geometry implements \Stringable
     /** WKT of it, without the SRID. */
     public function wkt(): string
     {
-        $text = strtoupper($this->type);
+        $text = strtoupper($this->type) . ($this->dimension === Dimension::XY ? '' : ' ' . $this->dimension->suffix());
+        $open = $this->dimension === Dimension::XY ? '' : ' ';
 
         if ($this->type === 'GeometryCollection') {
-            return $text . ($this->parts === [] ? ' EMPTY' : '(' . implode(', ', array_map(static fn (self $p): string => $p->wkt(), $this->parts)) . ')');
+            return $text . ($this->parts === [] ? ' EMPTY' : $open . '(' . implode(', ', array_map(static fn (self $p): string => $p->wkt(), $this->parts)) . ')');
         }
 
         if ($this->coordinates === []) {
             return $text . ' EMPTY';
         }
 
-        $point = static fn (array $p): string => self::text($p[0]) . ' ' . self::text($p[1]);
+        $point = static fn (array $p): string => implode(' ', array_map(self::text(...), $p));
         $line = static fn (array $l): string => '(' . implode(', ', array_map($point, $l)) . ')';
         $polygon = static fn (array $rings): string => '(' . implode(', ', array_map($line, $rings)) . ')';
 
-        return $text . match ($this->type) {
+        return $text . $open . match ($this->type) {
             'Point' => '(' . $point($this->coordinates) . ')',
             'LineString', 'MultiPoint' => $line($this->coordinates),
             'Polygon', 'MultiLineString' => $polygon($this->coordinates),
@@ -153,7 +221,7 @@ final readonly class Geometry implements \Stringable
         array_walk_recursive($coordinates, static function (mixed $value, int|string $i): void {
             $limit = $i === 0 ? 180 : 90;
 
-            if (is_float($value) && abs($value) > $limit) {
+            if ($i < 2 && is_float($value) && abs($value) > $limit) {
                 throw new InvalidArgumentException(sprintf('On the Earth (SRID 4326) a %s is within ±%d: %s (x is the longitude, y the latitude).', $i === 0 ? 'longitude' : 'latitude', $limit, $value));
             }
         });
@@ -186,19 +254,37 @@ final readonly class Geometry implements \Stringable
     }
 
     /**
+     * The dimension of a list of points, however deep, by the first of them.
+     *
      * @param array<array-key, mixed> $points
-     * @return list<array{float, float}>
      */
-    private static function points(array $points, int $least): array
+    private static function counted(array $points): Dimension
+    {
+        while (is_array($points[0] ?? null)) {
+            $points = $points[0];
+        }
+
+        return match (count($points)) {
+            3 => Dimension::XYZ,
+            4 => Dimension::XYZM,
+            default => Dimension::XY,
+        };
+    }
+
+    /**
+     * @param array<array-key, mixed> $points
+     * @return list<list<float>>
+     */
+    private static function points(array $points, int $least, Dimension $dimension): array
     {
         $out = [];
 
         foreach ($points as $p) {
-            if (!is_array($p) || count($p) !== 2 || !is_numeric($p[0] ?? null) || !is_numeric($p[1] ?? null)) {
-                throw new InvalidArgumentException('A point is [x, y].');
+            if (!is_array($p) || count($p) !== $dimension->size()) {
+                throw new InvalidArgumentException(sprintf('A point of this figure is [%s].', implode(', ', str_split(strtolower($dimension->value)))));
             }
 
-            $out[] = [self::number((float) $p[0]), self::number((float) $p[1])];
+            $out[] = array_map(static fn (mixed $n): float => is_numeric($n) ? self::number((float) $n) : throw new InvalidArgumentException('A coordinate is a number.'), array_values($p));
         }
 
         return count($out) >= $least || $out === [] ? $out : throw new InvalidArgumentException(sprintf('A line has %d points at least.', $least));
@@ -206,12 +292,12 @@ final readonly class Geometry implements \Stringable
 
     /**
      * @param array<array-key, mixed> $rings
-     * @return list<list<array{float, float}>>
+     * @return list<list<list<float>>>
      */
-    private static function rings(array $rings): array
+    private static function rings(array $rings, Dimension $dimension): array
     {
-        return array_map(static function (mixed $ring): array {
-            $points = self::points(is_array($ring) ? $ring : [], 4);
+        return array_map(static function (mixed $ring) use ($dimension): array {
+            $points = self::points(is_array($ring) ? $ring : [], 4, $dimension);
 
             return $points[0] === $points[count($points) - 1] ? $points : throw new InvalidArgumentException('A ring is closed: its last point is its first.');
         }, array_values($rings));
@@ -219,15 +305,18 @@ final readonly class Geometry implements \Stringable
 
     private static function readWkt(string $wkt, int &$at, int $srid): self
     {
-        if (preg_match('/\G\s*(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION|GEOMCOLLECTION)\s*(EMPTY\b)?/i', $wkt, $m, 0, $at) !== 1) {
+        if (preg_match('/\G\s*(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION|GEOMCOLLECTION)\s*(ZM|Z|M)?\s*(EMPTY\b)?/i', $wkt, $m, 0, $at) !== 1) {
             throw new InvalidArgumentException(sprintf('Not WKT: %s', $wkt));
         }
 
         $at += strlen($m[0]);
         $type = self::TYPES[array_search(strtoupper($m[1]) === 'GEOMCOLLECTION' ? 'GEOMETRYCOLLECTION' : strtoupper($m[1]), array_map('strtoupper', self::TYPES), true) ?: 1];
 
-        if (($m[2] ?? '') !== '') {
-            return new self($type, [], $srid);
+        $suffix = strtoupper($m[2] ?? '');
+        $dimension = $suffix === '' ? null : Dimension::of($suffix[0] === 'Z', str_ends_with($suffix, 'M'));
+
+        if (($m[3] ?? '') !== '') {
+            return new self($type, [], $srid, [], $dimension ?? Dimension::XY);
         }
 
         if ($type === 'GeometryCollection') {
@@ -239,20 +328,22 @@ final readonly class Geometry implements \Stringable
             } while (self::comma($wkt, $at));
 
             self::expect($wkt, $at, ')');
+            $collection = self::collection($parts, $srid);
 
-            return new self($type, [], $srid, $parts);
+            return $dimension === null || $dimension === $collection->dimension
+                ? $collection : throw new InvalidArgumentException(sprintf('Not WKT, a collection %s of figures %s: %s', $dimension->value, $collection->dimension->value, $wkt));
         }
 
         $depth = ['Point' => 0, 'LineString' => 1, 'MultiPoint' => 1, 'Polygon' => 2, 'MultiLineString' => 2, 'MultiPolygon' => 3][$type];
         $coordinates = self::readList($wkt, $at, $depth, $type === 'MultiPoint');
 
         return match ($type) {
-            'Point' => self::point(...[...$coordinates, $srid]),
-            'LineString' => self::lineString($coordinates, $srid),
-            'MultiPoint' => self::multiPoint($coordinates, $srid),
-            'Polygon' => self::polygon($coordinates, $srid),
-            'MultiLineString' => self::multiLineString($coordinates, $srid),
-            default => self::multiPolygon($coordinates, $srid),
+            'Point' => self::earth(new self('Point', self::points([$coordinates], 0, $dimension ?? self::counted($coordinates))[0], $srid, [], $dimension ?? self::counted($coordinates))),
+            'LineString' => self::lineString($coordinates, $srid, $dimension),
+            'MultiPoint' => self::multiPoint($coordinates, $srid, $dimension),
+            'Polygon' => self::polygon($coordinates, $srid, $dimension),
+            'MultiLineString' => self::multiLineString($coordinates, $srid, $dimension),
+            default => self::multiPolygon($coordinates, $srid, $dimension),
         };
     }
 
@@ -279,11 +370,11 @@ final readonly class Geometry implements \Stringable
         return $items;
     }
 
-    /** @return array{float, float} */
+    /** @return list<float> */
     private static function readPoint(string $wkt, int &$at, ?string $close): array
     {
-        if (preg_match('/\G\s*([-+]?[0-9.]+(?:[eE][-+]?\d+)?)\s+([-+]?[0-9.]+(?:[eE][-+]?\d+)?)/', $wkt, $m, 0, $at) !== 1) {
-            throw new InvalidArgumentException(sprintf('Not WKT, a point of two numbers expected at %d: %s', $at, $wkt));
+        if (preg_match('/\G\s*([-+]?[0-9.]+(?:[eE][-+]?\d+)?(?:\s+[-+]?[0-9.]+(?:[eE][-+]?\d+)?){1,3})/', $wkt, $m, 0, $at) !== 1) {
+            throw new InvalidArgumentException(sprintf('Not WKT, a point of two to four numbers expected at %d: %s', $at, $wkt));
         }
 
         $at += strlen($m[0]);
@@ -292,7 +383,7 @@ final readonly class Geometry implements \Stringable
             self::expect($wkt, $at, $close);
         }
 
-        return [(float) $m[1], (float) $m[2]];
+        return array_map(floatval(...), preg_split('/\s+/', trim($m[1])) ?: []);
     }
 
     private static function expect(string $wkt, int &$at, string $char): void
@@ -333,18 +424,18 @@ final readonly class Geometry implements \Stringable
         };
         $code = $uint();
 
-        // EWKB: a flag for an SRID after the type; Z and M are not ours
+        // EWKB: a flag for an SRID after the type, for Z and for M; the standard's WKB adds 1000 for Z, 2000 for M
         if (($code & 0x20000000) !== 0) {
             $srid = $uint();
         }
 
-        if (($code & 0xC0000000) !== 0 || ($code & 0xFFFF) > 1000) {
-            throw new InvalidArgumentException('A figure with Z or M: only x and y are read (docs/geometry.md).');
-        }
-
+        $thousands = intdiv($code & 0xFFFF, 1000);
+        $dimension = Dimension::of(($code & 0x80000000) !== 0 || $thousands === 1 || $thousands === 3, ($code & 0x40000000) !== 0 || $thousands >= 2);
+        $size = $dimension->size();
         $srid ??= 0;
-        $type = self::TYPES[$code & 0xFF] ?? throw new InvalidArgumentException(sprintf('No figure of WKB type %d.', $code & 0xFF));
-        $point = static fn (): array => [$double(), $double()];
+        $kind = ($code & 0xFFFF) % 1000;
+        $type = self::TYPES[$kind] ?? throw new InvalidArgumentException(sprintf('No figure of WKB type %d.', $kind));
+        $point = static fn (): array => array_map(static fn (): float => $double(), range(1, $size));
         $line = static function () use ($uint, $point): array {
             $points = [];
 
@@ -368,11 +459,11 @@ final readonly class Geometry implements \Stringable
             $p = $point();
 
             // an empty point is NaN NaN
-            return is_nan($p[0]) ? new self($type, [], $srid) : new self($type, $p, $srid);
+            return new self($type, is_nan($p[0]) ? [] : $p, $srid, [], $dimension);
         }
 
         if (in_array($type, ['LineString', 'Polygon'], true)) {
-            return new self($type, $type === 'LineString' ? $line() : $rings(), $srid);
+            return new self($type, $type === 'LineString' ? $line() : $rings(), $srid, [], $dimension);
         }
 
         $parts = [];
@@ -382,25 +473,25 @@ final readonly class Geometry implements \Stringable
         }
 
         return $type === 'GeometryCollection'
-            ? new self($type, [], $srid, $parts)
-            : new self($type, array_map(static fn (self $p): array => $p->coordinates, $parts), $srid);
+            ? new self($type, [], $srid, $parts, $dimension)
+            : new self($type, array_map(static fn (self $p): array => $p->coordinates, $parts), $srid, [], $dimension);
     }
 
     private function writeWkb(): string
     {
-        $code = (int) array_search($this->type, self::TYPES, true);
+        $code = (int) array_search($this->type, self::TYPES, true) + ($this->dimension->hasZ() ? 1000 : 0) + ($this->dimension->hasM() ? 2000 : 0);
         $head = pack('CV', 1, $code);
-        $point = static fn (array $p): string => pack('ee', $p[0], $p[1]);
+        $point = static fn (array $p): string => pack(str_repeat('e', count($p)), ...$p);
         $line = static fn (array $l): string => pack('V', count($l)) . implode('', array_map($point, $l));
         $rings = static fn (array $r): string => pack('V', count($r)) . implode('', array_map($line, $r));
 
         return $head . match ($this->type) {
-            'Point' => $this->coordinates === [] ? pack('ee', NAN, NAN) : $point($this->coordinates),
+            'Point' => $this->coordinates === [] ? $point(array_fill(0, $this->dimension->size(), NAN)) : $point($this->coordinates),
             'LineString' => $line($this->coordinates),
             'Polygon' => $rings($this->coordinates),
             'GeometryCollection' => pack('V', count($this->parts)) . implode('', array_map(static fn (self $p): string => $p->writeWkb(), $this->parts)),
             default => pack('V', count($this->coordinates)) . implode('', array_map(
-                fn (array $c): string => (new self((string) substr($this->type, 5), array_values($c), $this->srid))->writeWkb(),
+                fn (array $c): string => (new self((string) substr($this->type, 5), array_values($c), $this->srid, [], $this->dimension))->writeWkb(),
                 $this->coordinates,
             )),
         };

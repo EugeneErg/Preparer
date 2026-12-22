@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Now;
@@ -256,14 +257,20 @@ trait PostgresReading
         }
 
         // PostGIS: geometry(Point,4326), geography(Point,4326), geometry
-        if (preg_match('/^(geometry|geography)(?:\((\w+)(?:,(\d+))?\))?$/i', $type, $g) === 1) {
+        if (preg_match('/^(geometry|geography)(?:\(([a-z]+?)(ZM|Z|M)?(?:,(\d+))?\))?$/i', $type, $g) === 1) {
             $shape = isset($g[2]) && strcasecmp($g[2], 'Geometry') !== 0
                 ? (\EugeneErg\Preparer\Geometry::TYPES[array_search(strtolower($g[2]), array_map('strtolower', \EugeneErg\Preparer\Geometry::TYPES), true) ?: 0] ?? null)
                 : null;
+            $suffix = strtoupper($g[3] ?? '');
 
             return isset($g[2]) && $shape === null && strcasecmp($g[2], 'Geometry') !== 0
-                ? ColumnType::raw($type, SqlType::Unknown) // Z, M: not ours
-                : ColumnType::geometry($shape, isset($g[3]) && (int) $g[3] !== 0 ? (int) $g[3] : null, strtolower($g[1]) === 'geography');
+                ? ColumnType::raw($type, SqlType::Unknown) // curves, surfaces: not ours
+                : ColumnType::geometry(
+                    $shape,
+                    isset($g[4]) && (int) $g[4] !== 0 ? (int) $g[4] : null,
+                    isset($g[2]) ? Dimension::of(str_starts_with($suffix, 'Z'), str_ends_with($suffix, 'M')) : Dimension::Any,
+                    strtolower($g[1]) === 'geography',
+                );
         }
 
         $size = preg_match('/\((\d+)(?:,(\d+))?\)/', $type, $m) === 1 ? [(int) $m[1], isset($m[2]) ? (int) $m[2] : null] : [null, null];
@@ -399,13 +406,18 @@ trait PostgresReading
             return ColumnType::array($type->element, preg_match('/cardinality\(.*\) <= (\d+)/', $check, $c) === 1 ? (int) $c[1] : null);
         }
 
-        // PostGIS does not hold a column to SRID 0: our CHECK does
-        if ($type->kind === TypeKind::Geometry && $type->srid === null && preg_match('/^\(*st_srid\([^()]+\) = 0\)*$/', $check) === 1) {
-            return ColumnType::geometry($type->shape, 0);
-        }
+        // what PostGIS's own type does not hold, our CHECK does: SRID 0, any dimension of one figure or SRID, x and y alone
+        if ($type->kind === TypeKind::Geometry && !$type->geography) {
+            $shape = preg_match("/st_geometrytype\([^()]+\) = 'ST_(\w+)'/i", $check, $c) === 1 ? $c[1] : $type->shape;
+            $srid = preg_match('/st_srid\([^()]+\) = (\d+)/', $check, $c) === 1 ? (int) $c[1] : $type->srid;
+            $rest = preg_replace([
+                "/st_geometrytype\([^()]+\) = 'ST_\w+'(::text)?/i", '/st_srid\([^()]+\) = \d+/', '/st_coorddim\([^()]+\) = 2/',
+                '/st_[xy](min|max)\((?:[^()]|\([^()]*\))+\) [<>]= \(?\'?-?\d+\'?(?:::(?:integer|double precision))?\)?(::double precision)?/', '/[\s()]|\bAND\b/',
+            ], '', $check);
 
-        if ($type->kind === TypeKind::Geometry && $type->srid === 4326 && str_contains($check, 'st_xmin(')) {
-            return $type;
+            return $rest === '' && in_array($shape, [null, ...\EugeneErg\Preparer\Geometry::TYPES], true)
+                ? ColumnType::geometry($shape, $srid, str_contains($check, 'st_coorddim(') ? Dimension::XY : $type->dimension)
+                : null;
         }
 
         if ($type->kind === TypeKind::Integer && $type->bytes === 2 && $numbers === ['0', '1901', '2155']) {

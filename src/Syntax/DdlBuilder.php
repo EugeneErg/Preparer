@@ -462,13 +462,7 @@ final class DdlBuilder
             'lseg' => ColumnType::segment(),
             'box' => ColumnType::box(),
             // geometry(Point, 4326), PostGIS's spelling
-            'geometry' => ColumnType::geometry(
-                ($shape = $node->get('shape')) instanceof Token && strcasecmp($shape->value, 'Geometry') !== 0
-                    ? (\EugeneErg\Preparer\Geometry::TYPES[array_search(strtolower(trim($shape->value)), array_map('strtolower', \EugeneErg\Preparer\Geometry::TYPES), true) ?: 0]
-                        ?? throw $b->error($node, sprintf('No figure "%s": one of %s.', trim($shape->value), implode(', ', \EugeneErg\Preparer\Geometry::TYPES))))
-                    : null,
-                $sizes[0] ?? null,
-            ),
+            'geometry' => self::geometry($b, $node, $sizes[0] ?? null),
             // not a type we know: as written, the dialect's own (ColumnType::raw)
             default => ColumnType::raw($written . ($sizes === [] ? '' : '(' . implode(', ', $sizes) . ')'), SqlType::Unknown),
         };
@@ -626,5 +620,29 @@ final class DdlBuilder
         $scope->add($table, $table->getName());
 
         return new BooleanType($this->builder->expr($expression, $scope));
+    }
+
+    /** geometry(PointZ, 4326): the figure, what its points hold (Z, M, ZM), the SRID. */
+    private static function geometry(Builder $b, Node $node, ?int $srid): ColumnType
+    {
+        $written = $node->get('shape');
+
+        if (!$written instanceof Token) {
+            return ColumnType::geometry(null, $srid);
+        }
+
+        $name = trim($written->value);
+        $suffix = preg_match('/(ZM|Z|M)$/i', $name, $m) === 1 ? strtoupper($m[1]) : '';
+        $name = substr($name, 0, strlen($name) - strlen($suffix));
+        $types = \EugeneErg\Preparer\Geometry::TYPES;
+        $any = strcasecmp($name, 'Geometry') === 0;
+        $shape = $types[array_search(strtolower($name), array_map('strtolower', $types), true) ?: 0] ?? null;
+
+        if ($shape === null && !$any) {
+            throw $b->error($node, sprintf('No figure "%s": one of %s.', trim($written->value), implode(', ', $types)));
+        }
+
+        // geometry(Geometry) is PostGIS's geometry: of any dimension
+        return ColumnType::geometry($shape, $srid, $any && $suffix === '' ? null : \EugeneErg\Preparer\Enum\Dimension::of(str_starts_with($suffix, 'Z'), str_ends_with($suffix, 'M')));
     }
 }

@@ -137,13 +137,14 @@ final readonly class Column
 
     /**
      * A figure (docs/geometry.md): Column::geometry('Point', 4326) — points on the Earth; null for any.
+     * With a height — Column::geometry('Point', 4326, Dimension::XYZ), PostGIS only.
      *
      * @return self<\EugeneErg\Preparer\Type\GeometryType>
      */
-    public static function geometry(?string $shape = null, ?int $srid = null): self
+    public static function geometry(?string $shape = null, ?int $srid = null, ?\EugeneErg\Preparer\Enum\Dimension $dimension = null): self
     {
         /** @var self<\EugeneErg\Preparer\Type\GeometryType> */
-        return new self(ColumnType::geometry($shape, $srid));
+        return new self(ColumnType::geometry($shape, $srid, $dimension));
     }
 
     /**

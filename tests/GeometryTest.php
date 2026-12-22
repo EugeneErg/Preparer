@@ -32,14 +32,38 @@ final class GeometryTest extends TestCase
         self::assertSame('SRID=4326;POINT(37.6 55.75)', (string) Geometry::fromDatabase('0101000020E6100000CDCCCCCCCCCC42400000000000E04B40'));
     }
 
-    #[TestDox('Refused: an open ring, a short line, a latitude past 90 on the Earth, a figure with Z')]
+    #[TestDox('A height and a measure: WKT and WKB of the standard, PostGIS\'s EWKB')]
+    public function testDimensions(): void
+    {
+        foreach ([
+            'POINT Z (1 2 3)', 'POINT M (1 2 3)', 'POINT ZM (1 2 3 4)', 'LINESTRING Z (0 0 1, 1 1 2)', 'POLYGON Z ((0 0 1, 4 0 1, 4 4 1, 0 0 1))',
+            'MULTIPOINT M (1 2 3, 4 5 6)', 'MULTILINESTRING ZM ((0 0 0 0, 1 1 1 1))', 'MULTIPOLYGON Z (((0 0 1, 4 0 1, 4 4 1, 0 0 1)))',
+            'GEOMETRYCOLLECTION Z (POINT Z (1 2 3), LINESTRING Z (0 0 1, 1 1 2))', 'POINT Z EMPTY',
+        ] as $wkt) {
+            $figure = Geometry::of($wkt);
+            self::assertSame($wkt, $figure->wkt());
+            self::assertEquals($figure, Geometry::fromDatabase($figure->wkb()));
+        }
+
+        $point = Geometry::point(1, 2, 4326, z: 3, m: 4);
+        self::assertEquals($point, Geometry::fromDatabase('01010000e0e6100000000000000000f03f000000000000004000000000000008400000000000001040'));
+        self::assertSame([1.0, 2.0, 3.0, 4.0], [$point->x(), $point->y(), $point->z(), $point->m()]);
+        self::assertSame([null, 3.0], [Geometry::point(1, 2, m: 3)->z(), Geometry::point(1, 2, m: 3)->m()]);
+        self::assertSame('POINT Z (1 2 3)', Geometry::of('POINT(1 2 3)')->wkt()); // as PostGIS reads it
+        self::assertSame('LINESTRING Z (0 0 1, 1 1 2)', Geometry::lineString([[0, 0, 1], [1, 1, 2]])->wkt());
+    }
+
+    #[TestDox('Refused: an open ring, a short line, a latitude past 90 on the Earth, points of two dimensions')]
     public function testRefused(): void
     {
         foreach ([
             static fn (): Geometry => Geometry::of('POLYGON((0 0, 1 0, 1 1, 0 1))'),
             static fn (): Geometry => Geometry::of('LINESTRING(0 0)'),
             static fn (): Geometry => Geometry::of('SRID=4326;POINT(10 95)'),
-            static fn (): Geometry => Geometry::fromDatabase('01e9030000000000000000f03f00000000000000400000000000000840'),
+            static fn (): Geometry => Geometry::of('LINESTRING(0 0, 1 1 1)'),
+            static fn (): Geometry => Geometry::of('POINT Z (1 2)'),
+            static fn (): Geometry => Geometry::lineString([[0, 0], [1, 1]], 0, \EugeneErg\Preparer\Enum\Dimension::XYZ),
+            static fn (): Geometry => Geometry::of('GEOMETRYCOLLECTION(POINT Z (1 2 3), POINT(1 2))'),
         ] as $i => $make) {
             try {
                 $make();

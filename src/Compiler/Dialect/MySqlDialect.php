@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -456,7 +457,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Segment => 'LINESTRING SRID 0',
             TypeKind::Box => 'POLYGON SRID 0',
             // POINT SRID 4326: the SRID kept with the type, as SHOW CREATE TABLE writes it
-            TypeKind::Geometry => strtoupper($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ' SRID ' . $type->srid),
+            TypeKind::Geometry => !in_array($type->dimension, [Dimension::XY, Dimension::Any], true) ? throw self::flat() : strtoupper($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ' SRID ' . $type->srid),
             TypeKind::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector: Sql::search() over the text columns, with a FULLTEXT index of them (docs/search.md).'),
         };
     }
@@ -758,6 +759,9 @@ final class MySqlDialect implements Dialect
                 Func::GeoX => "ST_X(ST_SRID($a, 0))",
                 Func::GeoY => "ST_Y(ST_SRID($a, 0))",
                 Func::GeoSrid => "ST_SRID($a)",
+                Func::GeoFlat => $a,
+                Func::GeoAs => $option === Dimension::XY->value ? $a : throw self::flat(),
+                Func::GeoZ, Func::GeoM, Func::GeoDistance3d => throw self::flat(),
                 default => throw new \LogicException('Not a function of figures: ' . $fn->value),
             };
         }
@@ -821,7 +825,7 @@ final class MySqlDialect implements Dialect
                 'polygon', 'box', 'closed' => 'ST_GeomFromText(CONCAT(' . ($option !== 'closed' ? "'POLYGON(('" : "'MULTILINESTRING(('") . ", $a, ',', SUBSTRING_INDEX($a, ',', 1), '))'))",
                 default => "ST_GeomFromText(CONCAT('LINESTRING(', $a, ')'))",
             },
-            Func::GeometryValue => "ST_GeomFromWKB(UNHEX($a), $b, 'axis-order=long-lat')",
+            Func::GeometryValue => $option !== null ? throw self::flat() : "ST_GeomFromWKB(UNHEX($a), $b, 'axis-order=long-lat')",
             Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
             // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value
             // stands in for itself or, when NULL, for the others
@@ -1048,6 +1052,11 @@ final class MySqlDialect implements Dialect
     public function moment(string $sql): string
     {
         return "CAST($sql AS DATETIME(6))";
+    }
+
+    private static function flat(): PlacementException
+    {
+        return new PlacementException(PlacementError::FeatureNotSupported, 'MySQL keeps x and y of a point only, no height nor measure (docs/geometry.md).');
     }
 
     public function typedValue(string $sql, SqlType $type): string

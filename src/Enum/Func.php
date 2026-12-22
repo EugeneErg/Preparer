@@ -121,6 +121,13 @@ enum Func: string
     case GeoX = 'geo_x';
     case GeoY = 'geo_y';
     case GeoSrid = 'geo_srid';
+    case GeoZ = 'geo_z';
+    case GeoM = 'geo_m';
+    case GeoDistance3d = 'geo_distance_3d';
+    /** The figure, said to be of a dimension (the option): another one fails. */
+    case GeoAs = 'geo_as';
+    /** The figure without its height and measure. */
+    case GeoFlat = 'geo_flat';
     case InetDistance = 'inet_distance';
     case SetMask = 'set_mask';
     case SetHasAny = 'set_has_any';

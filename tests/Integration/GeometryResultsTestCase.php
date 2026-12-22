@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Geometry;
 use EugeneErg\Preparer\Path;
@@ -278,17 +279,24 @@ abstract class GeometryResultsTestCase extends TestCase
 
         // a point into a column of any figure, and such a figure into a column of points
         $this->db()->execute(Sql::statement("UPDATE {$t} SET shape = at WHERE id = 1"));
-        $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape WHERE id = 3"));
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point) WHERE id = 3"));
         self::assertEquals(
             [Geometry::point(1, 1), Geometry::point(7, 8)],
             array_column($this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->in(1, 3))->orderBy($t->id)->select(['shape' => $t->shape])), 'shape'),
         );
 
-        foreach (['UPDATE %s SET at = shape WHERE id = 2', 'UPDATE %s SET at = shape WHERE id = 4'] as $i => $sql) {
+        try {
+            $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($t))->set(['at' => $t->shape]));
+            self::fail('a figure into a point, unsaid');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('->to(Column::point())', $e->getMessage());
+        }
+
+        foreach (['UPDATE %s SET at = CAST(shape AS point) WHERE id = 2', 'UPDATE %s SET at = CAST(shape AS point) WHERE id = 4'] as $i => $sql) {
             try {
                 $i === 0
-                    ? $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape WHERE id = 2"))
-                    : $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape WHERE id = 4"));
+                    ? $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point) WHERE id = 2"))
+                    : $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point) WHERE id = 4"));
                 self::fail($sql);
             } catch (\PDOException | \EugeneErg\Preparer\Database\QueryException) {
                 self::addToAssertionCount(1);
@@ -513,7 +521,7 @@ abstract class GeometryResultsTestCase extends TestCase
             $pdo->exec("INSERT INTO g_strict (id, shape) VALUES (1, ST_GeomFromText('POINT Z (1 2 3)'))");
 
             try {
-                $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape"));
+                $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point)"));
                 self::fail('the height is lost');
             } catch (\EugeneErg\Preparer\Database\QueryException $e) {
                 self::assertStringContainsString('not a point of a plane', $e->getMessage());
@@ -522,6 +530,126 @@ abstract class GeometryResultsTestCase extends TestCase
 
         $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 2, 'at' => null, 'zero' => Geometry::of('SRID=4326;POLYGON((0 0, 1 0, 1 1, 0 0))'), 'shape' => null])));
+    }
+
+    #[TestDox('a height and a measure: PostGIS keeps, reads and measures them; MySQL refuses before the database')]
+    public function testDimensions(): void
+    {
+        $t = new Table('g_high', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'peak' => Column::geometry('Point', 4326, Dimension::XYZ),
+            'way' => Column::geometry('LineString', 0, Dimension::XYZM),
+            'mark' => Column::geometry('Point', null, Dimension::XYM),
+            'solid' => Column::geometry(null, null, Dimension::XYZ),
+            'flat' => Column::geometry(null, null, Dimension::XY),
+            'some' => Column::geometry('Point', 0, Dimension::Any),
+            'shape' => Column::geometry(),
+        ]);
+
+        if ($this->driver === 'mysql') {
+            $bare = new Table('g');
+            $shape = $bare->column('shape', Column::geometry());
+
+            foreach ([
+                new CreateTable($t),
+                (new SelectQuery())->select(['v' => GeometryType::value(Geometry::point(1, 2, z: 3))]),
+                (new SelectQuery())->from($bare)->select(['v' => $shape->as(Dimension::XYZ)->z()]),
+            ] as $i => $query) {
+                try {
+                    $this->db()->compile($query);
+                    self::fail('#' . $i);
+                } catch (PlacementException $e) {
+                    self::assertStringContainsString('no height nor measure', $e->getMessage(), '#' . $i);
+                }
+            }
+
+            return;
+        }
+
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $read = $this->db()->schema()->table('g_high');
+        self::assertNotNull($read);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($read))->sql);
+
+        foreach (['peak', 'way', 'mark', 'solid', 'flat', 'some', 'shape'] as $name) {
+            self::assertEquals($t->getColumns()[$name]->type, $read->getColumns()[$name]->type, $name);
+        }
+
+        $row = [
+            'id' => 1, 'peak' => Geometry::point(86.925, 27.988, 4326, z: 8848.86), 'way' => Geometry::lineString([[0, 0, 0, 1], [0, 3, 4, 2]]),
+            'mark' => Geometry::point(1, 2, m: 7), 'solid' => Geometry::of('GEOMETRYCOLLECTION Z (POINT Z (1 2 3))'), 'flat' => Geometry::point(1, 2),
+            'some' => Geometry::point(1, 2, z: 5), 'shape' => Geometry::point(1, 2, z: 9),
+        ];
+        $this->db()->execute((new InsertQuery($t))->set($row));
+        $this->db()->execute((new InsertQuery($t))->set(['id' => 2, 'some' => Geometry::point(1, 2), 'shape' => Geometry::point(4, 6)] + $row));
+        self::assertEquals($row, $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select(array_map(static fn (string $n) => $t->{$n}, array_combine(array_keys($row), array_keys($row))))));
+
+        $one = fn (\EugeneErg\Preparer\Type\AbstractType $v, int $id = 1): mixed => ($this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals($id))->select(['v' => $v])) ?? [])['v'] ?? null;
+        $high = $t->shape->as(Dimension::XYZ);
+        self::assertSame(8848.86, $one($t->peak->z()));
+        self::assertSame(7.0, $one($t->mark->m()));
+        self::assertSame(9.0, $one($high->z()));
+        self::assertSame(['z' => 8848.86, 'm' => 7.0, 'd' => 9.0], $this->db()->fetchOne(Sql::select("SELECT ST_Z(peak) AS z, ST_M(mark) AS m, ST_3DDistance({$high}, ST_GeomFromText('POINT Z (1 2 0)')) AS d FROM {$t} WHERE id = 1")));
+        self::assertSame(13.0, $one($high->distance3d(Geometry::point(4, 6, z: 21))));
+        // everything else is by x and y, whatever the dimension: the length on the Earth too
+        self::assertSame(5.0, $one($t->shape->distance(Geometry::point(4, 6, z: 21))));
+        self::assertSame(3.0, $one($t->way->length()));
+        self::assertEqualsWithDelta(0, $one(GeometryType::value('SRID=4326;LINESTRING Z (0 0 0, 0 0 100)')->length()), 1e-9);
+        self::assertTrue($one($t->shape->withinDistance(Geometry::point(1, 3), 1)));
+        // said to be of a dimension, the column stays itself where it does not matter: its index serves
+        self::assertStringContainsString('ST_DWithin("t1"."shape",', $this->db()->compile((new SelectQuery())->from($t)->select(['v' => $high->withinDistance(Geometry::point(1, 3), 1)]))->sql);
+        self::assertTrue($one($t->peak->equals($row['peak'])));
+        self::assertEquals($row['flat'], $one($t->flat->to(Column::point())->to(Column::geometry())));
+
+        // a row of another dimension than said
+        foreach ([$high->z(), $high, $high->distance3d(Geometry::point(1, 2, z: 0)), $t->some->as(Dimension::XYZ)->z(), $t->shape->to(Column::point())] as $i => $value) {
+            try {
+                $one($value, $i === 4 ? 1 : 2);
+                self::fail('another dimension #' . $i);
+            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+                self::assertMatchesRegularExpression('/not a (figure XYZ|point of a plane)/', $e->getMessage(), '#' . $i);
+            }
+        }
+
+        // what a column does not hold, the database refuses from any hand
+        foreach (["flat = 'POINT Z (1 2 3)'", "some = 'LINESTRING(0 0, 1 1)'", "some = 'SRID=4326;POINT(1 2)'", "peak = 'SRID=4326;POINT(1 2)'"] as $set) {
+            try {
+                ($this->pdo ?? throw new \LogicException('No connection.'))->exec("UPDATE g_high SET $set");
+                self::fail($set);
+            } catch (\PDOException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[TestDox('a height is asked for where it is known to be: otherwise an error before the database')]
+    public function testDimensionErrors(): void
+    {
+        $t = new Table('g', columns: ['at' => Column::geometry('Point', 4326), 'peak' => Column::geometry('Point', 4326, Dimension::XYZ), 'shape' => Column::geometry(), 'p' => Column::geometry('Point', 0, Dimension::XYZ)]);
+
+        foreach ([
+            'has a height is not known' => static fn () => $t->shape->z(),
+            'has a measure is not known' => static fn () => $t->shape->m(),
+            'XY has not a height' => static fn () => $t->at->z(),
+            'XYZ has not a measure' => static fn () => $t->peak->m(),
+            'This figure is XY, not XYZ' => static fn () => $t->at->as(Dimension::XYZ),
+            'XYZ is never the same as one XY' => static fn () => $t->peak->equals(Geometry::point(1, 2, 4326)),
+            'XY is never the same as one XYZ' => static fn () => Sql::select("SELECT 1 AS a FROM {$t} WHERE at = ST_GeomFromText('POINT Z (1 2 3)', 4326)"),
+            'no distance with a height' => static fn () => $t->peak->distance3d(Geometry::point(1, 2, 4326, z: 3)),
+            'XY into a column of figures XYZ' => fn () => $this->db()->compile((new InsertQuery($t))->set(['peak' => Geometry::point(1, 2, 4326)])),
+            'XYZ into a column of figures XY' => fn () => $this->db()->compile((new InsertQuery($t))->set(['at' => $t->peak])),
+            'not POINT Z (1 2 3)' => fn () => $this->db()->compile((new InsertQuery(new Table('g', columns: ['x' => Column::point()])))->set(['x' => Geometry::point(1, 2, z: 3)])),
+        ] as $message => $call) {
+            try {
+                $call();
+                self::fail($message);
+            } catch (\InvalidArgumentException | PlacementException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        self::assertEquals(Column::geometry('Point', 4326, Dimension::XYZ)->type, Sql::statement('CREATE TABLE v (a geometry(PointZ, 4326) NOT NULL)')->table->getColumns()['a']->type); // @phpstan-ignore property.notFound
     }
 
     #[TestDox('same() and nullIf() compare figures, NULL the same as NULL')]
@@ -570,7 +698,7 @@ abstract class GeometryResultsTestCase extends TestCase
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'at' => null, 'shape' => Geometry::of('POINT EMPTY')])));
         $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
         $this->expectExceptionMessage('not a point of a plane');
-        $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape"));
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point)"));
     }
 
     #[TestDox('the columns and the spatial index are read back as ours; MySQL\'s SPATIAL index of a nullable column is refused')]
