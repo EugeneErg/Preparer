@@ -59,6 +59,28 @@ abstract class InetResultsTestCase extends TestCase
         return array_map(static fn (array $row): array => array_map(static fn (mixed $v): mixed => $v instanceof Inet ? (string) $v : $v, $row), $rows);
     }
 
+    #[TestDox('An address written as a string: without a mask it is the whole address')]
+    public function testWrittenAsText(): void
+    {
+        $t = new Table('i_text', columns: ['id' => Column::integer()->primaryKey(), 'ip' => Column::inet(), 'net' => Column::cidr()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+
+        foreach ([1 => ['10.0.0.1', null], 2 => ['10.0.0.1/24', '10.0.0.0/24'], 3 => ['::1', '2001:db8::1']] as $id => [$ip, $net]) {
+            $this->db()->execute((new InsertQuery($t))->set(['id' => $id, 'ip' => $ip, 'net' => $net]));
+        }
+
+        $this->db()->execute(Sql::update("UPDATE $t t SET net = '10.0.0.1' WHERE t.ip = '10.0.0.1'"));
+
+        self::assertSame(
+            [['ip' => '10.0.0.1', 'net' => '10.0.0.1'], ['ip' => '10.0.0.1/24', 'net' => '10.0.0.0/24'], ['ip' => '::1', 'net' => '2001:db8::1']],
+            self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['ip' => $t->ip, 'net' => $t->net]))),
+        );
+
+        $this->expectException(QueryException::class);
+        $this->db()->execute((new InsertQuery($t))->set(['id' => 9, 'ip' => '10.0.0.300']));
+    }
+
     #[TestDox('inet and cidr: IPv4 and IPv6, with a mask or not, in one column; inside a network, overlaps, host, masklen, family, =, sorting; a cidr with bits past its mask fails')]
     public function testAddresses(): void
     {
