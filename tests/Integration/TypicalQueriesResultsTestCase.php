@@ -169,6 +169,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'union all order' => ['SELECT id FROM users UNION ALL SELECT id FROM orders ORDER BY id LIMIT 3', [['1'], ['1'], ['2']]];
         yield 'intersect' => ['SELECT id FROM users INTERSECT SELECT id FROM orders', [['1'], ['2'], ['3']]];
         yield 'except' => ['SELECT id FROM users EXCEPT SELECT user_id FROM orders', [['3']]];
+        yield 'union then intersect' => ['SELECT id FROM users UNION SELECT total FROM orders INTERSECT SELECT 20', [['1'], ['2'], ['3'], ['20']]];
+        yield 'union all then union' => ['SELECT id FROM users UNION ALL SELECT id FROM orders UNION SELECT 1 UNION ALL SELECT 1', [['1'], ['1'], ['2'], ['3']]];
         yield 'from union' => ['SELECT x.id FROM (SELECT id FROM users UNION ALL SELECT id FROM orders) x', [['1'], ['1'], ['2'], ['2'], ['3'], ['3']]];
         yield 'cte' => ['WITH t AS (SELECT user_id, SUM(total) AS s FROM orders GROUP BY user_id) SELECT u.name, t.s FROM users u JOIN t ON t.user_id = u.id', [['a', '30'], ['b', '5']]];
         yield 'recursive' => ['WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n', [['1'], ['2'], ['3']]];

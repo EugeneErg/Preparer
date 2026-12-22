@@ -40,6 +40,8 @@
 
 - `COUNT(*) FILTER (WHERE …) OVER (…)`, `$w->sum($x, filter: …)`: window aggregates of some of the rows. `UPDATE` and `DELETE` take a `LEFT JOIN`: `DELETE FROM orders o LEFT JOIN users u ON … WHERE u.id IS NULL` (docs/placement.md, §8).
 
+- `UNION`, `INTERSECT` and `EXCEPT`, with ALL and without, stand in one list of the string syntax without brackets: INTERSECT first, the others from left to right, as the standard has it. `a % b` is refused with what to write, `MOD(a, b)`.
+
 - **Intervals of the SQL standard**: `Column::months()` (YEAR TO MONTH) and `Column::duration()` (DAY TO SECOND, a day of 24 hours), `DateInterval` in PHP both ways; compared, added, multiplied and divided within a family (months stay whole); `Sql::months()`, `Sql::seconds()`; `$date->plus($interval)`, `$date->since($other)` (an exact duration). In the string syntax `INTERVAL '1-2' YEAR TO MONTH`, `INTERVAL '3 04:05:06' DAY TO SECOND`, `d1 - d2`, `interval * n`. Stored as PostgreSQL's intervals, in MySQL as numbers with a CHECK of ours: docs/functions.md.
 - **Changed:** adding months keeps the day, as the standard does: a day the month lacks (January 31 + 1 month) fails instead of giving February 28, so taking the months away always gives the date back. `diff()` counts as before; its description no longer claims to be PHP's.
 
