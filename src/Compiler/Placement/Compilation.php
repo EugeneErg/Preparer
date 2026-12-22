@@ -135,6 +135,9 @@ final class Compilation
     /** @var list<int> entries whose body is being written, innermost last */
     private array $writing = [];
 
+    /** @var array<int, Node> node id => its reading inside expressions: onItsOwn() */
+    private array $ownReadings = [];
+
     /** @var list<Node> occurrences of queries (copy, reuse) in this compilation's trees */
     private array $occurrences = [];
 
@@ -1052,7 +1055,7 @@ final class Compilation
                 }
 
                 $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $within === null ? $join->on : null), $scope);
-                $child->within = $within;
+                $child->within = $within ?? ($scope === null ? null : ($this->nodes[spl_object_id($join->source)] ?? null)?->within);
             }
 
             $node->children[] = $child;
@@ -1063,13 +1066,19 @@ final class Compilation
             foreach (Walk::subqueries($expression) as $subquery) {
                 $existing = $scope === null ? ($this->nodes[spl_object_id($subquery)] ?? null) : ($scope->copyNodes[spl_object_id($subquery)] ?? null);
 
-                if ($existing !== null && $existing->parent === $node) {
-                    continue; // the same EXISTS used twice in one query
+                if ($existing !== null && ($existing->parent === $node || $existing->joinType === JoinType::Correlate || $existing->tally !== null)) {
+                    continue; // the same EXISTS used twice in one query; or the rows attached as Correlate: see onItsOwn()
                 }
 
                 $child = $this->register(new Node($subquery, $node, $this->nextAlias()), $scope);
                 $child->inline = true;
                 $child->filter = true;
+                // some(), every() of rows attached as Correlate: read once more, by nodes of its own
+                $child->occurrence = $child->occurrence || array_filter($subquery->getJoins(), function (\EugeneErg\Preparer\Query\Join $j) use ($scope): bool {
+                    $attached = ($scope === null ? $this->nodes : $scope->copyNodes)[spl_object_id($j->source)] ?? null;
+
+                    return $attached !== null && ($attached->joinType === JoinType::Correlate || $attached->tally !== null);
+                }) !== [];
                 $node->children[] = $child;
                 $this->buildChildren($child, $child->occurrence ? $child : $scope);
             }
@@ -1273,7 +1282,7 @@ final class Compilation
                 $this->find($q, $expression->query) ?? throw new LogicException('ARRAY of an unknown query.'),
             ) . '), ' . $this->dialect->arrayValue([], $expression->of) . ')',
             $expression instanceof Exists => 'EXISTS (' . $this->dialect->semijoin($this->renderQuery(
-                $this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.'),
+                $this->onItsOwn($this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.')),
                 ['1'],
             )) . ')',
             $expression instanceof FunctionCall => $this->renderFunction($q, $expression),
@@ -1467,6 +1476,8 @@ final class Compilation
         if ($child->filter) {
             throw new PlacementException(PlacementError::ValueFromFilter, 'A value is taken from a subquery used only in EXISTS.');
         }
+
+        $child = $this->onItsOwn($child);
 
         // More than one row is not guessed around: the database fails with "more than one row".
         $ownAggregate = $value instanceof Aggregate && ($value->context === $child->source || ($child->children[0] ?? null)?->tally === $child && $value->context === $child->children[0]->source);
@@ -1690,6 +1701,54 @@ final class Compilation
         };
     }
 
+    /**
+     * The rows attached as Correlate, read inside an expression: a value, EXISTS. Joined as well (for their aggregates),
+     * they are there grouped and without their link, which is the ON of the join — so here it is another reading of them.
+     */
+    private function onItsOwn(Node $context): Node
+    {
+        if ($context->inline || $context->joinType !== JoinType::Correlate && $context->tally === null) {
+            return $context;
+        }
+
+        // nothing but values of it: it is not joined, the one reading is this
+        if ($context->tally === null && $context->isQuery() && $context->query()->limit !== 1 && !isset($this->aggregated[spl_object_id($context->source)])
+            && ($context->children[0] ?? null)?->tally !== $context) {
+            return $context;
+        }
+
+        return $this->ownReadings[spl_object_id($context)] ??= (function () use ($context): Node {
+            $copy = $this->cloneNode($context, $context->parent, JoinType::Correlate);
+            $copy->inline = true;
+
+            return $copy;
+        })();
+    }
+
+    private function cloneNode(Node $context, ?Node $parent, JoinType $type): Node
+    {
+        $copy = new Node($context->source, $parent, $this->nextAlias(), $type, null, true);
+        $copy->originalOf = $context;
+        $copy->within = $context->within;
+        $clones = [spl_object_id($context) => $copy];
+        $this->copyChildren($context, $copy, $copy, $clones);
+
+        // Inside copies of queries (and for their handles from of()), sources are the clones too.
+        foreach ($this->descendants($context) as $original) {
+            if ($original->occurrence) {
+                $scope = $clones[spl_object_id($original)];
+
+                foreach ($original->copyNodes as $id => $node) {
+                    if (isset($clones[spl_object_id($node)])) {
+                        $scope->copyNodes[$id] = $clones[spl_object_id($node)];
+                    }
+                }
+            }
+        }
+
+        return $copy;
+    }
+
     private function copyFor(Node $q, Node $context): Node
     {
         $key = spl_object_id($q) . ':' . spl_object_id($context);
@@ -1707,25 +1766,8 @@ final class Compilation
             }
 
             // The ON it was joined with becomes its keys: the copy is grouped by them, one row per match.
-            $copy = new Node($context->source, $q, $this->nextAlias(), $context->joinType, null, true);
-            $copy->originalOf = $context;
+            $copy = $this->cloneNode($context, $q, $context->joinType);
             $copy->groupedForParent = true;
-            $clones = [spl_object_id($context) => $copy];
-            $this->copyChildren($context, $copy, $copy, $clones);
-
-            // Inside copies of queries (and for their handles from of()), sources are the clones too.
-            foreach ($this->descendants($context) as $original) {
-                if ($original->occurrence) {
-                    $scope = $clones[spl_object_id($original)];
-
-                    foreach ($original->copyNodes as $id => $node) {
-                        if (isset($clones[spl_object_id($node)])) {
-                            $scope->copyNodes[$id] = $clones[spl_object_id($node)];
-                        }
-                    }
-                }
-            }
-
             $copy->onKeys = $context->on === null ? [] : $this->keysOf($copy, $context->on);
             $q->children[] = $copy;
             $this->copies[$key] = $copy;
@@ -2733,6 +2775,14 @@ final class Compilation
                 : $this->ref($q, $a),
             $call->arguments->toArray(),
         );
+        // numbers alone, no column to tell their type: 1 + 1, 9 < 10
+        $numbers = [SqlType::Integer, SqlType::Numeric, SqlType::Float];
+        $constant = static fn (Expression $a): bool => ($a instanceof Literal && $a->value !== null || $a instanceof Param) && in_array($a->sqlType(), $numbers, true);
+
+        if (($call instanceof Operator || $call instanceof Call && in_array($call->fn, [Func::Greatest, Func::Least], true)) && $call->arguments->all($constant)) {
+            $raw = array_map(fn (string $sql, Expression $a): string => $this->dialect->constant($sql, $a->sqlType()), $raw, $call->arguments->toArray());
+        }
+
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
         $args = array_map(
             static fn (Expression $a, string $sql): string => $a instanceof Operator ? '(' . $sql . ')' : $sql,

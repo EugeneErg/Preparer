@@ -20,6 +20,9 @@ final class Scope
     /** @var list<Source> */
     public array $sources = [];
 
+    /** @var array<int, SelectQuery> source id => the rows it is attached with by CORRELATE: what o.count() counts */
+    private array $rows = [];
+
     /** @var list<Scope> scopes of subqueries written inside this one */
     private array $children = [];
 
@@ -46,6 +49,23 @@ final class Scope
         }
 
         return true;
+    }
+
+    public function correlated(Source $source, SelectQuery $rows): void
+    {
+        $this->rows[spl_object_id($source)] = $rows;
+    }
+
+    /** The rows a source stands for in o.count(), EXISTS o: attached by CORRELATE, or a query itself; null for a plain one. */
+    public function rowsOf(Source $source): ?SelectQuery
+    {
+        for ($scope = $this; $scope !== null; $scope = $scope->parent) {
+            if (isset($scope->rows[spl_object_id($source)])) {
+                return $scope->rows[spl_object_id($source)];
+            }
+        }
+
+        return $source instanceof SelectQuery ? $source : null;
     }
 
     /**

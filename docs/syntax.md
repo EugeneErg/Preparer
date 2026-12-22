@@ -38,7 +38,11 @@ $q = Sql::select("
 | `{$t}.col` | колонка источника; альяс не нужен | `$t->get…('col')` |
 | `FROM {$sub}` / `JOIN {$sub}` | подзапрос-объект как источник | `->from($sub)` |
 | `JOIN (SELECT …)` | подзапрос прямо в строке; на его поля снаружи ссылаются через их собственные таблицы — подъём наверх автоматический | вложенный `SelectQuery` |
-| `CORRELATE JOIN x ON …` | «на каждую строку родителя, не размножает» (было и в старом QueryRaw) | `JoinType::Correlate` |
+| `CORRELATE orders o ON o.user_id = u.id` | связанные строки: «заказы каждого `u`»; не фильтрует и не размножает. `o.count()`, `o.sum(o.total)`, `o.some(…)`, `o.every(…)`, `EXISTS o`, `x IN o.col`; `o.total` — значение, если строка одна (иначе ошибка базы) | `$o = $q->correlate($orders, …)`, `$o->count()`, `$o->exists()`, `$o->some(…)` |
+| `CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)` | одна строка по порядку: последний заказ каждого; связь — внутри | `$q->correlate((new SelectQuery(limit: 1))->from(…)->where(…)->orderBy(…))` |
+| `(FROM orders o WHERE …)` | подзапрос без списка: что из него нужно, видно снаружи. Список нужен там, где он что-то значит: `IN (SELECT id …)`, части `UNION`, `DISTINCT` | `(new SelectQuery())->from(…)` |
+| `EXISTS (FROM …)`; `EXISTS (SELECT 1 …)`, `EXISTS (SELECT * …)` | список в `EXISTS` ничего не значит и не читается | `->exists()` |
+| `x IN o.col`, `x NOT IN o.col` | есть ли такое значение среди связанных строк; NULL — просто не совпадение, ловушки `NOT IN` нет | `$o->some($orders->col->equals($x))` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
 | `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |
 | `EXISTS {$sub}` / `EXISTS (SELECT …)` | как в SQL | `$sub->exists()` |
@@ -94,8 +98,8 @@ $paymentsQ = Sql::select("SELECT FROM {$payments} WHERE {$payments}.user_id = {$
 $q = Sql::select("
     SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
     FROM {$users}
-    CORRELATE JOIN {$ordersQ}
-    CORRELATE JOIN {$paymentsQ}
+    CORRELATE {$ordersQ}
+    CORRELATE {$paymentsQ}
 ");
 ```
 

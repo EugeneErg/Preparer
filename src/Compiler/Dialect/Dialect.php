@@ -41,6 +41,9 @@ interface Dialect extends SchemaReading
 
     public function castType(SqlType $type): string;
 
+    /** A number given by PHP next to such numbers only (1 + 1, 9 < 10): PostgreSQL would take them for texts. */
+    public function constant(string $sql, SqlType $type): string;
+
     /**
      * UNNEST(a, b, …) WITH ORDINALITY AS alias(values…, ordinality): a FROM item reading the arrays of the
      * items before it.

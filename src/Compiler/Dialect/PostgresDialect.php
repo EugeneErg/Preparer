@@ -1134,6 +1134,12 @@ final class PostgresDialect implements Dialect
         return "CAST($sql AS timestamptz)";
     }
 
+    public function constant(string $sql, SqlType $type): string
+    {
+        // bigint: 3000000000 is a constant too
+        return 'CAST(' . $sql . ' AS ' . ($type === SqlType::Integer ? 'bigint' : 'numeric') . ')';
+    }
+
     public function typedValue(string $sql, SqlType $type): string
     {
         return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;

@@ -299,6 +299,47 @@ abstract class ResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]
+    public function testCorrelateRows(): void
+    {
+        foreach ([
+            // rows of each user; the user without orders stays, with nothing
+            'SELECT u.name, o.count() AS n, o.sum(o.total) AS s FROM users u CORRELATE orders o ON o.user_id = u.id' => [['Ann', '3', '21'], ['Bob', '1', '4'], ['Cid', '0', null]],
+            // asked twice over: the link is in both
+            'SELECT u.name, o.count() AS n FROM users u CORRELATE orders o ON o.user_id = u.id WHERE EXISTS o' => [['Ann', '3'], ['Bob', '1']],
+            'SELECT u.name, o.count() AS n FROM users u CORRELATE orders o ON o.user_id = u.id WHERE NOT EXISTS o' => [['Cid', '0']],
+            'SELECT u.name FROM users u CORRELATE orders o WHERE u.id IN o.user_id' => [['Ann'], ['Bob']],
+            'SELECT u.name FROM users u CORRELATE orders o WHERE u.id NOT IN o.user_id' => [['Cid']],
+            'SELECT u.name, o.count() AS n FROM users u CORRELATE orders o ON o.user_id = u.id WHERE 7 IN o.total' => [['Ann', '3']],
+            'SELECT u.name, o.max(o.total) AS m FROM users u CORRELATE orders o ON o.user_id = u.id WHERE o.some(o.total > 5)' => [['Ann', '9']],
+            'SELECT u.name, o.max(o.total) AS m FROM users u CORRELATE orders o ON o.user_id = u.id WHERE o.every(o.total < 5)' => [['Bob', '4'], ['Cid', null]],
+            // the last order of each; the sum of the last two
+            'SELECT u.name, o.id AS last, o.total FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)' => [['Ann', '12', '9'], ['Bob', '20', '4'], ['Cid', null, null]],
+            'SELECT u.name, x.sum(o.total) AS s FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 2 ROWS ONLY) x WHERE EXISTS x' => [['Ann', '16'], ['Bob', '4']],
+            // two of them do not multiply each other
+            'SELECT u.name, o.count() AS o, p.count() AS p FROM users u CORRELATE orders o ON o.user_id = u.id CORRELATE payments p ON p.user_id = u.id' => [['Ann', '3', '2'], ['Bob', '1', '0'], ['Cid', '0', '0']],
+            // a subquery has no list to write; 1 and * in EXISTS say nothing
+            'SELECT u.name, o.total FROM users u JOIN (FROM orders o WHERE o.total > 5) ON o.user_id = u.id' => [['Ann', '7'], ['Ann', '9']],
+            'SELECT u.name FROM users u WHERE EXISTS (FROM orders o WHERE o.user_id = u.id AND o.total > 5)' => [['Ann']],
+            'SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)' => [['Ann'], ['Bob']],
+            'SELECT u.name FROM users u WHERE NOT EXISTS (SELECT * FROM orders o WHERE o.user_id = u.id)' => [['Cid']],
+            // numbers alone are numbers; a recursive query is one source
+            'SELECT 1 + 1 AS a, 7 - 2.5 AS b, greatest(9, 10) AS c' => [['2', '4.5', '10']],
+            "SELECT CASE WHEN 9 < 10 THEN 'less' ELSE 'more' END AS a" => [['less']],
+            'WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n' => [['1'], ['2'], ['3']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $q = (new SelectQuery())->from($users);
+        $rows = $q->correlate($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $q->where($rows->exists())->where($rows->some($orders->getNumeric('total')->greater(5)))
+            ->select(['name' => $users->getString('name'), 'n' => $rows->count(), 's' => $rows->sum($orders->getNumeric('total'))]);
+        self::assertSame([['Ann', '3', '21']], $this->rows($q));
+    }
+
     #[TestDox('C19. The boss of each employee through a Correlate table; NULL without one')]
     public function testC19(): void
     {
@@ -333,7 +374,7 @@ abstract class ResultsTestCase extends TestCase
 
         self::assertSame([['Ann', '3', '2'], ['Bob', '1', '0'], ['Cid', '0', '0']], $this->rows(Sql::select("
             SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
-            FROM {$users} CORRELATE JOIN {$ordersQ} CORRELATE JOIN {$paymentsQ}
+            FROM {$users} CORRELATE {$ordersQ} CORRELATE {$paymentsQ}
         ")));
 
         [$users, $orders] = [new Table('users'), new Table('orders')];
@@ -431,7 +472,7 @@ abstract class ResultsTestCase extends TestCase
         [$users, $orders] = [new Table('users'), new Table('orders')];
 
         try {
-            $db->fetchAll(Sql::select("SELECT {$orders}.total FROM {$users} CORRELATE JOIN {$orders} ON {$orders}.user_id = {$users}.id"));
+            $db->fetchAll(Sql::select("SELECT {$orders}.total FROM {$users} CORRELATE {$orders} ON {$orders}.user_id = {$users}.id"));
             self::fail('Expected a QueryException.');
         } catch (QueryException $e) {
             self::assertSame('21000', $e->sqlState());
