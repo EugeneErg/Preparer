@@ -1,0 +1,320 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Placement;
+
+use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
+use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
+use EugeneErg\Preparer\Expression\DefaultValue;
+use EugeneErg\Preparer\Expression\Excluded;
+use EugeneErg\Preparer\Expression\Exists;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\FunctionCall;
+use EugeneErg\Preparer\Expression\Function\In;
+use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Expression\Function\Operator;
+use EugeneErg\Preparer\Expression\Function\RowValue;
+use EugeneErg\Preparer\Expression\Function\TextMatch;
+use EugeneErg\Preparer\Expression\Function\TextQuery;
+use EugeneErg\Preparer\Expression\Function\TextScore;
+use EugeneErg\Preparer\Expression\Function\TextVector;
+use EugeneErg\Preparer\Expression\Function\TypedValue;
+use EugeneErg\Preparer\Expression\InQuery;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Param;
+use EugeneErg\Preparer\Expression\RawSql;
+use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Values;
+use LogicException;
+
+/**
+ * A value where it is used: whose it is, and how it gets there.
+ *
+ * @internal
+ */
+final class Placing
+{
+    public function __construct(private readonly Unwinding $unwinding)
+    {
+    }
+
+    public function at(Node $q, Expression $e): Plain\Value
+    {
+        return match (true) {
+            $e instanceof Literal, $e instanceof Param, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
+            $e instanceof Field => $this->field($q, $e),
+            $e instanceof Aggregate => $this->aggregate($q, $e),
+            $e instanceof InQuery => $this->in($q, $e),
+            $e instanceof \EugeneErg\Preparer\Expression\ArrayQuery, $e instanceof \EugeneErg\Preparer\Expression\ValueQuery => new Plain\Nested($e, $this->unwinding->queries->build(
+                $this->unwinding->tree->find($q, $e->query) ?? throw new LogicException('A value of an unknown query.'),
+            )),
+            $e instanceof Exists => new Plain\Nested($e, $this->unwinding->queries->build(
+                $this->unwinding->copies->onItsOwn($this->unwinding->tree->find($q, $e->query) ?? throw new LogicException('EXISTS of an unknown query.')),
+                static fn (): array => [],
+                true,
+            )),
+            $e instanceof FunctionCall => new Plain\Applied($this->checked($e), $this->all($q, $e->arguments->toArray())),
+            $e instanceof WindowFunction => $this->window($q, $e),
+            default => throw new LogicException('Unknown expression ' . $e::class),
+        };
+    }
+
+    /** Mistakes of the user that are such in every database. */
+    private function checked(FunctionCall $call): FunctionCall
+    {
+        $first = $call->arguments->getOrNull(0);
+
+        if ($call instanceof Operator || $call instanceof In || $call instanceof Call && in_array($call->fn, [Func::Same, Func::Nullif], true)) {
+            $this->checkDates($call);
+        }
+
+        if ($call instanceof TypedValue) {
+            throw new LogicException('Column::…->value(…) is a value to write: it stands alone in set() of INSERT or UPDATE. In conditions the column says its type: $table->column(\'at\', Column::point()).');
+        }
+
+        if ($call instanceof TextVector || $call instanceof TextQuery) {
+            throw new LogicException("to_tsvector('simple', text) and websearch_to_tsquery('simple', '…') go on the two sides of @@ (docs/search.md).");
+        }
+
+        // a tsvector: its words searched as they are, in the language it was made in (docs/search.md)
+        if (($call instanceof TextMatch || $call instanceof TextScore) && $first?->sqlType() === SqlType::TextVector) {
+            $made = $first instanceof Field ? $first->columnType()?->language : null;
+
+            if ($call->arguments->count() > 1) {
+                throw new LogicException('A text vector is searched alone: its words are already those of its columns (docs/search.md).');
+            }
+
+            if ($made !== null && $made !== $call->search->language) {
+                throw new LogicException(sprintf('The text vector %s is made in \'%s\', the search is in \'%s\': it would miss word forms (docs/search.md).', $first->name, $made, $call->search->language));
+            }
+
+            if ($call instanceof TextScore && $call->measure === 'occurrences') {
+                throw new LogicException('occurrences() counts words in the text: a text vector has no text (docs/search.md).');
+            }
+        }
+
+        return $call;
+    }
+
+    /** A date of PHP next to a column of unknown type: with a zone it is a moment, without — the time on its clock. */
+    private function checkDates(FunctionCall $call): void
+    {
+        $unknown = null;
+        $date = false;
+
+        foreach ($call->arguments->toArray() as $a) {
+            $unknown = $a instanceof Field && $a->source instanceof Table && $a->type === SqlType::Unknown ? $a : $unknown;
+            $date = $date || $a instanceof Literal && $a->instant !== null && !$a->moment;
+        }
+
+        if ($unknown !== null && $date) {
+            throw Into::dateOfUnknown($unknown->name, 'compared with', "\$table->column('$unknown->name', Column::timestampTz()) or Column::timestamp()");
+        }
+    }
+
+    /**
+     * @param array<Expression> $all
+     *
+     * @return list<Plain\Value>
+     */
+    public function all(Node $q, array $all): array
+    {
+        return array_map(fn (Expression $e): Plain\Value => $this->at($q, $e), array_values($all));
+    }
+
+    /**
+     * @param array<Order> $orders
+     *
+     * @return list<Plain\Order>
+     */
+    public function orders(Node $q, array $orders): array
+    {
+        return array_map(fn (Order $o): Plain\Order => new Plain\Order($this->at($q, $o->value), $o->descending, $o->nulls()), array_values($orders));
+    }
+
+    private function field(Node $q, Field $field): Plain\Value
+    {
+        $node = $this->unwinding->tree->find($q, $field->source)
+            ?? throw new PlacementException(PlacementError::SourceNotInQuery, sprintf('Field "%s" belongs to a source that is not in the query.', $field->name));
+        // a column of a subquery by its name: inside the subquery it is what is selected so
+        $selected = $node->isQuery() ? $node->query()->getSelect()[$field->name] ?? throw new PlacementException(
+            PlacementError::SourceNotInQuery,
+            sprintf('The query selects no "%s".', $field->name),
+        ) : null;
+
+        if ($selected !== null && $node->isAncestorOrSelfOf($q)) {
+            return $this->at($node, $selected->expression);
+        }
+
+        $owner = $node->parent ?? throw new LogicException('A field of the root query.');
+
+        if ($owner !== $q) {
+            return $this->elsewhere($q, $owner, $field);
+        }
+
+        return match (true) {
+            $selected !== null && $this->perRow($node) => $this->scalar($node, $selected->expression),
+            // the one row of a Correlate query: joined for what is asked of it, not for its list
+            $selected !== null && $node->joinType === JoinType::Correlate => $this->unwinding->lifting->ask($node, $selected->expression),
+            $node->isUnion() => $this->unwinding->lifting->ofUnion($node, $field),
+            default => new Plain\Column($field, $node->place, $field->name, $field->columnType()),
+        };
+    }
+
+    /** A value of $owner, used in $q: lifted up, or read from below (correlation). */
+    private function elsewhere(Node $q, Node $owner, Field|WindowFunction $value): Plain\Value
+    {
+        $common = $q->isAncestorOrSelfOf($owner) ? $q : $this->unwinding->tree->commonAncestor($q, $owner);
+
+        if ($common === $owner) {
+            return $this->at($owner, $value); // a correlated reference to an outer query
+        }
+
+        return $this->from($this->unwinding->tree->childToward($common, $owner), $value);
+    }
+
+    private function from(Node $child, Field|WindowFunction|Aggregate $value): Plain\Value
+    {
+        return $this->perRow($child) ? $this->scalar($child, $value) : $this->unwinding->lifting->lift($child, $value);
+    }
+
+    /** A window function is computed in its query and taken from there like a column (docs/queries.md, §3). */
+    private function window(Node $q, WindowFunction $function): Plain\Value
+    {
+        $home = $this->unwinding->tree->find($q, $function->window->context)
+            ?? throw new PlacementException(PlacementError::SourceNotInQuery, 'A window of a query that is not in the tree.');
+
+        if ($home === $q || $home === $q->originalOf) {
+            $window = $function->window;
+
+            return new Plain\Windowed(
+                $function,
+                $this->all($q, $function->arguments),
+                $function->default === null ? null : $this->at($q, $function->default),
+                $this->all($q, $window->partition),
+                $this->orders($q, $window->order),
+            );
+        }
+
+        if ($home->isAncestorOrSelfOf($q)) {
+            throw new PlacementException(PlacementError::WindowInFilter, 'A window function is used inside a subquery of its own query.');
+        }
+
+        return $this->elsewhere($q, $home, $function);
+    }
+
+    private function aggregate(Node $q, Aggregate $aggregate): Plain\Value
+    {
+        $context = $this->unwinding->tree->find($q, $aggregate->context)
+            ?? throw new PlacementException(PlacementError::SourceNotInQuery, 'An aggregate of a query that is not in the tree.');
+        $context = $context->tally ?? $context;
+
+        if ($context === $q || $context === $q->originalOf) {
+            return $this->aggregated($q, $aggregate);
+        }
+
+        if ($context->isAncestorOrSelfOf($q)) {
+            throw new PlacementException(PlacementError::AggregateInsideOwnContext, 'An aggregate is used inside the query it counts.');
+        }
+
+        $parent = $context->parent ?? throw new LogicException('An aggregate of the root used outside it.');
+
+        if ($parent !== $q) {
+            if (!$q->isAncestorOrSelfOf($parent)) {
+                throw new LogicException('Not supported yet: an aggregate of a query from another branch.');
+            }
+
+            // One value per row of the context's parent, lifted from there like a field (C18).
+            return $this->from($this->unwinding->tree->childToward($q, $parent), $aggregate);
+        }
+
+        if ($context->inline) {
+            return $this->scalar($context, $aggregate);
+        }
+
+        if ($context->joinType === JoinType::Correlate) {
+            $context->groupedForParent = true;
+            $column = $this->unwinding->lifting->ask($context, $aggregate, $this->at($context, $aggregate));
+
+            return $aggregate instanceof Count ? new Plain\ZeroIfNull($column) : $column;
+        }
+
+        if (Walk::aggregates($context->query())) {
+            // The query groups by itself: the aggregate is a column of each of its rows, lifted as one.
+            return $this->unwinding->lifting->lift($context, $aggregate);
+        }
+
+        // Joined normally, it multiplies the rows: the value comes from a grouped copy of it (C9).
+        $copy = $this->unwinding->copies->copyFor($q, $context);
+        $column = $this->unwinding->lifting->ask($copy, $aggregate, $this->at($copy, $aggregate));
+
+        // Joined outer, a parent row without matches gets no group: its count is 0, not NULL.
+        return $aggregate instanceof Count && $copy->joinType !== JoinType::Inner ? new Plain\ZeroIfNull($column) : $column;
+    }
+
+    private function aggregated(Node $q, Aggregate $aggregate): Plain\Aggregated
+    {
+        $filter = $aggregate->filter === null ? null : $this->at($q, $aggregate->filter);
+
+        return new Plain\Aggregated(
+            $aggregate,
+            $aggregate->value === null ? null : $this->at($q, $aggregate->value),
+            $filter,
+            $this->orders($q, $aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg || $aggregate instanceof StringAgg ? $aggregate->order : []),
+        );
+    }
+
+    /** value IN (SELECT one column …): the query's own single column. */
+    private function in(Node $q, InQuery $in): Plain\Nested
+    {
+        $node = $this->unwinding->tree->find($q, $in->query) ?? throw new LogicException('IN of an unknown query.');
+        $columns = $in->value instanceof RowValue ? $in->value->arguments->count() : 1;
+
+        if (count($in->query->getSelect()) !== $columns) {
+            throw new LogicException($columns === 1
+                ? 'IN (subquery) needs a query that selects exactly one column.'
+                : sprintf('A row of %d values is IN a query that selects as many columns, not %d.', $columns, count($in->query->getSelect())));
+        }
+
+        $value = $this->at($q, $in->value);
+
+        return new Plain\Nested($in, $this->unwinding->queries->build($node), $value);
+    }
+
+    /** A value from a subquery inside the expression: (SELECT value FROM … WHERE …), one per row. */
+    private function scalar(Node $child, Expression $value): Plain\Nested
+    {
+        if ($child->filter) {
+            throw new PlacementException(PlacementError::ValueFromFilter, 'A value is taken from a subquery used only in EXISTS.');
+        }
+
+        $child = $this->unwinding->copies->onItsOwn($child);
+
+        // More than one row is not guessed around: the database fails with "more than one row".
+        $own = $value instanceof Aggregate && ($value->context === $child->source || ($child->children[0] ?? null)?->tally === $child && $value->context === $child->children[0]->source);
+
+        return new Plain\Nested($value, $this->unwinding->queries->build($child, fn (): array => [$own ? $this->aggregated($child, $value) : $this->at($child, $value)], true));
+    }
+
+    /**
+     * Values of this child are taken as scalar subqueries: it is not in FROM, or it is Correlate without
+     * limit: 1 — one value per row is then checked by the database ("more than one row"), not guessed (Р10).
+     */
+    private function perRow(Node $child): bool
+    {
+        return $child->inline
+            || ($child->joinType === JoinType::Correlate && $child->isQuery() && $child->query()->limit !== 1);
+    }
+}

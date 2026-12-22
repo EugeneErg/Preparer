@@ -1,0 +1,263 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Placement;
+
+use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\OnConflict;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
+use LogicException;
+
+/**
+ * INSERT, UPDATE, DELETE.
+ *
+ * @internal
+ */
+final class Changes
+{
+    public function __construct(private readonly Unwinding $unwinding)
+    {
+    }
+
+    public function insert(InsertQuery $insert): Plain\Insert
+    {
+        $into = $insert->into;
+        $set = $insert->getSet();
+        $rows = $this->valuesRows($insert);
+        $source = $insert->source;
+        $selectsItself = $set === [] && $source instanceof SelectQuery && $source->getSelect() !== [];
+        $names = array_map('strval', match (true) {
+            $selectsItself => array_keys($source->getSelect()),
+            $set === [] && $source instanceof Values => $source->columns,
+            default => array_keys($set),
+        });
+
+        if ($source === null) {
+            $rows = [self::expressions($set)];
+        }
+
+        if ($rows !== null) {
+            $scope = $this->unwinding->tree->tree(self::withSubqueries(new SelectQuery(), array_merge(...$rows)));
+            $body = array_map(fn (array $row): array => array_map(
+                fn (string $column, Expression $value): Plain\Value => $this->unwinding->values->at($scope, Into::into($into, $column, $value)),
+                $names,
+                $row,
+            ), $rows);
+        } elseif ($selectsItself) {
+            // INSERT INTO t (cols) SELECT …: the query's own select list, named after the columns.
+            $body = $this->unwinding->queries->build($this->unwinding->tree->tree($source));
+        } else {
+            $list = [];
+
+            foreach ($set as $column => $value) {
+                $list[$column] = AbstractType::of(Into::into($into, (string) $column, $value->expression));
+            }
+
+            $body = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($source ?? throw new LogicException('An insert without rows.'))->select($list)));
+        }
+
+        $returning = [];
+
+        foreach ($insert->getReturning() as $alias => $value) {
+            $field = $value->expression;
+
+            if (!$field instanceof Field || $field->source !== $into) {
+                throw new PlacementException(PlacementError::SourceNotInQuery, 'INSERT … RETURNING takes columns of the inserted table only.');
+            }
+
+            $returning[$alias] = new Plain\Column($field, new Plain\Place(), $field->name);
+        }
+
+        return new Plain\Insert($into, $names, $body, $insert->getOnConflict() === null ? null : $this->conflict($into, $insert->getOnConflict()), $returning);
+    }
+
+    private function conflict(Table $into, OnConflict $conflict): Plain\Conflict
+    {
+        $child = $this->unwinding->apart();
+        $scope = $child->tree->tree(self::withSubqueries((new SelectQuery())->from($into), self::expressions($conflict->set ?? [])));
+        $place = $scope->children[0]->place = new Plain\Place(null, $into);
+
+        return new Plain\Conflict(
+            $conflict->columns,
+            $place,
+            $conflict->set === null ? null : $child->changes->assignments($scope, $into, $conflict->set),
+            $conflict->where === null ? null : $child->values->at($scope, $conflict->where->expression),
+        );
+    }
+
+    /**
+     * @param array<string, AbstractType> $set
+     *
+     * @return array<string, Plain\Value>
+     */
+    public function assignments(Node $scope, Table $target, array $set): array
+    {
+        $values = [];
+
+        foreach ($set as $column => $value) {
+            $values[$column] = $this->unwinding->values->at($scope, Into::into($target, (string) $column, $value->expression));
+        }
+
+        return $values;
+    }
+
+    /**
+     * UPDATE / DELETE through the same placement as SELECT (docs/placement.md, §8). The target is the
+     * first source of a query. An Inner source whose values are used (set, returning) becomes a scalar
+     * subquery per target row — the database itself fails if there is more than one candidate — plus
+     * EXISTS on it, so that rows without a match stay untouched, as with a join. Inner sources only
+     * filtered on become one EXISTS (…). Correlate sources are scalar subqueries.
+     */
+    public function modify(ModifyingQuery $statement): Plain\Modify
+    {
+        $set = $statement instanceof UpdateQuery ? $statement->getSet() : null;
+        $read = [...self::expressions($set ?? []), ...self::expressions($statement->getReturning())];
+        $used = [];
+
+        foreach (array_merge([], ...array_map(static fn (Expression $e): array => Walk::sources($e), $read)) as $source) {
+            $used[spl_object_id($source)] = true;
+        }
+
+        $root = (new SelectQuery())->from($statement->target);
+        $filter = new SelectQuery();
+        /** @var array<int, SelectQuery> $owners source id => the query its conditions go to */
+        $owners = [];
+
+        foreach ($statement->getJoins() as $join) {
+            $on = $join->on === null ? null : new BooleanType($join->on);
+            $sources = Walk::subtreeSources($join->source);
+            $isValue = array_filter($sources, static fn (Source $s): bool => isset($used[spl_object_id($s)])) !== [];
+
+            if ($join->type === JoinType::Inner && $isValue) {
+                $owner = (new SelectQuery())->from($join->source, $on);
+                $root->from($owner, joinType: JoinType::Correlate)->where($owner->exists());
+            } elseif ($join->type === JoinType::Correlate) {
+                $owner = $root;
+                $root->from($join->source, $on, JoinType::Correlate);
+            } elseif ($join->type === JoinType::Inner) {
+                $owner = $filter;
+                $filter->from($join->source, $on);
+            } else {
+                throw new PlacementException(PlacementError::JoinTypeNotSupported, sprintf('%s JOIN in UPDATE/DELETE.', strtoupper($join->type->value)));
+            }
+
+            foreach ($sources as $source) {
+                $owners[spl_object_id($source)] = $owner;
+            }
+        }
+
+        // A condition goes where its sources are: the filter wins, then a value source, then the target.
+        foreach ($statement->getWhere() as $condition) {
+            $targets = array_map(
+                static fn (Source $s): ?SelectQuery => $owners[spl_object_id($s)] ?? null,
+                Walk::sources($condition->expression),
+            );
+            $owner = in_array($filter, $targets, true) ? $filter : (array_values(array_filter($targets))[0] ?? $root);
+            $owner->where($condition);
+        }
+
+        if ($filter->getJoins() !== []) {
+            $root->where($filter->exists());
+        }
+
+        $scope = $this->unwinding->tree->tree(self::withSubqueries($root, self::expressions($set ?? [])), $read);
+
+        foreach ($scope->children as $child) {
+            if ($child->joinType === JoinType::Correlate) {
+                $child->inline = true; // one value per target row: a scalar subquery
+            }
+        }
+
+        $set = $set === null ? null : $this->assignments($scope, $statement->target, $set);
+        $returning = array_map(fn (AbstractType $v): Plain\Value => $this->unwinding->values->at($scope, $v->expression), $statement->getReturning());
+
+        return new Plain\Modify($statement->target, $scope->children[0]->place, $set, $this->unwinding->queries->build($scope, static fn (): array => [], true)->where, $returning);
+    }
+
+    /**
+     * @param array<AbstractType> $values
+     *
+     * @return list<Expression>
+     */
+    private static function expressions(array $values): array
+    {
+        return array_map(static fn (AbstractType $v): Expression => $v->expression, array_values($values));
+    }
+
+    /**
+     * The rows of an insert from Values, cell by cell in the order of the inserted columns — when each
+     * value is a column of those Values or reads nothing; null otherwise (INSERT … SELECT then).
+     *
+     * @return list<list<Expression>>|null
+     */
+    private function valuesRows(InsertQuery $insert): ?array
+    {
+        $values = $insert->source;
+
+        if (!$values instanceof Values) {
+            return null;
+        }
+
+        $set = $insert->getSet() !== [] ? $insert->getSet() : array_combine(
+            $values->columns,
+            array_map(static fn (string $c): AbstractType => AbstractType::of(new Field($values, $c, SqlType::Unknown)), $values->columns),
+        );
+
+        foreach ($set as $value) {
+            $expression = $value->expression;
+
+            if (!($expression instanceof Field && $expression->source === $values) && Walk::sources($expression) !== []) {
+                return null;
+            }
+        }
+
+        return array_map(static fn (array $row): array => array_values(array_map(
+            static function (AbstractType $value) use ($row, $values): Expression {
+                $expression = $value->expression;
+
+                if (!$expression instanceof Field || $expression->source !== $values) {
+                    return $expression;
+                }
+
+                $cell = $row[$expression->name];
+
+                return $cell instanceof AbstractType ? $cell->expression : new Literal($cell);
+            },
+            $set,
+        )), $values->rows);
+    }
+
+    /**
+     * The subqueries of values written outside the query itself (VALUES, SET) get their nodes as those of its select list.
+     *
+     * @param array<Expression> $values
+     */
+    private static function withSubqueries(SelectQuery $query, array $values): SelectQuery
+    {
+        $select = [];
+
+        foreach (array_values($values) as $i => $value) {
+            if (Walk::subqueries($value) !== []) {
+                $select['v' . $i] = AbstractType::of($value);
+            }
+        }
+
+        return $query->select($select);
+    }
+}
