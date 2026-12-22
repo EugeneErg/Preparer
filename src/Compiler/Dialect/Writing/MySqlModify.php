@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Dialect\Writing;
 
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Compiler\Plain\Place;
+use EugeneErg\Preparer\Compiler\Plain\Reading;
+use EugeneErg\Preparer\Compiler\Plain\Value;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Source\Table;
-use EugeneErg\Preparer\Type\BooleanType;
 
 /** @internal */
 final readonly class MySqlModify implements ModifyWriter
@@ -28,17 +29,17 @@ final readonly class MySqlModify implements ModifyWriter
      * left to right, and a value reading a column assigned before it would see the new value. A column
      * read by others goes after them; columns reading each other cannot be ordered (E15).
      *
-     * @param array<string, \EugeneErg\Preparer\Type\AbstractType> $set
-     * @return array<string, \EugeneErg\Preparer\Type\AbstractType>
+     * @param array<string, Value> $set
+     * @return array<string, Value>
      */
-    public function assignments(array $set, Table $target, ?BooleanType $where = null): array
+    public function assignments(array $set, Place $target, ?Value $where = null): array
     {
         $columns = array_map('strval', array_keys($set));
-        $common = $where === null ? [] : Walk::columnsOf($where->expression, $target);
+        $common = Reading::columns($where, $target);
         $before = []; // column => columns it must be assigned before
 
         foreach ($set as $column => $value) {
-            foreach ([...Walk::columnsOf($value->expression, $target), ...$common] as $read) {
+            foreach ([...Reading::columns($value, $target), ...$common] as $read) {
                 if ($read !== (string) $column && isset($set[$read])) {
                     $before[(string) $column][$read] = true; // (string) $column reads $read: assign it first
                 }
@@ -78,6 +79,7 @@ final readonly class MySqlModify implements ModifyWriter
 
         return $ordered;
     }
+
     public function returning(array $items): string
     {
         throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING.');
@@ -129,6 +131,7 @@ final readonly class MySqlModify implements ModifyWriter
             ));
         }
     }
+
     /** The row alias; VALUES(col) before 8.0.19, which has none. */
     public function excluded(bool $values): string
     {

@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Placement;
+
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Schema\ColumnType;
+
+/**
+ * What a statement returns: how its values are read into PHP.
+ *
+ * @internal
+ */
+final class ResultColumns
+{
+    /** @return array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> the columns a statement returns: its select list or RETURNING */
+    public static function of(Statement $statement): array
+    {
+        $values = match (true) {
+            $statement instanceof SelectQuery => $statement->getSelect(),
+            $statement instanceof InsertQuery, $statement instanceof ModifyingQuery => $statement->getReturning(),
+            default => [],
+        };
+
+        return array_map(
+            static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|ColumnType => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression)
+                ?? \EugeneErg\Preparer\Expression\RangeOf::of($v->expression) ?? self::unscaled($v->expression)
+                ?? (($set = \EugeneErg\Preparer\Expression\SetOf::of($v->expression)) !== null && $set->values !== [] && $v->expression->sqlType() === SqlType::Set ? ColumnType::set($set->values) : null)
+                ?? $v->expression->sqlType(),
+            $values,
+        );
+    }
+
+    /**
+     * An element of an array or an end of a range of numeric(), or what is counted from one (docs/ranges.md):
+     * read without zeros after the point, as the whole array or range is — MySQL keeps one scale for a column of
+     * every row.
+     */
+    private static function unscaled(Expression $value): ?ColumnType
+    {
+        // what is counted from one is of no set digits too: 1.5 * 2 is 3.0 in PostgreSQL, 3.000… in MySQL — 3 in both
+        if ($value instanceof \EugeneErg\Preparer\Expression\Function\Arithmetic && $value->sqlType() === SqlType::Numeric) {
+            foreach ($value->arguments as $argument) {
+                if (self::unscaled($argument) !== null) {
+                    return ColumnType::numeric();
+                }
+            }
+
+            return null;
+        }
+
+        // UNNEST's value of an array of numeric()
+        if ($value instanceof \EugeneErg\Preparer\Expression\Field && $value->source instanceof \EugeneErg\Preparer\Source\Unnest) {
+            $of = $value->source->arrayOf($value->name);
+
+            return $of !== null && !$of->nested() && $of->element->unscaled() ? $of->element : null;
+        }
+
+        // a number of JSON (->number(), ::numeric): of no set digits as well
+        if ($value instanceof Call && $value->fn === Func::JsonNumber) {
+            return ColumnType::numeric();
+        }
+
+        if (!$value instanceof Call || !in_array($value->fn, [Func::ArrayAt, Func::RangeLower, Func::RangeUpper], true) || $value->option === null) {
+            return null;
+        }
+
+        $element = $value->fn === Func::ArrayAt
+            ? \EugeneErg\Preparer\Expression\ArrayOf::parse($value->option)->element
+            : \EugeneErg\Preparer\Expression\RangeOf::parse(explode('|', $value->option)[0])->element;
+
+        return $element->unscaled() ? $element : null;
+    }
+}

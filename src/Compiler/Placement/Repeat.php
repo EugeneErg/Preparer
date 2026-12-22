@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Placement;
+
+use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\FunctionCall;
+use EugeneErg\Preparer\Expression\Function\Random;
+use EugeneErg\Preparer\Expression\InQuery;
+use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Recursive;
+use EugeneErg\Preparer\Source\Table;
+
+/**
+ * Whether a query computed twice could give other rows.
+ *
+ * @internal
+ */
+final class Repeat
+{
+    /**
+     * Two evaluations could give different rows: Sql::random(), limit/offset or an order-dependent window
+     * without a full order (by a unique key of the only table), SKIP LOCKED. Unsure counts as yes.
+     */
+    public static function differs(SelectQuery $query): bool
+    {
+        foreach (Walk::allSources($query) as $source) {
+            if ($source instanceof Recursive) {
+                $definition = $source->getDefinition();
+
+                if (self::differs($definition->query) || self::differs($definition->step)) {
+                    return true;
+                }
+            }
+
+            if (!$source instanceof SelectQuery) {
+                continue;
+            }
+
+            if (($source->limit !== null || $source->offset > 0 || $source->getDistinctOn() !== [])
+                && !self::fullOrder($source, array_map(static fn (Order $o): Expression => $o->value, $source->getOrderBy()))
+            ) {
+                return true;
+            }
+
+            if (($source->getLock()[1] ?? null) === LockWait::SkipLocked) {
+                return true;
+            }
+
+            foreach (Walk::ownExpressions($source) as $expression) {
+                if (self::volatile($expression)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static function volatile(Expression $expression): bool
+    {
+        if ($expression instanceof Random) {
+            return true;
+        }
+
+        if ($expression instanceof WindowFunction) {
+            $window = $expression->window;
+            $byOrder = in_array($expression->name, ['ROW_NUMBER', 'NTILE', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'], true)
+                || ($window->frame[0] ?? null) === 'ROWS';
+
+            if ($byOrder && !self::fullOrder($window->context, [...$window->partition, ...array_map(static fn (Order $o): Expression => $o->value, $window->order)])) {
+                return true;
+            }
+
+            return array_filter(Walk::windowParts($expression), self::volatile(...)) !== [];
+        }
+
+        return match (true) {
+            $expression instanceof FunctionCall => $expression->arguments->any(static fn (Expression $a): bool => self::volatile($a)),
+            $expression instanceof Aggregate => $expression->value !== null && self::volatile($expression->value),
+            $expression instanceof InQuery => self::volatile($expression->value),
+            default => false,
+        };
+    }
+
+    /** @param list<Expression> $order the rows of $query are fully ordered: the order holds a key of its only table */
+    public static function fullOrder(SelectQuery $query, array $order): bool
+    {
+        $joins = $query->getJoins();
+
+        if (count($joins) !== 1 || !$joins[0]->source instanceof Table) {
+            return false;
+        }
+
+        $table = $joins[0]->source;
+        $names = [];
+
+        foreach ($order as $expression) {
+            if ($expression instanceof Field && $expression->source === $table) {
+                $names[] = $expression->name;
+            }
+        }
+
+        foreach ($table->getKeys() as $key) {
+            if (array_diff($key, $names) === []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
