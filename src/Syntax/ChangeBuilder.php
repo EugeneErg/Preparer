@@ -1,0 +1,237 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Syntax;
+
+use EugeneErg\PegParser\Nodes\Node;
+use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\NumericType;
+
+/**
+ * INSERT, UPDATE, DELETE.
+ *
+ * @internal
+ */
+final class ChangeBuilder
+{
+    /** While ON CONFLICT … DO UPDATE is built: the insert whose excluded.col is meant. */
+    public ?InsertQuery $conflicting = null;
+
+    public function __construct(private readonly Builder $builder, private readonly Tree $tree)
+    {
+    }
+
+    public function insert(Node $node): InsertQuery
+    {
+        [$table] = $this->target($this->tree->first($node, 'target'), new Scope());
+        $columns = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name'));
+
+        if (($values = $this->tree->first($node, 'values', false)) !== null) {
+            $rows = [];
+
+            foreach ($this->tree->nodes($values) as $row) {
+                $cells = array_map(fn (Node $e): AbstractType => AbstractType::of($this->builder->expressions->expr($e, new Scope())), $this->tree->nodes($row));
+
+                if (count($cells) !== count($columns)) {
+                    throw $this->tree->error($row, sprintf('%d columns, %d values.', count($columns), count($cells)));
+                }
+
+                $rows[] = $cells;
+            }
+
+            if (count($rows) === 1) {
+                $insert = new InsertQuery($table);
+                $expressions = $rows[0];
+            } else {
+                // several rows: an insert from Values, a PHP value where the cell is one
+                $insert = new InsertQuery($table, new Values(...array_map(
+                    static fn (array $cells): array => array_combine($columns, array_map(
+                        static fn (AbstractType $cell): mixed => $cell->expression instanceof Literal && !$cell->expression->secret
+                            && ($cell->expression->value === null || $cell->expression->type === SqlType::ofValue($cell->expression->value))
+                            ? $cell->expression->value
+                            : $cell,
+                        $cells,
+                    )),
+                    $rows,
+                )));
+                $expressions = [];
+            }
+        } else {
+            $queryNode = $this->tree->first($node, 'query');
+            $source = $this->builder->queries->simple($queryNode);
+
+            if ($source !== null) {
+                $items = [];
+                $source = $this->builder->queries->select($source, null, $items);
+                $expressions = array_map(static fn (array $item): AbstractType => $item[0], $items ?? []);
+            } else {
+                $read = $this->builder->queries->asQuery($this->builder->queries->query($queryNode, null));
+                $expressions = array_values($read->getSelect());
+                $source = (new SelectQuery())->from($read);
+            }
+
+            if (count($columns) !== count($expressions)) {
+                throw $this->tree->error($node, sprintf('%d columns, %d values.', count($columns), count($expressions)));
+            }
+
+            // INSERT INTO t (cols) SELECT …: the select is the body, its columns named after the target's.
+            $source->select(array_combine($columns, $expressions));
+            $insert = new InsertQuery($table, $source);
+        }
+
+        if ($insert->source === null) {
+            if (count($columns) !== count($expressions)) {
+                throw $this->tree->error($node, sprintf('%d columns, %d values.', count($columns), count($expressions)));
+            }
+
+            $insert->set(array_combine($columns, $expressions));
+        }
+        $scope = new Scope();
+        $scope->add($table, $this->tree->aliasOf($this->tree->first($node, 'target')) ?? $table->getName());
+        $this->conflict($node, $insert, $scope);
+        $this->returning($node, $scope, $insert->returning(...));
+
+        return $insert;
+    }
+
+    /** ON CONFLICT [(key)] DO NOTHING | DO UPDATE SET … [WHERE …]; excluded.col is the row not inserted. */
+    private function conflict(Node $node, InsertQuery $insert, Scope $scope): void
+    {
+        $conflict = $this->tree->first($node, 'conflict', false);
+
+        if ($conflict === null) {
+            return;
+        }
+
+        $key = ($list = $this->tree->first($conflict, 'key', false)) === null
+            ? []
+            : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($list, 'name'));
+        $update = $this->tree->first($conflict, 'doUpdate', false);
+
+        if ($update === null) {
+            $insert->onConflictDoNothing(...$key);
+
+            return;
+        }
+
+        if ($key === []) {
+            throw $this->tree->error($conflict, 'DO UPDATE needs the key: ON CONFLICT (column, …).');
+        }
+
+        $this->conflicting = $insert;
+
+        try {
+            $set = [];
+
+            foreach ($this->tree->all($update, 'assign') as $assign) {
+                [$column, $value] = $this->tree->nodes($assign);
+                $names = $this->tree->tokens($column, 'name');
+                $set[$this->tree->unquote($names[count($names) - 1]->value)] = AbstractType::of($this->builder->expressions->expr($value, $scope));
+            }
+
+            $where = $this->tree->first($update, 'where', false);
+            $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
+        } finally {
+            $this->conflicting = null;
+        }
+    }
+
+    public function modifying(Node $node): ModifyingQuery
+    {
+        $scope = new Scope();
+        [$table] = $this->target($this->tree->first($node, 'target'), $scope);
+        $statement = $node->name === 'update' ? new UpdateQuery($table) : new DeleteQuery($table);
+        $add = static fn (Source $s, ?BooleanType $on, JoinType $t) => $statement->from($s, $on, $t);
+
+        foreach ($this->tree->all($node, 'join') as $join) {
+            $this->builder->sources->join($join, $scope, $add);
+        }
+
+        if (($using = $this->tree->first($node, 'using', false)) !== null) {
+            $this->builder->sources->sources($using, $scope, $add);
+        }
+
+        if ($statement instanceof UpdateQuery) {
+            $set = [];
+
+            foreach ($this->tree->all($node, 'assign') as $assign) {
+                [$name, $value] = $this->assignment($assign, $scope, $table);
+                $set[$name] = $value;
+            }
+
+            $statement->set($set);
+        }
+
+        if (($where = $this->tree->first($node, 'where', false)) !== null) {
+            $statement->where($this->builder->expressions->condition($where, $scope));
+        }
+
+        $this->returning($node, $scope, $statement->returning(...));
+
+        return $statement;
+    }
+
+    /**
+     * column = x, or column[i] = x: the array with that element set.
+     *
+     * @return array{string, AbstractType}
+     */
+    private function assignment(Node $assign, Scope $scope, Table $table): array
+    {
+        $parts = $this->tree->nodes($assign);
+        $names = $this->tree->tokens($parts[0], 'name');
+        $name = $this->tree->unquote($names[count($names) - 1]->value);
+        $value = AbstractType::of($this->builder->expressions->expr($parts[count($parts) - 1], $scope));
+
+        if ($parts[1]->name !== 'subscript') {
+            return [$name, $value];
+        }
+
+        $array = $this->builder->arrays->array($assign, $this->builder->names->property($table, $name, $assign));
+
+        return [$name, $array->with(new NumericType($this->builder->expressions->expr($this->tree->nodes($parts[1])[0], $scope)), $value)];
+    }
+
+    /** @return array{Table, ?string} */
+    private function target(Node $node, Scope $scope): array
+    {
+        $first = $node->children[0];
+        $table = $first instanceof Token && $first->name === 'object' ? $this->tree->object($first) : null;
+        $table ??= $first instanceof Token ? new Table($this->tree->unquote($first->value)) : null;
+
+        if (!$table instanceof Table) {
+            throw $this->tree->error($node, 'The target must be a table.');
+        }
+
+        $alias = $this->tree->aliasOf($node);
+        $scope->add($table, $alias ?? $table->getName());
+
+        return [$table, $alias];
+    }
+
+    /** @param callable(array<string, AbstractType>): mixed $returning */
+    private function returning(Node $node, Scope $scope, callable $returning): void
+    {
+        $list = $this->tree->first($node, 'returning', false);
+
+        if ($list === null) {
+            return;
+        }
+
+        $returning($this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node));
+    }
+}

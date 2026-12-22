@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Syntax\Builder;
+use EugeneErg\Preparer\Syntax\CastBuilder;
 use EugeneErg\Preparer\Syntax\SqlGrammar;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\StringType;
@@ -318,7 +319,7 @@ final class Sql
      */
     public static function typeOf(string $name): SqlType
     {
-        return Builder::typeOfName($name);
+        return CastBuilder::typeOfName($name);
     }
 
     private static function parse(string $sql, \EugeneErg\PegParser\Grammar $grammar): \EugeneErg\PegParser\Nodes\Node

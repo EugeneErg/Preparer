@@ -380,7 +380,7 @@ final class SqlGrammar
             ),
 
             // [WITH …] SELECT … [UNION|INTERSECT|EXCEPT [ALL] SELECT …] [ORDER BY …] [LIMIT …]; a part may be in brackets.
-            // After the last SELECT the order and the limit are read with it, though they are of the whole: Builder::setOf()
+            // After the last SELECT the order and the limit are read with it, though they are of the whole: QueryBuilder::setOf()
             'query' => Peg::node(
                 'query',
                 Peg::optional(Peg::ref('with')),

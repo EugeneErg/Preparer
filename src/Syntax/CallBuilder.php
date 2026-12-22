@@ -1,0 +1,277 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Syntax;
+
+use EugeneErg\PegParser\Nodes\Node;
+use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Aggregate\ArrayAgg;
+use EugeneErg\Preparer\Expression\Aggregate\Avg;
+use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
+use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
+use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Expression\Aggregate\Max;
+use EugeneErg\Preparer\Expression\Aggregate\Min;
+use EugeneErg\Preparer\Expression\Aggregate\StdDev;
+use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
+use EugeneErg\Preparer\Expression\Aggregate\Sum;
+use EugeneErg\Preparer\Expression\Aggregate\Variance;
+use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\Exists;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Window;
+use EugeneErg\Preparer\Type\BooleanType;
+
+/**
+ * Aggregates, windows, methods: o.count(), SUM(x) OVER (…).
+ *
+ * @internal
+ */
+final class CallBuilder
+{
+    public function __construct(private readonly Builder $builder, private readonly Tree $tree)
+    {
+    }
+
+    /** name(…) OVER (…): a window of the query being written (docs/queries.md, §3). */
+    public function window(Node $node, Scope $scope): Expression
+    {
+        $query = $scope->query ?? throw $this->tree->error($node, 'A window function needs a query to run over.');
+        $name = strtoupper($this->tree->token($node, 'function')->value);
+        $parts = $this->tree->nodes($node);
+        $arguments = [];
+        $partition = [];
+        $order = [];
+        $frame = null;
+
+        foreach ($parts as $part) {
+            match ($part->name) {
+                'partition' => $partition = $this->builder->comparisons->each($this->tree->nodes($part), $scope),
+                'order' => $order = array_map(function (Node $item) use ($scope): Order {
+                    $direction = $item->get('direction');
+
+                    return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
+                }, $this->tree->all($part, 'orderItem')),
+                'frame' => $frame = $this->frame($part),
+                default => $arguments[] = $part,
+            };
+        }
+
+        $window = new Window($query, $partition, $order, $frame);
+        $values = $this->builder->comparisons->each($arguments, $scope);
+        $integer = function (int $i, int $default) use ($arguments, $values, $name): int {
+            if (!isset($values[$i])) {
+                return $default;
+            }
+
+            return $values[$i] instanceof Literal && is_int($values[$i]->value)
+                ? $values[$i]->value
+                : throw $this->tree->error($arguments[$i], sprintf('%s takes a whole number here.', $name));
+        };
+        $arity = ['ROW_NUMBER' => [0, 0], 'RANK' => [0, 0], 'DENSE_RANK' => [0, 0], 'PERCENT_RANK' => [0, 0], 'CUME_DIST' => [0, 0],
+            'NTILE' => [1, 1], 'LAG' => [1, 3], 'LEAD' => [1, 3], 'FIRST_VALUE' => [1, 1], 'LAST_VALUE' => [1, 1], 'NTH_VALUE' => [2, 2],
+            'COUNT' => [0, 1], 'SUM' => [1, 1], 'AVG' => [1, 1], 'MIN' => [1, 1], 'MAX' => [1, 1]][$name] ?? [0, 0];
+
+        if (count($values) < $arity[0] || count($values) > $arity[1] || ($node->get('star') !== null && $name !== 'COUNT')) {
+            throw $this->tree->error($node, sprintf('%s takes %s argument(s).', $name, $arity[0] === $arity[1] ? $arity[0] : $arity[0] . '–' . $arity[1]));
+        }
+
+        $type = $values[0] ?? null;
+
+        return match ($name) {
+            'ROW_NUMBER', 'RANK', 'DENSE_RANK' => new WindowFunction($name, $window, SqlType::Integer),
+            'PERCENT_RANK', 'CUME_DIST' => new WindowFunction($name, $window, SqlType::Float),
+            'NTILE' => new WindowFunction($name, $window, SqlType::Integer, [], [max(1, $integer(0, 1))]),
+            'LAG', 'LEAD' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [$integer(1, 1)], $values[2] ?? null),
+            'NTH_VALUE' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [max(1, $integer(1, 1))]),
+            'COUNT' => new WindowFunction($name, $window, SqlType::Integer, $type === null ? [] : [$type]),
+            'SUM', 'AVG' => new WindowFunction($name, $window, SqlType::Numeric, [$values[0]]),
+            default => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]]),
+        };
+    }
+
+    /** @return array{string, int|null, int|null} */
+    private function frame(Node $node): array
+    {
+        $bounds = array_map(function (Node $bound): array {
+            $text = strtolower((string) preg_replace('/\s+/', ' ', trim($this->tree->token($bound, 'bound')->value)));
+
+            return match (true) {
+                $text === 'unbounded preceding' => [null, 'start'],
+                $text === 'unbounded following' => [null, 'end'],
+                $text === 'current row' => [0, null],
+                str_ends_with($text, 'preceding') => [-(int) $text, null],
+                default => [(int) $text, null],
+            };
+        }, $this->tree->all($node, 'bound'));
+        $start = $bounds[0];
+        $end = $bounds[1] ?? [0, null]; // ROWS n PRECEDING: up to the current row
+
+        if ($start[1] === 'end' || $end[1] === 'start') {
+            throw $this->tree->error($node, 'A frame starts before it ends: UNBOUNDED PRECEDING first, UNBOUNDED FOLLOWING last.');
+        }
+
+        return [strtoupper($this->tree->token($node, 'unit')->value), $start[0], $end[0]];
+    }
+
+    /** o.count(), o.sum(o.total), o.some(…): of the rows attached by CORRELATE, or of a subquery named so. */
+    public function rowsCall(Node $node, Scope $scope): Expression
+    {
+        $name = $this->tree->unquote($this->tree->tokens($node, 'name')[0]->value);
+        $member = $this->tree->nodes($node)[0];
+        $rows = $scope->rowsOf($this->builder->names->sourceNamed($node, $name, $scope)) ?? throw $this->tree->error($node, sprintf(
+            '"%s" is joined, its rows are those of this query: COUNT(*), SUM(…). The rows of each row are attached by CORRELATE %1$s ON ….',
+            $name,
+        ));
+
+        return $this->method($rows, $this->tree->unquote($this->tree->token($member, 'name')->value), $member, $scope);
+    }
+
+    /** COUNT(*), SUM(x)… without an object: an aggregate of the query being written. */
+    public function call(Node $node, Scope $scope): Expression
+    {
+        $query = $scope->query ?? throw $this->tree->error($node, 'An aggregate without a query here: write {$query}.count(), {$query}.sum(…).');
+        $function = strtolower($this->tree->token($node, 'function')->value);
+        $argument = array_values(array_filter($this->tree->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['separator', 'order', 'filter', 'withinGroup'], true)))[0] ?? null;
+        $filter = $this->tree->first($node, 'filter', false);
+        $filter = $filter === null ? null : $this->builder->expressions->expr($this->tree->nodes($filter)[0], $scope);
+        $value = $argument === null ? null : $this->builder->expressions->expr($argument, $scope);
+        $distinct = $node->get('distinct') !== null;
+
+        $standard = ['string_agg' => "LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)", 'group_concat' => "LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …)",
+            'bool_and' => 'EVERY(x)', 'bool_or' => 'SOME(x)', 'stddev' => 'STDDEV_SAMP(x)', 'variance' => 'VAR_SAMP(x)'][$function] ?? null;
+
+        if ($standard !== null) {
+            $this->tree->canonical($node, $standard);
+        }
+
+        $within = $this->tree->first($node, 'withinGroup', false);
+
+        if ($within !== null && $function !== 'listagg') {
+            throw $this->tree->error($within, 'WITHIN GROUP is for LISTAGG.');
+        }
+
+        if ($function === 'listagg') {
+            if ($this->tree->first($node, 'order', false) !== null || $node->get('separatorWord') !== null) {
+                throw $this->tree->error($node, "LISTAGG takes its order after it: LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …).");
+            }
+
+            $separator = $this->tree->first($node, 'separator', false);
+            $text = $separator === null ? new Literal('') : $this->builder->expressions->expr($this->tree->nodes($separator)[0], $scope);
+
+            if (!$text instanceof Literal || !is_string($text->value)) {
+                throw $this->tree->error($node, "LISTAGG takes its separator as text: LISTAGG(x, ', ').");
+            }
+
+            $order = array_map(function (Node $item) use ($scope): Order {
+                $direction = $item->get('direction');
+
+                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
+            }, $within === null ? [] : $this->tree->all($this->tree->first($within, 'order', false), 'orderItem'));
+
+            return new StringAgg($query, $value ?? throw $this->tree->error($node, 'LISTAGG needs a value.'), $text->value, $order, $distinct, $filter);
+        }
+
+        // RANGE_AGG(r): the multirange of the group's ranges or multiranges (docs/ranges.md)
+        if ($function === 'range_agg') {
+            if ($distinct || $this->tree->first($node, 'order', false) !== null || $this->tree->first($node, 'separator', false) !== null) {
+                throw $this->tree->error($node, 'RANGE_AGG takes one range or multirange: no DISTINCT, ORDER BY or separator.');
+            }
+
+            $of = $value === null ? null : \EugeneErg\Preparer\Expression\RangeOf::of($value);
+
+            return new \EugeneErg\Preparer\Expression\Aggregate\RangeAgg($query, $value ?? throw $this->tree->error($node, 'RANGE_AGG needs a value.'),
+                $of ?? throw $this->tree->error($node, 'RANGE_AGG takes a range or a multirange.'), $filter);
+        }
+
+        if ($function === 'array_agg') {
+            $order = array_map(function (Node $item) use ($scope): Order {
+                $direction = $item->get('direction');
+
+                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
+            }, $this->tree->all($this->tree->first($node, 'order', false), 'orderItem'));
+            $value ?? throw $this->tree->error($node, 'ARRAY_AGG needs a value.');
+
+            try {
+                return new ArrayAgg($query, $value, ArrayOf::ofElement($value), $order, $distinct, $filter);
+            } catch (\InvalidArgumentException $e) {
+                throw $this->tree->error($node, $e->getMessage());
+            }
+        }
+
+        if (in_array($function, ['string_agg', 'group_concat'], true)) {
+            $separator = $this->tree->first($node, 'separator', false);
+            $text = $separator === null ? ($function === 'group_concat' ? new Literal(',') : null) : $this->builder->expressions->expr($this->tree->nodes($separator)[0], $scope);
+
+            if (!$text instanceof Literal || !is_string($text->value)) {
+                throw $this->tree->error($node, 'STRING_AGG takes its separator as text: string_agg(x, \', \' ORDER BY …).');
+            }
+
+            $order = array_map(function (Node $item) use ($scope): Order {
+                $direction = $item->get('direction');
+
+                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
+            }, $this->tree->all($this->tree->first($node, 'order', false), 'orderItem'));
+
+            return new StringAgg($query, $value ?? throw $this->tree->error($node, 'STRING_AGG needs a value.'), $text->value, $order, $distinct, $filter);
+        }
+
+        if ($this->tree->first($node, 'separator', false) !== null || $this->tree->first($node, 'order', false) !== null) {
+            throw $this->tree->error($node, strtoupper($function) . ' takes one value: a separator and ORDER BY are for STRING_AGG.');
+        }
+
+        return $this->aggregate($function, $query, $value, $distinct, $node, $filter);
+    }
+
+    private function aggregate(string $function, SelectQuery $query, ?Expression $value, bool $distinct, Node $node, ?Expression $filter = null): Expression
+    {
+        if ($function !== 'count' && $value === null) {
+            throw $this->tree->error($node, strtoupper($function) . ' needs a value.');
+        }
+
+        if ($function === 'count') {
+            return new Count($query, $value, $distinct, $filter);
+        }
+
+        $value ??= new Literal(0);
+
+        return match ($function) {
+            'sum' => new Sum($query, $value, $distinct, $filter),
+            'avg' => new Avg($query, $value, $distinct, $filter),
+            'min' => new Min($query, $value, false, $filter),
+            'max' => new Max($query, $value, false, $filter),
+            'bool_and', 'every' => new BoolAnd($query, $value, false, $filter),
+            'bool_or', 'some' => new BoolOr($query, $value, false, $filter),
+            'stddev', 'stddev_samp' => new StdDev($query, $value, false, $filter),
+            'variance', 'var_samp' => new Variance($query, $value, false, $filter),
+            default => throw $this->tree->error($node, 'Unknown aggregate ' . $function . '.'),
+        };
+    }
+
+    public function method(SelectQuery $object, string $name, Node $member, Scope $scope): Expression
+    {
+        $arguments = $this->builder->comparisons->each($this->tree->nodes($member), $scope);
+
+        if (strtolower($name) === 'exists') {
+            return new Exists($object);
+        }
+
+        if (in_array(strtolower($name), ['every', 'some'], true)) {
+            if (count($arguments) !== 1) {
+                throw $this->tree->error($member, ucfirst(strtolower($name)) . ' takes one condition.');
+            }
+
+            $condition = new BooleanType($arguments[0]);
+
+            return (strtolower($name) === 'every' ? $object->every($condition) : $object->some($condition))->expression;
+        }
+
+        return $this->aggregate(strtolower($name), $object, $arguments[0] ?? null, false, $member);
+    }
+}
