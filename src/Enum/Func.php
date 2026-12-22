@@ -57,6 +57,9 @@ enum Func: string
     case IntervalTime = 'interval_time';
     case IntervalCompare = 'interval_compare';
     // JSON: the value is read as JSON whatever its storage; a value of another kind fails
+    // JSON made of values: keys and values one after another; the option 'absent' leaves NULLs out
+    case JsonObject = 'json_object';
+    case JsonArray = 'json_array';
     case JsonGet = 'json_get';
     case JsonNumber = 'json_number';
     case JsonString = 'json_string';

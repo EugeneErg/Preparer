@@ -13,6 +13,8 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
 use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
+use EugeneErg\Preparer\Expression\Aggregate\JsonArrayAgg;
+use EugeneErg\Preparer\Expression\Aggregate\JsonObjectAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Percentile;
 use EugeneErg\Preparer\Expression\Aggregate\StdDev;
 use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
@@ -39,6 +41,7 @@ use LogicException;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
 
@@ -482,6 +485,30 @@ final class SelectQuery implements Source, Statement
         );
 
         return new StringType(new StringAgg($this, $value->expression, $separator, $order, $distinct, $filter?->expression));
+    }
+
+    /**
+     * JSON_ARRAYAGG of the standard: the values as a JSON array, in the order given by $orderBy (as stringAgg() takes it);
+     * NULLs are left out, or null with $nulls. NULL over no rows.
+     *
+     *     $orders->jsonArrayAgg(Sql::jsonObject(['id' => $o->id, 'total' => $o->total]), [[$o->id, true]])
+     *
+     * @param list<AbstractType|array{AbstractType, bool}|array{AbstractType, bool, Nulls}> $orderBy
+     */
+    public function jsonArrayAgg(AbstractType $value, array $orderBy = [], bool $nulls = false, ?BooleanType $filter = null): JsonType
+    {
+        $order = array_map(
+            static fn (AbstractType|array $o): Order => is_array($o) ? new Order($o[0]->expression, $o[1], $o[2] ?? null) : new Order($o->expression),
+            $orderBy,
+        );
+
+        return new JsonType(new JsonArrayAgg($this, $value->expression, $order, $nulls, $filter?->expression));
+    }
+
+    /** JSON_OBJECTAGG of the standard: a JSON object, $key => $value of each row; NULL over no rows. */
+    public function jsonObjectAgg(AbstractType $key, AbstractType $value, ?BooleanType $filter = null): JsonType
+    {
+        return new JsonType(new JsonObjectAgg($this, $key->expression, $value->expression, $filter?->expression));
     }
 
     /**

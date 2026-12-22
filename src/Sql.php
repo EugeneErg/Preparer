@@ -105,6 +105,35 @@ final class Sql
         )));
     }
 
+    /**
+     * JSON_OBJECT of the standard: Sql::jsonObject(['id' => $o->id, 'paid' => true]). NULL is null, or left out with $absent.
+     *
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|null> $values
+     */
+    public static function jsonObject(array $values, bool $absent = false): JsonType
+    {
+        $arguments = [];
+
+        foreach ($values as $key => $value) {
+            array_push($arguments, new Literal((string) $key), ($value instanceof AbstractType ? $value : AbstractType::ofValue($value))->expression);
+        }
+
+        return new JsonType(new Call(Func::JsonObject, SqlType::Json, $absent ? 'absent' : null, ...$arguments));
+    }
+
+    /**
+     * JSON_ARRAY of the standard: Sql::jsonArray([$o->id, 'a']). NULL is left out, or null with $nulls.
+     *
+     * @param list<AbstractType|int|float|string|bool|\DateTimeInterface|null> $values
+     */
+    public static function jsonArray(array $values, bool $nulls = false): JsonType
+    {
+        return new JsonType(new Call(Func::JsonArray, SqlType::Json, $nulls ? null : 'absent', ...array_map(
+            static fn (mixed $value): \EugeneErg\Preparer\Expression\Expression => ($value instanceof AbstractType ? $value : AbstractType::ofValue($value))->expression,
+            $values,
+        )));
+    }
+
     /** A number of months as an interval (YEAR TO MONTH): Sql::months(3), Sql::months($t->n); a fraction fails. */
     public static function months(NumericType|int $months): \EugeneErg\Preparer\Type\MonthsType
     {

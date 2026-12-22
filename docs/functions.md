@@ -286,7 +286,22 @@ What is already in a MySQL database, or text made JSON while the query runs (`CA
 reads as it does: the library cannot give back digits it dropped. `->number()` is read without zeros after
 the point in both databases (docs/ranges.md, «Десятичные без точности»).
 
-Two families, each meaning what it means at its source:
+**JSON made of values**, by the standard's functions:
+
+| Object | String | Result |
+|---|---|---|
+| `Sql::jsonObject(['id' => $o->id])` | `JSON_OBJECT('id' VALUE o.id, …)` | an object; NULL is `null`, left out with `absent: true` / `ABSENT ON NULL` |
+| `Sql::jsonArray([$o->id, 'a'])` | `JSON_ARRAY(o.id, 'a')` | an array; NULL is left out, `null` with `nulls: true` / `NULL ON NULL` |
+| `$q->jsonArrayAgg($x, [[$o->id, true]])` | `JSON_ARRAYAGG(x ORDER BY o.id DESC)`, `o.json_arrayagg(x)` | the rows as an array, NULLs left out in the same way; NULL over no rows — `COALESCE(…, JSON_ARRAY())` |
+| `$q->jsonObjectAgg($k, $x)` | `JSON_OBJECTAGG(k VALUE x)`, `o.json_objectagg(k, x)` | the rows as an object |
+
+What is inside is the same from both databases: numbers with their digits, `true` and `false`, dates as
+`2026-01-02` and `2026-01-02T10:20:30.5`, a moment with its offset, arrays and JSON as they are. MySQL knows no
+booleans and writes dates otherwise, so for that the table is described; the columns of an undescribed one go in as
+MySQL has them (`1`, `2026-01-02 10:20:30.000000`). A set, a range, a figure and a mixed interval are refused (E15).
+The order of keys is the database's.
+
+Two families of reading, each meaning what it means at its source:
 
 **PostgreSQL's operators.**
 

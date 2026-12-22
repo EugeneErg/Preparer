@@ -538,6 +538,39 @@ final class PostgresWriter extends Writer
         return 'CAST(' . $sql . ' AS ' . ($type === SqlType::Integer ? 'bigint' : 'numeric') . ')';
     }
 
+    protected function json(bool $object, array $parts): string
+    {
+        // a function takes 100 arguments at most
+        return $this->jsonJoined(array_map(
+            static fn (array $some): string => ($object ? 'jsonb_build_object(' : 'jsonb_build_array(') . implode(', ', $some) . ')',
+            $parts === [] ? [[]] : array_chunk($parts, 100),
+        ));
+    }
+
+    protected function jsonJoined(array $parts): string
+    {
+        return count($parts) === 1 ? $parts[0] : '(' . implode(' || ', $parts) . ')';
+    }
+
+    protected function inJson(string $sql, SqlType $type, ?ColumnType $column): string
+    {
+        return $sql;
+    }
+
+    protected function jsonArrayAgg(string $value, array $order, array $types, bool $nulls, ?string $filter): string
+    {
+        $aggregate = 'jsonb_agg(' . $value . $this->orderBy($order) . ')';
+
+        return $nulls ? self::filtered($aggregate, $filter) : 'COALESCE('
+            . self::filtered($aggregate, $filter === null ? "$value IS NOT NULL" : "($filter) AND $value IS NOT NULL")
+            . ', CASE WHEN ' . self::filtered('COUNT(*)', $filter) . " > 0 THEN CAST('[]' AS jsonb) END)";
+    }
+
+    protected function jsonObjectAgg(string $key, string $value, ?string $filter): string
+    {
+        return self::filtered("jsonb_object_agg($key, $value)", $filter);
+    }
+
     protected function rowCell(string $sql, SqlType $type): string
     {
         // any whole number PHP has, not only what 4 bytes hold

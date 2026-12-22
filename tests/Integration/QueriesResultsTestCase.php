@@ -209,6 +209,62 @@ abstract class QueriesResultsTestCase extends TestCase
         self::assertGreaterThan(0, $differ, 'copy() never drew again in 40 tries of 1 out of 5');
     }
 
+    #[TestDox('JSON_OBJECT, JSON_ARRAY, JSON_ARRAYAGG, JSON_OBJECTAGG: the same JSON from both databases')]
+    public function testJsonBuilding(): void
+    {
+        $s = self::staff();
+        $read = fn (SelectQuery $q): array => array_map(
+            static fn (array $row): array => array_map(static fn (mixed $v): mixed => is_string($v) ? json_decode($v, true, flags: JSON_THROW_ON_ERROR) : $v, $row),
+            $this->db()->fetchAll($q),
+        );
+
+        self::assertSame(
+            [['j' => ['id' => 1, 'top' => true, 'boss' => null, 'tags' => ['x', 1.5], 'day' => '2026-01-02', 'name' => 'Boss'], 'k' => ['id' => 1]]],
+            array_map(static function (array $row): array {
+                self::assertIsArray($row['j']);
+                $row['j'] = array_replace(['id' => null, 'top' => null, 'boss' => null, 'tags' => null, 'day' => null, 'name' => null], $row['j']); // the databases order keys their own way
+
+                return $row;
+            }, $read(Sql::select(<<<SQL
+                SELECT JSON_OBJECT('id' VALUE id, 'top' VALUE boss_id IS NULL, 'boss' VALUE boss_id, 'tags' VALUE JSON_ARRAY('x', 1.5, NULL), 'day' VALUE DATE '2026-01-02', 'name' VALUE name) j,
+                    JSON_OBJECT('id' VALUE id, 'boss' VALUE boss_id ABSENT ON NULL) k
+                FROM {$s} WHERE id = 1
+                SQL))),
+        );
+        // rows in an order; NULLs left out or kept; only some of the rows; no rows and nothing but NULLs
+        self::assertSame(
+            [
+                ['all' => [1, 2, 3], 'dear' => ['Boss', 'Dev', 'Jr'], 'bosses' => [1, 2], 'kept' => [null, 1, 2], 'some' => ['Dev', 'Jr'], 'none' => null],
+                ['all' => [4, 5], 'dear' => ['Ops', 'QA'], 'bosses' => [1, 4], 'kept' => [1, 4], 'some' => ['Ops', 'QA'], 'none' => null],
+            ],
+            $read(Sql::select(<<<SQL
+                SELECT JSON_ARRAYAGG(id ORDER BY id) "all", JSON_ARRAYAGG(name ORDER BY salary DESC) dear, JSON_ARRAYAGG(boss_id ORDER BY id) bosses,
+                    JSON_ARRAYAGG(boss_id ORDER BY id NULL ON NULL) kept, JSON_ARRAYAGG(name ORDER BY name) FILTER (WHERE boss_id IS NOT NULL) some,
+                    JSON_ARRAYAGG(id) FILTER (WHERE id > 100) none
+                FROM {$s} GROUP BY team ORDER BY team
+                SQL)),
+        );
+        self::assertSame([['j' => []]], $read(Sql::select("SELECT JSON_ARRAYAGG(boss_id) j FROM {$s} WHERE id = 1")));
+        self::assertEquals([['j' => ['Boss' => 50, 'Dev' => 30, 'Jr' => 10]]], $read(Sql::select("SELECT JSON_OBJECTAGG(name VALUE salary) j FROM {$s} WHERE team = 'a'")));
+        // the rows of each row, whole
+        self::assertEquals(
+            [['name' => 'Boss', 'staff' => [['id' => 2, 'name' => 'Dev'], ['id' => 4, 'name' => 'Ops']]], ['name' => 'Jr', 'staff' => []]],
+            array_map(
+                static fn (array $row): array => ['name' => $row['name'], 'staff' => is_string($row['staff']) ? json_decode($row['staff'], true) : null],
+                $this->db()->fetchAll(Sql::select("SELECT b.name, COALESCE(x.json_arrayagg(JSON_OBJECT('id' VALUE x.id, 'name' VALUE x.name)), JSON_ARRAY()) staff FROM {$s} b CORRELATE {$s->copy()} x ON x.boss_id = b.id WHERE b.name IN ('Boss', 'Jr') ORDER BY b.id")),
+            ),
+        );
+        // the same in objects; digits a double would lose
+        $q = (new SelectQuery())->from($s)->where($s->team->equals('b'));
+        self::assertEquals(
+            [['j' => [['n' => 5, 't' => 'b'], ['n' => 4, 't' => 'b']]]],
+            $read($q->select(['j' => $q->jsonArrayAgg(Sql::jsonObject(['n' => $s->id, 't' => $s->team]), [[$s->id, true]])])),
+        );
+        $long = $this->db()->fetchAll(Sql::select("SELECT JSON_ARRAYAGG(CAST('12345678901234567890.0123456789' AS numeric) ORDER BY id) j FROM {$s} WHERE id = 1"))[0]['j'];
+        self::assertIsString($long);
+        self::assertStringContainsString('12345678901234567890.0123456789', $long);
+    }
+
     #[TestDox('PERCENTILE_CONT, PERCENTILE_DISC, median(): in a group, with a filter, of the rows of each row, over no rows')]
     public function testPercentiles(): void
     {
