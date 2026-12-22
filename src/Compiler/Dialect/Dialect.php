@@ -41,17 +41,24 @@ interface Dialect extends SchemaReading
 
     public function castType(SqlType $type): string;
 
-    /** (a, b) > (x, y) is read by an index on (a, b). */
-    public function ordersRows(): bool;
+    public function select(): Writing\SelectWriter;
+
+    public function modify(): Writing\ModifyWriter;
+
+    /** (a, b) > (x, y) as this database reads it best: the same, or written without a row. $volatile: not to be repeated. */
+    public function rowOrder(\EugeneErg\Preparer\Expression\Function\RowOrder $order, bool $volatile): \EugeneErg\Preparer\Expression\Expression;
+
+    /** A fraction of PHP next to something; $known: next to a column of fractions. */
+    public function fraction(string $sql, int|float|string|null $value, bool $known): string;
+
+    /** COUNT(*) for null; $filter: the rows it takes (FILTER of the standard). */
+    public function aggregate(string $function, ?string $value, bool $distinct, ?string $filter): string;
 
     /**
      * A number given by PHP where nothing around says its type: next to such numbers only (1 + 1, 9 < 10), or a fraction
      * next to anything (total > 5.5, GREATEST(total, 7.5)). $value: what it is, null for one bound later.
      */
     public function constant(string $sql, SqlType $type, int|float|string|null $value): string;
-
-    /** A fraction comes as text, and next to it numbers are compared as texts or counted as floats, whatever the column. */
-    public function fractionsAreText(): bool;
 
     /**
      * UNNEST(a, b, …) WITH ORDINALITY AS alias(values…, ordinality): a FROM item reading the arrays of the
@@ -120,13 +127,7 @@ interface Dialect extends SchemaReading
      */
     public function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
 
-    public function supportsLateral(): bool;
-
-    public function supportsJoin(JoinType $type): bool;
-
     public function divide(string $left, string $right): string;
-
-    public function supportsReturning(): bool;
 
     /** Length in characters. */
     public function length(string $value): string;
@@ -224,34 +225,8 @@ interface Dialect extends SchemaReading
      */
     public function values(array $rows, array $columns): array;
 
-    /** INSERT INTO t (…) WITH … SELECT (MySQL) rather than WITH … INSERT INTO t (…) SELECT. */
-    public function withInsideInsert(): bool;
-
-    /** INTERSECT / EXCEPT exist (MySQL from 8.0.31). */
-    public function supportsSetOperator(SetOperator $operator): bool;
-
     /** Equal, NULL counting as equal to NULL. */
     public function nullSafeEquals(string $left, string $right): string;
-
-    /** INSERT … ON CONFLICT (PostgreSQL); otherwise ON DUPLICATE KEY UPDATE. */
-    public function supportsOnConflict(): bool;
-
-    /** SELECT DISTINCT ON (…). */
-    public function supportsDistinctOn(): bool;
-
-    /** INSERT … VALUES (…) AS alias, to name the new row (MySQL 8.0.19). */
-    public function supportsRowAlias(): bool;
-
-    /** SET a = …, b = …: each value sees the columns assigned before it (MySQL), not the old row. */
-    public function assignsInOrder(): bool;
-
-    public function supportsLock(LockMode $mode, LockWait $wait): bool;
-
-    /**
-     * A WITH entry read from two places is computed once, also with randomness in it: checked on a real
-     * database (PostgreSQL by its documentation; MySQL from the version our CI ran it on).
-     */
-    public function computesWithOnce(): bool;
 
     /** The hint after AS in WITH: computed once for sure, or left to the planner. */
     public function withMaterialized(bool $once): string;
@@ -320,17 +295,14 @@ interface Dialect extends SchemaReading
     public function fulltextIndex(string $name, string $table, array $columns, string $language): array;
 
     /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
-    public function orderItem(string $key, bool $descending, \EugeneErg\Preparer\Enum\Nulls $nulls, bool $nullable, ?string $test = null): string;
-
-    /** AGG(…) FILTER (WHERE …) (PostgreSQL); otherwise a CASE inside the aggregate. */
-    public function supportsAggregateFilter(): bool;
+    public function orderItem(Writing\SortKey $key): string;
 
     /**
      * The values joined by a separator, in order.
      *
      * @param list<string> $order
      */
-    public function stringAgg(string $value, string $separator, array $order): string;
+    public function stringAgg(string $value, string $separator, array $order, ?string $filter): string;
 
     /**
      * ARRAY_AGG(value ORDER BY …): NULLs among the elements, NULL over no rows; $filter — only the rows
@@ -345,9 +317,6 @@ interface Dialect extends SchemaReading
 
     /** A hint for a statement that joins strings (MySQL: no 1024-byte limit for it); '' when none is needed. */
     public function longConcatHint(): string;
-
-    /** GROUP BY ROLLUP (…) / CUBE / GROUPING SETS; otherwise only … WITH ROLLUP. */
-    public function supportsGroupingSets(): bool;
 
     /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
     public function moment(string $sql): string;

@@ -308,16 +308,6 @@ final class MySqlDialect implements Dialect
         return MySqlArrays::value($elements, self::noMatrix($of));
     }
 
-    public function supportsLateral(): bool
-    {
-        return version_compare($this->version, '8.0.14', '>=');
-    }
-
-    public function supportsJoin(JoinType $type): bool
-    {
-        return $type !== JoinType::Full;
-    }
-
     public function divide(string $left, string $right): string
     {
         return "$left / $right";
@@ -338,11 +328,6 @@ final class MySqlDialect implements Dialect
     public function extract(DatePart $part, string $value): string
     {
         return "EXTRACT({$part->value} FROM $value)";
-    }
-
-    public function supportsReturning(): bool
-    {
-        return false;
     }
 
     public function deleteFrom(string $table, string $alias): string
@@ -683,49 +668,9 @@ final class MySqlDialect implements Dialect
         return ($schema === null ? '' : $this->quote($schema) . '.') . $this->quote($name);
     }
 
-    public function withInsideInsert(): bool
-    {
-        return true;
-    }
-
-    public function supportsSetOperator(SetOperator $operator): bool
-    {
-        return $operator === SetOperator::Union || version_compare($this->version, '8.0.31', '>=');
-    }
-
     public function nullSafeEquals(string $left, string $right): string
     {
         return "$left <=> $right";
-    }
-
-    public function supportsOnConflict(): bool
-    {
-        return false;
-    }
-
-    public function supportsDistinctOn(): bool
-    {
-        return false;
-    }
-
-    public function supportsRowAlias(): bool
-    {
-        return version_compare($this->version, '8.0.19', '>=');
-    }
-
-    public function assignsInOrder(): bool
-    {
-        return true;
-    }
-
-    public function supportsLock(LockMode $mode, LockWait $wait): bool
-    {
-        return in_array($mode, [LockMode::Update, LockMode::Share], true);
-    }
-
-    public function computesWithOnce(): bool
-    {
-        return version_compare($this->version, '8.0.46', '>=');
     }
 
     public function withMaterialized(bool $once): string
@@ -906,13 +851,13 @@ final class MySqlDialect implements Dialect
         };
     }
 
-    public function supportsAggregateFilter(): bool
+    public function stringAgg(string $value, string $separator, array $order, ?string $filter): string
     {
-        return false;
-    }
+        if ($filter !== null) {
+            $distinct = str_starts_with($value, 'DISTINCT ') ? 'DISTINCT ' : '';
+            $value = $distinct . 'CASE WHEN ' . $filter . ' THEN ' . substr($value, strlen($distinct)) . ' END';
+        }
 
-    public function stringAgg(string $value, string $separator, array $order): string
-    {
         return 'GROUP_CONCAT(' . $value . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ' SEPARATOR ' . $separator . ')';
     }
 
@@ -933,18 +878,15 @@ final class MySqlDialect implements Dialect
         return '/*+ SET_VAR(group_concat_max_len = 4294967295) */';
     }
 
-    public function supportsGroupingSets(): bool
-    {
-        return false;
-    }
-
-    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable, ?string $test = null): string
+    public function orderItem(Writing\SortKey $key): string
     {
         // MySQL's own: NULL less than any value; no NULLS FIRST / LAST, so x IS NULL goes first where it differs
-        $own = $descending ? Nulls::Last : Nulls::First;
-        $plain = $key . ($descending ? ' DESC' : '');
+        $own = $key->descending ? Nulls::Last : Nulls::First;
+        $plain = $key . ($key->descending ? ' DESC' : '');
+        // a grouped expression is known by itself, not inside x IS NULL; of a DISTINCT query — by its name
+        $test = $key->grouped ? 'ANY_VALUE(' . $key->sql . ')' : $key->listed ?? $key->sql;
 
-        return $nulls === $own || !$nullable ? $plain : ($test ?? $key) . ' IS NULL' . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
+        return $key->nulls === $own || !$key->nullable ? $plain : $test . ' IS NULL' . ($key->nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
     }
 
     /** MySQL's ENUM is in the column: no type of its own. */
@@ -1116,14 +1058,34 @@ final class MySqlDialect implements Dialect
         return new PlacementException(PlacementError::FeatureNotSupported, 'MySQL keeps x and y of a point only, no height nor measure (docs/geometry.md).');
     }
 
-    public function ordersRows(): bool
+    public function select(): Writing\SelectWriter
     {
-        return false;
+        return new Writing\MySqlSelect($this);
     }
 
-    public function fractionsAreText(): bool
+    public function modify(): Writing\ModifyWriter
     {
-        return true;
+        return new Writing\MySqlModify($this);
+    }
+
+    /** No index is read by (a, b) > (x, y); taken apart, it is. */
+    public function rowOrder(\EugeneErg\Preparer\Expression\Function\RowOrder $order, bool $volatile): \EugeneErg\Preparer\Expression\Expression
+    {
+        return $volatile ? $order : $order->apart();
+    }
+
+    /** It comes as text, and next to it numbers are compared as texts or counted as floats, whatever the column. */
+    public function fraction(string $sql, int|float|string|null $value, bool $known): string
+    {
+        return $this->constant($sql, SqlType::Numeric, $value);
+    }
+
+    /** No FILTER: CASE WHEN … THEN value END inside, which skips the same rows (docs/functions.md). */
+    public function aggregate(string $function, ?string $value, bool $distinct, ?string $filter): string
+    {
+        $value = $filter === null ? $value : 'CASE WHEN ' . $filter . ' THEN ' . ($value ?? '1') . ' END';
+
+        return $function . '(' . ($value === null ? '*' : ($distinct ? 'DISTINCT ' : '') . $value) . ')';
     }
 
     public function constant(string $sql, SqlType $type, int|float|string|null $value): string

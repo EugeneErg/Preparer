@@ -9,6 +9,8 @@ use EugeneErg\Preparer\Compiler\Access\AccessRenderer;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Ddl\DdlRenderer;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Compiler\Dialect\Writing\SelectParts;
+use EugeneErg\Preparer\Compiler\Dialect\Writing\SortKey;
 use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
@@ -403,8 +405,8 @@ final class Compilation
                 continue; // read once: a subquery as always
             }
 
-            if ($once && !$this->dialect->computesWithOnce()) {
-                throw new PlacementException(PlacementError::FeatureNotSupported, 'The same rows of a query with randomness, read twice: this version is not known to compute WITH once.');
+            if ($once) {
+                $this->dialect->select()->checkWithOnce();
             }
 
             $leader = new Node($query, $root, null, hidden: true);
@@ -745,14 +747,12 @@ final class Compilation
 
         $with = $this->withClause();
 
-        return ($this->dialect->withInsideInsert() ? $head . ' ' . $with . ltrim($body) : $with . $head . $body)
+        return $this->dialect->modify()->insert($head, $with, $body)
             . $conflict . $this->returning($returning);
     }
 
     /**
-     * ON CONFLICT … DO NOTHING / DO UPDATE in PostgreSQL; ON DUPLICATE KEY UPDATE in MySQL, which reacts
-     * to any unique key: a key is named there only when the schema shows it is the only one a new row can
-     * break (E15 otherwise). The new row is the row alias `excluded` (VALUES(col) before 8.0.19).
+     * ON CONFLICT … DO NOTHING / DO UPDATE, as the dialect has it: the body of the insert and the clause after it.
      *
      * @param list<string> $inserted
      * @return array{string, string} the body (MySQL names the new row in it) and the clause
@@ -760,170 +760,31 @@ final class Compilation
     private function renderOnConflict(InsertQuery $insert, OnConflict $conflict, array $inserted, string $body, bool $values): array
     {
         $into = $insert->into;
-        $postgres = $this->dialect->supportsOnConflict();
-
-        if (!$postgres && $conflict->columns !== []) {
-            $this->checkOnlyKey($into, $conflict->columns, $inserted);
-        }
-
+        $writer = $this->dialect->modify();
+        $writer->checkConflictKey($into, $conflict->columns, $inserted);
         $child = $this->child();
+        $child->excluded = $writer->excluded($values);
         $scope = $child->tree(self::withSubqueries(
             (new SelectQuery())->from($into),
             array_map(static fn (AbstractType $v): Expression => $v->expression, $conflict->set ?? []),
         ));
         $scope->children[0]->qualifier = $this->table($into);
-        $alias = $this->dialect->quote('excluded');
+        $set = $conflict->set === null ? null : [];
 
-        if ($postgres) {
-            $child->excluded = 'EXCLUDED.%s';
-        } elseif ($values && !$this->dialect->supportsRowAlias()) {
-            $child->excluded = 'VALUES(%s)';
-        } elseif ($values) {
-            $child->excluded = $alias . '.%s';
-            $body .= ' AS ' . $alias;
-        } else {
-            $child->excluded = $alias . '.%s';
-            $body = ' SELECT * FROM (' . ltrim($body) . ') AS ' . $alias;
+        foreach ($conflict->set === null ? [] : $writer->assignments($conflict->set, $into, $conflict->where) as $column => $value) {
+            $set[$this->dialect->quote((string) $column)] = $child->ref($scope, $this->into($into, (string) $column, $value->expression));
         }
 
-        $quotedTable = $this->table($into);
-
-        if ($conflict->set === null) {
-            if ($postgres) {
-                $target = $conflict->columns === [] ? '' : ' (' . implode(', ', array_map($this->dialect->quote(...), $conflict->columns)) . ')';
-
-                return [$body, ' ON CONFLICT' . $target . ' DO NOTHING'];
-            }
-
-            $column = $quotedTable . '.' . $this->dialect->quote($conflict->columns[0] ?? $inserted[0]);
-
-            return [$body, ' ON DUPLICATE KEY UPDATE ' . $column . ' = ' . $column]; // changes nothing
-        }
-
-        $condition = $conflict->where === null || $postgres ? null : $child->ref($scope, $conflict->where->expression);
-        $assignments = [];
-
-        foreach ($this->assignmentOrder($conflict->set, $into, $conflict->where) as $column => $value) {
-            $sql = $child->ref($scope, $this->into($insert->into, (string) $column, $value->expression));
-
-            if ($condition !== null) {
-                $sql = 'CASE WHEN ' . $condition . ' THEN ' . $sql . ' ELSE ' . $quotedTable . '.' . $this->dialect->quote($column) . ' END';
-            }
-
-            $assignments[] = $this->dialect->quote($column) . ' = ' . $sql;
-        }
-
-        if (!$postgres) {
-            return [$body, ' ON DUPLICATE KEY UPDATE ' . implode(', ', $assignments)];
-        }
-
-        return [$body, ' ON CONFLICT (' . implode(', ', array_map($this->dialect->quote(...), $conflict->columns)) . ') DO UPDATE SET '
-            . implode(', ', $assignments)
-            . ($conflict->where === null ? '' : ' WHERE ' . $child->ref($scope, $conflict->where->expression))];
+        return [$writer->conflicting($body, $values), $writer->onConflict(
+            $this->table($into),
+            array_map($this->dialect->quote(...), $conflict->columns),
+            $this->dialect->quote($inserted[0]),
+            $set,
+            $conflict->where === null ? null : $child->ref($scope, $conflict->where->expression),
+        )];
     }
 
-    /**
-     * MySQL: the unique keys a new row can break are exactly $key. A key cannot be broken when one of its
-     * columns is generated (identity) and not inserted.
-     *
-     * @param list<string> $key
-     * @param list<string> $inserted
-     */
-    private function checkOnlyKey(Table $into, array $key, array $inserted): void
-    {
-        if ($into->getColumns() === []) {
-            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
-                'MySQL reacts to a conflict on any unique key of "%s", and its keys are unknown: give the table its columns.',
-                $into->getName(),
-            ));
-        }
 
-        $keys = $into->getKeys();
-
-        $possible = [];
-
-        foreach ($keys as $columns) {
-            foreach ($columns as $name) {
-                if ($into->getColumns()[$name]->identity && !in_array($name, $inserted, true)) {
-                    continue 2;
-                }
-            }
-
-            sort($columns);
-            $possible[implode(', ', $columns)] = true;
-        }
-
-        sort($key);
-
-        if (array_keys($possible) !== [implode(', ', $key)]) {
-            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
-                'MySQL reacts to a conflict on any unique key; a new row of "%s" can break (%s), not only (%s).',
-                $into->getName(),
-                implode('), (', array_keys($possible)),
-                implode(', ', $key),
-            ));
-        }
-    }
-
-    /**
-     * Assignments in an order where each value reads the columns before any is changed: MySQL assigns
-     * left to right, and a value reading a column assigned before it would see the new value. A column
-     * read by others goes after them; columns reading each other cannot be ordered (E15).
-     *
-     * @param array<string, \EugeneErg\Preparer\Type\AbstractType> $set
-     * @return array<string, \EugeneErg\Preparer\Type\AbstractType>
-     */
-    private function assignmentOrder(array $set, Table $target, ?BooleanType $where = null): array
-    {
-        if (!$this->dialect->assignsInOrder()) {
-            return $set;
-        }
-
-        $columns = array_map('strval', array_keys($set));
-        $common = $where === null ? [] : Walk::columnsOf($where->expression, $target);
-        $before = []; // column => columns it must be assigned before
-
-        foreach ($set as $column => $value) {
-            foreach ([...Walk::columnsOf($value->expression, $target), ...$common] as $read) {
-                if ($read !== (string) $column && isset($set[$read])) {
-                    $before[(string) $column][$read] = true; // (string) $column reads $read: assign it first
-                }
-            }
-        }
-
-        $ordered = [];
-
-        while (count($ordered) < count($columns)) {
-            $next = null;
-
-            foreach ($columns as $column) {
-                if (isset($ordered[$column])) {
-                    continue;
-                }
-
-                // $column may go now unless an unplaced column reads it
-                foreach ($columns as $reader) {
-                    if (!isset($ordered[$reader]) && $reader !== $column && isset($before[$reader][$column])) {
-                        continue 2;
-                    }
-                }
-
-                $next = $column;
-                break;
-            }
-
-            if ($next === null) {
-                throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
-                    'MySQL assigns columns one by one, and %s read each other: there is no order in which each reads the old values.',
-                    implode(', ', array_diff($columns, array_keys($ordered))),
-                ));
-            }
-
-            $ordered[$next] = $set[$next];
-        }
-
-        return $ordered;
-    }
 
     /**
      * UPDATE / DELETE through the same placement as SELECT (docs/placement.md, §8). The target is the
@@ -1003,7 +864,7 @@ final class Compilation
         $set = [];
 
         if ($statement instanceof UpdateQuery) {
-            foreach ($this->assignmentOrder($statement->getSet(), $statement->target) as $column => $value) {
+            foreach ($this->dialect->modify()->assignments($statement->getSet(), $statement->target) as $column => $value) {
                 $set[] = $this->dialect->quote($column) . ' = ' . $this->ref($scope, $this->into($statement->target, (string) $column, $value->expression));
             }
         }
@@ -1032,11 +893,7 @@ final class Compilation
             return '';
         }
 
-        if (!$this->dialect->supportsReturning()) {
-            throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING.');
-        }
-
-        return ' RETURNING ' . implode(', ', $items);
+        return $this->dialect->modify()->returning($items);
     }
 
     private function table(Table|View $table): string
@@ -1585,66 +1442,40 @@ final class Compilation
     }
 
     /**
-     * FILTER (WHERE …) is PostgreSQL's; elsewhere the value is CASE WHEN … THEN value END inside the
-     * aggregate, which skips the same rows (docs/functions.md).
+     * An aggregate with its values rendered; how FILTER is written is the dialect's.
      */
     private function renderAggregate(Node $q, Aggregate $aggregate): string
     {
         $filter = $aggregate->filter === null ? null : $this->ref($q, $aggregate->filter);
-        $native = $filter !== null && $this->dialect->supportsAggregateFilter();
         $value = $aggregate->value === null ? null : $this->ref($q, $aggregate->value);
 
         if ($aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\RangeAgg) {
-            $sql = $this->dialect->rangeAgg((string) $value, $aggregate->of, $native ? null : $filter);
-
-            return $native ? $sql . ' FILTER (WHERE ' . $filter . ')' : $sql;
+            return $this->dialect->rangeAgg((string) $value, $aggregate->of, $filter);
         }
 
-        if ($aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg) {
-            // NULLs are elements: a row filtered out is not one, so the filter goes to the dialect as it is
+        if ($aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg || $aggregate instanceof StringAgg) {
             $root = $this->root ?? $this;
             $root->longConcat = true;
-            $sql = $this->dialect->arrayAgg(
-                ($aggregate->distinct ? 'DISTINCT ' : '') . (string) $value,
-                array_map(fn (Order $o): string => $this->orderItem($q, $o), $aggregate->order),
-                $aggregate->of,
-                $native ? null : $filter,
-            );
+            $order = array_map(fn (Order $o): string => $this->orderItem($q, $o), $aggregate->order);
+            $value = ($aggregate->distinct ? 'DISTINCT ' : '') . $value;
 
-            return $native ? $sql . ' FILTER (WHERE ' . $filter . ')' : $sql;
+            return $aggregate instanceof StringAgg
+                ? $this->dialect->stringAgg($value, $this->dialect->literal($aggregate->separator), $order, $filter)
+                : $this->dialect->arrayAgg($value, $order, $aggregate->of, $filter);
         }
 
-        if ($filter !== null && !$native) {
-            $value = 'CASE WHEN ' . $filter . ' THEN ' . ($value ?? '1') . ' END';
-        }
-
-        $distinct = $aggregate->distinct ? 'DISTINCT ' : '';
-
-        if ($aggregate instanceof StringAgg) {
-            $root = $this->root ?? $this;
-            $root->longConcat = true;
-            $order = array_map(
-                fn (Order $o): string => $this->orderItem($q, $o),
-                $aggregate->order,
-            );
-            $sql = $this->dialect->stringAgg($distinct . (string) $value, $this->dialect->literal($aggregate->separator), $order);
-        } else {
-            $function = match (true) {
-                $aggregate instanceof Count => 'COUNT',
-                $aggregate instanceof Sum => 'SUM',
-                $aggregate instanceof Avg => 'AVG',
-                $aggregate instanceof Min => 'MIN',
-                $aggregate instanceof Max => 'MAX',
-                $aggregate instanceof StdDev => 'STDDEV_SAMP',
-                $aggregate instanceof Variance => 'VAR_SAMP',
-                $aggregate instanceof BoolAnd => $this->dialect->boolAggregate(true),
-                $aggregate instanceof BoolOr => $this->dialect->boolAggregate(false),
-                default => throw new LogicException('No rendering for ' . $aggregate::class),
-            };
-            $sql = $function . '(' . ($value === null ? '*' : $distinct . $value) . ')';
-        }
-
-        return $native ? $sql . ' FILTER (WHERE ' . $filter . ')' : $sql;
+        return $this->dialect->aggregate(match (true) {
+            $aggregate instanceof Count => 'COUNT',
+            $aggregate instanceof Sum => 'SUM',
+            $aggregate instanceof Avg => 'AVG',
+            $aggregate instanceof Min => 'MIN',
+            $aggregate instanceof Max => 'MAX',
+            $aggregate instanceof StdDev => 'STDDEV_SAMP',
+            $aggregate instanceof Variance => 'VAR_SAMP',
+            $aggregate instanceof BoolAnd => $this->dialect->boolAggregate(true),
+            $aggregate instanceof BoolOr => $this->dialect->boolAggregate(false),
+            default => throw new LogicException('No rendering for ' . $aggregate::class),
+        }, $value, $aggregate->distinct, $filter);
     }
 
     /** The alias under which $child exposes a value to its parent, lifting it if needed (П2). */
@@ -2116,25 +1947,7 @@ final class Compilation
         }
 
         $lateral = $child->kind === PlacementKind::Lateral;
-        $keyword = match ($child->joinType) {
-            JoinType::Inner => $on === [] && !$lateral ? 'CROSS JOIN' : 'INNER JOIN',
-            JoinType::Left, JoinType::Correlate => 'LEFT JOIN',
-            JoinType::Right => 'RIGHT JOIN',
-            JoinType::Full => 'FULL JOIN',
-        };
-
-        if (!$this->dialect->supportsJoin($child->joinType)) {
-            throw new PlacementException(PlacementError::JoinTypeNotSupported, sprintf('%s JOIN.', strtoupper($child->joinType->value)));
-        }
-
-        if ($lateral && (!$this->dialect->supportsLateral() || in_array($child->joinType, [JoinType::Right, JoinType::Full], true))) {
-            throw new PlacementException(PlacementError::LateralNotSupported, 'The subquery has to be LATERAL here.');
-        }
-
-        if ($lateral) {
-            $keyword .= ' LATERAL';
-        }
-
+        $keyword = $this->dialect->select()->join($child->joinType, $lateral, $on !== []);
         $condition = $keyword === 'CROSS JOIN' ? '' : ' ON ' . ($on === [] ? 'TRUE' : $this->allOf($on));
 
         return [$keyword, $condition];
@@ -2278,7 +2091,7 @@ final class Compilation
 
         // grouped by its keys, its rows have no order of their own
         $orderBy = $this->onlyAsked($q) ? [] : array_map(
-            fn (Order $o): string => $this->orderItem($q, $o, $positions, $aggregates),
+            fn (Order $o): SortKey => $this->sortKeyOf($q, $o, $positions, $aggregates),
             $query->getOrderBy(),
         );
 
@@ -2298,53 +2111,37 @@ final class Compilation
 
         $whereOut = $where;
 
-        $first = $query->getDistinctOn() === [] ? null : $query->orderOfFirst();
-        $numbered = $first !== null && !$this->dialect->supportsDistinctOn();
-        $distinct = $query->distinct ? 'DISTINCT ' : '';
-
-        if ($first !== null && !$numbered) {
-            $distinct = 'DISTINCT ON (' . implode(', ', array_map(
-                fn (AbstractType $v): string => (string) ($positions[(string) $v->expression->identity()][0] ?? $this->ref($q, $v->expression)),
-                $query->getDistinctOn(),
-            )) . ') ';
-        }
-
-        if ($numbered) {
-            [$select, $around] = $this->numbered($q, $select, $first, $aggregates);
-            $orderBy = [];
-        }
-
-        $sql = 'SELECT ' . $distinct . ($select === [] ? '1' : implode(', ', $select));
+        $from = '';
 
         foreach ($children as $i => $child) {
             $item = $bodies[spl_object_id($child)];
-            $sql .= $i === 0 ? ' FROM ' . $item : ' ' . $joins[spl_object_id($child)][0] . ' ' . $item . $joins[spl_object_id($child)][1];
+            $from .= $i === 0 ? ' FROM ' . $item : ' ' . $joins[spl_object_id($child)][0] . ' ' . $item . $joins[spl_object_id($child)][1];
         }
 
         if ($mask !== null) {
-            $sql .= ' CROSS JOIN (' . implode(' UNION ALL ', array_map(
+            $from .= ' CROSS JOIN (' . implode(' UNION ALL ', array_map(
                 static fn (int $k): string => 'SELECT ' . $k . ($k === 1 ? ' AS k' : ''),
                 range(1, $mask[2]),
             )) . ') AS ' . explode('.', $mask[0])[0];
         }
 
-        $sql .= $where === [] ? '' : ' WHERE ' . $this->allOf($where);
-        $sql .= $groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $groupBy);
-        $sql .= $grouping !== null && $mask === null && $grouping[0] === 'ROLLUP' && !$this->dialect->supportsGroupingSets() ? ' WITH ROLLUP' : '';
-        $sql .= $having === [] ? '' : ' HAVING ' . $this->allOf($having);
-        $sql .= $orderBy === [] ? '' : ' ORDER BY ' . implode(', ', $orderBy);
+        $keyOf = fn (Order $o): SortKey => $this->sortKeyOf($q, $o, $positions, $aggregates);
 
-        if ($numbered) {
-            return $around[0] . '(' . $sql . ')' . $around[1] . $this->dialect->limitOffset($query->limit, $query->offset);
-        }
-
-        $sql .= $this->dialect->limitOffset($query->limit, $query->offset);
-
-        if ($query->getLock() !== null && $override === null) {
-            $sql .= $this->lockClause($q, ...$query->getLock());
-        }
-
-        return $sql;
+        return $this->dialect->select()->select(new SelectParts(
+            $select,
+            $from,
+            $this->allOf($where),
+            $groupBy,
+            $this->allOf($having),
+            $orderBy,
+            $query->limit,
+            $query->offset,
+            $query->getLock() !== null && $override === null ? $this->lockClause($q, ...$query->getLock()) : '',
+            $query->distinct,
+            array_map(static fn (AbstractType $v): SortKey => $keyOf(new Order($v->expression)), $query->getDistinctOn()),
+            $query->getDistinctOn() === [] ? [] : array_map($keyOf, $query->orderOfFirst()),
+            $this->nextAlias(...),
+        ));
     }
 
     /**
@@ -2364,7 +2161,7 @@ final class Compilation
             $grouping = $q->source instanceof SelectQuery ? $q->query()->getGrouping() : null;
             $keyed = $q->groupedForParent || ($q->joinType === JoinType::Correlate && $q->kind === PlacementKind::Decorrelated);
 
-            if ($grouping !== null && !$this->dialect->supportsGroupingSets() && ($grouping[0] !== 'ROLLUP' || $keyed)) {
+            if ($grouping !== null && !$this->dialect->select()->writesGrouping($grouping[0], $keyed)) {
                 $values = $grouping[1][0] ?? [];
                 $sets = match ($grouping[0]) {
                     'ROLLUP' => array_map(static fn (int $n): array => array_slice($values, 0, $n), range(count($values), 0)),
@@ -2555,48 +2352,6 @@ final class Compilation
 
     /** What a value sorts by: an enum column in its list's order in every dialect (docs/ddl.md). */
     /** A sort key with its direction and where its NULLs go, as each dialect can say it. */
-    /**
-     * DISTINCT ON where the dialect has none: the rows numbered within each, the first ones read. The order of the
-     * result goes along as columns.
-     *
-     * @param list<string> $select
-     * @param list<Order> $first
-     * @return array{list<string>, array{string, string}} the list inside, and what stands before and after the query
-     */
-    private function numbered(Node $q, array $select, array $first, bool $grouped): array
-    {
-        $around = $this->dialect->quote($this->nextAlias());
-        $mark = $around[0]; // the dialect's quote
-        $names = [];
-
-        foreach ($select as $i => $sql) {
-            // the values of EXISTS and of a scalar subquery have no names
-            if (preg_match("/ AS ($mark(?:[^$mark]|$mark$mark)+$mark)\$/D", $sql, $name) !== 1) {
-                $name = [1 => $this->dialect->quote('v' . $i)];
-                $select[$i] = $sql . ' AS ' . $name[1];
-            }
-
-            $names[] = $around . '.' . $name[1] . ' AS ' . $name[1];
-        }
-
-        $order = [];
-
-        foreach ($q->query()->getOrderBy() as $i => $by) {
-            $key = $this->dialect->quote('__o' . ($i + 1));
-            $select[] = $this->sortKey($q, $by->value) . ' AS ' . $key;
-            $order[] = $this->dialect->orderItem($around . '.' . $key, $by->descending, $by->nulls(), true);
-        }
-
-        $over = 'PARTITION BY ' . implode(', ', array_map(fn (AbstractType $v): string => $this->ref($q, $v->expression), $q->query()->getDistinctOn()))
-            . ($first === [] ? '' : ' ORDER BY ' . implode(', ', array_map(fn (Order $o): string => $this->orderItem($q, $o, grouped: $grouped), $first)));
-        $number = $this->dialect->quote('__n');
-        $select[] = 'ROW_NUMBER() OVER (' . $over . ') AS ' . $number;
-
-        return [$select, [
-            'SELECT ' . ($names === [] ? '1' : implode(', ', $names)) . ' FROM ',
-            ' AS ' . $around . ' WHERE ' . $around . '.' . $number . ' = 1' . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)),
-        ]];
-    }
 
     private static function hasConstant(Expression $expression): bool
     {
@@ -2604,30 +2359,34 @@ final class Compilation
             || $expression instanceof FunctionCall && $expression->arguments->any(self::hasConstant(...));
     }
 
+    private function orderItem(Node $q, Order $order): string
+    {
+        return $this->dialect->orderItem($this->sortKeyOf($q, $order));
+    }
+
     /**
      * @param array<string, array{int, string}> $positions values of the select list to be named by their number
      * @param bool $grouped of the groups of $q, not of its rows
      */
-    private function orderItem(Node $q, Order $order, array $positions = [], bool $grouped = false): string
+    private function sortKeyOf(Node $q, Order $order, array $positions = [], bool $grouped = false): SortKey
     {
         $value = $order->value;
         $column = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null) : null;
         // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
         $nullable = !($column !== null && !$column->nullable) && !($value instanceof Literal && $value->value !== null)
             && !$value instanceof Random && !$value instanceof Count;
-
         $plain = in_array($value->sqlType(), [SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
         $position = $plain ? $positions[(string) $value->identity()] ?? null : null;
-        $test = null;
 
-        // MySQL knows a grouped expression by itself, not inside x IS NULL
-        if ($plain && $value instanceof FunctionCall && $grouped && !Walk::countsOf($value, $q->query()) && Walk::subqueries($value) === []) {
-            $test = 'ANY_VALUE(' . $this->ref($q, $value) . ')';
-        } elseif ($position !== null) {
-            $test = $q->query()->distinct ? $this->dialect->quote($position[1]) : $this->ref($q, $value);
-        }
-
-        return $this->dialect->orderItem($position === null ? $this->sortKey($q, $value) : (string) $position[0], $order->descending, $order->nulls(), $nullable, $test);
+        return new SortKey(
+            $this->sortKey($q, $value),
+            $order->descending,
+            $order->nulls(),
+            $nullable,
+            $position[0] ?? null,
+            $position !== null && $q->query()->distinct ? $this->dialect->quote($position[1]) : null,
+            $plain && $grouped && $value instanceof FunctionCall && !Walk::countsOf($value, $q->query()) && Walk::subqueries($value) === [],
+        );
     }
 
     private function sortKey(Node $q, Expression $value): string
@@ -2665,10 +2424,6 @@ final class Compilation
     /** @param list<Source> $of */
     private function lockClause(Node $q, LockMode $mode, LockWait $wait, array $of): string
     {
-        if (!$this->dialect->supportsLock($mode, $wait)) {
-            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('FOR %s %s.', $mode->value, $wait->value));
-        }
-
         $aliases = array_map(function (Source $source) use ($q): string {
             $node = $this->find($q, $source);
 
@@ -2677,37 +2432,22 @@ final class Compilation
                 : throw new PlacementException(PlacementError::SourceNotInQuery, 'FOR … OF takes sources of the locking query\'s own from().');
         }, $of);
 
-        return ' FOR ' . $mode->value
-            . ($aliases === [] ? '' : ' OF ' . implode(', ', $aliases))
-            . ($wait === LockWait::Wait ? '' : ' ' . $wait->value);
+        return $this->dialect->select()->lock($mode, $wait, $aliases);
     }
 
     /**
-     * ROLLUP (…), CUBE (…), GROUPING SETS (…) in PostgreSQL; MySQL has only … WITH ROLLUP, which rolls up
-     * every column it groups by — so not with keys a parent joins on, and no CUBE or GROUPING SETS (E15).
+     * ROLLUP (…), CUBE (…), GROUPING SETS (…) with their values rendered.
      *
      * @param list<list<\EugeneErg\Preparer\Type\AbstractType>> $sets
      * @param list<string> $keys
      */
     private function groupingClause(Node $q, string $mode, array $sets, array $keys): string
     {
-        $list = fn (array $set): string => implode(', ', array_map(fn ($v): string => $this->ref($q, $v->expression), $set));
-
-        if ($this->dialect->supportsGroupingSets()) {
-            $clause = $mode === 'GROUPING SETS'
-                ? 'GROUPING SETS (' . implode(', ', array_map(static fn (array $set): string => '(' . $list($set) . ')', $sets)) . ')'
-                : $mode . ' (' . $list($sets[0]) . ')';
-
-            return implode(', ', [...$keys, $clause]);
-        }
-
-        if ($mode !== 'ROLLUP' || $keys !== []) {
-            throw new PlacementException(PlacementError::FeatureNotSupported, $mode === 'ROLLUP'
-                ? 'ROLLUP in a subquery joined on keys: MySQL would roll the keys up too.'
-                : $mode . ': MySQL has only WITH ROLLUP.');
-        }
-
-        return $list($sets[0]); // … WITH ROLLUP is added after the list
+        return $this->dialect->select()->grouping(
+            $mode,
+            array_map(fn (array $set): array => array_map(fn (AbstractType $v): string => $this->ref($q, $v->expression), $set), $sets),
+            $keys,
+        );
     }
 
     /** @return list<string> */
@@ -2775,9 +2515,7 @@ final class Compilation
     }
 
     /**
-     * INTERSECT / EXCEPT: every part selects the columns in the first part's order. Where the dialect
-     * lacks the operator (MySQL before 8.0.31), the DISTINCT form is written with [NOT] EXISTS and
-     * NULL-safe equality, which means the same; the ALL form has no such equivalent (E15).
+     * INTERSECT / EXCEPT: every part selects the columns in the first part's order.
      */
     private function renderCompared(Node $node, Union $union): string
     {
@@ -2792,36 +2530,7 @@ final class Compilation
             )));
         }
 
-        $operator = $union->getOperator();
-
-        if ($this->dialect->supportsSetOperator($operator)) {
-            return implode(' ' . $operator->value . ($union->distinct ? ' ' : ' ALL '), $parts);
-        }
-
-        if (!$union->distinct) {
-            throw new PlacementException(PlacementError::FeatureNotSupported, $operator->value . ' ALL.');
-        }
-
-        $first = $this->dialect->quote($this->nextAlias());
-        $conditions = [];
-
-        foreach (array_slice($parts, 1) as $part) {
-            $other = $this->dialect->quote($this->nextAlias());
-            $same = array_map(
-                fn (string $c): string => $this->dialect->nullSafeEquals(
-                    $first . '.' . $this->dialect->quote($c),
-                    $other . '.' . $this->dialect->quote($c),
-                ),
-                $columns,
-            );
-            $conditions[] = ($operator === SetOperator::Except ? 'NOT ' : '')
-                . 'EXISTS (SELECT 1 FROM (' . $part . ') AS ' . $other . ' WHERE ' . implode(' AND ', $same) . ')';
-        }
-
-        return 'SELECT DISTINCT ' . implode(', ', array_map(
-            fn (string $c): string => $first . '.' . $this->dialect->quote($c) . ' AS ' . $this->dialect->quote($c),
-            $columns,
-        )) . ' FROM (' . $parts[0] . ') AS ' . $first . ' WHERE ' . implode(' AND ', $conditions);
+        return $this->dialect->select()->compared($union->getOperator(), $union->distinct, $parts, array_map($this->dialect->quote(...), $columns), $this->nextAlias(...));
     }
 
     /** @return array{string, string} */
@@ -2934,9 +2643,10 @@ final class Compilation
         }
 
         if ($call instanceof RowOrder) {
-            // MySQL reads no index by (a, b) > (x, y); taken apart, it does. A random value cannot be written twice.
-            if (!$this->dialect->ordersRows() && !$this->volatile($call)) {
-                return $this->ref($q, $call->apart());
+            $written = $this->dialect->rowOrder($call, $this->volatile($call));
+
+            if ($written !== $call) {
+                return $this->ref($q, $written);
             }
 
             $sides = [[], []];
@@ -2947,7 +2657,7 @@ final class Compilation
             }
 
             [$left, $right] = array_map(fn (array $side): string => '(' . implode(', ', array_map(fn (Expression $e): string => self::isFraction($e)
-                ? $this->dialect->constant($this->ref($q, $e), SqlType::Numeric, self::valueOf($e))
+                ? $this->dialect->fraction($this->ref($q, $e), self::valueOf($e), false)
                 : $this->ref($q, $e), $side)) . ')', $sides);
 
             return $left . ' ' . $call->operator() . ' ' . $right;
@@ -3038,9 +2748,9 @@ final class Compilation
             // total > 5.5, total * 1.5: next to a whole number PostgreSQL would read the parameter as a whole one too
             ($call instanceof Operator || $call instanceof Coalesce || $call instanceof CaseWhen
                 || $call instanceof Call && in_array($call->fn, [Func::Greatest, Func::Least, Func::Nullif, Func::Same], true))
-            && ($this->dialect->fractionsAreText() || !$call->arguments->any(self::isFractionColumn(...)))
         ) {
-            $raw = array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->dialect->constant($sql, SqlType::Numeric, self::valueOf($a)) : $sql, $raw, $call->arguments->toArray());
+            $known = $call->arguments->any(self::isFractionColumn(...));
+            $raw = array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->dialect->fraction($sql, self::valueOf($a), $known) : $sql, $raw, $call->arguments->toArray());
         }
 
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
