@@ -18,10 +18,24 @@ use EugeneErg\Preparer\Syntax\SyntaxException;
 /**
  * How PostgreSQL answers about its schema: format_type() names, pg_get_expr() expressions.
  *
- * @internal part of PostgresDialect
+ * @internal
  */
-trait PostgresReading
+final class PostgresReading implements SchemaReading
 {
+    public function __construct(private readonly Spelling $spelling)
+    {
+    }
+
+    public function family(): string
+    {
+        return $this->spelling->family();
+    }
+
+    public function name(string $table, ?string $schema): string
+    {
+        return ($schema === null ? '' : $this->spelling->quote($schema) . '.') . $this->spelling->quote($table);
+    }
+
     public function tablesSql(): string
     {
         return "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

@@ -18,10 +18,24 @@ use EugeneErg\Preparer\Syntax\SyntaxException;
 /**
  * How MySQL answers about its schema: information_schema, COLUMN_TYPE, collations, CHECK_CLAUSE.
  *
- * @internal part of MySqlDialect
+ * @internal
  */
-trait MySqlReading
+final class MySqlReading implements SchemaReading
 {
+    public function __construct(private readonly Spelling $spelling)
+    {
+    }
+
+    public function family(): string
+    {
+        return $this->spelling->family();
+    }
+
+    public function name(string $table, ?string $schema): string
+    {
+        return ($schema === null ? '' : $this->spelling->quote($schema) . '.') . $this->spelling->quote($table);
+    }
+
     public function tablesSql(): string
     {
         return "SELECT TABLE_NAME AS name FROM information_schema.TABLES
@@ -110,9 +124,9 @@ trait MySqlReading
             return null;
         }
 
-        return 'CREATE ' . ($kind !== '' ? $kind : ((bool) $index['unique'] ? 'UNIQUE ' : '')) . 'INDEX ' . $this->quote((string) $index['name'])
+        return 'CREATE ' . ($kind !== '' ? $kind : ((bool) $index['unique'] ? 'UNIQUE ' : '')) . 'INDEX ' . $this->spelling->quote((string) $index['name'])
             . ' ON ' . $table . ' (' . implode(', ', array_map(fn (array $p): string => is_string($p['column'])
-                ? $this->quote($p['column']) . ($p['prefix'] !== null ? '(' . (int) $p['prefix'] . ')' : '') . ((bool) $p['desc'] ? ' DESC' : '')
+                ? $this->spelling->quote($p['column']) . ($p['prefix'] !== null ? '(' . (int) $p['prefix'] . ')' : '') . ((bool) $p['desc'] ? ' DESC' : '')
                 : '(' . (string) $p['expr'] . ')' . ((bool) $p['desc'] ? ' DESC' : ''), array_values(array_filter($parts, 'is_array')))) . ')';
     }
 
@@ -131,7 +145,7 @@ trait MySqlReading
     public function viewText(array $view): string
     {
         // `db`.`t` for every table of the view's own database: the name alone means the same there
-        return str_replace($this->quote((string) $view['schema']) . '.', '', (string) $view['definition']);
+        return str_replace($this->spelling->quote((string) $view['schema']) . '.', '', (string) $view['definition']);
     }
 
     public function readType(array $column): ColumnType

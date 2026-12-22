@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Database;
 
-use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\RawDdl;
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Source\View;
-use EugeneErg\Preparer\Sql;
-use EugeneErg\Preparer\Syntax\SyntaxException;
-use EugeneErg\Preparer\Type\BooleanType;
-use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\View;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
 use LogicException;
 use PDO;
 
@@ -31,44 +31,44 @@ use PDO;
  */
 final class SchemaReader
 {
-    public function __construct(private readonly PDO $pdo, private readonly Dialect $dialect)
+    public function __construct(private readonly PDO $pdo, private readonly SchemaReading $reading)
     {
     }
 
     /** @return list<string> the schemas (MySQL: databases) besides the system ones */
     public function schemas(): array
     {
-        return $this->names($this->dialect->schemasSql(), []);
+        return $this->names($this->reading->schemasSql(), []);
     }
 
     /** @return list<string> the base tables of the schema, the current one by default */
     public function tables(?string $schema = null): array
     {
-        return $this->names($this->dialect->tablesSql(), [$schema]);
+        return $this->names($this->reading->tablesSql(), [$schema]);
     }
 
     /** The table as it is, or null when there is none. */
     public function table(string $name, ?string $schema = null): ?Table
     {
-        $columns = $this->rows($this->dialect->columnsSql(), [$schema, $name]);
+        $columns = $this->rows($this->reading->columnsSql(), [$schema, $name]);
 
         if ($columns === []) {
             return null;
         }
 
         $shell = new Table($name, $schema); // what checks and defaults are read over
-        $constraints = $this->rows($this->dialect->constraintsSql(), [$schema, $name]);
+        $constraints = $this->rows($this->reading->constraintsSql(), [$schema, $name]);
         $types = [];
 
         foreach ($columns as $column) {
-            $types[(string) $column['name']] = $this->dialect->readType($column);
+            $types[(string) $column['name']] = $this->reading->readType($column);
         }
 
         // a range CHECK of ours is part of its column's type
         foreach ($constraints as $i => $constraint) {
             foreach ($types as $column => $type) {
                 if ($constraint['kind'] === 'c' && $constraint['name'] === $name . '_' . $column . '_type') {
-                    $folded = $this->dialect->readRange($type, (string) $constraint['check']);
+                    $folded = $this->reading->readRange($type, (string) $constraint['check']);
 
                     if ($folded !== null) {
                         $types[$column] = $folded;
@@ -101,7 +101,7 @@ final class SchemaReader
         // checks last: they are read over the table itself
         foreach ($constraints as $constraint) {
             if ($constraint['kind'] === 'c') {
-                $condition = $this->dialect->readCondition((string) $constraint['check'], $table);
+                $condition = $this->reading->readCondition((string) $constraint['check'], $table);
                 $conventional = Constraint::check($condition);
                 $table->addConstraint($constraint['name'] === $conventional->nameIn($name) ? $conventional : Constraint::check($condition, (string) $constraint['name']));
             }
@@ -119,14 +119,14 @@ final class SchemaReader
     public function indexes(string $table, ?string $schema = null): array
     {
         $source = $this->table($table, $schema) ?? throw new LogicException(sprintf('There is no table "%s".', $table));
-        $quoted = ($schema === null ? '' : $this->dialect->quote($schema) . '.') . $this->dialect->quote($table);
+        $quoted = $this->reading->name($table, $schema);
         $indexes = [];
 
-        foreach ($this->rows($this->dialect->indexesSql(), [$schema, $table]) as $row) {
-            $fulltext = $this->dialect->fulltextColumn($row);
+        foreach ($this->rows($this->reading->indexesSql(), [$schema, $table]) as $row) {
+            $fulltext = $this->reading->fulltextColumn($row);
 
             // GiST / SPATIAL of a figure column (docs/geometry.md)
-            $spatial = $this->dialect->spatialColumn($row, array_keys(array_filter($source->getColumns(), static fn (Column $c): bool => $c->type->sqlType()->isPlaneFigure())));
+            $spatial = $this->reading->spatialColumn($row, array_keys(array_filter($source->getColumns(), static fn (Column $c): bool => $c->type->sqlType()->isPlaneFigure())));
 
             if ($spatial !== null && ($source->getColumns()[$spatial] ?? null)?->type->sqlType()->isFigure() === true) {
                 $indexes[] = new CreateIndex((string) $row['name'], $source, [$source->__get($spatial)], spatial: true);
@@ -149,10 +149,10 @@ final class SchemaReader
                 continue;
             }
 
-            $raw = $this->dialect->rawIndex($row, $quoted);
+            $raw = $this->reading->rawIndex($row, $quoted);
 
             if ($raw !== null) {
-                $indexes[] = new RawDdl($raw, $this->dialect->family());
+                $indexes[] = new RawDdl($raw, $this->reading->family());
                 continue;
             }
 
@@ -161,7 +161,7 @@ final class SchemaReader
             foreach (self::objects($row['parts']) as $part) {
                 $value = is_string($part['column'] ?? null)
                     ? $source->__get($part['column'])->expression
-                    : $this->dialect->readCondition((string) $part['expr'], $source);
+                    : $this->reading->readCondition((string) $part['expr'], $source);
                 $parts[] = (bool) ($part['desc'] ?? false) ? new Order($value, true) : AbstractType::of($value);
             }
 
@@ -169,7 +169,7 @@ final class SchemaReader
                 continue;
             }
 
-            $where = is_string($row['where']) ? new BooleanType($this->dialect->readCondition($row['where'], $source)) : null;
+            $where = is_string($row['where']) ? new BooleanType($this->reading->readCondition($row['where'], $source)) : null;
             $indexes[] = new CreateIndex((string) $row['name'], $source, $parts, (bool) $row['unique'], where: $where);
         }
 
@@ -179,7 +179,7 @@ final class SchemaReader
     /** @return list<string> the views of the schema, the current one by default (materialized ones too) */
     public function views(?string $schema = null): array
     {
-        return $this->names($this->dialect->viewsSql(), [$schema]);
+        return $this->names($this->reading->viewsSql(), [$schema]);
     }
 
     /**
@@ -188,7 +188,7 @@ final class SchemaReader
      */
     public function view(string $name, ?string $schema = null): ?View
     {
-        $row = $this->rows($this->dialect->viewSql(), [$schema, $name])[0] ?? null;
+        $row = $this->rows($this->reading->viewSql(), [$schema, $name])[0] ?? null;
 
         if ($row === null) {
             return null;
@@ -196,16 +196,16 @@ final class SchemaReader
 
         $columns = [];
 
-        foreach ($this->rows($this->dialect->columnsSql(), [$schema, $name]) as $column) {
-            $columns[(string) $column['name']] = $this->dialect->readType($column);
+        foreach ($this->rows($this->reading->columnsSql(), [$schema, $name]) as $column) {
+            $columns[(string) $column['name']] = $this->reading->readType($column);
         }
 
-        $text = rtrim(trim($this->dialect->viewText($row)), ';');
+        $text = rtrim(trim($this->reading->viewText($row)), ';');
 
         try {
             $query = Sql::readBack($text);
         } catch (SyntaxException|\InvalidArgumentException) {
-            $query = new RawSql($text, $this->dialect->family());
+            $query = new RawSql($text, $this->reading->family());
         }
 
         return new View($name, $query, $schema, (bool) $row['materialized'], $columns);
@@ -235,15 +235,15 @@ final class SchemaReader
             return $column->identity();
         }
 
-        $generated = $type->kind === TypeKind::TextVector ? null : $this->dialect->readGenerated($row, $type); // a tsvector keeps its own
+        $generated = $type->kind === TypeKind::TextVector ? null : $this->reading->readGenerated($row, $type); // a tsvector keeps its own
 
         if ($generated !== null) {
             [$sql, $stored] = $generated;
 
-            return $column->generated(fn (Table $table): AbstractType => AbstractType::of($this->dialect->readCondition($sql, $table)), $stored);
+            return $column->generated(fn (Table $table): AbstractType => AbstractType::of($this->reading->readCondition($sql, $table)), $stored);
         }
 
-        $default = $this->dialect->readDefault($row, $type, $shell);
+        $default = $this->reading->readDefault($row, $type, $shell);
 
         return $default === null ? $column : $column->default(self::value($default));
     }

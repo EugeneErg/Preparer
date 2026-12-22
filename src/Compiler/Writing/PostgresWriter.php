@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
-use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresArrays;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresColumns;
@@ -31,9 +31,9 @@ use EugeneErg\Preparer\Schema\ColumnType;
 final class PostgresWriter extends Writer
 {
     /** @param bool $questionMarks "?" instead of $1, $2…: PDO takes only "?" and numbers them itself */
-    public function __construct(Dialect $dialect, bool $inline, private readonly bool $questionMarks)
+    public function __construct(Spelling $spelling, bool $inline, private readonly bool $questionMarks)
     {
-        parent::__construct($dialect, $inline);
+        parent::__construct($spelling, $inline);
     }
 
     protected function placeholder(int $number): string
@@ -135,7 +135,7 @@ final class PostgresWriter extends Writer
     {
         return [
             '(VALUES ' . implode(', ', array_map(static fn (array $r): string => '(' . implode(', ', $r) . ')', $rows)) . ')',
-            ' (' . implode(', ', array_map(fn (string $name): string => $this->dialect->quote($name), $columns)) . ')',
+            ' (' . implode(', ', array_map(fn (string $name): string => $this->spelling->quote($name), $columns)) . ')',
         ];
     }
 
@@ -178,7 +178,7 @@ final class PostgresWriter extends Writer
         foreach ($search->needed() as $words) {
             foreach ($texts as $text) {
                 $pattern = $param('(?<![[:alnum:]_])' . implode('[^[:alnum:]_]+', $words) . '(?![[:alnum:]_])');
-                $counts[] = $this->dialect->atLeast('15')
+                $counts[] = $this->spelling->atLeast('15')
                     ? "COALESCE(regexp_count($text, $pattern, 1, 'i'), 0)"
                     : "(SELECT CAST(count(*) AS integer) FROM regexp_matches($text, $pattern, 'gi'))";
             }
@@ -207,7 +207,7 @@ final class PostgresWriter extends Writer
     /** An enum sorts in its list's order: the position in the list. */
     protected function enumSort(string $value, array $values): string
     {
-        return sprintf('array_position(ARRAY[%s]::text[], (%s)::text)', implode(', ', array_map(fn (int|float|string|bool|null $v): string => $this->dialect->literal($v), $values)), $value);
+        return sprintf('array_position(ARRAY[%s]::text[], (%s)::text)', implode(', ', array_map(fn (int|float|string|bool|null $v): string => $this->spelling->literal($v), $values)), $value);
     }
 
     protected function nullSafeEquals(string $left, string $right): string
@@ -327,7 +327,7 @@ final class PostgresWriter extends Writer
             Func::Ilike => "($a ILIKE $b)",
             // the option is 'i' or 'c' (case), for a replacement followed by the replacement in our $1 syntax
             Func::RegexMatch => '(' . $a . ($option === 'i' ? ' ~* ' : ' ~ ') . $b . ')',
-            Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->dialect->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",
+            Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->spelling->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",
             // a figure from its WKB, x before y (docs/geometry.md)
             Func::PointValue => "CAST(point(CAST($a AS double precision), CAST($b AS double precision)) AS text)",
             // x y,x y,… as ((x,y),(x,y),…)

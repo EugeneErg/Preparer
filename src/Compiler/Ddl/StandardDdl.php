@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
-use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Compiler\CompiledQuery;
+use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
+use EugeneErg\Preparer\Compiler\Writing\Writer;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateSchema;
@@ -40,18 +42,24 @@ use LogicException;
 
 /**
  * DDL as text (docs/ddl.md). Values are written in (no parameters in DDL); queries of views and
- * CREATE TABLE … AS are placed by the usual compiler; what a dialect cannot do is refused (E15).
+ * CREATE TABLE … AS are placed by the usual compiler; what a database cannot do is refused (E15).
  *
  * @internal
  */
-abstract class StandardDdl implements DdlWriter
+abstract class StandardDdl
 {
-    public function __construct(protected readonly Dialect $dialect)
+    /** @param \Closure(): Writer $queries who writes the queries of views and the expressions, values in the text */
+    public function __construct(protected readonly Spelling $spelling, private readonly \Closure $queries)
     {
     }
 
-    /** @return non-empty-list<string> one statement, or several when the dialect needs them */
-    public function write(DdlStatement $statement): array
+    public function write(DdlStatement $statement): CompiledQuery
+    {
+        return CompiledQuery::ofStatements($this->statements($statement));
+    }
+
+    /** @return non-empty-list<string> one statement, or several when the database needs them */
+    private function statements(DdlStatement $statement): array
     {
         return match (true) {
             $statement instanceof AlterTable => $this->alterTable($statement),
@@ -100,8 +108,8 @@ abstract class StandardDdl implements DdlWriter
                 continue;
             }
 
-            $statements[] = 'ALTER TYPE ' . ($type->typeSchema === null ? '' : $this->dialect->quote($type->typeSchema) . '.') . $this->dialect->quote($type->raw)
-                . ' RENAME TO ' . $this->dialect->quote($newName);
+            $statements[] = 'ALTER TYPE ' . ($type->typeSchema === null ? '' : $this->spelling->quote($type->typeSchema) . '.') . $this->spelling->quote($type->raw)
+                . ' RENAME TO ' . $this->spelling->quote($newName);
         }
 
         return $statements;
@@ -132,11 +140,11 @@ abstract class StandardDdl implements DdlWriter
             $statement instanceof DropView => $this->dropView($statement),
             $statement instanceof RefreshMaterializedView => $this->need(DdlFeature::MaterializedViews)
                 . 'REFRESH MATERIALIZED VIEW ' . $this->name($statement->view),
-            $statement instanceof RawDdl => $statement->family === $this->dialect->family()
+            $statement instanceof RawDdl => $statement->family === $this->spelling->family()
                 ? $statement->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('DDL of %s read from the database: %s', $statement->family, $statement->sql)),
             $statement instanceof CreateSchema => 'CREATE SCHEMA ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
-                . $this->dialect->quote($statement->name),
+                . $this->spelling->quote($statement->name),
             $statement instanceof DropSchema => $this->dropSchema($statement),
             default => throw new LogicException('Unknown DDL statement ' . $statement::class),
         };
@@ -193,7 +201,7 @@ abstract class StandardDdl implements DdlWriter
 
     private function columnDefinition(Table $table, string $name, Column $column): string
     {
-        $parts = [$this->dialect->quote($name), $this->columnType($column->type)];
+        $parts = [$this->spelling->quote($name), $this->columnType($column->type)];
         $generated = $this->generatedClause($column->type);
 
         $generated ??= $this->generated($table, $column);
@@ -222,10 +230,10 @@ abstract class StandardDdl implements DdlWriter
             $parts[] = $this->identityClause();
         }
 
-        $range = $this->typeCheck($column->type, $this->dialect->quote($name));
+        $range = $this->typeCheck($column->type, $this->spelling->quote($name));
 
         if ($range !== null) {
-            $parts[] = 'CONSTRAINT ' . $this->dialect->quote($table->getName() . '_' . $name . '_type') . ' CHECK (' . $range . ')';
+            $parts[] = 'CONSTRAINT ' . $this->spelling->quote($table->getName() . '_' . $name . '_type') . ' CHECK (' . $range . ')';
         }
 
         return implode(' ', $parts);
@@ -247,7 +255,7 @@ abstract class StandardDdl implements DdlWriter
 
     private function constraint(Table $table, Constraint $constraint): string
     {
-        $sql = 'CONSTRAINT ' . $this->dialect->quote($constraint->nameIn($table->getName())) . ' ';
+        $sql = 'CONSTRAINT ' . $this->spelling->quote($constraint->nameIn($table->getName())) . ' ';
 
         if ($constraint->kind !== ConstraintKind::Check) {
             foreach ($constraint->columns as $column) {
@@ -271,8 +279,8 @@ abstract class StandardDdl implements DdlWriter
     private function foreignKey(Constraint $constraint): string
     {
         $sql = 'FOREIGN KEY (' . $this->columns($constraint->columns) . ') REFERENCES '
-            . ($constraint->referencedSchema === null ? '' : $this->dialect->quote($constraint->referencedSchema) . '.')
-            . $this->dialect->quote((string) $constraint->referencedTable)
+            . ($constraint->referencedSchema === null ? '' : $this->spelling->quote($constraint->referencedSchema) . '.')
+            . $this->spelling->quote((string) $constraint->referencedTable)
             . ' (' . $this->columns(array_map(static fn (Field $f): string => $f->name, $constraint->references)) . ')';
 
         foreach (['DELETE' => $constraint->onDelete, 'UPDATE' => $constraint->onUpdate] as $event => $action) {
@@ -316,7 +324,7 @@ abstract class StandardDdl implements DdlWriter
                 if ($kind === 'addColumn') {
                     array_push($before, ...$this->columnTypes($column->type)['create']);
                 } elseif ($this->columnTypes($column->type)['create'] !== []) {
-                    array_push($before, ...$this->retypeEnum($this->name($table), $this->dialect->quote($name), $column->type));
+                    array_push($before, ...$this->retypeEnum($this->name($table), $this->spelling->quote($name), $column->type));
                 } elseif ($old !== null) {
                     array_push($after, ...$this->columnTypes($old->type)['drop']);
                 }
@@ -331,16 +339,16 @@ abstract class StandardDdl implements DdlWriter
                     }
                 } else {
                     // the CHECK that keeps the column inside its type follows the type: the old one dropped first
-                    // (MySQL takes no name twice in one statement), the new one added where the dialect does not
+                    // (MySQL takes no name twice in one statement), the new one added where the database does not
                     $check = $table->getName() . '_' . $name . '_type';
 
-                    if ($old !== null && $this->typeCheck($old->type, $this->dialect->quote($name)) !== null) {
+                    if ($old !== null && $this->typeCheck($old->type, $this->spelling->quote($name)) !== null) {
                         $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName());
                     }
 
-                    $newCheck = $this->typeCheck($column->type, $this->dialect->quote($name));
+                    $newCheck = $this->typeCheck($column->type, $this->spelling->quote($name));
                     $altered = $this->alterColumn(
-                        $this->dialect->quote($name),
+                        $this->spelling->quote($name),
                         $definition,
                         $this->columnType($column->type),
                         $column->nullable,
@@ -354,20 +362,20 @@ abstract class StandardDdl implements DdlWriter
                         $this->generated($table, $old),
                     );
 
-                    // a dialect that alters by the whole definition (MySQL's MODIFY) has the CHECK in it
-                    if ($newCheck !== null && !str_contains(implode(' ', $altered), 'CONSTRAINT ' . $this->dialect->quote($check))) {
-                        $altered[] = 'ADD CONSTRAINT ' . $this->dialect->quote($check) . ' CHECK (' . $newCheck . ')';
+                    // a database that alters by the whole definition (MySQL's MODIFY) has the CHECK in it
+                    if ($newCheck !== null && !str_contains(implode(' ', $altered), 'CONSTRAINT ' . $this->spelling->quote($check))) {
+                        $altered[] = 'ADD CONSTRAINT ' . $this->spelling->quote($check) . ' CHECK (' . $newCheck . ')';
                     }
 
                     array_push($clauses, ...$altered);
                 }
             } elseif ($kind === 'dropColumn') {
-                $clauses[] = 'DROP COLUMN ' . $this->dialect->quote((string) $change[1]);
+                $clauses[] = 'DROP COLUMN ' . $this->spelling->quote((string) $change[1]);
                 $old = $table->getColumns()[(string) $change[1]] ?? null;
                 array_push($after, ...($old === null ? [] : $this->columnTypes($old->type)['drop']));
             } elseif ($kind === 'renameColumn') {
                 array_push($after, ...$this->renameTypes($table, $table->getName(), [(string) $change[1], (string) $change[2]]));
-                $rename = 'RENAME COLUMN ' . $this->dialect->quote((string) $change[1]) . ' TO ' . $this->dialect->quote((string) $change[2]);
+                $rename = 'RENAME COLUMN ' . $this->spelling->quote((string) $change[1]) . ' TO ' . $this->spelling->quote((string) $change[2]);
 
                 if ($this->supports(DdlFeature::RenameWithOtherChanges)) {
                     $clauses[] = $rename;
@@ -400,7 +408,7 @@ abstract class StandardDdl implements DdlWriter
 
     /**
      * A full-text index of text columns of its table, read as one document (docs/search.md), in the
-     * dialect's own form.
+     * database's own form.
      *
      * @return non-empty-list<string>
      */
@@ -493,7 +501,7 @@ abstract class StandardDdl implements DdlWriter
         }
 
         return 'CREATE ' . ($statement->unique ? 'UNIQUE ' : '') . 'INDEX ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
-            . $this->dialect->quote($statement->name) . ' ON ' . $this->name($statement->table) . ' (' . implode(', ', $parts) . ')'
+            . $this->spelling->quote($statement->name) . ' ON ' . $this->name($statement->table) . ' (' . implode(', ', $parts) . ')'
             . ($statement->where === null ? '' : ' WHERE ' . $this->expression($statement->where->expression, $statement->table));
     }
 
@@ -506,7 +514,7 @@ abstract class StandardDdl implements DdlWriter
                 $this->checkKeyType($type, $expression->name);
             }
 
-            return $this->dialect->quote($expression->name);
+            return $this->spelling->quote($expression->name);
         }
 
         // A string-valued expression over a TEXT/BLOB/JSON column is no key in MySQL either.
@@ -575,7 +583,7 @@ abstract class StandardDdl implements DdlWriter
 
         $cascade = $statement->cascade && $this->supports(DdlFeature::Cascade);
 
-        return 'DROP SCHEMA ' . ($statement->ifExists ? 'IF EXISTS ' : '') . $this->dialect->quote($statement->name)
+        return 'DROP SCHEMA ' . ($statement->ifExists ? 'IF EXISTS ' : '') . $this->spelling->quote($statement->name)
             . ($cascade ? ' CASCADE' : '');
     }
 
@@ -592,7 +600,7 @@ abstract class StandardDdl implements DdlWriter
         };
     }
 
-    /** Refuses what the dialect lacks; '' to concatenate when it has it. */
+    /** Refuses what the database lacks; '' to concatenate when it has it. */
     private function need(DdlFeature $feature): string
     {
         if (!$this->supports($feature)) {
@@ -604,14 +612,14 @@ abstract class StandardDdl implements DdlWriter
 
     private function name(Table|View $source): string
     {
-        return ($source->getSchema() === null ? '' : $this->dialect->quote($source->getSchema()) . '.')
-            . $this->dialect->quote($source->getName());
+        return ($source->getSchema() === null ? '' : $this->spelling->quote($source->getSchema()) . '.')
+            . $this->spelling->quote($source->getName());
     }
 
     /** @param list<string> $columns */
     private function columns(array $columns): string
     {
-        return implode(', ', array_map(fn (string $c): string => $this->dialect->quote($c), $columns));
+        return implode(', ', array_map(fn (string $c): string => $this->spelling->quote($c), $columns));
     }
 
     private function viewQuery(\EugeneErg\Preparer\Query\SelectQuery|\EugeneErg\Preparer\Expression\RawSql $query): string
@@ -620,19 +628,19 @@ abstract class StandardDdl implements DdlWriter
             return $this->select($query);
         }
 
-        return $query->family === $this->dialect->family()
+        return $query->family === $this->spelling->family()
             ? rtrim(trim($query->sql), ';')
             : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('A view of %s SQL read from the database.', $query->family));
     }
 
     private function select(\EugeneErg\Preparer\Query\SelectQuery $query): string
     {
-        return $this->dialect->writer(inline: true)->write((new Unwind())->statement($query))->sql;
+        return ($this->queries)()->write((new Unwind())->statement($query))->sql;
     }
 
     private function expression(\EugeneErg\Preparer\Expression\Expression $expression, Table $table): string
     {
-        return $this->dialect->writer(inline: true)->write((new Unwind())->expression($expression, $table))->sql;
+        return ($this->queries)()->write((new Unwind())->expression($expression, $table))->sql;
     }
 
     // ---------------------------------------------------------------- words of the standard; a database overrides its own
@@ -666,7 +674,7 @@ abstract class StandardDdl implements DdlWriter
         return null;
     }
 
-    /** Refuses a key (primary, unique, foreign, index) the dialect cannot build on this type. */
+    /** Refuses a key (primary, unique, foreign, index) the database cannot build on this type. */
     protected function checkKeyType(ColumnType $type, string $column): void
     {
     }
@@ -686,7 +694,7 @@ abstract class StandardDdl implements DdlWriter
     abstract protected function columnType(ColumnType $type): string;
 
     /**
-     * The condition that keeps a column inside its type where this dialect's type is wider (an integer of 1
+     * The condition that keeps a column inside its type where this database's type is wider (an integer of 1
      * byte in a smallint): written as CONSTRAINT <table>_<column>_type, and read back into the type.
      */
     abstract protected function typeCheck(ColumnType $type, string $column): ?string;

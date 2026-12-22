@@ -123,7 +123,7 @@ final class PostgresColumns
     {
         $name = $type->raw ?? throw new \LogicException('An enum of no type name: a column of a table names it (docs/ddl.md, Т1).');
 
-        return ($type->typeSchema === null ? '' : PostgresDialect::identifier($type->typeSchema) . '.') . PostgresDialect::identifier($name);
+        return ($type->typeSchema === null ? '' : PostgresSpelling::identifier($type->typeSchema) . '.') . PostgresSpelling::identifier($name);
     }
 
     /** The type a column is made of. */

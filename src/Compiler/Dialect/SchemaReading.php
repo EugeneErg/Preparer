@@ -15,6 +15,12 @@ use EugeneErg\Preparer\Source\Table;
  */
 interface SchemaReading
 {
+    /** 'postgres' or 'mysql': whose SQL is what our objects do not hold. */
+    public function family(): string;
+
+    /** The table's name as an index is read with it: quoted. */
+    public function name(string $table, ?string $schema): string;
+
     /** Rows {name}: the base tables of a schema. Parameters: schema (null — the current one). */
     public function tablesSql(): string;
 
