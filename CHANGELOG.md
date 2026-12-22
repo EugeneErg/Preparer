@@ -21,6 +21,8 @@
 - **Mixed intervals** of months and time (docs/intervals.md): `Column::interval()`, `IntervalType`, a `DateInterval` with both; months plus a duration make one. Added to a date months first going forward and time first going back, so it can always be taken back; added and multiplied by parts; equal by parts; compared after any date — NULL when it depends on the date (1 month > 30 days). `$d->intervalSince($other)` / `date_interval(other, d)`: whole months, then the time left. Stored as PostgreSQL's `interval`, in MySQL as checked text.
 - **Changed:** `diff()` by months, quarters and years counts the months that keep the day and do not pass the date: January 31 → February 28 is 0 months (was 1), so `plus()` of what it counts always works.
 
+- **The median and percentiles**: `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)` and `PERCENTILE_DISC` of the standard, `$q->median($x)`, `percentileCont()`, `percentileDisc()`, `o.median(o.total)`; in MySQL, which has none, too (docs/functions.md).
+
 - **Intervals of the SQL standard**: `Column::months()` (YEAR TO MONTH) and `Column::duration()` (DAY TO SECOND, a day of 24 hours), `DateInterval` in PHP both ways; compared, added, multiplied and divided within a family (months stay whole); `Sql::months()`, `Sql::seconds()`; `$date->plus($interval)`, `$date->since($other)` (an exact duration). In the string syntax `INTERVAL '1-2' YEAR TO MONTH`, `INTERVAL '3 04:05:06' DAY TO SECOND`, `d1 - d2`, `interval * n`. Stored as PostgreSQL's intervals, in MySQL as numbers with a CHECK of ours: docs/functions.md.
 - **Changed:** adding months keeps the day, as the standard does: a day the month lacks (January 31 + 1 month) fails instead of giving February 28, so taking the months away always gives the date back. `diff()` counts as before; its description no longer claims to be PHP's.
 
@@ -28,8 +30,6 @@
 - Fixed: a column of `Values` was typed by its first cell. After a NULL the numbers were text in PostgreSQL (10 sorted before 9), 1.5 after 2 failed there, and so did a number past 4 bytes. Now it is typed by all its cells; cells of different types are refused, and arrays are read back as lists. Text of `Values` can be compared with a column in MySQL ("Illegal mix of collations" before).
 
 - **`FETCH FIRST n ROWS WITH TIES`** of the standard, `new SelectQuery(limit: 3, ties: true)`: the first rows and all that are equal to the last of them by the order. RANK() in MySQL and before PostgreSQL 13 (docs/queries.md, §10).
-
-- **The median and percentiles**: `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)` and `PERCENTILE_DISC` of the standard, `$q->median($x)`, `percentileCont()`, `percentileDisc()`, `o.median(o.total)`; in MySQL, which has none, too (docs/functions.md).
 
 - **NULLs sort the same in both databases**: greater than any value, as in PostgreSQL — last ascending, first descending (MySQL put them first); `NULLS FIRST / LAST` of the standard in `ORDER BY`, windows, `LISTAGG`, indexes, and `orderBy(…, nulls: Nulls::First)` in objects. MySQL gets `x IS NULL, x` where its own order differs; a key without NULLs (a NOT NULL column) is left as it is: docs/queries.md §8.
 
