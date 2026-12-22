@@ -171,6 +171,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'recursive' => ['WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n', [['1'], ['2'], ['3']]];
         yield 'window' => ['SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY total DESC) AS r, SUM(total) OVER (PARTITION BY user_id) AS s FROM orders', [['1', '2', '30'], ['2', '1', '30'], ['3', '1', '5']]];
         yield 'filter' => ['SELECT COUNT(*) FILTER (WHERE total > 5) AS c FROM orders', [['2']]];
+        yield 'window with a filter' => ['SELECT id, COUNT(*) FILTER (WHERE total > 6) OVER (ORDER BY id) c, SUM(total) FILTER (WHERE id > 1) OVER (PARTITION BY user_id) s FROM orders', [['1', '1', '20'], ['2', '2', '20'], ['3', '2', '5']]];
+        yield 'window of groups with a filter' => ['SELECT user_id, SUM(COUNT(*)) FILTER (WHERE COUNT(*) > 1) OVER () c FROM orders GROUP BY user_id', [['1', '2'], ['2', '2']]];
         yield 'case' => ["SELECT CASE WHEN total > 5 THEN 'a' ELSE 'b' END AS k FROM orders", [['a'], ['a'], ['b']]];
         yield 'simple case' => ["SELECT CASE user_id WHEN 1 THEN 'a' ELSE 'b' END AS k FROM orders", [['a'], ['a'], ['b']]];
         yield 'order by ordinal' => ['SELECT name FROM users ORDER BY 1', [['a'], ['b'], ['c']]];
@@ -198,6 +200,9 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'update subq' => ['UPDATE orders SET total = (SELECT MAX(id) FROM users) WHERE id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
         yield 'delete using' => ["DELETE FROM orders USING users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20']]];
         yield 'delete in' => ["DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE name = 'b')", [['1', '1', '10'], ['2', '1', '20']]];
+        yield 'delete what has no pair' => ['DELETE FROM orders o LEFT JOIN users u ON u.id = o.user_id AND u.name <> \'b\' WHERE u.id IS NULL', [['1', '1', '10'], ['2', '1', '20']]];
+        yield 'delete by a pair or none' => ['DELETE FROM orders o LEFT JOIN orders b ON b.id = o.id + 1 WHERE b.id IS NULL OR b.total > 15', [['2', '1', '20']]];
+        yield 'update by a left join' => ['UPDATE orders o LEFT JOIN users u ON u.id = o.total / 5 SET total = COALESCE(u.id, 0)', [['1', '1', '2'], ['2', '1', '0'], ['3', '2', '1']]];
         // of the table being changed: as it was before the statement
         yield 'delete by its own average' => ['DELETE FROM orders WHERE total < (SELECT AVG(o.total) FROM orders o)', [['2', '1', '20']]];
         yield 'delete duplicates' => ['DELETE FROM orders USING orders b WHERE b.user_id = orders.user_id AND b.id < orders.id', [['1', '1', '10'], ['3', '2', '5']]];
@@ -218,6 +223,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'an order of a change without a limit' => ['DELETE FROM orders ORDER BY id', 'which rows its LIMIT takes'];
         yield 'no such day' => ["SELECT DATE '2026-02-30' d", 'There is no such day: 2026-02-30'];
         yield 'a day written otherwise' => ["SELECT DATE '30.01.2026' d", "A date is written DATE '2026-01-31'"];
+        yield 'a filter of a rank' => ['SELECT RANK() FILTER (WHERE id > 1) OVER (ORDER BY id) r FROM orders', 'FILTER is for COUNT, SUM, AVG, MIN and MAX'];
         yield 'lateral' => ['SELECT u.name, x.total FROM users u JOIN LATERAL (SELECT o.total FROM orders o WHERE o.user_id = u.id LIMIT 1) x ON TRUE', 'LATERAL is not needed'];
         yield 'any' => ['SELECT name FROM users WHERE id = ANY (SELECT user_id FROM orders)', '.some(x = col)'];
         yield 'all' => ['SELECT id FROM orders WHERE total >= ALL (SELECT total FROM orders)', '.every(x < col)'];

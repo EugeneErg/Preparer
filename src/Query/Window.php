@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\NumericType;
 use InvalidArgumentException;
 
@@ -176,30 +177,20 @@ final readonly class Window
         return new ($value::class)(new WindowFunction('NTH_VALUE', $this, $value->expression->sqlType(), [$value->expression], [$n]));
     }
 
-    /** COUNT over the frame: rows, or non-NULL values. */
-    public function count(?AbstractType $value = null): NumericType
+    /** COUNT over the frame: rows, or non-NULL values; with $filter — only those where it holds, as in sum() and the others. */
+    public function count(?AbstractType $value = null, ?BooleanType $filter = null): NumericType
     {
-        return new NumericType(new WindowFunction('COUNT', $this, SqlType::Integer, $value === null ? [] : [$value->expression]));
+        return new NumericType(new WindowFunction('COUNT', $this, SqlType::Integer, $value === null ? [] : [$value->expression], filter: $filter?->expression));
     }
 
-    public function sum(NumericType $value): NumericType
+    public function sum(NumericType $value, ?BooleanType $filter = null): NumericType
     {
-        return new NumericType(new WindowFunction('SUM', $this, SqlType::Numeric, [$value->expression]));
+        return new NumericType(new WindowFunction('SUM', $this, SqlType::Numeric, [$value->expression], filter: $filter?->expression));
     }
 
-    public function avg(NumericType $value): NumericType
+    public function avg(NumericType $value, ?BooleanType $filter = null): NumericType
     {
-        return new NumericType(new WindowFunction('AVG', $this, SqlType::Numeric, [$value->expression]));
-    }
-
-    /**
-     * @template T of AbstractType
-     * @param T $value
-     * @return T
-     */
-    public function min(AbstractType $value): AbstractType
-    {
-        return $this->same('MIN', $value);
+        return new NumericType(new WindowFunction('AVG', $this, SqlType::Numeric, [$value->expression], filter: $filter?->expression));
     }
 
     /**
@@ -207,9 +198,19 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    public function max(AbstractType $value): AbstractType
+    public function min(AbstractType $value, ?BooleanType $filter = null): AbstractType
     {
-        return $this->same('MAX', $value);
+        return $this->same('MIN', $value, $filter);
+    }
+
+    /**
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function max(AbstractType $value, ?BooleanType $filter = null): AbstractType
+    {
+        return $this->same('MAX', $value, $filter);
     }
 
     public function identity(): string
@@ -237,9 +238,9 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    private function same(string $name, AbstractType $value): AbstractType
+    private function same(string $name, AbstractType $value, ?BooleanType $filter = null): AbstractType
     {
-        return new ($value::class)(new WindowFunction($name, $this, $value->expression->sqlType(), [$value->expression]));
+        return new ($value::class)(new WindowFunction($name, $this, $value->expression->sqlType(), [$value->expression], filter: $filter?->expression));
     }
 
     /**

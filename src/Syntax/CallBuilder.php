@@ -103,7 +103,14 @@ final class CallBuilder
         $name = strtoupper($this->tree->token($node, 'function')->value);
         $parts = $this->tree->nodes($node);
         $over = $parts[count($parts) - 1];
-        $arguments = array_slice($parts, 0, -1);
+        $filter = $this->tree->first($node, 'filter', false);
+        $arguments = array_slice($parts, 0, $filter === null ? -1 : -2);
+
+        if ($filter !== null && !in_array($name, ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'], true)) {
+            throw $this->tree->error($filter, sprintf('FILTER is for COUNT, SUM, AVG, MIN and MAX: %s is of every row.', $name));
+        }
+
+        $filter = $filter === null ? null : $this->builder->expressions->expr($this->tree->nodes($filter)[0], $scope);
         $window = $over->name === 'windowSpec'
             ? $this->over($over, $query, $scope)
             : $this->named($over, $this->tree->unquote($this->tree->token($over, 'name')->value), $scope);
@@ -133,9 +140,9 @@ final class CallBuilder
             'NTILE' => new WindowFunction($name, $window, SqlType::Integer, [], [max(1, $integer(0, 1))]),
             'LAG', 'LEAD' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [$integer(1, 1)], $values[2] ?? null),
             'NTH_VALUE' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [max(1, $integer(1, 1))]),
-            'COUNT' => new WindowFunction($name, $window, SqlType::Integer, $type === null ? [] : [$type]),
-            'SUM', 'AVG' => new WindowFunction($name, $window, SqlType::Numeric, [$values[0]]),
-            default => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]]),
+            'COUNT' => new WindowFunction($name, $window, SqlType::Integer, $type === null ? [] : [$type], filter: $filter),
+            'SUM', 'AVG' => new WindowFunction($name, $window, SqlType::Numeric, [$values[0]], filter: $filter),
+            default => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], filter: $filter),
         };
     }
 

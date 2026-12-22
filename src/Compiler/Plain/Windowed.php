@@ -18,7 +18,7 @@ final readonly class Windowed extends Value
      * @param list<Value> $partition
      * @param list<Order> $order
      */
-    public function __construct(public WindowFunction $function, public array $arguments, public ?Value $default, public array $partition, public array $order)
+    public function __construct(public WindowFunction $function, public array $arguments, public ?Value $default, public array $partition, public array $order, public ?Value $filter = null)
     {
         parent::__construct($function);
     }
