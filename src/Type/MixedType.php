@@ -6,13 +6,19 @@ namespace EugeneErg\Preparer\Type;
 
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Greater;
 use EugeneErg\Preparer\Expression\Function\GreaterOrEquals;
 use EugeneErg\Preparer\Expression\Function\Less;
 use EugeneErg\Preparer\Expression\Function\LessOrEquals;
 
-/** A value of unknown type: a column written in the string syntax without a type ({$t}.col). */
+/**
+ * A value of unknown type: a column of a table that is not described ($t->col, {$t}.col). It is selected and
+ * compared as it is; what needs to know the type asks for it: $t->column('at', Column::point())->x().
+ */
 final readonly class MixedType extends AbstractType
 {
     public function greater(AbstractType|int|float|string $value): BooleanType
@@ -42,5 +48,21 @@ final readonly class MixedType extends AbstractType
     public function json(string|int ...$path): JsonType
     {
         return (new JsonType(new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $this->expression)))->get(...$path);
+    }
+
+    /**
+     * A function of a type (x(), length(), contains()…): which one is not known, so it is an error here, not in the database.
+     *
+     * @param list<mixed> $arguments
+     */
+    public function __call(string $function, array $arguments): never
+    {
+        $name = $this->expression instanceof Field ? $this->expression->name : null;
+
+        throw new PlacementException(PlacementError::TypeUnknown, sprintf(
+            $name === null ? '%s() is called on a value of unknown type.' : '%s() is called on "%s", a column of unknown type.',
+            $function,
+            $name ?? '',
+        ));
     }
 }

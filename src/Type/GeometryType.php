@@ -215,8 +215,8 @@ final readonly class GeometryType extends AbstractType
             return 0;
         }
 
-        if ($e instanceof \EugeneErg\Preparer\Expression\Field && $e->source instanceof \EugeneErg\Preparer\Source\Table) {
-            return ($e->source->getColumns()[$e->name] ?? null)?->type->srid;
+        if ($e instanceof \EugeneErg\Preparer\Expression\Field) {
+            return $e->columnType()?->srid;
         }
 
         if ($e instanceof Call && $e->fn === Func::GeometryValue) {

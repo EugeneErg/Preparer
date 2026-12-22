@@ -64,7 +64,7 @@ final readonly class ArrayOf
         return match (true) {
             $expression instanceof ArrayValue, $expression instanceof ArrayCall, $expression instanceof ArrayQuery, $expression instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg => $expression->of,
             $expression instanceof Field && $expression->source instanceof Table
-                => ($column = $expression->source->getColumns()[$expression->name] ?? null) === null ? null : self::ofColumn($column->type),
+                => ($type = $expression->columnType()) === null ? null : self::ofColumn($type),
             $expression instanceof ColumnValue => self::ofColumn($expression->column),
             $expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Unnest => $expression->source->elementOf($expression->name),
             $expression instanceof Coalesce, $expression instanceof CaseWhen, $expression instanceof Call => self::first($expression->arguments->toArray()),
@@ -78,12 +78,10 @@ final readonly class ArrayOf
      */
     public static function ofElement(Expression $element): self
     {
-        if ($element instanceof Field && $element->source instanceof Table) {
-            $column = $element->source->getColumns()[$element->name] ?? null;
+        $type = $element instanceof Field ? $element->columnType() : null;
 
-            if ($column !== null) {
-                return new self(ColumnType::array($column->type)->element ?? $column->type);
-            }
+        if ($type !== null) {
+            return new self(ColumnType::array($type)->element ?? $type);
         }
 
         // an array of arrays: of what the element array holds
