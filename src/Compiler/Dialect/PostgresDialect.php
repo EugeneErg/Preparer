@@ -222,9 +222,9 @@ final class PostgresDialect implements Dialect
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
             TypeKind::TextVector => 'tsvector',
-            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => $type->sqlType()->value, // polygon, path, lseg, box
-            // a point of a plane: PostgreSQL's own (Т2); else PostGIS: geometry(Point, 4326); geography only as read
-            TypeKind::Geometry => $type->planePoint() ? 'point' : ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
+            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => $type->sqlType()->value, // point, polygon, path, lseg, box
+            // PostGIS: geometry(Point, 4326); geography only as read from a database
+            TypeKind::Geometry => ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
                 : '(' . ($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
             // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
             TypeKind::Enum => self::nativeEnum($type) ? $this->enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
@@ -413,7 +413,7 @@ final class PostgresDialect implements Dialect
         };
     }
 
-    /** A function of points of a plane, by PostgreSQL's own point, as the standard says it (docs/ddl.md, Т2). */
+    /** A function of points of a plane, by PostgreSQL's own point, as the standard says it (docs/geometry.md). */
     private static function pointCall(Func $fn, string $a, string $b, string $distance): string
     {
         [$p, $q] = [self::own($a, 'point'), self::own($b, 'point')];
@@ -497,8 +497,8 @@ final class PostgresDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
             // geography read as the geometry of queries (docs/geometry.md)
-            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => "CAST($sql AS text)",
-            TypeKind::Geometry => $type->planePoint() ? "CAST($sql AS text)" : ($type->geography ? "CAST($sql AS geometry)" : $sql),
+            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => "CAST($sql AS text)",
+            TypeKind::Geometry => $type->geography ? "CAST($sql AS geometry)" : $sql,
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
             // an interval is a number in queries, as in MySQL: months, microseconds
             TypeKind::Months => "CAST(EXTRACT(YEAR FROM $sql) * 12 + EXTRACT(MONTH FROM $sql) AS integer)",
@@ -541,8 +541,8 @@ final class PostgresDialect implements Dialect
 
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
-            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => self::own($sql, $type->sqlType()->value),
-            TypeKind::Geometry => $type->planePoint() ? self::own($sql, 'point') : ($type->geography ? "CAST($sql AS geography)" : $sql),
+            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => self::own($sql, $type->sqlType()->value),
+            TypeKind::Geometry => $type->geography ? "CAST($sql AS geography)" : $sql,
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
@@ -588,6 +588,7 @@ final class PostgresDialect implements Dialect
             $type->kind === TypeKind::String && $type->caseInsensitive && $type->length !== null
                 => sprintf('char_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
             $type->kind === TypeKind::Year => sprintf('%1$s = 0 OR %1$s BETWEEN 1901 AND 2155', $column),
+            $type->kind === TypeKind::Geometry && $type->srid === 0 && !$type->geography => sprintf('ST_SRID(%s) = 0', $column),
             // on the Earth: longitude and latitude within their bounds, as MySQL keeps them (docs/geometry.md)
             $type->kind === TypeKind::Geometry && $type->srid === 4326 && !$type->geography
                 => sprintf('ST_XMin(%1$s) >= -180 AND ST_XMax(%1$s) <= 180 AND ST_YMin(%1$s) >= -90 AND ST_YMax(%1$s) <= 90', $column),
@@ -808,9 +809,9 @@ final class PostgresDialect implements Dialect
             Func::PlaneToGeometry => self::figure(self::own($a, (string) $option), SqlType::from((string) $option)),
             Func::PathIsClosed => 'isclosed(' . self::own($a, 'path') . ')',
             Func::PointToGeometry => 'CAST(' . self::own($a, 'point') . ' AS geometry)',
-            // point has no SRID and no POINT EMPTY (PostGIS would make it NULL): refused, as MySQL's POINT SRID 0
+            // point has no SRID, no height, no POINT EMPTY (PostGIS would drop them silently): refused, as MySQL's POINT SRID 0
             // does; what is no point PostGIS refuses
-            Func::GeometryToPoint => "CAST(CASE WHEN ST_SRID($a) <> 0 OR ST_IsEmpty($a) THEN CAST(CAST('not a point in SRID 0: ' || ST_AsEWKT($a) AS integer) AS text)"
+            Func::GeometryToPoint => "CAST(CASE WHEN ST_SRID($a) <> 0 OR ST_IsEmpty($a) OR ST_CoordDim($a) <> 2 THEN CAST(CAST('not a point of a plane: ' || ST_AsEWKT($a) AS integer) AS text)"
                 . " ELSE CAST(CAST($a AS point) AS text) END AS text)",
             Func::GeometryValue => "ST_GeomFromWKB(decode($a, 'hex'), CAST($b AS integer))",
             // SUBSTRING … FROM gives the first group: the whole pattern is made that group

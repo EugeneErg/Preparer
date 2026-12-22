@@ -2255,7 +2255,7 @@ final class Compilation
             $value = new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $value);
         }
 
-        // a figure into a column of points of a plane, or such a point into another: converted (docs/ddl.md, Т2)
+        // a figure into a column of points of a plane, or such a point into another: converted (docs/geometry.md)
         if ($type !== null && $type->sqlType()->isFigure()) {
             $value = \EugeneErg\Preparer\Type\GeometryType::into($type->sqlType(), $value);
         }

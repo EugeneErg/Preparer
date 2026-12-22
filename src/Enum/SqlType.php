@@ -29,7 +29,7 @@ enum SqlType: string
     case Set = 'set';
     case TextVector = 'tsvector';
     case Geometry = 'geometry';
-    /** A point of a plane, of a column geometry('Point', 0): PostgreSQL's own point (docs/ddl.md, Т2). */
+    /** A point of a plane: PostgreSQL's own point (docs/geometry.md). */
     case Point = 'point';
     /** One outline without holes: PostgreSQL's polygon (docs/geometry.md). */
     case SolidPolygon = 'polygon';
@@ -60,7 +60,7 @@ enum SqlType: string
         return in_array($this, [self::Geometry, self::Point, self::SolidPolygon, self::Path, self::Segment, self::Box], true);
     }
 
-    /** A figure of a plane of PostgreSQL's own kind, a type of its own beside the standard's. */
+    /** A figure of a plane of PostgreSQL's own kind, a type of its own beside the standard's; Point apart: it has functions of its own. */
     public function isPlaneFigure(): bool
     {
         return in_array($this, [self::SolidPolygon, self::Path, self::Segment, self::Box], true);

@@ -449,6 +449,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Enum => 'ENUM(' . implode(', ', array_map($this->literal(...), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
             // the words of a text with their places: in MySQL its FULLTEXT index, no value (docs/search.md)
+            TypeKind::Point => 'POINT SRID 0',
             TypeKind::SolidPolygon => 'POLYGON SRID 0', // its holes refused by a CHECK
             // a closed one is the only line of a MULTILINESTRING: JSON would lose the last digit of a coordinate
             TypeKind::Path => 'GEOMETRY SRID 0',

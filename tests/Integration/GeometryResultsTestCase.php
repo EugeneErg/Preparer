@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Geometry;
 use EugeneErg\Preparer\Path;
+use EugeneErg\Preparer\Point;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
@@ -23,6 +24,7 @@ use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\BoxType;
 use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\PathType;
+use EugeneErg\Preparer\Type\PointType;
 use EugeneErg\Preparer\Type\SegmentType;
 use EugeneErg\Preparer\Type\SolidPolygonType;
 use PDO;
@@ -192,7 +194,7 @@ abstract class GeometryResultsTestCase extends TestCase
         )));
     }
 
-    #[TestDox('a point of a plane is PostgreSQL\'s own point, brought to the standard (Т2): exact =, groups, functions, the index — and no PostGIS')]
+    #[TestDox('a point of a plane is PostgreSQL\'s own point: exact =, groups, functions, the index — and no PostGIS')]
     public function testPlanePoint(): void
     {
         if ($this->driver === 'pgsql') {
@@ -200,33 +202,33 @@ abstract class GeometryResultsTestCase extends TestCase
             ($this->pdo ?? throw new \LogicException('No connection.'))->exec('SET search_path TO preparer_geometry');
         }
 
-        $t = new Table('g_points', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0), 'was' => Column::geometry('Point', 0)->nullable()]);
+        $t = new Table('g_points', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::point(), 'was' => Column::point()->nullable()]);
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $this->db()->execute(new CreateIndex('g_points_at', $t, [$t->at], spatial: true));
         $this->db()->execute(new InsertQuery($t, new Values(
-            ['id' => 1, 'at' => Geometry::point(1, 2), 'was' => null],
-            ['id' => 2, 'at' => Geometry::point(1.0000001, 2), 'was' => Geometry::point(0.1 + 0.2, -1e-7)],
-            ['id' => 3, 'at' => Geometry::point(4, 6), 'was' => Geometry::point(4, 6)],
-            ['id' => 4, 'at' => Geometry::point(1, 2), 'was' => null],
+            ['id' => 1, 'at' => Point::of(1, 2), 'was' => null],
+            ['id' => 2, 'at' => Point::of(1.0000001, 2), 'was' => Point::of(0.1 + 0.2, -1e-7)],
+            ['id' => 3, 'at' => Point::of(4, 6), 'was' => Point::of(4, 6)],
+            ['id' => 4, 'at' => Point::of(1, 2), 'was' => null],
         )));
-        $at = GeometryType::of($t->at->expression);
-        $was = GeometryType::of($t->was->expression);
-        self::assertInstanceOf(GeometryType::class, $at);
-        self::assertInstanceOf(GeometryType::class, $was);
+        $at = PointType::of($t->at->expression);
+        $was = PointType::of($t->was->expression);
+        self::assertInstanceOf(PointType::class, $at);
+        self::assertInstanceOf(PointType::class, $was);
         $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
             static fn (array $r): int => (int) $r['id'],
             $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
         );
 
         $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['at' => $t->at, 'was' => $t->was]));
-        self::assertEquals([Geometry::point(1.0000001, 2), Geometry::point(0.1 + 0.2, -1e-7)], array_values($rows[1]), 'every digit');
+        self::assertEquals([Point::of(1.0000001, 2), Point::of(0.1 + 0.2, -1e-7)], array_values($rows[1]), 'every digit');
         self::assertNull($rows[0]['was']);
 
-        self::assertSame([1, 4], $ids($at->equals(Geometry::point(1, 2))), 'no tolerance, as PostgreSQL\'s own ~= has');
-        self::assertSame([2, 3], $ids($at->notEquals('POINT(1 2)')));
+        self::assertSame([1, 4], $ids($at->equals(Point::of(1, 2))), 'no tolerance, as PostgreSQL\'s own ~= has');
+        self::assertSame([2, 3], $ids($at->notEquals(Point::of(1, 2))));
         self::assertSame([3], $ids($at->equals($was)));
-        self::assertSame([1, 3, 4], $ids($at->in('POINT(1 2)', Geometry::point(4, 6))));
+        self::assertSame([1, 3, 4], $ids($at->in(Point::of(1, 2), Point::of(4, 6))));
         self::assertSame([1, 4], $ids($at->contains('POINT(1 2)')));
         self::assertSame([1, 2, 4], $ids($at->withinDistance('POINT(1 2)', 4.9)));
         self::assertSame([1, 2, 3, 4], $ids($at->withinDistance('POINT(1 2)', 5)));
@@ -234,10 +236,10 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertCount(3, $this->db()->fetchAll((new SelectQuery())->from($t)->groupBy($t->at)->select(['at' => $t->at])));
 
         $row = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
-            'd' => $at->distance('POINT(4 6)'), 'x' => $at->x(), 'y' => $at->y(), 'srid' => $at->srid(), 'area' => $at->area(), 'none' => $was->srid(), 'far' => $was->distance($at),
+            'd' => $at->distance('POINT(4 6)'), 'x' => $at->x(), 'y' => $at->y(), 'none' => $was->x(), 'far' => $was->distance($at),
         ]));
         self::assertNotNull($row);
-        self::assertSame([5.0, 1.0, 2.0, 0, 0.0, null, null], [(float) $row['d'], (float) $row['x'], (float) $row['y'], (int) $row['srid'], (float) $row['area'], $row['none'], $row['far']]);
+        self::assertSame([5.0, 1.0, 2.0, null, null], [(float) $row['d'], (float) $row['x'], (float) $row['y'], $row['none'], $row['far']]);
 
         $this->db()->execute(Sql::statement("UPDATE {$t} SET was = at WHERE at = ST_GeomFromText('POINT(1 2)')"));
         self::assertSame([1, 3, 4], $ids($at->equals($was)));
@@ -253,7 +255,7 @@ abstract class GeometryResultsTestCase extends TestCase
     #[TestDox('a point of a plane with figures of the standard: compared, measured and written as figures; another SRID or shape is refused')]
     public function testPlanePointAmongFigures(): void
     {
-        $t = new Table('g_mixed', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $t = new Table('g_mixed', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::point()->nullable(), 'shape' => Column::geometry()->nullable()]);
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $this->db()->execute(new InsertQuery($t, new Values(
@@ -262,12 +264,12 @@ abstract class GeometryResultsTestCase extends TestCase
             ['id' => 3, 'at' => Geometry::point(7, 8), 'shape' => Geometry::point(7, 8)],
             ['id' => 4, 'at' => null, 'shape' => Geometry::point(5, 5, 3857)],
         )));
-        $at = GeometryType::of($t->at->expression);
+        $at = PointType::of($t->at->expression);
         $shape = GeometryType::of($t->shape->expression);
-        self::assertInstanceOf(GeometryType::class, $at);
+        self::assertInstanceOf(PointType::class, $at);
         self::assertInstanceOf(GeometryType::class, $shape);
         $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->lessOrEquals(3))->orderBy($t->id)->select([
-            'in' => $shape->contains($at), 'same' => $at->equals($shape), 'far' => $at->distance($shape),
+            'in' => $shape->contains($at), 'same' => $at->figure()->equals($shape), 'far' => $at->distance($shape),
         ]));
         self::assertSame(
             [[true, false, 0.0], [false, false, 0.0], [true, true, 0.0]],
@@ -332,7 +334,7 @@ abstract class GeometryResultsTestCase extends TestCase
     #[TestDox('a solid polygon: one outline without holes, its vertices as given; = without PostGIS; measured and met as a polygon of the standard; read back')]
     public function testSolidPolygon(): void
     {
-        $t = new Table('g_zones', columns: ['id' => Column::integer()->primaryKey(), 'zone' => Column::solidPolygon(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $t = new Table('g_zones', columns: ['id' => Column::integer()->primaryKey(), 'zone' => Column::solidPolygon(), 'at' => Column::point()->nullable(), 'shape' => Column::geometry()->nullable()]);
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $this->db()->execute(new CreateIndex('g_zones_zone', $t, [$t->zone], spatial: true));
@@ -345,9 +347,9 @@ abstract class GeometryResultsTestCase extends TestCase
             ['id' => 3, 'zone' => Geometry::of('POLYGON((4 0, 4 4, 0 4, 0 0, 4 0))'), 'at' => Geometry::point(4, 1), 'shape' => null],
         )));
         $zone = SolidPolygonType::of($t->zone->expression);
-        $at = GeometryType::of($t->at->expression);
+        $at = PointType::of($t->at->expression);
         self::assertInstanceOf(SolidPolygonType::class, $zone);
-        self::assertInstanceOf(GeometryType::class, $at);
+        self::assertInstanceOf(PointType::class, $at);
         $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
             static fn (array $r): int => (int) $r['id'],
             $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
@@ -495,10 +497,37 @@ abstract class GeometryResultsTestCase extends TestCase
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'area' => Geometry::of('POLYGON((0 0, 2 1, 1 3, -1 2, 0 0))'), 'shape' => null])));
     }
 
+    #[TestDox('nothing is lost silently: a point with a height into a point of a plane is refused; a column in SRID 0 holds only that, read back so')]
+    public function testNothingLost(): void
+    {
+        $t = new Table('g_strict', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::point()->nullable(), 'zero' => Column::geometry('Polygon', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $read = $this->db()->schema()->table('g_strict');
+        self::assertNotNull($read);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($read))->sql);
+
+        $pdo = $this->pdo ?? throw new \LogicException('No connection.');
+
+        if ($this->driver === 'pgsql') {
+            $pdo->exec("INSERT INTO g_strict (id, shape) VALUES (1, ST_GeomFromText('POINT Z (1 2 3)'))");
+
+            try {
+                $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape"));
+                self::fail('the height is lost');
+            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+                self::assertStringContainsString('not a point of a plane', $e->getMessage());
+            }
+        }
+
+        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 2, 'at' => null, 'zero' => Geometry::of('SRID=4326;POLYGON((0 0, 1 0, 1 1, 0 0))'), 'shape' => null])));
+    }
+
     #[TestDox('same() and nullIf() compare figures, NULL the same as NULL')]
     public function testSame(): void
     {
-        $t = new Table('g_same', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $t = new Table('g_same', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::point()->nullable(), 'shape' => Column::geometry()->nullable()]);
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $this->db()->execute(new InsertQuery($t, new Values(
@@ -506,16 +535,16 @@ abstract class GeometryResultsTestCase extends TestCase
             ['id' => 2, 'at' => null, 'shape' => null],
             ['id' => 3, 'at' => Geometry::point(1, 1), 'shape' => null],
         )));
-        $at = GeometryType::of($t->at->expression);
+        $at = PointType::of($t->at->expression);
         $shape = GeometryType::of($t->shape->expression);
-        self::assertInstanceOf(GeometryType::class, $at);
+        self::assertInstanceOf(PointType::class, $at);
         self::assertInstanceOf(GeometryType::class, $shape);
         self::assertSame(
             [[true, true, false, null], [true, false, true, null], [false, true, false, null]],
             array_map(
                 static fn (array $r): array => [(bool) $r['both'], (bool) $r['one'], (bool) $r['none'], $r['gone']],
                 $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
-                    'both' => $at->same($shape), 'one' => $at->same('POINT(1 1)'), 'none' => $at->same(null), 'gone' => $at->nullIf(Geometry::point(1, 1)),
+                    'both' => $at->figure()->same($shape), 'one' => $at->same(Point::of(1, 1)), 'none' => $at->same(null), 'gone' => $at->nullIf(Point::of(1, 1)),
                 ])),
             ),
         );
@@ -528,7 +557,7 @@ abstract class GeometryResultsTestCase extends TestCase
             $this->expectException(\InvalidArgumentException::class); // it has none: seen before the query
         }
 
-        $t = new Table('g_empty', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $t = new Table('g_empty', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::point()->nullable(), 'shape' => Column::geometry()->nullable()]);
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
 
@@ -540,7 +569,7 @@ abstract class GeometryResultsTestCase extends TestCase
 
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'at' => null, 'shape' => Geometry::of('POINT EMPTY')])));
         $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
-        $this->expectExceptionMessage('not a point in SRID 0');
+        $this->expectExceptionMessage('not a point of a plane');
         $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape"));
     }
 

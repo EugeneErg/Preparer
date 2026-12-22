@@ -29,7 +29,7 @@ final readonly class GeometryType extends AbstractType
     }
 
     /**
-     * Two figures as one type (docs/ddl.md, Т2): two points of a plane as PostgreSQL's own points, no PostGIS
+     * Two figures as one type (docs/geometry.md): two points of a plane as PostgreSQL's own points, no PostGIS
      * needed; such a point with any other figure — both as figures of the standard.
      *
      * @return array{Expression, Expression}
@@ -284,6 +284,7 @@ final readonly class GeometryType extends AbstractType
     private function figure(AbstractType|Geometry|\EugeneErg\Preparer\PlaneFigure|int|float|string|bool|\DateTimeInterface $value): AbstractType
     {
         return match (true) {
+            $value instanceof PointType => new self($value->expression), // unify() sees what it meets
             $value instanceof PlaneFigureType => $value->figure(),
             $value instanceof \EugeneErg\Preparer\PlaneFigure => self::value($value->geometry()),
             $value instanceof AbstractType => $value,

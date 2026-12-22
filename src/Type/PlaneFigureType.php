@@ -12,12 +12,13 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Geometry;
 use EugeneErg\Preparer\Path;
 use EugeneErg\Preparer\PlaneFigure;
+use EugeneErg\Preparer\Point;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Segment;
 use EugeneErg\Preparer\SolidPolygon;
 
 /**
- * A figure on a plane of PostgreSQL's own kind (docs/geometry.md): a solid polygon, a path, a segment, a box. = is the
+ * A figure on a plane of PostgreSQL's own kind (docs/geometry.md): a point, a solid polygon, a path, a segment, a box. = is the
  * same points in the same order. It measures and meets others as the figure of the standard it is, figure():
  * in PostgreSQL by PostGIS.
  */
@@ -26,6 +27,10 @@ abstract readonly class PlaneFigureType extends AbstractType
     /** A PHP figure as a value of its own type. */
     public static function figureValue(PlaneFigure $value): self
     {
+        if ($value instanceof Point) {
+            return new PointType(GeometryType::asPoint(GeometryType::value($value->geometry())->expression) ?? throw new \LogicException('A point is one.'));
+        }
+
         [$type, $option] = match (true) {
             $value instanceof SolidPolygon => [SqlType::SolidPolygon, 'polygon'],
             $value instanceof Path => [SqlType::Path, $value->closed ? 'closed' : 'open'],
@@ -51,6 +56,7 @@ abstract readonly class PlaneFigureType extends AbstractType
             SqlType::Path => Path::ofGeometry($value),
             SqlType::Segment => Segment::ofGeometry($value),
             SqlType::Box => Box::ofGeometry($value),
+            SqlType::Point => Point::ofGeometry($value),
             default => throw new \LogicException('Not a figure of a plane: ' . $type->value),
         });
     }
@@ -89,27 +95,33 @@ abstract readonly class PlaneFigureType extends AbstractType
     /** Whether the other is inside: a boundary is not, as the standard has it. */
     public function contains(GeometryType|self|Geometry|PlaneFigure|string $other): BooleanType
     {
-        return $this->figure()->contains($other);
+        return $this->measured()->contains($other);
     }
 
     public function within(GeometryType|self|Geometry|PlaneFigure|string $other): BooleanType
     {
-        return $this->figure()->within($other);
+        return $this->measured()->within($other);
     }
 
     public function intersects(GeometryType|self|Geometry|PlaneFigure|string $other): BooleanType
     {
-        return $this->figure()->intersects($other);
+        return $this->measured()->intersects($other);
     }
 
     public function distance(GeometryType|self|Geometry|PlaneFigure|string $other): NumericType
     {
-        return $this->figure()->distance($other);
+        return $this->measured()->distance($other);
     }
 
     public function withinDistance(GeometryType|self|Geometry|PlaneFigure|string $other, NumericType|int|float $distance): BooleanType
     {
-        return $this->figure()->withinDistance($other, $distance);
+        return $this->measured()->withinDistance($other, $distance);
+    }
+
+    /** What the functions are of. */
+    protected function measured(): GeometryType
+    {
+        return $this->figure();
     }
 
     private function alike(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface $value): AbstractType
