@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
-use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresArrays;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresColumns;
@@ -13,6 +12,7 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresFigures;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresJson;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresRanges;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
+use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
 use EugeneErg\Preparer\Compiler\Dialect\WholeMonths;
 use EugeneErg\Preparer\Enum\DatePart;
@@ -21,7 +21,9 @@ use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\TypeKind;
 
 /**
  * PostgreSQL.
@@ -400,6 +402,20 @@ final class PostgresWriter extends Writer
     protected function boolAggregate(bool $and): string
     {
         return $and ? 'BOOL_AND' : 'BOOL_OR';
+    }
+
+    protected function percentile(\EugeneErg\Preparer\Expression\Aggregate\Percentile $of, string $value, array $order, ?string $filter): string
+    {
+        $column = $of->order->value instanceof Field ? $of->order->value->columnType() : null;
+        $enum = !$of->continuous && $column?->kind === TypeKind::Enum;
+        // the value itself, not what stands for it in an ORDER BY: it is what is given back; of an enum its place in the list
+        $sql = self::filtered(
+            ($of->continuous ? 'PERCENTILE_CONT(' : 'PERCENTILE_DISC(') . var_export($of->fraction, true) . ') WITHIN GROUP (ORDER BY '
+                . ($enum ? implode(', ', $order) : $value . ($of->order->descending ? ' DESC' : '')) . ')',
+            $filter,
+        );
+
+        return $enum ? '(' . PostgresColumns::textArray($column->values) . ')[' . $sql . ']' : $sql;
     }
 
     protected function longConcatHint(): string

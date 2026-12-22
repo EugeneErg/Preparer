@@ -12,7 +12,6 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
-use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
 use EugeneErg\Preparer\Expression\DefaultValue;
 use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Expression\Exists;
@@ -296,7 +295,7 @@ final class Placing
             $aggregate,
             $aggregate->value === null ? null : $this->at($q, $aggregate->value),
             $filter,
-            $this->orders($q, $aggregate instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg || $aggregate instanceof StringAgg ? $aggregate->order : []),
+            $this->orders($q, $aggregate->sorted()),
         );
     }
 

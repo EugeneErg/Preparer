@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
 use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
+use EugeneErg\Preparer\Expression\Aggregate\Percentile;
 use EugeneErg\Preparer\Expression\Aggregate\StdDev;
 use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Variance;
@@ -550,6 +551,31 @@ final class SelectQuery implements Source, Statement
     public function boolOr(BooleanType $value, ?BooleanType $filter = null): BooleanType
     {
         return new BooleanType(new BoolOr($this, $value->expression, false, $filter?->expression));
+    }
+
+    /** The middle of the values: half are not greater. Of an even number — between the two in the middle. */
+    public function median(NumericType $value, ?BooleanType $filter = null): NumericType
+    {
+        return $this->percentileCont($value, 0.5, filter: $filter);
+    }
+
+    /** PERCENTILE_CONT($fraction): the value below which that part of them lies, between two where it falls so. */
+    public function percentileCont(NumericType $value, float $fraction, bool $desc = false, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new Percentile($this, new Order($value->expression, $desc), $fraction, true, $filter?->expression));
+    }
+
+    /**
+     * PERCENTILE_DISC($fraction): the first of the values that this part of them does not pass — one of them, so also a
+     * date or a text.
+     *
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function percentileDisc(AbstractType $value, float $fraction, bool $desc = false, ?BooleanType $filter = null): AbstractType
+    {
+        return new ($value::class)(new Percentile($this, new Order($value->expression, $desc), $fraction, false, $filter?->expression));
     }
 
     /** Sample standard deviation. */

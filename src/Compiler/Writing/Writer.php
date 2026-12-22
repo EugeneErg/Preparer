@@ -60,7 +60,7 @@ abstract class Writer
 
     private bool $searches = false;
 
-    private bool $longConcat = false;
+    protected bool $longConcat = false;
 
     /** In an upsert's update: how the new row's column is written (sprintf with the quoted column). */
     private ?string $excluded = null;
@@ -571,6 +571,10 @@ abstract class Writer
             return $aggregate instanceof A\StringAgg
                 ? $this->stringAgg($value, $this->spelling->literal($aggregate->separator), $this->orders($v->order), $filter)
                 : $this->arrayAgg($value, $this->orders($v->order), $aggregate->of, $filter);
+        }
+
+        if ($aggregate instanceof A\Percentile) {
+            return $this->percentile($aggregate, (string) $value, $this->orders($v->order), $filter);
         }
 
         return $this->aggregate(match (true) {
@@ -1193,6 +1197,11 @@ abstract class Writer
 
     /** A hint for a statement that joins strings (MySQL: no 1024-byte limit for it); '' when none is needed. */
     abstract protected function longConcatHint(): string;
+
+    /**
+     * @param list<string> $order the value itself, ascending or not
+     */
+    abstract protected function percentile(A\Percentile $of, string $value, array $order, ?string $filter): string;
 
     /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
     abstract protected function moment(string $sql): string;
