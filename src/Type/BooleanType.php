@@ -28,6 +28,18 @@ final readonly class BooleanType extends AbstractType
         return new self(new Not($this->expression));
     }
 
+    /** x IS TRUE: false, not unknown, where it is NULL. */
+    public function isTrue(): self
+    {
+        return new self(new Call(Func::Is, SqlType::Boolean, 'TRUE', $this->expression));
+    }
+
+    /** x IS FALSE: false, not unknown, where it is NULL. */
+    public function isFalse(): self
+    {
+        return new self(new Call(Func::Is, SqlType::Boolean, 'FALSE', $this->expression));
+    }
+
     /** 'true' or 'false', as PostgreSQL writes them, in both databases. */
     public function toString(): StringType
     {

@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral|window';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral|window|default';
 
     private static ?Grammar $statement = null;
 
@@ -513,7 +513,20 @@ final class SqlGrammar
                         Peg::optional(Peg::node('rowsAlias', Peg::ref('alias'))),
                         Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
                     ),
+                    // (SELECT …) x (a, b): its columns named here
+                    Peg::node(
+                        'subquery',
+                        self::sym('('),
+                        Peg::ref('query'),
+                        self::sym(')'),
+                        Peg::node('rowsAlias', Peg::ref('alias')),
+                        self::sym('('),
+                        Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))),
+                        self::sym(')'),
+                    ),
                     Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')),
+                    // (orders o JOIN items i ON …): joined first
+                    Peg::node('joined', self::sym('('), Peg::ref('source'), Peg::ref('join'), Peg::many(Peg::ref('join')), self::sym(')')),
                     Peg::ref('inSchema'),
                     Peg::ref('name'),
                 ),
@@ -545,11 +558,9 @@ final class SqlGrammar
                 self::kw('insert'),
                 self::kw('into'),
                 Peg::ref('target'),
-                self::sym('('),
-                Peg::ref('name'),
-                Peg::many(self::sym(','), Peg::ref('name')),
-                self::sym(')'),
+                Peg::optional(self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
                 Peg::choice(
+                    Peg::token('defaultValues', Peg::seq(self::kw('default'), self::kw('values'))),
                     // VALUES (…)[, (…)…]: several rows are an insert from Values
                     Peg::node('values', self::kw('values'), Peg::ref('valuesRow'), Peg::many(self::sym(','), Peg::ref('valuesRow'))),
                     Peg::ref('query'),
@@ -628,6 +639,9 @@ final class SqlGrammar
                     Peg::seq(self::ws(Peg::token('op', Peg::pattern('<=>|@@|@>|<@|&&|<<=|>>=|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isDistinct', self::kw('distinct')), self::kw('from'), Peg::ref('access')),
+                    Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), self::ws(Peg::token('truth', Peg::pattern('(?:true|false|unknown)\b', 'i')))),
+                    // (a, b) OVERLAPS (c, d): two periods, their ends or INTERVALs
+                    Peg::node('overlaps', self::kw('overlaps'), Peg::ref('access')),
                     // IS JSON [VALUE | OBJECT | ARRAY | SCALAR] of the standard
                     Peg::seq(
                         self::kw('is'),
@@ -649,7 +663,7 @@ final class SqlGrammar
                             Peg::node('ilike', self::kw('ilike'), Peg::ref('sum')),
                             Peg::node('regexp', self::ws(Peg::pattern('(?:regexp|rlike)\b', 'i')), Peg::ref('sum')),
                             Peg::node('likeRegex', self::kw('like_regex'), Peg::ref('sum'), Peg::optional(Peg::node('flag', self::kw('flag'), Peg::ref('sum')))),
-                            Peg::node('between', self::kw('between'), Peg::ref('sum'), self::kw('and'), Peg::ref('sum')),
+                            Peg::node('between', self::kw('between'), Peg::optional(Peg::token('symmetric', self::kw('symmetric'))), Peg::ref('sum'), self::kw('and'), Peg::ref('sum')),
                         ),
                     ),
                 )),

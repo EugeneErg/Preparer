@@ -129,33 +129,45 @@ final class WithBuilder
             );
         }
 
-        if (count($parts) === 1 && $parts[0]->name === 'select' && $this->tree->first($body, 'with', false) === null) {
-            return $this->named($parts[0], $columns);
+        return $this->columnsNamed($body, $columns, null);
+    }
+
+    /**
+     * WITH x (a, b) AS (query), (query) x (a, b): the columns by their places; null — as written.
+     *
+     * @param list<string>|null $columns
+     */
+    public function columnsNamed(Node $body, ?array $columns, ?Scope $outer): SelectQuery
+    {
+        $select = $this->tree->nodes($body)[0];
+
+        if ($select->name === 'select' && $this->tree->all($body, 'union') === []) {
+            return $this->named($select, $columns, $outer);
         }
 
         // A union in WITH: read through a query over it, so that it can be read again.
-        $query = $this->builder->queries->asQuery($this->builder->queries->query($body, null));
+        $query = $this->builder->queries->asQuery($this->builder->queries->query($body, $outer));
 
         if ($columns === null) {
             return $query;
         }
 
         if (count($columns) !== count($query->getSelect())) {
-            throw $this->tree->error($cte, sprintf('%d column names for %d columns.', count($columns), count($query->getSelect())));
+            throw $this->tree->error($body, sprintf('%d column names for %d columns.', count($columns), count($query->getSelect())));
         }
 
         return $query->renamed($columns);
     }
 
     /** @param list<string>|null $names the columns, in the order of the select list; null — as written */
-    private function named(Node $select, ?array $names): SelectQuery
+    private function named(Node $select, ?array $names, ?Scope $outer = null): SelectQuery
     {
         if ($names === null) {
-            return $this->builder->queries->select($select, null);
+            return $this->builder->queries->select($select, $outer);
         }
 
         $items = [];
-        $query = $this->builder->queries->select($select, null, $items);
+        $query = $this->builder->queries->select($select, $outer, $items);
 
         if (count($items ?? []) !== count($names)) {
             throw $this->tree->error($select, sprintf('%d column names for %d columns.', count($names), count($items ?? [])));

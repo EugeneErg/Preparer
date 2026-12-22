@@ -39,8 +39,25 @@ final class ChangeBuilder
     {
         [$table] = $this->target($this->tree->first($node, 'target'), new Scope());
         $columns = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name'));
+        $default = $node->get('defaultValues');
 
-        if (($values = $this->tree->first($node, 'values', false)) !== null) {
+        if ($default !== null && $columns !== []) {
+            throw $this->tree->error($default instanceof Token ? $default : $node, 'DEFAULT VALUES is of every column: no names before it.');
+        }
+
+        // as the standard has it, all the columns in their order: known when the table is described
+        if ($default === null && $columns === []) {
+            $columns = array_map('strval', array_keys($table->getColumns()));
+
+            if ($columns === []) {
+                throw $this->tree->error($node, sprintf('Name the columns: INSERT INTO %s (a, b) …, or describe the table.', $table->getName()));
+            }
+        }
+
+        if ($default !== null) {
+            $insert = new InsertQuery($table);
+            $expressions = [];
+        } elseif (($values = $this->tree->first($node, 'values', false)) !== null) {
             $rows = [];
 
             foreach ($this->tree->nodes($values) as $row) {

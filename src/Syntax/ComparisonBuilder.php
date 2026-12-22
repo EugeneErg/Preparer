@@ -62,13 +62,27 @@ final class ComparisonBuilder
         $row = $this->tree->unwrap($parts[0]);
 
         if ($row->name === 'row' && count($node->children) > 1) {
-            return $this->compareRow($node, $row, $scope);
+            $overlaps = $this->tree->first($node, 'overlaps', false);
+
+            return $overlaps === null ? $this->compareRow($node, $row, $scope) : $this->overlaps($row, $this->tree->nodes($overlaps)[0], $scope);
         }
 
         $left = $this->builder->expressions->expr($parts[0], $scope);
 
         if ($node->get('isNull') !== null) {
             return $node->get('isNot') !== null ? new Not(new IsNull($left)) : new IsNull($left);
+        }
+
+        if (($truth = $node->get('truth')) instanceof Token) {
+            $truth = strtoupper($truth->value);
+
+            if (!in_array($left->sqlType(), [SqlType::Boolean, SqlType::Unknown], true)) {
+                throw $this->tree->error($node, sprintf('IS %s asks of a condition, and this is of type %s.', $truth, $left->sqlType()->value));
+            }
+
+            $is = $truth === 'UNKNOWN' ? new IsNull($left) : new Call(Func::Is, SqlType::Boolean, $truth, $left);
+
+            return $node->get('isNot') !== null ? new Not($is) : $is;
         }
 
         if ($node->get('isDistinct') !== null) {
@@ -129,6 +143,26 @@ final class ComparisonBuilder
         }
 
         return $this->comparison($node, $op->value, $left, $this->builder->expressions->expr($parts[1], $scope));
+    }
+
+    /** (start, end) OVERLAPS (start, end); an INTERVAL in place of an end is counted from its start. */
+    private function overlaps(Node $left, Node $right, Scope $scope): Expression
+    {
+        $ends = [];
+
+        foreach ([$left, $right] as $row) {
+            [$start, $end] = $this->rowValues($row, $scope, 2);
+            $isPeriod = in_array($end->sqlType(), [SqlType::Months, SqlType::Duration, SqlType::Interval], true);
+            array_push($ends, $start, $isPeriod ? $this->builder->intervals->intervalArithmetic($row, $start, '+', $end) ?? $end : $end);
+        }
+
+        foreach ($ends as $end) {
+            if (!in_array($end->sqlType(), [SqlType::DateTime, SqlType::Unknown], true)) {
+                throw $this->tree->error($left, 'OVERLAPS is of periods of time: (start, end) OVERLAPS (start, end).');
+            }
+        }
+
+        return new Call(Func::Overlaps, SqlType::Boolean, null, ...$ends);
     }
 
     /** @return list<Expression> the values of (a, b), as many as asked */
@@ -372,9 +406,15 @@ final class ComparisonBuilder
                 $left,
                 $this->builder->expressions->expr($operands[0], $scope),
             ),
-            'between' => new Between($left, $this->builder->expressions->expr($operands[0], $scope), $this->builder->expressions->expr($operands[1], $scope)),
+            'between' => $this->between($left, $this->builder->expressions->expr($operands[0], $scope), $this->builder->expressions->expr($operands[1], $scope), $node->get('symmetric') !== null),
             default => $this->in($node, $left, $scope),
         };
+    }
+
+    /** SYMMETRIC: the ends in either order, as the standard spells it out. */
+    private function between(Expression $value, Expression $from, Expression $to, bool $symmetric): Expression
+    {
+        return $symmetric ? new AnyOf(new Between($value, $from, $to), new Between($value, $to, $from)) : new Between($value, $from, $to);
     }
 
     private function like(Node $node, Expression $left, Scope $scope): Expression

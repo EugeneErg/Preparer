@@ -76,6 +76,9 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     {
         $users = new Table('users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()]);
         self::assertSame([['1', 'a'], ['2', 'b'], ['3', 'c']], self::sorted($this->db()->fetchAll(Sql::select("SELECT * FROM {$users}"))));
+        $this->db()->execute(Sql::insert("INSERT INTO {$users} VALUES (4, 'd')"));
+        self::assertSame(['4', 'd'], $this->table('users')[3] ?? null);
+        $this->db()->execute(Sql::delete('DELETE FROM users WHERE id = 4'));
         $this->db()->execute(Sql::insert("INSERT INTO {$users} (id, name) VALUES (1, 'z') ON CONFLICT (id) DO UPDATE SET name = excluded.name"));
         self::assertSame([['1', 'z'], ['2', 'b'], ['3', 'c']], $this->table('users'));
     }
@@ -180,6 +183,11 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'group by alias' => ['SELECT LOWER(name) AS l, COUNT(*) AS c FROM users GROUP BY l', [['a', '1'], ['b', '1'], ['c', '1']]];
         yield 'fetch first' => ['SELECT id FROM orders ORDER BY id FETCH FIRST 2 ROWS ONLY', [['1'], ['2']]];
         yield 'no from' => ['SELECT 1 + 1 AS x', [['2']]];
+        yield 'is true' => ['SELECT id, (total > 6) IS TRUE a, (total > 6) IS NOT FALSE b FROM orders WHERE (total > 100) IS NOT TRUE', [['1', '1', '1'], ['2', '1', '1'], ['3', '', '']]];
+        yield 'between symmetric' => ['SELECT id FROM orders WHERE total BETWEEN SYMMETRIC 10 AND 1', [['1'], ['3']]];
+        yield 'overlaps' => ["SELECT (DATE '2026-01-05', DATE '2026-01-01') OVERLAPS (DATE '2026-01-04', INTERVAL '5' DAY) a, (DATE '2026-01-01', DATE '2026-01-03') OVERLAPS (DATE '2026-01-03', DATE '2026-01-04') b", [['1', '']]];
+        yield 'columns named by places' => ['SELECT x.who, x.n FROM (SELECT user_id, COUNT(*) FROM orders GROUP BY user_id) x (who, n)', [['1', '2'], ['2', '1']]];
+        yield 'joined first' => ["SELECT u.name, o.id FROM users u LEFT JOIN (orders o JOIN users z ON z.id = o.user_id AND z.name = 'a') ON o.user_id = u.id", [['a', '1'], ['a', '2'], ['b', null], ['c', null]]];
         yield 'like escape' => ["SELECT name FROM users WHERE name LIKE 'a!%' ESCAPE '!'", []];
         yield 'between' => ['SELECT id FROM orders WHERE total BETWEEN 1 AND 10', [['1'], ['3']]];
         yield 'is distinct' => ['SELECT id FROM orders WHERE total IS DISTINCT FROM 5', [['1'], ['2']]];
@@ -221,6 +229,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'natural join' => ['SELECT u.name FROM users u NATURAL JOIN orders o', 'write JOIN x USING (id)'];
         yield 'natural join without another name' => ['SELECT orders.total FROM users NATURAL LEFT JOIN orders', 'write JOIN x USING (id)'];
         yield 'an order of a change without a limit' => ['DELETE FROM orders ORDER BY id', 'which rows its LIMIT takes'];
+        yield 'is true of a number' => ['SELECT 5 IS TRUE x', 'IS TRUE asks of a condition'];
+        yield 'insert without columns' => ["INSERT INTO users VALUES (9, 'q')", 'Name the columns: INSERT INTO users (a, b) …, or describe the table'];
         yield 'no such day' => ["SELECT DATE '2026-02-30' d", 'There is no such day: 2026-02-30'];
         yield 'a day written otherwise' => ["SELECT DATE '30.01.2026' d", "A date is written DATE '2026-01-31'"];
         yield 'a filter of a rank' => ['SELECT RANK() FILTER (WHERE id > 1) OVER (ORDER BY id) r FROM orders', 'FILTER is for COUNT, SUM, AVG, MIN and MAX'];

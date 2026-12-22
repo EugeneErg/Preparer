@@ -29,6 +29,8 @@
 
 - In the string syntax: tables in a schema, `FROM shop.users u`, in every statement; `DATE '2026-01-02'` and `TIMESTAMP '2026-01-02 10:20:30[+02:00]'` of the standard.
 
+- More of the standard in the string syntax: `IS [NOT] TRUE / FALSE / UNKNOWN`, `BETWEEN SYMMETRIC`, `OVERLAPS`, `(SELECT …) x (a, b)`, joins in brackets, `INSERT INTO t VALUES (…)` of a described table, `INSERT INTO t DEFAULT VALUES` (`new InsertQuery($t)` failed in PostgreSQL). `default` as a name takes quotes now, as in the databases.
+
 - **JSON made in the query**: `JSON_OBJECT('id' VALUE x)`, `JSON_ARRAY`, `JSON_ARRAYAGG(x ORDER BY …)`, `JSON_OBJECTAGG(k VALUE x)` of the standard, `Sql::jsonObject()`, `$q->jsonArrayAgg()`: the same JSON from both databases — booleans, dates, digits, the order of rows (docs/functions.md).
 
 - `COUNT(*) FILTER (WHERE …) OVER (…)`, `$w->sum($x, filter: …)`: window aggregates of some of the rows. `UPDATE` and `DELETE` take a `LEFT JOIN`: `DELETE FROM orders o LEFT JOIN users u ON … WHERE u.id IS NULL` (docs/placement.md, §8).
