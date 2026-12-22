@@ -105,4 +105,28 @@ final class GeometryTest extends TestCase
         self::assertStringContainsString('"t1"."at" <@ circle(', $sql, 'the column itself, for its index');
         self::assertSame('POINT(0.30000000000000004 1)', Geometry::fromDatabase('(0.30000000000000004,1)')->wkt());
     }
+
+    #[TestDox('A solid polygon: vertices once each, a closed outline taken as such; polygon in the string is it, geometry(Polygon, 0) the standard\'s; = without PostGIS')]
+    public function testSolidPolygon(): void
+    {
+        $solid = \EugeneErg\Preparer\SolidPolygon::of([[0, 0], [4, 0], [4, 4]]);
+        self::assertEquals($solid, \EugeneErg\Preparer\SolidPolygon::of([[0, 0], [4, 0], [4, 4], [0, 0]]));
+        self::assertSame('((0,0),(4,0),(4,4))', (string) $solid);
+        self::assertEquals($solid, \EugeneErg\Preparer\SolidPolygon::fromDatabase('((0,0),(4,0),(4,4))'));
+        self::assertSame('POLYGON((0 0, 4 0, 4 4, 0 0))', $solid->geometry()->wkt());
+
+        $create = Sql::statement('CREATE TABLE v (a polygon NOT NULL, b geometry(Polygon, 0) NULL)');
+        self::assertInstanceOf(\EugeneErg\Preparer\Ddl\CreateTable::class, $create);
+        self::assertStringStartsWith('CREATE TABLE "v" ("a" polygon NOT NULL, "b" geometry(Polygon', (new PostgresCompiler())->compile($create)->sql);
+        self::assertStringContainsString('`a` POLYGON SRID 0 NOT NULL CONSTRAINT `v_a_type` CHECK (ST_NumInteriorRings(`a`) = 0), `b` POLYGON SRID 0', (new MySqlCompiler())->compile($create)->sql);
+
+        $a = \EugeneErg\Preparer\Type\SolidPolygonType::of($create->table->a->expression);
+        self::assertInstanceOf(\EugeneErg\Preparer\Type\SolidPolygonType::class, $a);
+        $sql = (new PostgresCompiler())->compile((new \EugeneErg\Preparer\Query\SelectQuery())->from($create->table)->where($a->equals($solid))->select(['a' => $create->table->a]))->sql;
+        self::assertStringNotContainsString('ST_', $sql);
+        self::assertStringNotContainsString('geometry', $sql);
+
+        $this->expectException(\InvalidArgumentException::class);
+        \EugeneErg\Preparer\SolidPolygon::of([[0, 0], [4, 0], [0, 0]]);
+    }
 }

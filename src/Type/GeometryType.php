@@ -62,24 +62,39 @@ final readonly class GeometryType extends AbstractType
             : null;
     }
 
-    /** A point of a plane as a figure of the standard: what other figures meet. */
+    /** A point of a plane, a solid polygon as a figure of the standard: what other figures meet. */
     public static function asFigure(Expression $e): Expression
     {
-        return $e->sqlType() === SqlType::Point ? new Call(Func::PointToGeometry, SqlType::Geometry, null, $e) : $e;
+        return match ($e->sqlType()) {
+            SqlType::Point => new Call(Func::PointToGeometry, SqlType::Geometry, null, $e),
+            SqlType::SolidPolygon => new Call(Func::SolidToGeometry, SqlType::Geometry, null, $e),
+            default => $e,
+        };
     }
 
-    /** What goes into a column of figures: a point of a plane into one of those, any figure into the others. */
-    public static function into(bool $point, Expression $e): Expression
+    /** What goes into a column of $type: a point of a plane, a solid polygon into theirs, any figure into the others. */
+    public static function into(SqlType $type, Expression $e): Expression
     {
-        if (!$point) {
+        if ($type === SqlType::Geometry) {
             return self::asFigure($e);
         }
 
-        if ($e->sqlType() !== SqlType::Geometry) {
+        if ($type === SqlType::Point && $e->sqlType() === SqlType::SolidPolygon) {
+            throw new \InvalidArgumentException('A column of points takes no polygon (docs/geometry.md).');
+        }
+
+        if (!in_array($e->sqlType(), [SqlType::Geometry, SqlType::Point], true) || $e->sqlType() === $type) {
             return $e;
         }
 
         $value = self::literal($e);
+
+        // its holes would be lost, and in PostgreSQL silently: only a value whose holes are seen now
+        if ($type === SqlType::SolidPolygon) {
+            return $value === null
+                ? throw new \InvalidArgumentException('A solid polygon is not made of a figure of the database: it may have holes (docs/geometry.md).')
+                : SolidPolygonType::value($value)->expression;
+        }
 
         return self::asPoint($e) ?? ($value === null
             ? new Call(Func::GeometryToPoint, SqlType::Point, null, $e)
@@ -108,7 +123,7 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** The distance: on the Earth (SRID 4326) in metres along the ellipsoid, on a plane in its units. */
-    public function distance(self|Geometry|string $other): NumericType
+    public function distance(self|SolidPolygonType|Geometry|\EugeneErg\Preparer\SolidPolygon|string $other): NumericType
     {
         return $this->measure(Func::GeoDistance, SqlType::Float, $other);
     }
@@ -117,7 +132,7 @@ final readonly class GeometryType extends AbstractType
      * The distance in metres on a sphere of radius 6 371 008.7714 m — the same to a millimetre in both
      * databases, up to 0.5% off the Earth (docs/geometry.md). Points only (MySQL); on the Earth only.
      */
-    public function sphereDistance(self|Geometry|string $other): NumericType
+    public function sphereDistance(self|SolidPolygonType|Geometry|\EugeneErg\Preparer\SolidPolygon|string $other): NumericType
     {
         return $this->measure(Func::GeoSphereDistance, SqlType::Float, $other);
     }
@@ -135,13 +150,13 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** Whether the other is inside this one: none of it outside, some of it past the boundary. */
-    public function contains(self|Geometry|string $other): BooleanType
+    public function contains(self|SolidPolygonType|Geometry|\EugeneErg\Preparer\SolidPolygon|string $other): BooleanType
     {
         return new BooleanType($this->measure(Func::GeoContains, SqlType::Boolean, $other)->expression);
     }
 
     /** Whether this one is inside the other: other->contains(this). */
-    public function within(self|Geometry|string $other): BooleanType
+    public function within(self|SolidPolygonType|Geometry|\EugeneErg\Preparer\SolidPolygon|string $other): BooleanType
     {
         $other = $this->figure($other);
 
@@ -149,7 +164,7 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** Whether they have a point in common. */
-    public function intersects(self|Geometry|string $other): BooleanType
+    public function intersects(self|SolidPolygonType|Geometry|\EugeneErg\Preparer\SolidPolygon|string $other): BooleanType
     {
         return new BooleanType($this->measure(Func::GeoIntersects, SqlType::Boolean, $other)->expression);
     }
@@ -158,7 +173,7 @@ final readonly class GeometryType extends AbstractType
      * Whether the other is no farther than $distance — metres on the Earth, as distance() measures; a spatial
      * index of this column serves it. On the Earth the other is a point (MySQL draws a circle around it).
      */
-    public function withinDistance(self|Geometry|string $other, NumericType|int|float $distance): BooleanType
+    public function withinDistance(self|SolidPolygonType|Geometry|\EugeneErg\Preparer\SolidPolygon|string $other, NumericType|int|float $distance): BooleanType
     {
         $call = $this->measure(Func::GeoWithinDistance, SqlType::Boolean, $other)->expression;
 
@@ -196,7 +211,7 @@ final readonly class GeometryType extends AbstractType
     {
         $e = $this->expression;
 
-        if ($e->sqlType() === SqlType::Point) {
+        if ($e->sqlType() === SqlType::Point || $e instanceof Call && $e->fn === Func::SolidToGeometry) {
             return 0;
         }
 
@@ -234,7 +249,7 @@ final readonly class GeometryType extends AbstractType
         ));
     }
 
-    private function measure(Func $fn, SqlType $type, self|Geometry|string|null $other = null): NumericType
+    private function measure(Func $fn, SqlType $type, self|SolidPolygonType|Geometry|\EugeneErg\Preparer\SolidPolygon|string|null $other = null): NumericType
     {
         $other = $other === null ? null : $this->figure($other);
         $srids = array_values(array_unique(array_filter([$this->knownSrid(), $other instanceof self ? $other->knownSrid() : null], static fn (?int $s): bool => $s !== null)));
@@ -250,9 +265,11 @@ final readonly class GeometryType extends AbstractType
         return new NumericType(new Call($fn, $type, $where, ...$args));
     }
 
-    private function figure(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface $value): AbstractType
+    private function figure(AbstractType|Geometry|\EugeneErg\Preparer\SolidPolygon|int|float|string|bool|\DateTimeInterface $value): AbstractType
     {
         return match (true) {
+            $value instanceof SolidPolygonType => $value->figure(),
+            $value instanceof \EugeneErg\Preparer\SolidPolygon => self::value($value->geometry()),
             $value instanceof AbstractType => $value,
             $value instanceof Geometry, is_string($value) => self::value($value),
             default => throw new \InvalidArgumentException('A figure is compared with a figure: a Geometry or its WKT.'),

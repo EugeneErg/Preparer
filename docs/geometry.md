@@ -3,8 +3,8 @@
 Решено 2026-12-21. Стандарт — SQL/MM Part 3 Spatial (ISO/IEC 13249-3), он же OGC Simple Features: фигуры
 `POINT`, `LINESTRING`, `POLYGON`, `MULTI…`, `GEOMETRYCOLLECTION` и функции `ST_…`. MySQL 8 его реализует;
 PostgreSQL — через расширение **PostGIS** (ставится отдельно, как `citext`: `CREATE EXTENSION postgis`).
-Точка на плоскости хранится в родном `point` PostgreSQL, без PostGIS (Т2, docs/ddl.md). Остальные типы ядра
-(`box`, `circle`, `polygon`, `path`, `lseg`, `line`) — следующие шаги.
+Точка на плоскости хранится в родном `point` PostgreSQL, без PostGIS (Т2, docs/ddl.md). `polygon` PostgreSQL
+— цельный полигон `solidPolygon()`. Остальные типы ядра (`box`, `circle`, `path`, `lseg`, `line`) — следующие шаги.
 
 ## 1. Колонка и значение
 
@@ -24,6 +24,7 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 |---|---|---|
 | `geometry('Point', 4326)` | `geometry(Point, 4326)` + CHECK границ Земли | `POINT SRID 4326` |
 | `geometry('Point', 0)`, строкой `point` | `point` — без PostGIS | `POINT SRID 0` |
+| `solidPolygon()`, строкой `polygon` | `polygon` | `POLYGON SRID 0` + CHECK `ST_NumInteriorRings = 0` |
 | `geometry()` | `geometry` | `GEOMETRY` |
 | индекс `spatial: true` | `USING gist (col)` | `SPATIAL`, колонка `NOT NULL` (иначе E15) |
 | значение туда | `ST_GeomFromWKB(…, srid)` | `ST_GeomFromWKB(…, srid, 'axis-order=long-lat')` |
@@ -52,10 +53,33 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 `withinDistance()` — по GiST самой колонки (`at <@ circle(…)`, затем точное расстояние: у круга допуск 0.000001).
 
 - С другой фигурой (полигон содержит точку, колонка `geometry()`) — обе как фигуры стандарта, тут PostGIS нужен.
-- В колонку пишется только точка в SRID 0; другая фигура или SRID — ошибка, как в MySQL.
+- В колонку пишется только точка в SRID 0; другая фигура, SRID или `POINT EMPTY` — ошибка, как в MySQL.
+- Чем `point` отличался от точки стандарта: поведением (нет `=`, у `~=` допуск, нет группировки) — дотянуто. Значения
+  на плоскости хранит все; лишнее — `NaN` и `Infinity`, из существующих баз они читаются.
 - `geometry('Point')` без SRID — точка в любой системе координат: это PostGIS, не `point`.
 - Колонка PostGIS `geometry(Point)` из существующей базы читается именно так, без SRID.
 - `COALESCE`, `CASE`, `UNION` точки на плоскости с фигурой PostGIS — ошибка базы: это разные типы.
+
+### Цельный полигон
+
+Один контур на плоскости, без дыр — `polygon` PostgreSQL. Полигон, у которого могут быть дыры, — `geometry('Polygon', 0)`.
+
+```php
+'zone' => Column::solidPolygon()
+SolidPolygon::of([[0, 0], [4, 0], [4, 4]])      // вершины по одному разу, контур замыкается сам
+$t->zone->equals($solid);                       // те же вершины в том же порядке; PostGIS не нужен
+$t->zone->contains($point);                     // и within, intersects, distance, withinDistance, area
+$t->zone->figure();                             // он же полигоном стандарта
+```
+
+- Меряется и встречается с другими фигурами как полигон стандарта: граница не внутри (у `@>` PostgreSQL — внутри).
+  В PostgreSQL это PostGIS; индекс `spatial: true` — GiST по фигуре колонки. Родной индекс `gist (zone)` из
+  существующей базы читается и создаётся как есть (`RawDdl`).
+- Пишется и полигон стандарта без дыр, если он — значение PHP. Фигуру из базы (`SET zone = shape`) — нельзя: у неё могут
+  быть дыры, а PostgreSQL отбросил бы их молча.
+- Строкой: `polygon` — цельный, как в PostgreSQL; стандартный — `geometry(Polygon, 0)`. Колонка MySQL `POLYGON` из
+  существующей базы — полигон стандарта, цельный узнаётся по CHECK.
+- Из PostgreSQL читается и контур из одной-двух вершин; создать можно от трёх.
 
 ## 2. Функции
 

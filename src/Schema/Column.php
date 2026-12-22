@@ -145,6 +145,17 @@ final readonly class Column
         return new self(ColumnType::geometry($shape, $srid));
     }
 
+    /**
+     * One outline on a plane, no holes (docs/geometry.md): PostgreSQL's polygon. With holes — geometry('Polygon', 0).
+     *
+     * @return self<\EugeneErg\Preparer\Type\SolidPolygonType>
+     */
+    public static function solidPolygon(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\SolidPolygonType> */
+        return new self(ColumnType::solidPolygon());
+    }
+
     /** @return self<\EugeneErg\Preparer\Type\InetType> a network: no bits past the mask */
     public static function cidr(): self
     {

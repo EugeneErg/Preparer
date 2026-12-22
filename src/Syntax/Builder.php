@@ -997,6 +997,12 @@ final class Builder
             [$left, $right] = GeometryType::unify($left, $right);
         }
 
+        // a solid polygon meets another by = as such, any other figure as a figure of the standard
+        if (in_array($op->value, ['=', '<>'], true) && $left->sqlType() !== $right->sqlType()
+            && in_array(SqlType::SolidPolygon, [$left->sqlType(), $right->sqlType()], true)) {
+            [$left, $right] = [GeometryType::asFigure($left), GeometryType::asFigure($right)];
+        }
+
         // an address: << <<= >> >>= && and =, <>; text on the other side is an address (docs/inet.md)
         if ($left->sqlType() === SqlType::Inet || $right->sqlType() === SqlType::Inet) {
             return $this->inetCompare($node, $op->value, $left, $right);
@@ -1268,8 +1274,8 @@ final class Builder
                     : throw $this->error($node, "ST_GeomFromText('POINT(1 2)', 4326) takes its WKT and SRID as they are, known now (docs/geometry.md).");
             }
 
-            $figure = fn (Expression $e): GeometryType => in_array($e->sqlType(), [SqlType::Geometry, SqlType::Point], true)
-                ? new GeometryType($e)
+            $figure = fn (Expression $e): GeometryType => in_array($e->sqlType(), [SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon], true)
+                ? new GeometryType($e->sqlType() === SqlType::SolidPolygon ? GeometryType::asFigure($e) : $e)
                 : throw $this->error($node, strtoupper($name) . ' takes figures: a column of them or ST_GeomFromText(…) (docs/geometry.md).');
             $a = $figure($first);
 
@@ -1608,7 +1614,7 @@ final class Builder
             SqlType::Range, SqlType::MultiRange => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
             SqlType::Set => throw $this->error($node, 'JSON has no sets (docs/set.md).'),
             SqlType::TextVector => throw $this->error($node, 'JSON has no text vectors (docs/search.md).'),
-            SqlType::Geometry, SqlType::Point => throw $this->error($node, 'JSON has no figures: ST_GeomFromGeoJSON comes with the functions (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon => throw $this->error($node, 'JSON has no figures: ST_GeomFromGeoJSON comes with the functions (docs/geometry.md).'),
             SqlType::Inet => throw $this->error($node, "JSON has no addresses: JSON_VALUE(json, '\$.ip' RETURNING text ERROR ON ERROR), then CAST(… AS inet)."),
         };
     }

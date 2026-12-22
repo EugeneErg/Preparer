@@ -81,7 +81,7 @@ trait MySqlReading
             ORDER BY s.INDEX_NAME";
     }
 
-    public function spatialColumn(array $index): ?string
+    public function spatialColumn(array $index, array $solid): ?string
     {
         $parts = json_decode((string) $index['parts'], true);
 
@@ -283,6 +283,8 @@ trait MySqlReading
             // a limit in bytes between the TEXT sizes: (length(`x`) <= 1000)
             $type->kind === TypeKind::String && $type->bytes !== null && preg_match('/^\(length\(`[^`]+`\) <= (\d+)\)$/i', $check, $m) === 1
                 => $type->limited(bytes: (int) $m[1]),
+            $type->kind === TypeKind::Geometry && $type->shape === 'Polygon' && $type->srid === 0 && stripos($check, 'st_numinteriorrings(') !== false
+                => ColumnType::solidPolygon(),
             // an address of ours (MySqlInet): its CHECK reads it by INET6_NTOA; a cidr's masks it by UNHEX
             $type->kind === TypeKind::Bytes && $type->length === 17 && !$type->fixed && stripos($check, 'inet6_ntoa(') !== false
                 => stripos($check, 'unhex(') !== false ? ColumnType::cidr() : ColumnType::inet(),

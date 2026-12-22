@@ -47,7 +47,7 @@ final class MySqlDialect implements Dialect
         throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).');
     }
 
-    public function spatialIndex(string $name, string $table, string $column, bool $nullable, bool $earth): string
+    public function spatialIndex(string $name, string $table, string $column, bool $nullable, ColumnType $type): string
     {
         if ($nullable) {
             throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('MySQL\'s SPATIAL index takes no NULL: %s is to be NOT NULL (docs/geometry.md).', $column));
@@ -258,7 +258,7 @@ final class MySqlDialect implements Dialect
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
             SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
             SqlType::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).'),
-            SqlType::Geometry, SqlType::Point => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
         };
     }
 
@@ -449,6 +449,7 @@ final class MySqlDialect implements Dialect
             TypeKind::Enum => 'ENUM(' . implode(', ', array_map($this->literal(...), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
             // the words of a text with their places: in MySQL its FULLTEXT index, no value (docs/search.md)
+            TypeKind::SolidPolygon => 'POLYGON SRID 0', // its holes refused by a CHECK
             // POINT SRID 4326: the SRID kept with the type, as SHOW CREATE TABLE writes it
             TypeKind::Geometry => strtoupper($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ' SRID ' . $type->srid),
             TypeKind::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector: Sql::search() over the text columns, with a FULLTEXT index of them (docs/search.md).'),
@@ -546,6 +547,7 @@ final class MySqlDialect implements Dialect
             $type->kind === TypeKind::String && $type->bytes !== null && !in_array($type->bytes, [...self::SIZES, 4294967295], true)
                 => sprintf('LENGTH(%s) <= %d', $column, $type->bytes),
             $type->kind === TypeKind::Inet || $type->kind === TypeKind::Cidr => MySqlInet::check($column, $type->kind === TypeKind::Cidr),
+            $type->kind === TypeKind::SolidPolygon => sprintf('ST_NumInteriorRings(%s) = 0', $column),
             $type->kind === TypeKind::Macaddr => sprintf("REGEXP_LIKE(%s, '^([0-9a-f]{2}:){%d}[0-9a-f]{2}$', 'c')", $column, $type->bytes === 8 ? 7 : 5),
             $type->kind === TypeKind::Json && $type->verbatim => sprintf('JSON_VALID(%s)', $column),
             // the standard's bounds: 9999 years of months; 99999999 days of microseconds
@@ -792,7 +794,8 @@ final class MySqlDialect implements Dialect
             // a figure from its WKB: x before y, longitude before latitude on the Earth (docs/geometry.md)
             // a point of a plane is a figure like the others here
             Func::PointValue => "POINT(CAST($a AS DOUBLE), CAST($b AS DOUBLE))",
-            Func::PointToGeometry, Func::GeometryToPoint => $a,
+            Func::PointToGeometry, Func::GeometryToPoint, Func::SolidToGeometry => $a,
+            Func::SolidValue => "ST_GeomFromText(CONCAT('POLYGON((', $a, ',', SUBSTRING_INDEX($a, ',', 1), '))'))",
             Func::GeometryValue => "ST_GeomFromWKB(UNHEX($a), $b, 'axis-order=long-lat')",
             Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
             // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value

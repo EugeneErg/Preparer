@@ -13,10 +13,12 @@ use EugeneErg\Preparer\Geometry;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\SolidPolygon;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\GeometryType;
+use EugeneErg\Preparer\Type\SolidPolygonType;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -319,6 +321,88 @@ abstract class GeometryResultsTestCase extends TestCase
             $this->expectExceptionMessage('no length of a GEOMETRYCOLLECTION');
             $this->db()->fetchAll((new SelectQuery())->from($t)->select(['length' => $shape->length()]));
         }
+    }
+
+    #[TestDox('a solid polygon: one outline without holes, its vertices as given; = without PostGIS; measured and met as a polygon of the standard; read back')]
+    public function testSolidPolygon(): void
+    {
+        $t = new Table('g_zones', columns: ['id' => Column::integer()->primaryKey(), 'zone' => Column::solidPolygon(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new CreateIndex('g_zones_zone', $t, [$t->zone], spatial: true));
+        $square = SolidPolygon::of([[0, 0], [4, 0], [4, 4], [0, 4]]);
+        $fine = SolidPolygon::of([[0.1 + 0.2, -1e-7], [1e9 / 7, 0], [1, 2 / 3]]);
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'zone' => $square, 'at' => Geometry::point(1, 1), 'shape' => null],
+            ['id' => 2, 'zone' => $fine, 'at' => null, 'shape' => $square],
+            // a polygon of the standard without holes is one too
+            ['id' => 3, 'zone' => Geometry::of('POLYGON((4 0, 4 4, 0 4, 0 0, 4 0))'), 'at' => Geometry::point(4, 1), 'shape' => null],
+        )));
+        $zone = SolidPolygonType::of($t->zone->expression);
+        $at = GeometryType::of($t->at->expression);
+        self::assertInstanceOf(SolidPolygonType::class, $zone);
+        self::assertInstanceOf(GeometryType::class, $at);
+        $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
+            static fn (array $r): int => (int) $r['id'],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+        );
+
+        $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['zone' => $t->zone, 'shape' => $t->shape]));
+        self::assertEquals([$square, $fine, SolidPolygon::of([[4, 0], [4, 4], [0, 4], [0, 0]])], array_column($rows, 'zone'));
+        self::assertEquals($square->geometry(), $rows[1]['shape'], 'into a column of any figure — as the polygon it is');
+
+        self::assertSame([1], $ids($zone->equals($square)), 'the same vertices in the same order');
+        self::assertSame([1], $ids($zone->contains($at)), 'the outline is not inside');
+        self::assertSame([1], $ids($at->within($zone)));
+        self::assertSame([1, 3], $ids($zone->intersects($at)));
+        self::assertSame([1, 2, 3], $ids($zone->withinDistance('POINT(5 1)', 1)));
+        self::assertSame([1, 3], $ids($zone->area()->equals(16)));
+        self::assertSame([1], array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll(
+            Sql::select("SELECT id FROM {$t} WHERE ST_Contains(zone, at) AND ST_Area(zone) = 16"),
+        )));
+
+        $read = $this->db()->schema()->table('g_zones');
+        self::assertNotNull($read);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($read))->sql);
+        $index = $this->db()->schema()->indexes('g_zones')[0] ?? null;
+        self::assertInstanceOf(CreateIndex::class, $index);
+        self::assertSame($this->db()->compile(new CreateIndex('g_zones_zone', $t, [$t->zone], spatial: true))->sql, $this->db()->compile($index)->sql);
+
+        foreach ([Geometry::of('POLYGON((0 0, 9 0, 9 9, 0 0), (5 1, 6 1, 6 2, 5 1))'), Geometry::point(1, 1)] as $other) {
+            try {
+                $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'zone' => $other, 'at' => null, 'shape' => null])));
+                self::fail((string) $other);
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        // a figure of the database may have holes
+        $this->expectException(\InvalidArgumentException::class);
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET zone = shape"));
+    }
+
+    #[TestDox('an empty point into a column of points of a plane is refused, not made NULL')]
+    public function testEmptyPoint(): void
+    {
+        if ($this->driver === 'mysql') {
+            $this->expectException(\InvalidArgumentException::class); // it has none: seen before the query
+        }
+
+        $t = new Table('g_empty', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+
+        if ($this->driver === 'mysql') {
+            $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'at' => Geometry::of('POINT EMPTY'), 'shape' => null])));
+
+            return;
+        }
+
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'at' => null, 'shape' => Geometry::of('POINT EMPTY')])));
+        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $this->expectExceptionMessage('not a point in SRID 0');
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape"));
     }
 
     #[TestDox('the columns and the spatial index are read back as ours; MySQL\'s SPATIAL index of a nullable column is refused')]

@@ -58,8 +58,9 @@ interface SchemaReading
      * The column of a spatial index (PostgreSQL GiST, MySQL SPATIAL) of one column, or null (docs/geometry.md).
      *
      * @param array<string, mixed> $index a row of indexesSql()
+     * @param list<string> $solid the table's columns of solid polygons
      */
-    public function spatialColumn(array $index): ?string;
+    public function spatialColumn(array $index, array $solid): ?string;
 
     /** Rows {name, materialized}: the views of a schema. Parameter: schema. */
     public function viewsSql(): string;

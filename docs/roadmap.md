@@ -10,7 +10,7 @@
 7. ~~Потоковое чтение результата~~ — `cursor()`, `chunks()`: docs/queries.md.
 8. Остальное DDL и права по мере надобности.
 9. ~~Строковая форма по правилу С5~~ (docs/syntax.md): одна запись на операцию.
-10. ~~Полнотекстовый поиск~~ (docs/search.md): ~~поиск внутри транзакции MySQL~~; ~~морфология опцией PostgreSQL~~; ~~`occurrences()`, `searchRank()`~~; ~~поиск по нескольким колонкам~~; ~~колонки `tsvector`~~; дальше — поиск с опечатками (`pg_trgm` / триграммы перебором в MySQL), расширение запроса MySQL (`WITH QUERY EXPANSION`). Потом геометрия (docs/geometry.md): ~~типы, значения, индекс~~; ~~функции `ST_…`, расстояния~~; ~~`withinDistance()` с индексом~~; дальше — ещё функции (`touches`, `buffer`…), типы ядра PostgreSQL: ~~`point`~~, `box`, `circle`, `polygon`, `path`, `lseg`, `line`. Потом `xml`.
+10. ~~Полнотекстовый поиск~~ (docs/search.md): ~~поиск внутри транзакции MySQL~~; ~~морфология опцией PostgreSQL~~; ~~`occurrences()`, `searchRank()`~~; ~~поиск по нескольким колонкам~~; ~~колонки `tsvector`~~; дальше — поиск с опечатками (`pg_trgm` / триграммы перебором в MySQL), расширение запроса MySQL (`WITH QUERY EXPANSION`). Потом геометрия (docs/geometry.md): ~~типы, значения, индекс~~; ~~функции `ST_…`, расстояния~~; ~~`withinDistance()` с индексом~~; дальше — ещё функции (`touches`, `buffer`…), типы ядра PostgreSQL: ~~`point`~~, `box`, `circle`, ~~`polygon`~~, `path`, `lseg`, `line`. Потом `xml`.
 
 ## Отложено
 

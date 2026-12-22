@@ -408,6 +408,12 @@ final readonly class ColumnType
         return new self(TypeKind::Geometry, shape: $shape, srid: $srid, geography: $geography);
     }
 
+    /** A solid polygon (docs/geometry.md): one outline on a plane, no holes — PostgreSQL's polygon. */
+    public static function solidPolygon(): self
+    {
+        return new self(TypeKind::SolidPolygon);
+    }
+
     /** A point of a plane, geometry('Point', 0): PostgreSQL's own point (docs/ddl.md, Т2). */
     public function planePoint(): bool
     {
@@ -495,6 +501,7 @@ final readonly class ColumnType
             TypeKind::Inet, TypeKind::Cidr => SqlType::Inet,
             TypeKind::Set => SqlType::Set,
             TypeKind::TextVector => SqlType::TextVector,
+            TypeKind::SolidPolygon => SqlType::SolidPolygon,
             TypeKind::Geometry => $this->planePoint() ? SqlType::Point : SqlType::Geometry,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
