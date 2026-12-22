@@ -2545,11 +2545,12 @@ final class Compilation
     private function numbered(Node $q, array $select, array $first, bool $grouped): array
     {
         $around = $this->dialect->quote($this->nextAlias());
+        $mark = $around[0]; // the dialect's quote
         $names = [];
 
         foreach ($select as $i => $sql) {
             // the values of EXISTS and of a scalar subquery have no names
-            if (preg_match('/ AS (`(?:[^`]|``)+`)$/D', $sql, $name) !== 1) {
+            if (preg_match("/ AS ($mark(?:[^$mark]|$mark$mark)+$mark)\$/D", $sql, $name) !== 1) {
                 $name = [1 => $this->dialect->quote('v' . $i)];
                 $select[$i] = $sql . ' AS ' . $name[1];
             }
