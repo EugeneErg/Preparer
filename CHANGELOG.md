@@ -23,6 +23,8 @@
 
 - **The median and percentiles**: `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)` and `PERCENTILE_DISC` of the standard, `$q->median($x)`, `percentileCont()`, `percentileDisc()`, `o.median(o.total)`; in MySQL, which has none, too (docs/functions.md).
 
+- **UPDATE and DELETE in portions**: `DELETE FROM logs ORDER BY created_at LIMIT 1000`, `new DeleteQuery($logs, limit: 1000)`; in PostgreSQL, which has no such LIMIT, the rows are found and locked first (docs/queries.md, §11).
+
 - **Intervals of the SQL standard**: `Column::months()` (YEAR TO MONTH) and `Column::duration()` (DAY TO SECOND, a day of 24 hours), `DateInterval` in PHP both ways; compared, added, multiplied and divided within a family (months stay whole); `Sql::months()`, `Sql::seconds()`; `$date->plus($interval)`, `$date->since($other)` (an exact duration). In the string syntax `INTERVAL '1-2' YEAR TO MONTH`, `INTERVAL '3 04:05:06' DAY TO SECOND`, `d1 - d2`, `interval * n`. Stored as PostgreSQL's intervals, in MySQL as numbers with a CHECK of ours: docs/functions.md.
 - **Changed:** adding months keeps the day, as the standard does: a day the month lacks (January 31 + 1 month) fails instead of giving February 28, so taking the months away always gives the date back. `diff()` counts as before; its description no longer claims to be PHP's.
 

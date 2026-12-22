@@ -157,7 +157,9 @@ final class ChangeBuilder
     {
         $scope = new Scope();
         [$table] = $this->target($this->tree->first($node, 'target'), $scope);
-        $statement = $node->name === 'update' ? new UpdateQuery($table) : new DeleteQuery($table);
+        $limit = $node->get('limit');
+        $limit = $limit instanceof Token ? (int) $limit->value : null;
+        $statement = $node->name === 'update' ? new UpdateQuery($table, $limit) : new DeleteQuery($table, $limit);
         $add = static fn (Source $s, ?BooleanType $on, JoinType $t) => $statement->from($s, $on, $t);
 
         foreach ($this->tree->all($node, 'join') as $join) {
@@ -181,6 +183,21 @@ final class ChangeBuilder
 
         if (($where = $this->tree->first($node, 'where', false)) !== null) {
             $statement->where($this->builder->expressions->condition($where, $scope));
+        }
+
+        if (($order = $this->tree->first($node, 'order', false)) !== null) {
+            if ($limit === null) {
+                throw $this->tree->error($order, 'ORDER BY of a change says which rows its LIMIT takes: ORDER BY x LIMIT 1000.');
+            }
+
+            foreach ($this->tree->all($order, 'orderItem') as $item) {
+                $direction = $item->get('direction');
+                $statement->orderBy(
+                    AbstractType::of($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope)),
+                    $direction instanceof Token && strtolower($direction->value) === 'desc',
+                    $this->builder->queries->nulls($item),
+                );
+            }
         }
 
         $this->returning($node, $scope, $statement->returning(...));

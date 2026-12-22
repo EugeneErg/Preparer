@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use LogicException;
 
 /**
  * UPDATE and DELETE: a target table, other sources and conditions (docs/placement.md, §8).
@@ -27,7 +29,11 @@ abstract class ModifyingQuery implements Statement
     /** @var array<string, AbstractType> */
     private array $returning = [];
 
-    public function __construct(public readonly Table $target)
+    /** @var list<Order> */
+    private array $orderBy = [];
+
+    /** @param int|null $limit change that many rows at most: the first by orderBy(), or any (docs/queries.md) */
+    public function __construct(public readonly Table $target, public readonly ?int $limit = null)
     {
     }
 
@@ -62,6 +68,18 @@ abstract class ModifyingQuery implements Statement
         return $this;
     }
 
+    /** Which rows are the first $limit. */
+    public function orderBy(AbstractType $value, bool $desc = false, ?Nulls $nulls = null): static
+    {
+        if ($this->limit === null) {
+            throw new LogicException('The order of a change says which rows its limit takes: new DeleteQuery($table, limit: 1000).');
+        }
+
+        $this->orderBy[] = new Order($value->expression, $desc, $nulls);
+
+        return $this;
+    }
+
     /**
      * PostgreSQL only.
      *
@@ -84,6 +102,12 @@ abstract class ModifyingQuery implements Statement
     public function getWhere(): array
     {
         return $this->where;
+    }
+
+    /** @return list<Order> */
+    public function getOrderBy(): array
+    {
+        return $this->orderBy;
     }
 
     /** @return array<string, AbstractType> */

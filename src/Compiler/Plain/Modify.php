@@ -17,8 +17,16 @@ final readonly class Modify
      * @param array<string, Value>|null $set
      * @param list<Value> $where
      * @param array<string, Value> $returning
+     * @param list<Order> $orderBy which rows are the first $limit
      */
-    public function __construct(public Table $target, public Place $place, public ?array $set, public array $where, public array $returning)
-    {
+    public function __construct(
+        public Table $target,
+        public Place $place,
+        public ?array $set,
+        public array $where,
+        public array $returning,
+        public array $orderBy = [],
+        public ?int $limit = null,
+    ) {
     }
 }

@@ -279,8 +279,13 @@ final class MySqlWriter extends Writer
         return "EXTRACT({$part->value} FROM $value)";
     }
 
-    protected function deleteFrom(string $table, string $alias): string
+    protected function deleteFrom(string $table, string $alias, bool $limited): string
     {
+        // the form that takes a LIMIT has an alias from 8.0.16
+        if ($limited) {
+            return $this->spelling->atLeast('8.0.16') ? 'DELETE FROM ' . $table . ' AS ' . $alias : throw new PlacementException(PlacementError::FeatureNotSupported, 'DELETE … LIMIT before MySQL 8.0.16.');
+        }
+
         return 'DELETE ' . $alias . ' FROM ' . $table . ' AS ' . $alias;
     }
 

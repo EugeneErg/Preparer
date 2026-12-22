@@ -234,6 +234,24 @@ $q = (new SelectQuery(limit: 3, ties: true))->from($o)->orderBy($o->total, desc:
 - `FETCH FIRST 1 ROWS WITH TIES` — не одна строка, а все первые: компилятор это учитывает.
 - PostgreSQL с 13 умеет сам. В MySQL и до 13 — `RANK() OVER (ORDER BY …) <= n`; там же `FOR UPDATE` вместе с ним — E15.
 
+## 11. Порциями: UPDATE и DELETE с LIMIT
+
+Удалить старое, не держа долгую транзакцию, — повторять, пока удаляется:
+
+```sql
+DELETE FROM logs WHERE created_at < '2026-01-01' ORDER BY created_at LIMIT 1000
+```
+```php
+$q = (new DeleteQuery($logs, limit: 1000))->where($logs->created_at->less($date))->orderBy($logs->created_at);
+
+while ($db->execute($q) > 0) {
+}
+```
+
+- Запись MySQL, в стандарте такого нет. `ORDER BY` говорит, какие строки первые; без него — любые; без `LIMIT` он ничего не значит, и это ошибка.
+- В MySQL — как есть. В PostgreSQL строки сначала находятся и блокируются: `WHERE (id) IN (WITH … SELECT id … LIMIT n FOR UPDATE …)`. Две таких порции одновременно берут разные строки, вторая ждёт первую. Нужно право `UPDATE`, и для `DELETE` тоже.
+- У описанной таблицы строка находится по ключу, у неописанной — по её месту (`ctid`). По месту строку, которую в этот миг изменил другой, можно пропустить: порция выйдет меньше, следующая её возьмёт.
+
 ## Ещё не сделано
 
 - В строковом синтаксисе пока нет копий, рекурсии, OVER, ON CONFLICT и FOR UPDATE — только объектами.

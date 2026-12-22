@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -76,6 +78,18 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         self::assertSame([['1', 'z'], ['2', 'b'], ['3', 'c']], $this->table('users'));
     }
 
+    #[TestDox('A portion of a described table: found by its key')]
+    public function testPortion(): void
+    {
+        $orders = new Table('orders', columns: ['id' => Column::integer()->primaryKey(), 'user_id' => Column::integer(), 'total' => Column::integer()]);
+        self::assertSame(2, $this->db()->execute((new DeleteQuery($orders, limit: 2))->orderBy($orders->total, desc: true)));
+        self::assertSame([['3', '2', '5']], $this->table('orders'));
+        self::assertSame(1, $this->db()->execute((new UpdateQuery($orders, limit: 5))->set(['total' => 1])->where($orders->total->greater(1))));
+        self::assertSame([['3', '2', '1']], $this->table('orders'));
+        $this->expectException(\LogicException::class);
+        (new DeleteQuery($orders))->orderBy($orders->id);
+    }
+
     #[DataProvider('refused')]
     #[TestDox('Refused, with what to write: $_dataName')]
     public function testRefused(string $sql, string $hint): void
@@ -139,6 +153,10 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'update subq' => ['UPDATE orders SET total = (SELECT MAX(id) FROM users) WHERE id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
         yield 'delete using' => ["DELETE FROM orders USING users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20']]];
         yield 'delete in' => ["DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE name = 'b')", [['1', '1', '10'], ['2', '1', '20']]];
+        yield 'delete a portion' => ['DELETE FROM orders ORDER BY total DESC LIMIT 2', [['3', '2', '5']]];
+        yield 'delete a portion of some' => ['DELETE FROM orders WHERE user_id = 1 ORDER BY id LIMIT 1', [['2', '1', '20'], ['3', '2', '5']]];
+        yield 'delete a portion by another table' => ["DELETE FROM orders o USING users u WHERE u.id = o.user_id AND u.name = 'a' ORDER BY o.id DESC LIMIT 1", [['1', '1', '10'], ['3', '2', '5']]];
+        yield 'update a portion' => ['UPDATE orders SET total = total + 1 ORDER BY total LIMIT 2', [['1', '1', '11'], ['2', '1', '20'], ['3', '2', '6']]];
     }
 
     /** @return iterable<string, array{string, string}> */
@@ -146,6 +164,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     {
         yield 'natural join' => ['SELECT u.name FROM users u NATURAL JOIN orders o', 'write JOIN x USING (id)'];
         yield 'natural join without another name' => ['SELECT orders.total FROM users NATURAL LEFT JOIN orders', 'write JOIN x USING (id)'];
+        yield 'an order of a change without a limit' => ['DELETE FROM orders ORDER BY id', 'which rows its LIMIT takes'];
         yield 'lateral' => ['SELECT u.name, x.total FROM users u JOIN LATERAL (SELECT o.total FROM orders o WHERE o.user_id = u.id LIMIT 1) x ON TRUE', 'LATERAL is not needed'];
         yield 'any' => ['SELECT name FROM users WHERE id = ANY (SELECT user_id FROM orders)', '.some(x = col)'];
         yield 'all' => ['SELECT id FROM orders WHERE total >= ALL (SELECT total FROM orders)', '.every(x < col)'];

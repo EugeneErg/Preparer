@@ -589,6 +589,7 @@ final class SqlGrammar
                 Peg::many(self::sym(','), Peg::ref('assign')),
                 Peg::optional(self::kw('from'), Peg::node('using', Peg::ref('source'), Peg::many(Peg::ref('join')))),
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
+                Peg::ref('firstRows'),
                 Peg::optional(Peg::ref('returning')),
             ),
             'delete' => Peg::node(
@@ -599,7 +600,13 @@ final class SqlGrammar
                 Peg::many(Peg::ref('join')),
                 Peg::optional(self::kw('using'), Peg::node('using', Peg::ref('source'), Peg::many(Peg::ref('join')))),
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
+                Peg::ref('firstRows'),
                 Peg::optional(Peg::ref('returning')),
+            ),
+            // UPDATE … | DELETE … ORDER BY x LIMIT n of MySQL: the standard has none
+            'firstRows' => Peg::seq(
+                Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
+                Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
             ),
             'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
             // SET a[i] = x: one element of an array (the standard's; past the end the array grows)

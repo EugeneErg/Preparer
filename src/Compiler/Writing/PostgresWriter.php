@@ -24,6 +24,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Table;
 
 /**
  * PostgreSQL.
@@ -123,7 +124,7 @@ final class PostgresWriter extends Writer
         return "CAST(FLOOR(EXTRACT({$part->value} FROM $value)) AS integer)";
     }
 
-    protected function deleteFrom(string $table, string $alias): string
+    protected function deleteFrom(string $table, string $alias, bool $limited): string
     {
         return 'DELETE FROM ' . $table . ' AS ' . $alias;
     }
@@ -578,6 +579,27 @@ final class PostgresWriter extends Writer
             $parts->distinctOn !== [] => $this->selected($parts, 'DISTINCT ON (' . implode(', ', $parts->distinctOn) . ') '),
             default => parent::assemble($parts),
         };
+    }
+
+    /**
+     * No LIMIT here: the rows are found first, by a key, or by their place where none is known, and locked — so that
+     * another such change at the same time takes the next ones, not the same. In WITH they are found once: IN (SELECT …
+     * LIMIT) could be read again for each row, and take more.
+     */
+    protected function firstRows(Table $table, string $from, string $where, array $order, int $limit): string
+    {
+        $key = null;
+
+        foreach ($table->getKeys() as $names) {
+            $nullable = array_filter($names, static fn (string $n): bool => !isset($table->getColumns()[$n]) || $table->getColumns()[$n]->nullable && !$table->getColumns()[$n]->primaryKey);
+            $key ??= $nullable === [] ? array_map(fn (string $n): string => $this->spelling->quote($n), $names) : null;
+        }
+
+        // ctid is the place in one table: of a partitioned one the partition is said too
+        $key = implode(', ', $key ?? ['tableoid', 'ctid']);
+
+        return ' WHERE (' . $key . ') IN (WITH r AS' . $this->withMaterialized(true) . ' (SELECT ' . $key . ' FROM ' . $from . ($where === '' ? '' : ' WHERE ' . $where)
+            . $this->orderBy($order) . $this->limitOffset($limit, 0) . ' FOR UPDATE) SELECT ' . $key . ' FROM r)';
     }
 
     protected function excludedRow(bool $values): string
