@@ -83,11 +83,7 @@ final class DdlBuilder
         $ifNotExists = $node->get('ifNotExists') !== null;
 
         if (($as = $b->first($node, 'as', false)) !== null) {
-            $query = $b->query($b->first($as, 'query'), null);
-
-            return $query instanceof SelectQuery
-                ? new CreateTableAs($this->table($target), $query, $ifNotExists)
-                : throw $b->error($as, 'CREATE TABLE … AS takes a query; put a UNION into FROM (…).');
+            return new CreateTableAs($this->table($target), $b->asQuery($b->query($b->first($as, 'query'), null)), $ifNotExists);
         }
 
         $definition = $b->first($node, 'definition', false);
@@ -364,11 +360,7 @@ final class DdlBuilder
     {
         $b = $this->builder;
         $target = $b->first($node, 'ddlTarget');
-        $query = $b->query($b->first($node, 'query'), null);
-
-        if (!$query instanceof SelectQuery) {
-            throw $b->error($node, 'A view of a UNION: put it into FROM (…).');
-        }
+        $query = $b->asQuery($b->query($b->first($node, 'query'), null));
 
         [$name, $schema] = $this->tableName($target);
 

@@ -392,6 +392,34 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([], $this->rows((new SelectQuery())->from($users)->where($users->getString('name')->like('A__!%', '!'))->select(['name' => $users->getString('name')])));
     }
 
+    #[TestDox('UNION, INTERSECT, EXCEPT as statements and anywhere a query is; ORDER BY and LIMIT of the whole, brackets for a part')]
+    public function testUnions(): void
+    {
+        foreach ([
+            'SELECT u.name FROM users u UNION SELECT u.name FROM users u ORDER BY name DESC LIMIT 2' => [['Bob'], ['Cid']],
+            // by places, named by the first; what is written there needs no name
+            'SELECT u.id AS k, u.name AS v FROM users u WHERE u.id = 1 UNION ALL SELECT o.total * 2, CAST(o.id AS text) FROM orders o WHERE o.id = 20 ORDER BY k' => [['1', 'Ann'], ['8', '20']],
+            'SELECT u.id FROM users u INTERSECT SELECT o.user_id FROM orders o' => [['1'], ['2']],
+            'SELECT u.id FROM users u EXCEPT SELECT o.user_id FROM orders o' => [['3']],
+            '(SELECT o.id FROM orders o ORDER BY o.id DESC LIMIT 1) UNION ALL (SELECT u.id FROM users u ORDER BY u.id LIMIT 1) ORDER BY id' => [['1'], ['20']],
+            '(SELECT u.id FROM users u EXCEPT SELECT o.user_id FROM orders o) UNION SELECT u.id + 10 FROM users u WHERE u.id = 1' => [['3'], ['11']],
+            // whole rows are compared, also by the columns nobody reads outside
+            'SELECT x.user_id FROM (SELECT o.user_id, o.id FROM orders o UNION SELECT o.user_id, o.id FROM orders o) x' => [['1'], ['1'], ['1'], ['2']],
+            'SELECT COUNT(*) AS n FROM (SELECT o.user_id, o.id FROM orders o UNION SELECT o.user_id, o.id FROM orders o) x' => [['4']],
+            'SELECT o.id FROM orders o WHERE o.user_id IN (SELECT u.id FROM users u WHERE u.id = 2 UNION SELECT 5)' => [['20']],
+            'SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id UNION ALL SELECT 1 FROM orders o WHERE o.total = u.id + 1)' => [['Ann'], ['Bob'], ['Cid']],
+            'WITH t (k) AS (SELECT u.id FROM users u UNION SELECT o.total FROM orders o) SELECT k FROM t ORDER BY k DESC LIMIT 1' => [['9']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $last = (new SelectQuery(limit: 1))->from($orders)->orderBy($orders->getInteger('id'), desc: true)->select(['id' => $orders->getInteger('id')]);
+        $union = new Union(false, (new SelectQuery())->from($users)->select(['id' => $users->getInteger('id')]), $last);
+        self::assertSame([['20']], $this->rows((new SelectQuery(limit: 1))->from($union)->select($union->all())->orderBy($union->getInteger('id'), desc: true)));
+    }
+
     #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]
     public function testCorrelateRows(): void
     {

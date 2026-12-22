@@ -189,13 +189,7 @@ final class Builder
 
     private function topQuery(Node $node): SelectQuery
     {
-        $query = $this->query($node, null);
-
-        if (!$query instanceof SelectQuery) {
-            throw $this->error($node, 'A UNION is a source, not a statement: put it into FROM (…).');
-        }
-
-        return $query;
+        return $this->asQuery($this->query($node, null));
     }
 
     public function query(Node $node, ?Scope $outer): SelectQuery|Union
@@ -209,44 +203,173 @@ final class Builder
         }
     }
 
+    /** Where a query is needed and a union is given: SELECT * FROM (… UNION …). */
+    public function asQuery(SelectQuery|Union $source): SelectQuery
+    {
+        return $source instanceof SelectQuery ? $source : (new SelectQuery())->from($source)->select($source->all());
+    }
+
     private function setOf(Node $node, ?Scope $outer): SelectQuery|Union
     {
-        $selects = [$this->first($node, 'select')];
+        $parts = [$this->nodes($node)[$this->first($node, 'with', false) === null ? 0 : 1]];
         $distinct = null;
         $operator = null;
 
         foreach ($this->all($node, 'union') as $union) {
-            $selects[] = $this->first($union, 'select');
+            $parts[] = $this->nodes($union)[0];
             $all = $union->get('all') !== null;
             $op = ($token = $union->get('op')) instanceof Token ? strtoupper(trim($token->value)) : 'UNION';
             $written = $op . ($all ? ' ALL' : '');
 
             if ($operator !== null && $operator !== $op) {
                 // INTERSECT binds tighter than the others in SQL; we do not make the reader remember it.
-                throw $this->error($union, sprintf('%s and %s are mixed; put one of them into FROM (…).', $operator, $op));
+                throw $this->error($union, sprintf('%s and %s are mixed; put one of them into brackets.', $operator, $op));
             }
 
             if ($distinct !== null && $distinct === $all) {
-                throw $this->error($union, sprintf('%s and %s are mixed; write one of them.', $op, $written === $op ? $op . ' ALL' : $op));
+                throw $this->error($union, sprintf('%s and %s are mixed; write one of them, or put one into brackets.', $op, $written === $op ? $op . ' ALL' : $op));
             }
 
             $operator = $op;
             $distinct = !$all;
         }
 
-        if (count($selects) === 1) {
-            return $this->select($selects[0], $outer);
+        $tail = $this->first($node, 'tail', false);
+        $tail = $tail !== null && $tail->children !== [] ? $tail : null;
+
+        if (count($parts) === 1) {
+            if ($parts[0]->name === 'select') {
+                return $this->select($parts[0], $outer);
+            }
+
+            $inner = $this->query($this->nodes($parts[0])[0], $outer);
+
+            return $tail === null ? $inner : $this->ordered($inner, $tail, $outer);
         }
 
-        $parts = array_map(fn (Node $s): SelectQuery => $this->select($s, $outer), $selects);
+        $queries = [];
+        $last = count($parts) - 1;
 
+        foreach ($parts as $i => $part) {
+            if ($part->name === 'part') {
+                $queries[] = $this->asQuery($this->query($this->nodes($part)[0], $outer));
+                continue;
+            }
+
+            $own = $this->first($part, 'order', false) !== null || $part->get('limit') !== null || $part->get('offset') !== null;
+
+            if ($this->first($part, 'lock', false) !== null) {
+                throw $this->error($part, sprintf('Rows of %s are not locked: FOR … is of one SELECT.', $operator));
+            }
+
+            if ($own && $i !== $last) {
+                throw $this->error($part, sprintf('ORDER BY and LIMIT stand after the last SELECT and are of the whole %s; for one part put it into brackets: (SELECT … LIMIT 1).', $operator));
+            }
+
+            // after the last SELECT they are of the whole, as the standard says
+            $tail = $own ? $part : $tail;
+            $unordered = $i === $last;
+
+            if ($i === 0) {
+                $queries[] = $this->select($part, $outer, unordered: $unordered);
+                continue;
+            }
+
+            // named by the first part, whatever is written: no name is asked for
+            $items = [];
+            $query = $this->select($part, $outer, $items, $unordered);
+            $names = array_map('strval', array_keys($queries[0]->getSelect()));
+            $values = array_map(static fn (array $item): AbstractType => $item[0], $items ?? []);
+            $select = [];
+
+            foreach ($values as $n => $value) {
+                $select[$names[$n] ?? 'c' . $n] = $value; // one too many: aligned() says so
+            }
+
+            $queries[] = $query->select($select);
+        }
+
+        $queries = $this->aligned($queries, $parts);
         $distinct = (bool) $distinct;
-
-        return match ($operator) {
-            'INTERSECT' => Union::intersect($distinct, ...$parts),
-            'EXCEPT' => Union::except($distinct, ...$parts),
-            default => new Union($distinct, ...$parts),
+        $union = match ($operator) {
+            'INTERSECT' => Union::intersect($distinct, ...$queries),
+            'EXCEPT' => Union::except($distinct, ...$queries),
+            default => new Union($distinct, ...$queries),
         };
+
+        return $tail === null ? $union : $this->ordered($union, $tail, $outer);
+    }
+
+    /**
+     * The columns of a set of queries go by their places and are named by the first, as the standard has it: a part
+     * whose names differ is read through a query that names them so.
+     *
+     * @param non-empty-list<SelectQuery> $queries
+     * @param non-empty-list<Node> $parts
+     * @return non-empty-list<SelectQuery>
+     */
+    private function aligned(array $queries, array $parts): array
+    {
+        $names = array_keys($queries[0]->getSelect());
+
+        foreach ($queries as $i => $query) {
+            $select = $query->getSelect();
+
+            if (count($select) !== count($names)) {
+                throw $this->error($parts[$i], sprintf(
+                    'The parts select the same number of columns: %d here, %d in the first. What a part lacks is written NULL.',
+                    count($select),
+                    count($names),
+                ));
+            }
+
+            if (array_keys($select) !== $names) {
+                $queries[$i] = $query->renamed(array_map('strval', $names));
+            }
+        }
+
+        return $queries;
+    }
+
+    /** ORDER BY and LIMIT of a whole union, or of a query in brackets: a query over it. */
+    private function ordered(SelectQuery|Union $source, Node $tail, ?Scope $outer): SelectQuery
+    {
+        $this->paging($tail);
+        $query = $this->empty($tail)->from($source);
+        $all = $source instanceof Union ? $source->all() : $source->getSelect();
+        $query->select($all);
+        $scope = new Scope($query, $outer);
+        $scope->add($source, null);
+
+        foreach ($all as $name => $value) {
+            $scope->selected[strtolower((string) $name)] = $value->expression;
+            $scope->list[] = $value->expression;
+        }
+
+        $this->orderBy($tail, $query, $scope);
+
+        return $query;
+    }
+
+    private function empty(Node $node, bool $unordered = false): SelectQuery
+    {
+        return new SelectQuery(
+            $node->get('distinct') !== null,
+            !$unordered && ($limit = $node->get('limit')) instanceof Token ? (int) $limit->value : null,
+            !$unordered && ($offset = $node->get('offset')) instanceof Token ? (int) $offset->value : 0,
+        );
+    }
+
+    private function orderBy(Node $node, SelectQuery $query, Scope $scope): void
+    {
+        foreach ($this->all($this->first($node, 'order', false), 'orderItem') as $order) {
+            $direction = $order->get('direction');
+            $query->orderBy(
+                AbstractType::of($this->byName($this->nodes($order)[0], $scope, true)),
+                $direction instanceof Token && strtolower($direction->value) === 'desc',
+                $this->nulls($order),
+            );
+        }
     }
 
     /** NULLS FIRST / NULLS LAST of an order item; null when not said. */
@@ -285,15 +408,12 @@ final class Builder
     /**
      * @param list<array{AbstractType, ?string}>|null $items receives the select list instead of select() (INSERT … SELECT)
      * @param-out list<array{AbstractType, ?string}>|null $items
+     * @param bool $unordered its ORDER BY and LIMIT are of the union it ends
      */
-    private function select(Node $node, ?Scope $outer, ?array &$items = null): SelectQuery
+    private function select(Node $node, ?Scope $outer, ?array &$items = null, bool $unordered = false): SelectQuery
     {
         $this->paging($node);
-        $query = new SelectQuery(
-            $node->get('distinct') !== null,
-            ($limit = $node->get('limit')) instanceof Token ? (int) $limit->value : null,
-            ($offset = $node->get('offset')) instanceof Token ? (int) $offset->value : 0,
-        );
+        $query = $this->empty($node, $unordered);
         $scope = new Scope($query, $outer);
         $exists = $node === $this->existsSelect;
 
@@ -349,13 +469,8 @@ final class Builder
             $scope->reading = false;
         }
 
-        foreach ($this->all($this->first($node, 'order', false), 'orderItem') as $order) {
-            $direction = $order->get('direction');
-            $query->orderBy(
-                AbstractType::of($this->byName($this->nodes($order)[0], $scope, true)),
-                $direction instanceof Token && strtolower($direction->value) === 'desc',
-                $this->nulls($order),
-            );
+        if (!$unordered) {
+            $this->orderBy($node, $query, $scope);
         }
 
         if (($lock = $this->first($node, 'lock', false)) !== null) {
@@ -417,7 +532,7 @@ final class Builder
                 $source instanceof SelectQuery => array_keys($source->getSelect()),
                 $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
                 $source instanceof Values => $source->columns,
-                $source instanceof Union => array_keys(array_merge(...array_map(static fn (SelectQuery $p): array => $p->getSelect(), $source->parts))),
+                $source instanceof Union => array_keys($source->all()),
                 $source instanceof Unnest => $source->names,
                 default => [],
             };
@@ -590,9 +705,9 @@ final class Builder
             ? null
             : array_map(fn (Token $t): string => $this->unquote($t->value), $this->tokens($list, 'name'));
         $body = $this->first($cte, 'query');
-        $parts = [$this->first($body, 'select'), ...array_map(fn (Node $u): Node => $this->first($u, 'select'), $this->all($body, 'union'))];
+        $parts = [$this->nodes($body)[$this->first($body, 'with', false) === null ? 0 : 1], ...array_map(fn (Node $u): Node => $this->nodes($u)[0], $this->all($body, 'union'))];
 
-        if ($entry->recursive && count($parts) === 2 && $this->mentions($parts[1], $key)) {
+        if ($entry->recursive && count($parts) === 2 && $parts[0]->name === 'select' && $parts[1]->name === 'select' && $this->mentions($parts[1], $key)) {
             $union = $this->all($body, 'union')[0];
             $op = ($token = $union->get('op')) instanceof Token ? strtoupper(trim($token->value)) : 'UNION';
 
@@ -619,33 +734,22 @@ final class Builder
             );
         }
 
-        if (count($parts) === 1) {
+        if (count($parts) === 1 && $parts[0]->name === 'select' && $this->first($body, 'with', false) === null) {
             return $this->named($parts[0], $columns);
         }
 
         // A union in WITH: read through a query over it, so that it can be read again.
-        $union = $this->setOf($body, null);
-        $names = [];
+        $query = $this->asQuery($this->query($body, null));
 
-        foreach ($union instanceof Union ? $union->parts : [$union] as $part) {
-            foreach (array_keys($part->getSelect()) as $name) {
-                $names[(string) $name] = true;
-            }
+        if ($columns === null) {
+            return $query;
         }
 
-        $names = array_keys($names);
-
-        if ($columns !== null && count($columns) !== count($names)) {
-            throw $this->error($cte, sprintf('%d column names for %d columns.', count($columns), count($names)));
+        if (count($columns) !== count($query->getSelect())) {
+            throw $this->error($cte, sprintf('%d column names for %d columns.', count($columns), count($query->getSelect())));
         }
 
-        $select = [];
-
-        foreach ($names as $i => $name) {
-            $select[$columns[$i] ?? $name] = AbstractType::of(new Field($union, $name, SqlType::Unknown));
-        }
-
-        return (new SelectQuery())->from($union)->select($select);
+        return $query->renamed($columns);
     }
 
     /** @param list<string>|null $names the columns, in the order of the select list; null — as written */
@@ -677,6 +781,14 @@ final class Builder
         }
 
         return false;
+    }
+
+    /** The one SELECT of a query that is nothing more; null for WITH, a union, brackets. */
+    private function simple(Node $query): ?Node
+    {
+        $nodes = $this->nodes($query);
+
+        return $nodes[0]->name === 'select' && $this->all($query, 'union') === [] ? $nodes[0] : null;
     }
 
     private function insert(Node $node): InsertQuery
@@ -716,14 +828,17 @@ final class Builder
             }
         } else {
             $queryNode = $this->first($node, 'query');
+            $source = $this->simple($queryNode);
 
-            if ($this->all($queryNode, 'union') !== []) {
-                throw $this->error($queryNode, 'INSERT … SELECT … UNION is not supported yet.');
+            if ($source !== null) {
+                $items = [];
+                $source = $this->select($source, null, $items);
+                $expressions = array_map(static fn (array $item): AbstractType => $item[0], $items ?? []);
+            } else {
+                $read = $this->asQuery($this->query($queryNode, null));
+                $expressions = array_values($read->getSelect());
+                $source = (new SelectQuery())->from($read);
             }
-
-            $items = [];
-            $source = $this->select($this->first($queryNode, 'select'), null, $items);
-            $expressions = array_map(static fn (array $item): AbstractType => $item[0], $items ?? []);
 
             if (count($columns) !== count($expressions)) {
                 throw $this->error($node, sprintf('%d columns, %d values.', count($columns), count($expressions)));
@@ -1422,12 +1537,9 @@ final class Builder
         $query = $this->first($node, 'query', false);
 
         if ($query !== null) {
-            $this->namelessSelect = $this->first($query, 'select');
-            $subquery = $this->query($query, $scope);
+            $this->namelessSelect = $this->nodes($query)[0];
 
-            return $subquery instanceof SelectQuery
-                ? new InQuery($left, $subquery)
-                : throw $this->error($node, 'IN of a UNION is not supported.');
+            return new InQuery($left, $this->asQuery($this->query($query, $scope)));
         }
 
         // x IN o.user_id: some of the rows has it. Written by us, so NULL is no trap of NOT IN: it is no match
@@ -2663,7 +2775,8 @@ final class Builder
 
         $written = $this->first($first, 'query');
         $before = $this->existsSelect;
-        $this->existsSelect = $this->first($written, 'select');
+        $this->existsSelect = $this->simple($written);
+        $this->namelessSelect = $this->nodes($written)[0];
 
         try {
             $query = $this->query($written, $scope);
@@ -2671,7 +2784,7 @@ final class Builder
             $this->existsSelect = $before;
         }
 
-        return $query instanceof SelectQuery ? new Exists($query) : throw $this->error($node, 'EXISTS of a UNION is not supported.');
+        return new Exists($this->asQuery($query));
     }
 
     /** o.count(), o.sum(o.total), o.some(…): of the rows attached by CORRELATE, or of a subquery named so. */
@@ -2852,12 +2965,8 @@ final class Builder
     private function subqueryValue(Node $node, Scope $scope): Expression
     {
         $written = $this->nodes($node)[0];
-        $this->namelessSelect = $this->first($written, 'select');
-        $query = $this->query($written, $scope);
-
-        if (!$query instanceof SelectQuery) {
-            throw $this->error($node, 'A UNION is a source, not a value: put it into FROM (…).');
-        }
+        $this->namelessSelect = $this->nodes($written)[0];
+        $query = $this->asQuery($this->query($written, $scope));
 
         try {
             return $query->value()->expression;
@@ -2937,7 +3046,8 @@ final class Builder
         return match (true) {
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
             $object instanceof Unnest => ($object->column($name) ?? throw $this->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
-            $object instanceof Values, $object instanceof Union => new Field($object, $name, SqlType::Unknown),
+            $object instanceof Union => ($object->all()[$name] ?? throw $this->error($node, sprintf('The union selects no "%s".', $name)))->expression,
+            $object instanceof Values => new Field($object, $name, SqlType::Unknown),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
             // A second reading of a query (WITH read twice): its own column, not the first reading's sources.
             $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() => new Field(
@@ -2980,16 +3090,11 @@ final class Builder
             return $selected;
         }
 
-        $tables = array_values(array_filter(
-            $scope->sources,
-            static fn (Source $s): bool => $s instanceof Table || $s instanceof Values || $s instanceof View || $s instanceof Recursive,
-        ));
-
-        if (count($tables) !== 1 || count($scope->sources) !== 1) {
+        if (count($scope->sources) !== 1) {
             throw $this->error($node, sprintf('Column "%s" is ambiguous here: write source.%1$s.', $names[0]));
         }
 
-        return $this->property($tables[0], $names[0], $node);
+        return $this->property($scope->sources[0], $names[0], $node);
     }
 
     /** A :name given in the bindings, for AccessBuilder (passwords); marks it used. */

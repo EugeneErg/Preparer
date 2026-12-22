@@ -297,6 +297,25 @@ final class SelectQuery implements Source, Statement
         return AbstractType::of(new \EugeneErg\Preparer\Expression\ValueQuery($this));
     }
 
+    /**
+     * This query with its columns named otherwise, by their places.
+     *
+     * @internal
+     * @param list<string> $names
+     */
+    public function renamed(array $names): self
+    {
+        $this->assertOwn();
+        $values = array_values($this->select);
+        $this->select = [];
+
+        foreach ($names as $i => $name) {
+            $this->select[$name] = $values[$i];
+        }
+
+        return $this;
+    }
+
     /** EXISTS (this query): use it in where() of another query instead of putting this one into from(). */
     public function exists(): BooleanType
     {

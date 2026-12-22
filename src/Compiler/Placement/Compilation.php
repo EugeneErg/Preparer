@@ -1052,6 +1052,13 @@ final class Compilation
         $source = $node->source;
 
         if ($source instanceof Union) {
+            // UNION compares whole rows: also by the columns nobody reads outside
+            foreach ($source->distinct && $source->getOperator() === SetOperator::Union ? $source->all() : [] as $name => $value) {
+                if (array_filter($source->parts, static fn (SelectQuery $part): bool => !isset($part->getSelect()[$name])) === []) {
+                    $node->unionColumns[$name] = $value->expression->sqlType();
+                }
+            }
+
             foreach ($source->parts as $part) {
                 $node->children[] = $child = $this->register(new Node($part, $node, $this->nextAlias()), $scope);
                 $this->buildChildren($child, $scope);
@@ -2627,6 +2634,14 @@ final class Compilation
         return $columns;
     }
 
+    /** A part with an order or a limit of its own is in brackets: without them it would be the whole's. */
+    private static function part(Node $part, string $sql): string
+    {
+        $query = $part->query();
+
+        return $query->limit !== null || $query->offset !== 0 || $query->getOrderBy() !== [] ? '(' . $sql . ')' : $sql;
+    }
+
     private function renderSource(Node $node): string
     {
         $source = $node->source;
@@ -2653,7 +2668,7 @@ final class Compilation
             $source instanceof Union && $source->getOperator() !== SetOperator::Union => '(' . $this->renderCompared($node, $source) . ')' . $alias,
             $source instanceof Union => '(' . implode(
                 $source->distinct ? ' UNION ' : ' UNION ALL ',
-                array_map($this->renderQuery(...), $node->children),
+                array_map(fn (Node $part): string => self::part($part, $this->renderQuery($part)), $node->children),
             ) . ')' . $alias,
             $source instanceof SelectQuery && $node->sharedWith !== null => $this->dialect->quote($this->withEntry(
                 spl_object_id($node->sharedWith),
@@ -2679,10 +2694,10 @@ final class Compilation
 
         foreach ($node->children as $part) {
             $select = $part->query()->getSelect();
-            $parts[] = $this->renderQuery($part, array_map(
+            $parts[] = self::part($part, $this->renderQuery($part, array_map(
                 fn (string $c): string => $this->ref($part, $select[$c]->expression) . ' AS ' . $this->dialect->quote($c),
                 $columns,
-            ));
+            )));
         }
 
         $operator = $union->getOperator();

@@ -61,6 +61,12 @@ final readonly class ArrayOf
             return null;
         }
 
+        if ($expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Union) {
+            $first = $expression->source->first($expression->name);
+
+            return $first === null ? null : self::of($first);
+        }
+
         return match (true) {
             $expression instanceof ArrayValue, $expression instanceof ArrayCall, $expression instanceof ArrayQuery, $expression instanceof \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg => $expression->of,
             $expression instanceof Field && $expression->source instanceof Table
