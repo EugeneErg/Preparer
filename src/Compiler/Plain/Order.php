@@ -13,7 +13,8 @@ use EugeneErg\Preparer\Enum\Nulls;
  */
 final readonly class Order
 {
-    public function __construct(public Value $value, public bool $descending = false, public Nulls $nulls = Nulls::Last)
+    /** @param bool $lacking the value may be missing with its row, whatever it is: after an outer join, outside a grouping set */
+    public function __construct(public Value $value, public bool $descending = false, public Nulls $nulls = Nulls::Last, public bool $lacking = false)
     {
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Database\Connection;
@@ -363,6 +364,64 @@ abstract class QueriesResultsTestCase extends TestCase
 
         self::assertSame([['id' => 20], ['id' => 22]], $this->db()->transaction(static fn (Connection $db): array => $db->fetchAll($queue)));
         self::assertFalse($this->db()->inTransaction());
+    }
+
+    #[TestDox('FULL JOIN, native or made of two readings; NULLs after an outer join go where they are asked')]
+    public function testFullJoin(): void
+    {
+        $rows = fn (SelectQuery $query): array => array_map(static fn (array $row): array => array_values($row), $this->db()->fetchAll($query));
+        $staff = self::staff();
+        $other = self::staff();
+
+        self::assertSame(
+            [['Boss', 'Dev'], ['Boss', 'Ops'], ['Dev', 'Jr'], ['Jr', null], ['Ops', 'QA'], ['QA', null], [null, 'Boss']],
+            $rows(Sql::select("SELECT a.name, b.name AS other FROM $staff a FULL JOIN $other b ON b.boss_id = a.id ORDER BY a.name, b.name")),
+        );
+        // the primary key is never NULL, but its row may be missing
+        self::assertSame([[null, 1], [1, 2], [1, 4]], $rows(Sql::select("SELECT a.id, b.id AS other FROM $staff a FULL JOIN $other b ON b.boss_id = a.id ORDER BY a.id NULLS FIRST, b.id FETCH FIRST 3 ROWS ONLY")));
+        self::assertSame([['Boss', 2], ['QA', null]], $rows(Sql::select("SELECT a.name, b.id FROM $staff a LEFT JOIN $other b ON b.boss_id = a.id WHERE a.name IN ('Boss', 'QA') AND (b.id IS NULL OR b.id = 2) ORDER BY b.id")));
+        // grouped, joined further, and inside a condition
+        self::assertSame([['a', 4], ['b', 2], [null, 1]], $rows(Sql::select("SELECT a.team, COUNT(*) AS n FROM $staff a FULL JOIN $other b ON b.boss_id = a.id GROUP BY a.team ORDER BY a.team")));
+        self::assertSame(
+            [['Boss', null, null], ['Dev', 'Boss', null], ['Jr', 'Dev', 'Boss']],
+            $rows(Sql::select("SELECT b.name, a.name AS boss, c.name AS top FROM $staff a FULL JOIN $other b ON b.boss_id = a.id LEFT JOIN q_staff c ON c.id = a.boss_id WHERE b.team = 'a' ORDER BY b.id")),
+        );
+        self::assertSame([[1]], $rows(Sql::select("SELECT s.id FROM q_staff s WHERE EXISTS (FROM q_staff a FULL JOIN q_staff b ON b.boss_id = a.id WHERE a.id IS NULL AND b.id = s.id)")));
+        // two of them: one is on the left of the other
+        self::assertSame([[8]], $rows(Sql::select("SELECT COUNT(*) AS n FROM q_staff a FULL JOIN q_staff b ON b.boss_id = a.id FULL JOIN q_staff c ON c.id = b.id AND c.name <> 'Jr'")));
+        self::assertSame([[1], [2], [3], [4], [5], [null]], $rows(Sql::select("SELECT s.id FROM $staff s GROUP BY ROLLUP (s.id) ORDER BY s.id")));
+    }
+
+    #[TestDox('FULL JOIN: an enum and a set come out of it as they were')]
+    public function testFullJoinTypes(): void
+    {
+        $table = static fn (string $name): Table => new Table($name, columns: [
+            'id' => Column::integer()->primaryKey(),
+            'size' => Column::enum(['small', 'big', 'huge']),
+            'tags' => Column::set(['x', 'y', 'z']),
+        ]);
+        [$a, $b] = [$table('q_full_a'), $table('q_full_b')];
+
+        foreach ([$a, $b] as $t) {
+            $this->db()->execute(new DropTable([$t], ifExists: true));
+            $this->db()->execute(new CreateTable($t));
+        }
+
+        foreach ([[$a, 1, 'huge'], [$a, 2, 'big'], [$b, 2, 'huge'], [$b, 3, 'big'], [$b, 4, 'small']] as [$t, $id, $size]) {
+            $this->db()->execute((new InsertQuery($t))->set(['id' => $id, 'size' => $size, 'tags' => ['x', 'z']]));
+        }
+
+        self::assertSame([
+            ['id' => null, 'left' => null, 'right' => 'small', 'tags' => ['x', 'z']],
+            ['id' => null, 'left' => null, 'right' => 'big', 'tags' => ['x', 'z']],
+            ['id' => 2, 'left' => 'big', 'right' => 'huge', 'tags' => ['x', 'z']],
+            ['id' => 1, 'left' => 'huge', 'right' => null, 'tags' => null],
+        ], $this->db()->fetchAll((new SelectQuery())->from($a)->from($b, $b->id->equals($a->id), JoinType::Full)
+            ->select(['id' => $a->id, 'left' => $a->size, 'right' => $b->size, 'tags' => $b->tags])->orderBy($b->size)));
+
+        foreach ([$a, $b] as $t) {
+            $this->db()->execute(new DropTable([$t]));
+        }
     }
 
     private function db(): Connection

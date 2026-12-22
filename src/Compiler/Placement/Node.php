@@ -126,6 +126,13 @@ final class Node
         return false;
     }
 
+    /** Joined so that a row of its parent may have none of its rows. */
+    public function mayLack(): bool
+    {
+        return in_array($this->joinType, [JoinType::Left, JoinType::Full, JoinType::Correlate], true)
+            || array_filter($this->parent === null ? [] : $this->parent->children, fn (Node $n): bool => $n !== $this && in_array($n->joinType, [JoinType::Right, JoinType::Full], true)) !== [];
+    }
+
     /** The original node of this subtree (itself, unless it is a compiler-made copy). */
     public function original(): self
     {

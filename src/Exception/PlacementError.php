@@ -37,7 +37,7 @@ enum PlacementError: string
             self::LateralNotSupported => 'LATERAL is needed here, but the dialect (or RIGHT/FULL JOIN) does not allow it; rewrite the query.',
             self::NoSuchUnionColumn => 'No part of the union selects this column.',
             self::AutoColumnInDistinctUnion => 'Select the column in the union parts explicitly, or use UNION ALL.',
-            self::JoinTypeNotSupported => 'No such join here: MySQL has no FULL JOIN; UPDATE/DELETE take only Inner (filter) and Correlate (value) sources.',
+            self::JoinTypeNotSupported => 'No such join here: UPDATE/DELETE take only Inner (filter) and Correlate (value) sources.',
             self::ValueFromFilter => 'A subquery used in exists() only answers yes/no; put it into from() to take values from it.',
             self::ReturningNotSupported => 'RETURNING exists only in PostgreSQL.',
             self::FeatureNotSupported => 'The dialect cannot do this, and it cannot be emulated without changing what it means.',

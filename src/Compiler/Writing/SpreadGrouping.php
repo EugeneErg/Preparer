@@ -43,75 +43,31 @@ final class SpreadGrouping
 
         $place = new Plain\Place('gs1');
         $this->set = new Plain\Column(new \EugeneErg\Preparer\Expression\Literal(1), $place, 'k');
+        $rewriting = new Rewriting(fn (Plain\Value $v): ?Plain\Value => $this->inItsSets($v));
         $result = clone $s;
         $result->grouping = null;
-        $result->list = array_map(fn (Plain\Value $v): Plain\Value => $this->value($v), $s->list);
-        $result->groupBy = [$this->set, ...$this->all($s->groupBy)];
-        $result->having = $this->all($s->having);
-        $result->orderBy = $this->orders($s->orderBy);
+        $result->list = $rewriting->named($s->list);
+        $result->groupBy = [$this->set, ...$rewriting->all($s->groupBy)];
+        $result->having = $rewriting->all($s->having);
+        $result->orderBy = $rewriting->orders($s->orderBy);
         $result->from[] = new Plain\Join($place, new Plain\Numbers(count($sets)), JoinType::Inner);
 
         return $result;
     }
 
-    private function value(Plain\Value $v): Plain\Value
+    private function inItsSets(Plain\Value $v): ?Plain\Value
     {
+        if ($v instanceof Plain\Aggregated) {
+            return $v; // it reads the rows as they are
+        }
+
         if ($v instanceof Plain\Applied && $v->call instanceof Call && $v->call->fn === Func::Grouping) {
             return new Plain\InSets($v->of, $this->set, $this->lacking[(string) ($v->arguments[0] ?? null)?->of->identity()][1] ?? [], null);
         }
 
         [$same, $lacking] = $this->lacking[(string) $v->of->identity()] ?? [null, []];
 
-        if ($lacking !== [] && $same == $v) {
-            return new Plain\InSets($v->of, $this->set, $lacking, $v);
-        }
-
-
-        return match (true) { // an aggregate reads the rows as they are
-            $v instanceof Plain\Applied => new Plain\Applied($v->call, $this->all($v->arguments)),
-            $v instanceof Plain\ZeroIfNull => new Plain\ZeroIfNull($this->value($v->value)),
-            $v instanceof Plain\Windowed => new Plain\Windowed($v->function, $this->all($v->arguments), $v->default === null ? null : $this->value($v->default), $this->all($v->partition), $this->orders($v->order)),
-            $v instanceof Plain\Nested => new Plain\Nested($v->of, $this->inside($v->select), $v->value === null ? null : $this->value($v->value)),
-            default => $v,
-        };
-    }
-
-    /**
-     * @param list<Plain\Value> $values
-     *
-     * @return list<Plain\Value>
-     */
-    private function all(array $values): array
-    {
-        return array_map(fn (Plain\Value $v): Plain\Value => $this->value($v), $values);
-    }
-
-    /**
-     * @param list<Plain\Order> $orders
-     *
-     * @return list<Plain\Order>
-     */
-    private function orders(array $orders): array
-    {
-        return array_map(fn (Plain\Order $o): Plain\Order => new Plain\Order($this->value($o->value), $o->descending, $o->nulls), $orders);
-    }
-
-    /** A subquery that reads the grouped values: as they are in this set. */
-    private function inside(Plain\Select $s): Plain\Select
-    {
-        $result = clone $s;
-        $result->list = array_map(fn (Plain\Value $v): Plain\Value => $this->value($v), $s->list);
-        [$result->where, $result->groupBy, $result->having] = [$this->all($s->where), $this->all($s->groupBy), $this->all($s->having)];
-        [$result->orderBy, $result->distinctOn, $result->first] = [$this->orders($s->orderBy), $this->all($s->distinctOn), $this->orders($s->first)];
-        $result->from = array_map(fn (Plain\Join $j): Plain\Join => new Plain\Join(
-            $j->place,
-            $j->source instanceof Plain\Select ? $this->inside($j->source) : $j->source,
-            $j->type,
-            $j->lateral,
-            $this->all($j->on),
-        ), $s->from);
-
-        return $result;
+        return $lacking !== [] && $same == $v ? new Plain\InSets($v->of, $this->set, $lacking, $v) : null;
     }
 
     /**

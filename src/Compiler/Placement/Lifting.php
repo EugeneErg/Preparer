@@ -112,7 +112,7 @@ final class Lifting
 
         $union->unionKey = true;
 
-        return new Plain\OfPart($field, $column, $field->part);
+        return new Plain\OfPart($field, $column, new Plain\Column($field, $union->place, 'k'), $field->part);
     }
 
     /** A query grouped for its parent, whose own select list and order are of single rows: it gives only what is asked of it. */

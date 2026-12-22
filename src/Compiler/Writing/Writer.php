@@ -233,7 +233,7 @@ abstract class Writer
         return implode(', ', array_map(fn (string $name): string => $this->spelling->quote($name), $names));
     }
 
-    private function alias(): string
+    protected function alias(): string
     {
         return 't' . ++$this->aliases;
     }
@@ -243,10 +243,7 @@ abstract class Writer
     /** @param Plain\Union|null $union it is part number $part of */
     private function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0): string
     {
-        if ($s->grouping !== null && !$this->writesGrouping($s->grouping[0], $s->keys !== [])) {
-            $s = (new SpreadGrouping())->spread($s);
-        }
-
+        $s = $this->adapted($s);
         $list = $s->bare ? array_map(fn (Plain\Value $v): string => $this->value($v), array_values($s->list)) : [];
         $positions = [];
 
@@ -270,7 +267,9 @@ abstract class Writer
 
         $group = array_map(fn (Plain\Value $v): string => (string) ($positions[(string) $v->of->identity()][0] ?? $this->value($v)), $s->groupBy);
         $keys = array_map(fn (Plain\Value $v): string => $this->value($v), $s->keys);
-        $key = fn (Plain\Order $o): SortKey => $this->key($o, $positions, $s->grouped, $s->distinct);
+        $sets = $s->grouping === null ? [] : array_filter($s->groupBy, static fn (Plain\Value $v): bool => !self::hasConstant($v));
+        $inSets = array_fill_keys(array_map(static fn (Plain\Value $v): string => (string) $v->of->identity(), $sets), true);
+        $key = fn (Plain\Order $o): SortKey => $this->key($o, $positions, $s->grouped, $s->distinct, isset($inSets[(string) $o->value->of->identity()]));
 
         $from = implode('', array_map(fn (Plain\Join $j, int $i): string => $this->join($j, $i), $s->from, array_keys($s->from)));
         $where = $this->allOf($s->where);
@@ -390,12 +389,13 @@ abstract class Writer
     // ---------------------------------------------------------------- ORDER BY
 
     /** @param array<string, array{int, string}> $positions values of the select list to be named by their number */
-    private function key(Plain\Order $order, array $positions = [], bool $grouped = false, bool $distinct = false): SortKey
+    private function key(Plain\Order $order, array $positions = [], bool $grouped = false, bool $distinct = false, bool $inSets = false): SortKey
     {
         $of = $order->value->of;
         $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
         // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
-        $nullable = !($column !== null && !$column->nullable) && !($of instanceof Literal && $of->value !== null) && !$of instanceof F\Random && !$of instanceof A\Count;
+        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Random || $of instanceof A\Count;
+        $nullable = !$known || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
         $plain = in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
         $position = $plain ? $positions[(string) $of->identity()] ?? null : null;
 
@@ -406,7 +406,8 @@ abstract class Writer
             $nullable,
             $position[0] ?? null,
             $position !== null && $distinct ? $this->spelling->quote($position[1]) : null,
-            $plain && $grouped && $of instanceof F\FunctionCall && !self::has($order->value, static fn (Plain\Value $v): bool => $v instanceof Plain\Aggregated || $v instanceof Plain\Nested),
+            $plain && $grouped && ($of instanceof F\FunctionCall || $order->value instanceof Plain\InSets) && !self::has($order->value, static fn (Plain\Value $v): bool => $v instanceof Plain\Aggregated || $v instanceof Plain\Nested),
+            $inSets,
         );
     }
 
@@ -419,7 +420,7 @@ abstract class Writer
         $this->longConcat = $this->longConcat || $of !== null && $type?->element?->kind !== TypeKind::Enum; // a key made of every element
 
         return match (true) {
-            $type !== null && $type->kind === TypeKind::Enum => $this->enumSort($sql, $type->values),
+            $type !== null && $type->kind === TypeKind::Enum => $this->enumSort($sql, $type->values, $value instanceof Plain\Column && $value->text),
             // an array of enums: by the positions of its elements in the list, as an enum sorts
             $type !== null && $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Enum => $this->arraySort(
                 $this->enumPositions($sql, $type->element->values),
@@ -479,7 +480,8 @@ abstract class Writer
             $v instanceof Plain\Nested => $this->nested($v),
             $v instanceof Plain\ZeroIfNull => 'COALESCE(' . $this->value($v->value) . ', 0)',
             $v instanceof Plain\Typed => 'CAST(' . $this->value($v->value) . ' AS ' . $this->castType($v->of->sqlType()) . ')',
-            $v instanceof Plain\OfPart => sprintf('CASE WHEN %s.%s = %d THEN %s END', $this->place($v->column->place), $this->spelling->quote('k'), $v->part, $this->column($v->column)),
+            $v instanceof Plain\OfPart => sprintf('CASE WHEN %s = %d THEN %s END', $this->column($v->key), $v->part, $this->column($v->column)),
+            $v instanceof Plain\Nothing => 'NULL',
             $v instanceof Plain\InSets => $this->inSets($v),
             default => throw new LogicException('No writing for ' . $v::class),
         };
@@ -847,10 +849,10 @@ abstract class Writer
         return implode(', ', [...$keys, $mode === 'GROUPING SETS' ? $mode . ' (' . implode(', ', $list) . ')' : $mode . ' ' . $list[0]]);
     }
 
-    /** Whether grouping() writes it; the compiler repeats the rows for each set otherwise. */
-    protected function writesGrouping(string $mode, bool $withKeys): bool
+    /** What the database lacks in the query, said in other queries: an ordinary query → an ordinary query. */
+    protected function adapted(Plain\Select $select): Plain\Select
     {
-        return true;
+        return $select;
     }
 
     /** @param list<string> $of quoted aliases */
@@ -1023,7 +1025,7 @@ abstract class Writer
      *
      * @param list<string> $values
      */
-    abstract protected function enumSort(string $value, array $values): string;
+    abstract protected function enumSort(string $value, array $values, bool $text): string;
 
     /** A column read where this database keeps it in another form: bit(n) as a number, money as numeric. */
     abstract protected function readColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;

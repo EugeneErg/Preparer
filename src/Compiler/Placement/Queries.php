@@ -42,6 +42,7 @@ final class Queries
         $query = $q->query();
         $plain = new Plain\Select();
         $plain->bare = $bare;
+        $plain->differs = Repeat::differs($query);
         $plain->grouped = Walk::aggregates($query) || $q->groupedForParent;
 
         // 1. select
@@ -126,7 +127,7 @@ final class Queries
         // 5. having, order by
         array_push($plain->having, ...$this->unwinding->values->all($q, $values($query->getHaving())));
         // grouped by its keys, its rows have no order of their own
-        $plain->orderBy = $this->unwinding->lifting->onlyAsked($q) ? [] : $this->unwinding->values->orders($q, $query->getOrderBy());
+        $plain->orderBy = $this->unwinding->lifting->onlyAsked($q) ? [] : $this->unwinding->values->orders($q, $query->getOrderBy(), $grouping !== null);
         $plain->distinctOn = $this->unwinding->values->all($q, $values($query->getDistinctOn()));
         $plain->first = $query->getDistinctOn() === [] ? [] : $this->unwinding->values->orders($q, $query->orderOfFirst());
         [$plain->distinct, $plain->limit, $plain->offset] = [$query->distinct, $query->limit, $query->offset];
