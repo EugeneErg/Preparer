@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Type\ArrayType;
+use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\JsonType;
 use LogicException;
 
@@ -45,6 +46,15 @@ final class Cast
                     $value instanceof Field ? '"' . $value->name . '", a column of unknown type,' : 'A value of unknown type',
                     self::name($to),
                 )),
+            };
+        }
+
+        // a point of a plane and a figure of the standard (docs/geometry.md)
+        if ($type === SqlType::Point || $type === SqlType::Geometry) {
+            return match (true) {
+                !$from->isFigure(), $type === SqlType::Point && !in_array($from, [SqlType::Point, SqlType::Geometry], true) => throw self::none($from, $to),
+                $type === SqlType::Point => GeometryType::toPoint($value),
+                default => GeometryType::asFigure($value),
             };
         }
 
@@ -127,14 +137,17 @@ final class Cast
             TypeKind::DateTime => $to->timeZone
                 ? throw new LogicException('A conversion makes a date and time without a zone: Column::timestamp(). A moment needs to know whose clock it was.')
                 : $type . ($to->fraction === null || $to->fraction === 6 ? '' : ':' . $to->fraction),
-            TypeKind::Boolean, TypeKind::Json, TypeKind::Inet, TypeKind::Array => $type,
+            TypeKind::Geometry => $to->shape !== null || $to->srid !== null || $to->dimension !== \EugeneErg\Preparer\Enum\Dimension::Any
+                ? throw new LogicException('A figure is converted to Column::geometry() or Column::point(); its dimension is said by $table->column(…) (docs/geometry.md).')
+                : $type,
+            TypeKind::Point, TypeKind::Boolean, TypeKind::Json, TypeKind::Inet, TypeKind::Array => $type,
             default => throw self::unsupported($to),
         };
     }
 
     private static function unsupported(ColumnType $to): LogicException
     {
-        return new LogicException(sprintf('Nothing is converted to %s: to() makes numbers, text, booleans, dates, JSON, addresses and arrays (docs/functions.md).', self::name($to)));
+        return new LogicException(sprintf('Nothing is converted to %s: to() makes numbers, text, booleans, dates, JSON, addresses, arrays and points (docs/functions.md).', self::name($to)));
     }
 
     private static function none(SqlType $from, ColumnType $to): LogicException

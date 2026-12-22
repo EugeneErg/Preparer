@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Schema;
 
+use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
 use InvalidArgumentException;
 
@@ -59,6 +60,8 @@ final readonly class ColumnType
         public ?string $shape = null,
         /** Geometry: the coordinate system its figures are in, null for any. */
         public ?int $srid = null,
+        /** Geometry: what its points hold — x and y, a height, a measure (docs/geometry.md). */
+        public Dimension $dimension = Dimension::XY,
         /** Geometry: PostGIS's geography, read from a database (we make geometry). */
         public bool $geography = false,
     ) {
@@ -394,8 +397,10 @@ final readonly class ColumnType
      * null for any; $srid its coordinate system — 4326 the Earth in longitude and latitude, 0 a plane —
      * null for any. PostgreSQL: PostGIS's geometry(Point, 4326), the extension installed; MySQL: POINT SRID 4326.
      * PostgreSQL's own point is another type, point().
+     * $dimension: what its points hold, PostGIS only past x and y; null — x and y, and of a column of any figure in
+     * any system — any, as PostGIS's own geometry.
      */
-    public static function geometry(?string $shape = null, ?int $srid = null, bool $geography = false): self
+    public static function geometry(?string $shape = null, ?int $srid = null, ?Dimension $dimension = null, bool $geography = false): self
     {
         if ($shape !== null && !in_array($shape, \EugeneErg\Preparer\Geometry::TYPES, true)) {
             throw new InvalidArgumentException(sprintf('No figure "%s": one of %s.', $shape, implode(', ', \EugeneErg\Preparer\Geometry::TYPES)));
@@ -405,7 +410,7 @@ final readonly class ColumnType
             throw new InvalidArgumentException('An SRID is 0 or more.');
         }
 
-        return new self(TypeKind::Geometry, shape: $shape, srid: $srid, geography: $geography);
+        return new self(TypeKind::Geometry, shape: $shape, srid: $srid, dimension: $dimension ?? ($shape === null && $srid === null ? Dimension::Any : Dimension::XY), geography: $geography);
     }
 
     /** A solid polygon (docs/geometry.md): one outline on a plane, no holes — PostgreSQL's polygon. */

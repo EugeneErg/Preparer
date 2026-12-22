@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -224,8 +225,9 @@ final class PostgresDialect implements Dialect
             TypeKind::TextVector => 'tsvector',
             TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => $type->sqlType()->value, // point, polygon, path, lseg, box
             // PostGIS: geometry(Point, 4326); geography only as read from a database
-            TypeKind::Geometry => ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
-                : '(' . ($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
+            // of any dimension — geometry alone: PostGIS names no such type, a CHECK holds the rest (typeCheck)
+            TypeKind::Geometry => ($type->geography ? 'geography' : 'geometry') . ($type->dimension === Dimension::Any || $type->shape === null && $type->srid === null && $type->dimension === Dimension::XY ? ''
+                : '(' . ($type->shape ?? 'Geometry') . $type->dimension->suffix() . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
             // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
             TypeKind::Enum => self::nativeEnum($type) ? $this->enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
             // an array of its own enum: PostgreSQL has no set (docs/set.md)
@@ -343,6 +345,22 @@ final class PostgresDialect implements Dialect
             return self::pointCall($fn, $a, $b, $args[2] ?? 'NULL');
         }
 
+        // another dimension than said fails: PostGIS would give NULL for a height, and take a missing one for any
+        if ($fn === Func::GeoAs) {
+            return "CASE WHEN ST_Zmflag($a) = " . ['XY' => 0, 'XYM' => 1, 'XYZ' => 2, 'XYZM' => 3][(string) $option]
+                . " THEN $a ELSE CAST('not a figure $option: ' || ST_AsEWKT($a) AS geometry) END";
+        }
+
+        if ($fn === Func::GeoFlat) {
+            return "ST_Force2D($a)";
+        }
+
+        if ($fn === Func::GeoDistance3d) {
+            $distance = "ST_3DDistance($a, $b)";
+
+            return $option === 'plane' ? $distance : "CASE WHEN ST_SRID($a) = 4326 THEN CAST('no distance with a height on the Earth: ' || ST_AsEWKT($a) AS double precision) ELSE $distance END";
+        }
+
         $g = static fn (string $x): string => "CAST($x AS geography)";
         $earth = match ($fn) {
             Func::GeoDistance => "ST_Distance({$g($a)}, {$g($b)})",
@@ -368,6 +386,8 @@ final class PostgresDialect implements Dialect
             Func::GeoX => "ST_X($a)",
             Func::GeoY => "ST_Y($a)",
             Func::GeoSrid => "ST_SRID($a)",
+            Func::GeoZ => "ST_Z($a)",
+            Func::GeoM => "ST_M($a)",
             default => throw new \LogicException('Not a function of figures: ' . $fn->value),
         };
 
@@ -588,10 +608,13 @@ final class PostgresDialect implements Dialect
             $type->kind === TypeKind::String && $type->caseInsensitive && $type->length !== null
                 => sprintf('char_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
             $type->kind === TypeKind::Year => sprintf('%1$s = 0 OR %1$s BETWEEN 1901 AND 2155', $column),
-            $type->kind === TypeKind::Geometry && $type->srid === 0 && !$type->geography => sprintf('ST_SRID(%s) = 0', $column),
-            // on the Earth: longitude and latitude within their bounds, as MySQL keeps them (docs/geometry.md)
-            $type->kind === TypeKind::Geometry && $type->srid === 4326 && !$type->geography
-                => sprintf('ST_XMin(%1$s) >= -180 AND ST_XMax(%1$s) <= 180 AND ST_YMin(%1$s) >= -90 AND ST_YMax(%1$s) <= 90', $column),
+            $type->kind === TypeKind::Geometry && !$type->geography => implode(' AND ', array_filter([
+                $type->dimension === Dimension::Any && $type->shape !== null ? sprintf("ST_GeometryType(%s) = 'ST_%s'", $column, $type->shape) : '',
+                $type->srid === 0 || $type->dimension === Dimension::Any && $type->srid !== null ? sprintf('ST_SRID(%s) = %d', $column, $type->srid) : '',
+                $type->dimension === Dimension::XY && $type->shape === null && $type->srid === null ? sprintf('ST_CoordDim(%s) = 2', $column) : '',
+                // on the Earth: longitude and latitude within their bounds, as MySQL keeps them (docs/geometry.md)
+                $type->srid === 4326 ? sprintf('ST_XMin(%1$s) >= -180 AND ST_XMax(%1$s) <= 180 AND ST_YMin(%1$s) >= -90 AND ST_YMax(%1$s) <= 90', $column) : '',
+            ])) ?: null,
             // one dimension (a matrix is another type); the most elements — and so it is known as ours
             $type->kind === TypeKind::Array && $type->matrix
                 => sprintf('array_ndims(%1$s) = 2', $column) . ($type->length === null ? '' : sprintf(' AND array_length(%s, 1) <= %d', $column, $type->length)),

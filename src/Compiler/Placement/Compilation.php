@@ -2274,7 +2274,7 @@ final class Compilation
 
         // a figure into a column of points of a plane, or such a point into another: converted (docs/geometry.md)
         if ($type !== null && $type->sqlType()->isFigure()) {
-            $value = \EugeneErg\Preparer\Type\GeometryType::into($type->sqlType(), $value);
+            $value = \EugeneErg\Preparer\Type\GeometryType::into($type, $value);
         }
 
         // a matrix into an array of arrays of the standard, or such an array into a matrix: converted

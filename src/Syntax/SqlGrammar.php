@@ -706,7 +706,7 @@ final class SqlGrammar
                     self::sym('('),
                     Peg::ref('expr'),
                     self::kw('as'),
-                    self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?|jsonb|json|inet|cidr|signed|unsigned)\\b', 'i'))),
+                    self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?|jsonb|json|inet|cidr|point|geometry|signed|unsigned)\\b', 'i'))),
                     Peg::optional(Peg::token('sizes', Peg::pattern('\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\)\\s*'))),
                     Peg::optional(Peg::token('arrayOf', self::kw('array'))),
                     self::sym(')'),
@@ -782,7 +782,7 @@ final class SqlGrammar
                         . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
                         . '|cardinality|array_max_cardinality|trim_array|array_length|array_upper|array_lower|array_ndims|array_append|array_prepend|array_cat|array_position'
                         . '|int4multirange|int8multirange|nummultirange|datemultirange|tsmultirange|tstzmultirange|multirange|range_merge|host|masklen|family|network|broadcast|netmask|hostmask|set_masklen'
-                        . '|int4range|int8range|numrange|daterange|tsrange|tstzrange|isempty|lower_inc|upper_inc|lower_inf|upper_inf|to_tsvector|websearch_to_tsquery|ts_rank|occurrences|st_geomfromtext|st_distance|st_distancesphere|st_area|st_length|st_contains|st_within|st_intersects|st_dwithin|st_x|st_y|st_srid)(?=\s*\()', 'i'))),
+                        . '|int4range|int8range|numrange|daterange|tsrange|tstzrange|isempty|lower_inc|upper_inc|lower_inf|upper_inf|to_tsvector|websearch_to_tsquery|ts_rank|occurrences|st_geomfromtext|st_distance|st_distancesphere|st_area|st_length|st_contains|st_within|st_intersects|st_dwithin|st_x|st_y|st_srid|st_z|st_m|st_3ddistance)(?=\s*\()', 'i'))),
                     self::sym('('),
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),

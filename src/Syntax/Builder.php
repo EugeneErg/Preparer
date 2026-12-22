@@ -992,6 +992,10 @@ final class Builder
                 : throw $this->error($node, "@@ is full-text search: to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…') (docs/search.md).");
         }
 
+        if (in_array($op->value, ['=', '<>'], true) && $left->sqlType()->isFigure() && $right->sqlType()->isFigure()) {
+            GeometryType::comparable($left, $right);
+        }
+
         // figures: a point of a plane meets another as such, any other as a figure of the standard (docs/geometry.md)
         if (in_array($op->value, ['=', '<>'], true) && in_array(SqlType::Point, [$left->sqlType(), $right->sqlType()], true)) {
             [$left, $right] = GeometryType::unify($left, $right);
@@ -1238,7 +1242,7 @@ final class Builder
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
             'to_tsvector' => [1, null], 'websearch_to_tsquery' => [1, 2], 'ts_rank' => [2, 2], 'occurrences' => [2, 2],
             'st_geomfromtext' => [1, 2], 'st_distance' => [2, 2], 'st_distancesphere' => [2, 2], 'st_area' => [1, 1], 'st_length' => [1, 1],
-            'st_contains' => [2, 2], 'st_within' => [2, 2], 'st_intersects' => [2, 2], 'st_dwithin' => [3, 3], 'st_x' => [1, 1], 'st_y' => [1, 1], 'st_srid' => [1, 1],
+            'st_contains' => [2, 2], 'st_within' => [2, 2], 'st_intersects' => [2, 2], 'st_dwithin' => [3, 3], 'st_x' => [1, 1], 'st_y' => [1, 1], 'st_srid' => [1, 1], 'st_z' => [1, 1], 'st_m' => [1, 1], 'st_3ddistance' => [2, 2],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1281,6 +1285,9 @@ final class Builder
             $a = $figure($first);
 
             return match ($name) {
+                'st_z' => $a->z()->expression,
+                'st_m' => $a->m()->expression,
+                'st_3ddistance' => $a->distance3d($figure($arguments[1]))->expression,
                 'st_distance' => $a->distance($figure($arguments[1]))->expression,
                 'st_distancesphere' => $a->sphereDistance($figure($arguments[1]))->expression,
                 'st_area' => $a->area()->expression,
@@ -1528,6 +1535,8 @@ final class Builder
             'timestamp' => ColumnType::dateTime(fraction: $sizes[0] ?? 6),
             'json', 'jsonb' => ColumnType::json(),
             'inet' => ColumnType::inet(),
+            'point' => ColumnType::point(),
+            'geometry' => ColumnType::geometry(),
             default => $sizes === [] ? ColumnType::text() : ColumnType::string($sizes[0]),
         };
     }
@@ -1913,6 +1922,8 @@ final class Builder
             'timestamp', 'datetime', 'date' => SqlType::DateTime,
             'json', 'jsonb' => SqlType::Json,
             'inet' => SqlType::Inet,
+            'point' => SqlType::Point,
+            'geometry' => SqlType::Geometry,
             'cidr' => throw $this->error($node, 'CAST(x AS inet): a cidr is a column, the address of a network it keeps (docs/inet.md).'),
             default => SqlType::String,
         };

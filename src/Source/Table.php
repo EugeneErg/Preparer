@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Schema\Column;
@@ -110,7 +111,8 @@ final class Table implements Source
      *
      * The type is taken at its word: if the column of the database is another, the database says so. Only the type
      * counts here; NOT NULL, keys and defaults do not. A described table knows its columns itself: a type other
-     * than the described one is an error (except for a type the library does not know, read from the database).
+     * than the described one is an error — except for a type the library does not know, read from the database, and for
+     * geometry of any figures, said more exactly: $places->column('shape', Column::geometry('Point', 4326, Dimension::XYZ))->z().
      *
      * @template T of AbstractType
      * @param Column<T> $type
@@ -134,6 +136,13 @@ final class Table implements Source
         $this->field($name, SqlType::Unknown); // a described table has the column
         $own = $this->ownType($name, $type);
         $described = ($this->tableColumns[$name] ?? null)?->type;
+
+        // geometry of any figures, said more exactly: a point, in this SRID, with a height
+        if ($described !== null && $described->kind === TypeKind::Geometry && $own->kind === TypeKind::Geometry
+            && in_array($described->shape, [null, $own->shape], true) && in_array($described->srid, [null, $own->srid], true)
+            && in_array($described->dimension, [Dimension::Any, $own->dimension], true)) {
+            return ColumnType::geometry($own->shape, $own->srid, $own->dimension, $described->geography);
+        }
 
         return $described === null || $described->sqlType() === SqlType::Unknown || $described == $own ? $own : throw new InvalidArgumentException(sprintf(
             'The column "%s" of the table "%s" is described with another type: take it as it is, $table->%1$s.',

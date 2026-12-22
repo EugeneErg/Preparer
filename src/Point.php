@@ -28,7 +28,7 @@ final readonly class Point implements PlaneFigure
     {
         [$x, $y] = $figure->coordinates + [null, null];
 
-        return $figure->type === 'Point' && $figure->srid === 0 && is_float($x) && is_float($y)
+        return $figure->type === 'Point' && $figure->srid === 0 && $figure->dimension === Enum\Dimension::XY && is_float($x) && is_float($y)
             ? new self($x, $y)
             : throw new InvalidArgumentException(sprintf('A point of a plane is POINT(x y) in SRID 0: not %s (docs/geometry.md).', $figure));
     }

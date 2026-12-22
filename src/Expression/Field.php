@@ -23,6 +23,12 @@ final readonly class Field implements Expression
     ) {
     }
 
+    /** Whether the type is said by hand, not by the table: taken at its word, so checked where a wrong one would be silent. */
+    public function isNamed(): bool
+    {
+        return $this->named !== null;
+    }
+
     /** The column's type in full, where it is known: said at this reading, or by the described table. */
     public function columnType(): ?ColumnType
     {

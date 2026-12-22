@@ -36,8 +36,7 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 
 - **Фигура** — `Geometry`: `type`, `coordinates` (точка `[x, y]`, линия — список точек, полигон — список
   колец, внешнее первым), `srid`, у коллекции `parts`. `Geometry::of('POINT(1 2)')` — из WKT (и
-  `SRID=4326;…`), `(string)` — обратно; `Geometry::point()`, `lineString()`, `polygon()`… Только x и y: фигура
-  с Z или M — ошибка. Кольцо замкнуто, линия — из двух точек и больше.
+  `SRID=4326;…`), `(string)` — обратно; `Geometry::point()`, `lineString()`, `polygon()`… Высота и мера — ниже. Кольцо замкнуто, линия — из двух точек и больше.
 - **Порядок осей.** Всегда x, потом y; на Земле — долгота, потом широта. MySQL в WKT для 4326 пишет широту
   первой, PostGIS — долготу; библиотека передаёт WKB с `axis-order=long-lat`, и одна и та же `Geometry`
   — одно и то же место в обеих базах.
@@ -50,6 +49,35 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 - Строкой — `geometry(Point, 4326)`, запись PostGIS; точка на плоскости — `point`.
 - Из схемы читаются фигура, SRID и индекс; колонка `geography` PostGIS читается как фигура (в запросах —
   `geometry`).
+
+### Высота и мера (Z и M)
+
+Точка фигуры — это x и y, а в PostGIS ещё высота Z и своя мера M (время, расстояние по пути). Размерность — третий
+аргумент колонки, `Dimension`; у фигуры она одна на все точки. MySQL хранит только x и y: остальное там — E15.
+
+```php
+'peak' => Column::geometry('Point', 4326, Dimension::XYZ),   // geometry(PointZ, 4326)
+Geometry::point(86.925, 27.988, 4326, z: 8848.86);           // ->z(), ->m(); WKT: POINT Z (86.925 27.988 8848.86)
+$t->peak->z();                                               // ST_Z(peak)
+$t->column('shape', Column::geometry('Point', 0, Dimension::XYZ))->z();   // в колонке любые фигуры: сказать, какие тут
+```
+
+| | PostgreSQL |
+|---|---|
+| `geometry('Point', 4326)` — `Dimension::XY` | `geometry(Point, 4326)` |
+| `XYZ`, `XYM`, `XYZM` | `geometry(PointZ, 4326)`, `PointM`, `PointZM` |
+| `geometry()` — `Dimension::Any` | `geometry`: всё вперемешку, как у самого PostGIS |
+| `geometry('Point', 4326, Dimension::Any)` | `geometry` + CHECK фигуры и SRID: такого типа у PostGIS нет |
+| `geometry(null, null, Dimension::XY)` | `geometry` + CHECK `ST_CoordDim = 2` |
+
+- **Тип один** (Т2, docs/ddl.md): расстояние, площадь, `contains()`, индекс — один и тот же запрос для любой
+  размерности, и считают они по x и y. Длину на Земле PostGIS один считает с высотой — у нас и она без неё.
+- **`z()`, `m()`, `distance3d()`** — только где высота (мера) известна: по описанию колонки, по значению или сказана
+  в `column()` (docs/ddl.md). Иначе ошибка в PHP. Строка другой размерности, чем сказано, — ошибка базы: сам PostGIS дал бы NULL, а в
+  `ST_3DDistance` счёл бы недостающую высоту любой.
+- **`distance3d()`** (`ST_3DDistance`) — на плоскости; на Земле у PostGIS такого расстояния нет — ошибка.
+- **`=`** сравнивает и высоту; фигуры заведомо разных размерностей не равны никогда — ошибка в PHP.
+- **Запись** фигуры другой размерности в колонку — ошибка в PHP, где это известно, иначе — базы.
 
 ### Точка на плоскости
 
@@ -67,7 +95,8 @@ $t->at->figure();                              // она же точкой ст�
 расстояние: у круга допуск 0.000001). С другой фигурой (полигон содержит точку) — обе как фигуры стандарта, тут нужен PostGIS.
 
 - Из фигуры стандарта записывается только точка в SRID 0 без высоты; другая фигура, SRID, высота, `POINT EMPTY` —
-  ошибка: PostGIS отбросил бы их молча.
+  ошибка: PostGIS отбросил бы их молча. Фигура из базы — только явно: `$t->shape->to(Column::point())`,
+  `CAST(shape AS point)`; обратно — `figure()`, `CAST(at AS geometry)`.
 - `NaN` и `Infinity` из существующих баз читаются.
 - MySQL: `POINT SRID 0`. Прочитанная из схемы MySQL, такая колонка — `geometry('Point', 0)`: там это одно и то же.
 
