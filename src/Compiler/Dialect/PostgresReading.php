@@ -37,7 +37,7 @@ trait PostgresReading
     public function columnsSql(): string
     {
         return "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,
-                pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation, a.attgenerated <> '' AS generated,
+                pg_get_expr(d.adbin, d.adrelid) AS \"default\", a.attidentity <> '' AS identity, NULL AS collation, a.attgenerated <> '' AS generated, a.attgenerated <> 'v' AS stored,
                 (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_type t JOIN pg_enum e ON e.enumtypid = COALESCE(NULLIF(t.typelem, 0), t.oid)
                     WHERE t.oid = a.atttypid) AS enum,
                 (SELECT et.typname FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_name,
@@ -360,6 +360,23 @@ trait PostgresReading
             str_starts_with($text, 'nextval(') => new RawSql($text, 'postgres', $type->sqlType()), // serial: a sequence of its own
             default => $this->readCondition($text, $table),
         };
+    }
+
+    public function readGenerated(array $column, ColumnType $type): ?array
+    {
+        $sql = $column['default'];
+
+        if (($column['generated'] ?? false) !== true || !is_string($sql)) {
+            return null;
+        }
+
+        // an enum of ours is chosen by its text (generatedValue()): the text is the expression
+        if ($type->kind === TypeKind::Enum && $type->values !== []) {
+            $first = str_replace("'", "''", $type->values[0]);
+            $sql = preg_match('/^\s*CASE\s+(.*)\s+WHEN \'' . preg_quote($first, '/') . '\'::text THEN \'' . preg_quote($first, '/') . '\'::.*is no value of the enum/s', $sql, $m) === 1 ? trim($m[1]) : $sql;
+        }
+
+        return [$sql, (bool) $column['stored']];
     }
 
     public function readCondition(string $sql, Table $table): Expression

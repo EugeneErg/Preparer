@@ -18,6 +18,7 @@ use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ReferenceAction;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 use LogicException;
@@ -232,6 +233,14 @@ final class SchemaReader
 
         if ((bool) $row['identity']) {
             return $column->identity();
+        }
+
+        $generated = $type->kind === TypeKind::TextVector ? null : $this->dialect->readGenerated($row, $type); // a tsvector keeps its own
+
+        if ($generated !== null) {
+            [$sql, $stored] = $generated;
+
+            return $column->generated(fn (Table $table): AbstractType => AbstractType::of($this->dialect->readCondition($sql, $table)), $stored);
         }
 
         $default = $this->dialect->readDefault($row, $type, $shell);

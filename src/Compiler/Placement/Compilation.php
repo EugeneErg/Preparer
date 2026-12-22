@@ -2219,7 +2219,12 @@ final class Compilation
     /** A value written into $column: wrapped where the dialect keeps that type in another form. */
     private function into(Table $table, string $column, Expression $value): Expression
     {
-        $type = ($table->getColumns()[$column] ?? null)?->type;
+        $definition = $table->getColumns()[$column] ?? null;
+        $type = $definition?->type;
+
+        if ($definition?->generated !== null) {
+            throw new \InvalidArgumentException(sprintf('"%s" is a generated column: the database computes it, nothing is written into it (docs/ddl.md).', $column));
+        }
 
         // the type said by hand, for a table that is not described: Column::point()->value(…)
         if ($value instanceof TypedValue) {

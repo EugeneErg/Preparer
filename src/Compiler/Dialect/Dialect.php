@@ -188,9 +188,17 @@ interface Dialect extends SchemaReading
     /**
      * The clauses of ALTER TABLE that make the column what $definition says.
      *
+     * @param string|null $generated the clause of a generated column (generatedColumn()), null for a plain one
+     * @param string|null $was the same of the column as it is
      * @return list<string>
      */
-    public function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default): array;
+    public function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default, ?string $generated, ?string $was): array;
+
+    /** The value of a generated column in the form its type is kept in: writeColumn(), of functions a generated column takes. */
+    public function generatedValue(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
+
+    /** GENERATED ALWAYS AS ($expression) STORED, or VIRTUAL: computed when read. */
+    public function generatedColumn(string $expression, bool $stored): string;
 
     /** The new name in ALTER TABLE … RENAME TO. */
     public function renameTo(string $name, ?string $schema): string;

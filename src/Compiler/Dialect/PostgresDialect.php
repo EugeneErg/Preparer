@@ -699,12 +699,41 @@ final class PostgresDialect implements Dialect
         return 'DROP CONSTRAINT ' . $this->quote(is_string($constraint) ? $constraint : $constraint->nameIn($table));
     }
 
-    public function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default): array
+    public function generatedValue(ColumnType $type, string $sql): string
     {
+        if ($type->kind !== TypeKind::Enum || !self::nativeEnum($type)) {
+            return $this->writeColumn($type, $sql);
+        }
+
+        // PostgreSQL counts text::enum as one that may change, and takes none such here: the values are written out
+        $enum = $this->enumType($type);
+        $values = implode(' ', array_map(fn (string $v): string => 'WHEN ' . $this->literal($v) . ' THEN CAST(' . $this->literal($v) . " AS $enum)", $type->values));
+
+        return "CASE CAST($sql AS text) $values ELSE CASE WHEN CAST(CAST($sql AS text) || ' is no value of the enum' AS integer) IS NULL THEN CAST(NULL AS $enum) END END";
+    }
+
+    public function generatedColumn(string $expression, bool $stored): string
+    {
+        return $stored || $this->atLeast('18')
+            ? "GENERATED ALWAYS AS ($expression) " . ($stored ? 'STORED' : 'VIRTUAL')
+            : throw new PlacementException(PlacementError::FeatureNotSupported, 'PostgreSQL computes a column when read from version 18 on: before it only stored: true (docs/ddl.md).');
+    }
+
+    public function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default, ?string $generated, ?string $was): array
+    {
+        $of = 'ALTER COLUMN ' . $column;
+
         return [
-            "ALTER COLUMN $column TYPE $type",
-            "ALTER COLUMN $column " . ($nullable ? 'DROP NOT NULL' : 'SET NOT NULL'),
-            "ALTER COLUMN $column " . ($default === null ? 'DROP DEFAULT' : 'SET ' . $default),
+            "$of TYPE $type",
+            "$of " . ($nullable ? 'DROP NOT NULL' : 'SET NOT NULL'),
+            ...match (true) {
+                $generated !== null && $generated === $was => [],
+                $generated !== null => $was !== null && $this->atLeast('17') && substr($generated, -7) === substr($was, -7)
+                    ? ["$of SET EXPRESSION AS " . substr($generated, strlen('GENERATED ALWAYS AS '), -7)]
+                    : throw new PlacementException(PlacementError::FeatureNotSupported, 'PostgreSQL makes no plain column generated, and changes an expression from version 17 on: drop the column and add it anew (docs/ddl.md).'),
+                $was !== null => ["$of DROP EXPRESSION", ...($default === null ? [] : ["$of SET $default"])],
+                default => ["$of " . ($default === null ? 'DROP DEFAULT' : 'SET ' . $default)],
+            },
         ];
     }
 

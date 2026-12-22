@@ -662,7 +662,17 @@ final class MySqlDialect implements Dialect
     }
 
     /** MySQL changes a column by writing it anew. */
-    public function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default): array
+    public function generatedValue(ColumnType $type, string $sql): string
+    {
+        return $this->writeColumn($type, $sql);
+    }
+
+    public function generatedColumn(string $expression, bool $stored): string
+    {
+        return "GENERATED ALWAYS AS ($expression) " . ($stored ? 'STORED' : 'VIRTUAL');
+    }
+
+    public function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default, ?string $generated, ?string $was): array
     {
         return ['MODIFY COLUMN ' . $definition];
     }

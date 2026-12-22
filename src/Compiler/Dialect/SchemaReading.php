@@ -89,6 +89,14 @@ interface SchemaReading
      */
     public function readDefault(array $column, ColumnType $type, Table $table): ?Expression;
 
+    /**
+     * The expression of a generated column and whether it is stored; null for a plain one.
+     *
+     * @param array<string, mixed> $column
+     * @return array{string, bool}|null
+     */
+    public function readGenerated(array $column, ColumnType $type): ?array;
+
     /** A CHECK as the database wrote it, over the columns of $table; RawSql where the syntax does not take it. */
     public function readCondition(string $sql, Table $table): Expression;
 
