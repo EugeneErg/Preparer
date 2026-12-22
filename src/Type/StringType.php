@@ -175,20 +175,26 @@ final readonly class StringType extends AbstractType
         return new self(new Call(Func::Reverse, SqlType::String, null, $this->expression));
     }
 
+    /** The words PostgreSQL reads: true, yes, on, 1 / false, no, off, 0; another text fails. */
+    public function toBoolean(): BooleanType
+    {
+        return new BooleanType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::boolean()));
+    }
+
     public function toInteger(): NumericType
     {
-        return new NumericType(new Call(Func::Cast, SqlType::Integer, SqlType::Integer->value, $this->expression));
+        return new NumericType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::integer()));
     }
 
     public function toNumeric(): NumericType
     {
-        return new NumericType(new Call(Func::Cast, SqlType::Numeric, SqlType::Numeric->value, $this->expression));
+        return new NumericType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::numeric()));
     }
 
-    /** 'Y-m-d H:i:s' (or 'Y-m-d') as a date and time. */
+    /** 'Y-m-d H:i:s[.u]' (or 'Y-m-d') as a date and time; another text fails. */
     public function toDateTime(): DateTimeType
     {
-        return new DateTimeType(new Call(Func::Cast, SqlType::DateTime, SqlType::DateTime->value, $this->expression));
+        return new DateTimeType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::dateTime()));
     }
 
     /**

@@ -18,6 +18,14 @@ use EugeneErg\Preparer\Enum\SqlType;
  */
 interface Dialect extends SchemaReading
 {
+    /** The words of a boolean, as PostgreSQL reads them. */
+    public const TRUE_WORDS = "'t', 'tr', 'tru', 'true', 'y', 'ye', 'yes', 'on', '1'";
+
+    public const FALSE_WORDS = "'f', 'fa', 'fal', 'fals', 'false', 'n', 'no', 'of', 'off', '0'";
+
+    /** A date as the standard writes it, with a time or without: what text is made a date. */
+    public const DATE_TEXT = '^[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}([ T][0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,6})?)?)?[[:space:]]*$';
+
     /** A number written in a JSON string, as JSON_VALUE takes it (no backslashes: MySQL's literals would eat them). */
     public const JSON_NUMBER = '^[[:space:]]*[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$';
 

@@ -38,11 +38,39 @@ Sql::select("SELECT status, LISTAGG(code, ', ') WITHIN GROUP (ORDER BY id DESC) 
 | `->replace('a', 'b')` | `replace(s, 'a', 'b')` | every occurrence |
 | `->position('c')` | `position('c' IN s)` | 0 when absent |
 | `->left(3)`, `->right(3)`, `->padLeft(5, '0')`, `->padRight(5)`, `->reverse()` | `left`, `right`, `lpad`, `rpad`, `reverse` | |
-| `->toInteger()`, `->toNumeric()`, `->toDateTime()` | `CAST(s AS …)` | |
+| `->toInteger()`, `->toNumeric()`, `->toDateTime()` | `CAST(s AS …)` | a text that is not one fails: see Conversions |
 
 Plain `LIKE` and `=` on strings follow the column's collation in MySQL (often case-insensitive) and are
 case-sensitive in PostgreSQL. That is the schema's choice, not emulated; use `ilike()` to ignore case
 in both.
+
+## Conversions
+
+`->to(Column::…)` is `CAST(x AS type)`: `$t->price->to(Column::decimal(10, 2))`, `CAST(price AS numeric(10, 2))`.
+`toInteger()`, `toNumeric()`, `toString()`, `toBoolean()`, `toDateTime()` are short for the usual ones. Saying what a column *is* —
+`$t->column('x', Column::integer())` (docs/ddl.md) — sends nothing to the database; `to()` makes another value, and a plain
+index on `x` does not serve it.
+
+**Of a known type** the result is the same in both databases, and what is no value of the new type fails (MySQL's own `CAST`
+makes 12 of `'12abc'`, 0 of `''`, NULL of `'2026-02-30'` and the nearest number of one that does not fit):
+
+| From → to | integer, bigInt | decimal, double | text | boolean | date, timestamp |
+|---|---|---|---|---|---|
+| text, enum | a whole number | a number | varchar(n): cut | true/false, yes/no, on/off, 1/0 | `Y-m-d[ H:i[:s[.u]]]`, no offset |
+| number | rounded (halves of a double — to even); out of range fails | rounded; out of range fails | ✓ | not 0 | error |
+| boolean | 1 / 0 | 1 / 0 | `'true'` / `'false'` | ✓ | error |
+| date, timestamp | error | error | `Y-m-d H:i:s` | error | ✓ |
+| JSON | a JSON number | a JSON number | its JSON | a JSON boolean | error |
+
+Text also becomes JSON and an address, an address text, an array an array of other elements. "Error" is one of PHP,
+before the database; so are figures, sets, ranges, unsigned integers and a moment (`timestampTz`: whose clock was it?).
+A whole number of unknown size (`getInteger('x')`, `count()`) into `integer` is not checked in MySQL.
+
+**Of an unknown type** (`$t->x` of a table that is not described) it is the database's own `CAST`, by its own rules: numbers,
+text, dates, JSON. Into a boolean it is the same in both databases: by the value's text, 5 and 0.5 are true, 0 false, `'yes'`
+true, `'abc'` and a date fail (MySQL's own `x <> 0` makes `'true'` false; PostgreSQL's `CAST` refuses 0.5); NULL stays NULL. Into
+an address, an array the query itself depends on what the column is, so its type is asked for (E14):
+`$t->column('x', Column::text())->to(Column::inet())`.
 
 ## Any type
 

@@ -91,6 +91,24 @@ abstract readonly class AbstractType
         return new BooleanType(new Call(Func::Same, SqlType::Boolean, null, $this->expression, $value === null ? new Literal(null, $this->expression->sqlType()) : $this->operand($value)));
     }
 
+    /**
+     * CAST(x AS type), the type as a column's: $t->price->to(Column::decimal(10, 2)), $t->ip->to(Column::text()).
+     * What is no value of the new type ('12abc' as a number) fails, in every database (docs/functions.md, Conversions).
+     *
+     * A column of unknown type is cast by the database's own rules (MySQL makes 12 of '12abc'); where the query
+     * depends on what the column is — an address, an array — its type is asked for:
+     * $table->column('x', Column::text())->to(Column::inet()).
+     *
+     * @template T of AbstractType
+     * @param \EugeneErg\Preparer\Schema\Column<T> $type
+     * @return T
+     */
+    public function to(\EugeneErg\Preparer\Schema\Column $type): self
+    {
+        /** @var T */
+        return self::of(\EugeneErg\Preparer\Expression\Cast::of($this->expression, $type->type));
+    }
+
     /** NULL when equal to $value, otherwise this value. */
     public function nullIf(self|int|float|string|bool|DateTimeInterface $value): static
     {

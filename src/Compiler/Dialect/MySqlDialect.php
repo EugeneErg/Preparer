@@ -829,14 +829,7 @@ final class MySqlDialect implements Dialect
                 static fn (int $i): string => count($args) === 1 ? $args[0] : 'COALESCE(' . implode(', ', [$args[$i], ...array_values(array_diff_key($args, [$i => true]))]) . ')',
                 array_keys($args),
             )) . ')',
-            Func::Cast => match (true) {
-                ($types[0] ?? null) === SqlType::Boolean && $option === SqlType::String->value
-                    => "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END", // PostgreSQL's text of a boolean
-                ($types[0] ?? null) === SqlType::DateTime && $option === SqlType::String->value
-                    => "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')", // Y-m-d H:i:s whatever fractions the column keeps
-                $option === SqlType::Inet->value => MySqlInet::cast($a, self::fail(...)),
-                default => 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
-            },
+            Func::Cast => $this->cast($a, $types[0] ?? null, (string) $option),
             Func::JsonGet => array_reduce(
                 array_keys(array_slice($args, 1)),
                 static fn (string $json, int $i): string => ($types[$i + 1] ?? null) === SqlType::Integer
@@ -968,6 +961,87 @@ final class MySqlDialect implements Dialect
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string
     {
         return $of->multi ? MySqlMultiRanges::sort($range, $of) : MySqlRanges::sort($range, $of);
+    }
+
+    /**
+     * CAST(x AS type) (docs/functions.md, Conversions); $option — as Expression\Cast writes it. MySQL's own CAST never
+     * fails: '12abc' is 12, '' is 0, what does not fit is the nearest that does, a wrong date is NULL. Of a known type
+     * it fails here as in PostgreSQL; of an unknown one it is MySQL's own.
+     */
+    private function cast(string $a, ?SqlType $from, string $option): string
+    {
+        [$name, $detail] = [...explode(':', $option), ''];
+        $to = SqlType::from($name);
+
+        if ($to === SqlType::Inet) {
+            return MySqlInet::cast($a, self::fail(...));
+        }
+
+        $type = match (true) {
+            $to === SqlType::Numeric && $detail !== '' => "DECIMAL($detail)",
+            $to === SqlType::Float && $detail !== '' => 'FLOAT',
+            $to === SqlType::String && $detail !== '' => "CHAR($detail)",
+            $to === SqlType::DateTime => $detail === 'date' ? 'DATE' : 'DATETIME' . ($detail === '0' ? '' : '(' . ($detail === '' ? '6' : $detail) . ')'),
+            default => $this->castType($to),
+        };
+        $cast = "CAST($a AS $type)";
+        $number = in_array($from, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true);
+
+        if ($to === SqlType::String && ($from === SqlType::Boolean || $from === SqlType::DateTime)) {
+            $text = $from === SqlType::Boolean
+                ? "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END" // PostgreSQL's text of a boolean
+                : "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')"; // Y-m-d H:i:s whatever fractions the column keeps
+
+            return $detail === '' ? $text : "CAST($text AS $type)";
+        }
+
+        if ($to === SqlType::Boolean && $number) {
+            return "($a <> 0)";
+        }
+
+        // an enum is its number to a CAST: its text first
+        $text = "CAST($a AS CHAR)";
+        // of constants alone MySQL would compute the failure beforehand, even where it is not reached: RAND() is no constant
+        $late = str_contains($a, '`') ? '' : ', LEFT(RAND(), 0)';
+        $fails = static fn (string $name): string => self::fail("CONCAT('invalid input for type $name: ', $text$late)", $to === SqlType::Boolean || $to === SqlType::Integer ? 'SIGNED' : $type);
+        $checked = static fn (string $fits, string $value, string $name): string => "CASE WHEN $a IS NULL THEN NULL WHEN $fits THEN $value ELSE " . $fails($name) . ' END';
+
+        if ($to === SqlType::Integer && ($from === SqlType::String || $number && ($from !== SqlType::Integer || str_ends_with($detail, '!') || $detail === '2'))) {
+            [$min, $max] = \EugeneErg\Preparer\Schema\ColumnType::integer($detail === '' ? 4 : (int) $detail)->range();
+
+            return $from === SqlType::String
+                ? $checked("REGEXP_LIKE($text, '^[[:space:]]*[+-]?[0-9]+[[:space:]]*$') AND CAST($text AS DECIMAL(65, 0)) BETWEEN $min AND $max", "CAST($text AS SIGNED)", 'integer')
+                : $checked("ROUND($a) BETWEEN $min AND $max", $cast, 'integer');
+        }
+
+        if (($to === SqlType::Numeric || $to === SqlType::Float) && ($from === SqlType::String || $number && $detail !== '' && $to === SqlType::Numeric)) {
+            $fits = $from === SqlType::String ? ["REGEXP_LIKE($text, '" . self::JSON_NUMBER . "')"] : [];
+            $exact = $from === SqlType::String ? $text : $a;
+
+            if ($to === SqlType::Numeric) {
+                [$precision, $scale] = $detail === '' ? [65, 30] : array_map(intval(...), explode(',', $detail));
+                $fits[] = "ABS(CAST($exact AS DOUBLE)) < 1e35";
+                $fits[] = $detail === '' ? '' : "ABS(ROUND(CAST($exact AS DECIMAL(65, 30)), $scale)) < 1" . str_repeat('0', $precision - $scale);
+            }
+
+            return $checked(implode(' AND ', array_filter($fits)), "CAST($exact AS $type)", $to === SqlType::Numeric ? 'numeric' : 'double precision');
+        }
+
+        // of an unknown type too: whatever the column is, its text tells — 5, 0.5, 'yes'; a bit is a byte
+        if ($to === SqlType::Boolean && ($from === SqlType::String || $from === SqlType::Unknown)) {
+            $word = "LOWER(TRIM($text))";
+            $any = $from === SqlType::String ? '' : " WHEN CAST($a AS BINARY) = 0x01 THEN TRUE WHEN CAST($a AS BINARY) = 0x00 THEN FALSE"
+                . " WHEN REGEXP_LIKE($word, '" . self::JSON_NUMBER . "') THEN CAST($word AS DOUBLE) <> 0";
+
+            return "CASE WHEN $a IS NULL THEN NULL WHEN $word IN (" . self::TRUE_WORDS . ") THEN TRUE WHEN $word IN (" . self::FALSE_WORDS . ") THEN FALSE$any ELSE "
+                . $fails('boolean') . ' END';
+        }
+
+        if ($to === SqlType::DateTime && $from === SqlType::String) {
+            return $checked("REGEXP_LIKE($text, '" . self::DATE_TEXT . "') AND CAST($text AS $type) IS NOT NULL", "CAST($text AS $type)", 'timestamp');
+        }
+
+        return $cast;
     }
 
     /** MySQL 8.0.19+ reads the offset and gives the time in the session's zone, as a TIMESTAMP column shows it. */

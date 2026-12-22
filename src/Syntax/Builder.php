@@ -1492,7 +1492,44 @@ final class Builder
             return $this->array($node, $value)->cast($element)->expression;
         }
 
-        return $this->jsonCast($node, $value, $type) ?? new Call(Func::Cast, $type, $type->value, $value);
+        // dates, intervals… of JSON: refused with a hint of their own
+        if ($value->sqlType() === SqlType::Json && !in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::Boolean, SqlType::String, SqlType::Json], true)) {
+            $this->jsonCast($node, $value, $type);
+        }
+
+        try {
+            return \EugeneErg\Preparer\Expression\Cast::of($value, $this->castTarget($node));
+        } catch (\EugeneErg\Preparer\Exception\PlacementException $e) {
+            throw $e;
+        } catch (\LogicException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+    }
+
+    /** The type of CAST(x AS type) in full: numeric(10, 2), varchar(20), bigint, date. */
+    private function castTarget(Node $node): ColumnType
+    {
+        $type = strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($node, 'type')->value)));
+        $sizes = $node->get('sizes');
+        $sizes = $sizes instanceof Token ? array_map(intval(...), explode(',', trim($sizes->value, "() \t\n\r"))) : [];
+
+        if (count($sizes) > (['numeric' => 2, 'varchar' => 1, 'timestamp' => 1][$type] ?? 0)) {
+            throw $this->error($node, 'Sizes go with numeric(10, 2), varchar(20) and timestamp(3).');
+        }
+
+        return match ($type) {
+            'smallint' => ColumnType::smallInt(),
+            'integer' => ColumnType::integer(),
+            'bigint' => ColumnType::bigInt(),
+            'numeric' => $sizes === [] ? ColumnType::numeric() : ColumnType::decimal($sizes[0], $sizes[1] ?? 0),
+            'double precision' => ColumnType::double(),
+            'boolean' => ColumnType::boolean(),
+            'date' => ColumnType::date(),
+            'timestamp' => ColumnType::dateTime(fraction: $sizes[0] ?? 6),
+            'json', 'jsonb' => ColumnType::json(),
+            'inet' => ColumnType::inet(),
+            default => $sizes === [] ? ColumnType::text() : ColumnType::string($sizes[0]),
+        };
     }
 
     /** Refuses a synonym of a type in CAST(x AS type). */
@@ -1500,7 +1537,7 @@ final class Builder
     {
         $written = strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($node, 'type')->value)));
         $one = ['int' => 'integer', 'decimal' => 'numeric', 'float' => 'double precision', 'real' => 'double precision',
-            'double' => 'double precision', 'string' => 'varchar', 'bool' => 'boolean', 'datetime' => 'timestamp'][$written] ?? null;
+            'double' => 'double precision', 'string' => 'varchar', 'signed' => 'integer', 'unsigned' => 'integer', 'bool' => 'boolean', 'datetime' => 'timestamp'][$written] ?? null;
 
         if ($one !== null) {
             $this->canonical($node, "CAST(x AS $one)");

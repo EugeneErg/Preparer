@@ -31,6 +31,6 @@ final readonly class BooleanType extends AbstractType
     /** 'true' or 'false', as PostgreSQL writes them, in both databases. */
     public function toString(): StringType
     {
-        return new StringType(new Call(Func::Cast, SqlType::String, SqlType::String->value, $this->expression));
+        return new StringType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::text()));
     }
 }
