@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Writing;
 
 use Closure;
-use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\JsonNumbers;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlArrays;
@@ -49,9 +49,9 @@ final class MySqlWriter extends Writer
      * @param bool $inTransaction the query runs in an open transaction: a FULLTEXT index sees only committed
      *        rows, so a search there reads the text itself (REGEXP_LIKE), without the index
      */
-    public function __construct(Dialect $dialect, bool $inline, private readonly array $searchWords, private readonly bool $inTransaction)
+    public function __construct(Spelling $spelling, bool $inline, private readonly array $searchWords, private readonly bool $inTransaction)
     {
-        parent::__construct($dialect, $inline);
+        parent::__construct($spelling, $inline);
     }
 
     protected function searchSeesUncommitted(): bool
@@ -294,10 +294,10 @@ final class MySqlWriter extends Writer
 
     protected function values(array $rows, array $columns): array
     {
-        if ($this->dialect->atLeast('8.0.19')) {
+        if ($this->spelling->atLeast('8.0.19')) {
             return [
                 '(VALUES ' . implode(', ', array_map(static fn (array $r): string => 'ROW(' . implode(', ', $r) . ')', $rows)) . ')',
-                ' (' . implode(', ', array_map(fn (string $name): string => $this->dialect->quote($name), $columns)) . ')',
+                ' (' . implode(', ', array_map(fn (string $name): string => $this->spelling->quote($name), $columns)) . ')',
             ];
         }
 
@@ -305,7 +305,7 @@ final class MySqlWriter extends Writer
 
         foreach ($rows as $i => $row) {
             $cells = $i === 0
-                ? array_map(fn (string $cell, string $column): string => $cell . ' AS ' . $this->dialect->quote($column), $row, $columns)
+                ? array_map(fn (string $cell, string $column): string => $cell . ' AS ' . $this->spelling->quote($column), $row, $columns)
                 : $row;
             $selects[] = 'SELECT ' . implode(', ', $cells);
         }
@@ -329,7 +329,7 @@ final class MySqlWriter extends Writer
         $sets = [];
 
         foreach ($numbers as $path => [$digits, $precision, $scale]) {
-            $sets[] = $this->dialect->literal($path) . ', CAST(' . $this->dialect->literal($digits) . " AS DECIMAL($precision, $scale))";
+            $sets[] = $this->spelling->literal($path) . ', CAST(' . $this->spelling->literal($digits) . " AS DECIMAL($precision, $scale))";
         }
 
         return "JSON_SET($json, " . implode(', ', $sets) . ')';
@@ -456,7 +456,7 @@ final class MySqlWriter extends Writer
             Func::Ilike => "(LOWER($a) LIKE LOWER($b))",
             // match type 'c' as well: without it the collation decides the case
             Func::RegexMatch => "REGEXP_LIKE($a, $b, '" . ($option === 'i' ? 'i' : 'c') . "')",
-            Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->dialect->literal(substr((string) $option, 1)) . ", 1, 0, '" . (str_starts_with((string) $option, 'i') ? 'i' : 'c') . "')",
+            Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->spelling->literal(substr((string) $option, 1)) . ", 1, 0, '" . (str_starts_with((string) $option, 'i') ? 'i' : 'c') . "')",
             // a figure from its WKB: x before y, longitude before latitude on the Earth (docs/geometry.md)
             // a point of a plane is a figure like the others here
             Func::PointValue => "POINT(CAST($a AS DOUBLE), CAST($b AS DOUBLE))",
@@ -568,7 +568,7 @@ final class MySqlWriter extends Writer
 
     protected function enumPositions(string $array, array $values): string
     {
-        $field = 'FIELD(j.e, ' . implode(', ', array_map(fn (int|float|string|bool|null $v): string => $this->dialect->literal($v), $values)) . ')';
+        $field = 'FIELD(j.e, ' . implode(', ', array_map(fn (int|float|string|bool|null $v): string => $this->spelling->literal($v), $values)) . ')';
 
         // in their order: JSON_ARRAYAGG of a window ordered by the elements' numbers
         return "(SELECT CASE WHEN q.a IS NULL THEN NULL ELSE COALESCE((SELECT JSON_ARRAYAGG(CASE WHEN j.e IS NULL THEN NULL ELSE $field END)"
@@ -760,14 +760,14 @@ final class MySqlWriter extends Writer
     /** No DISTINCT ON: the rows numbered within each, the first ones read. The order of the result goes along as columns. */
     private function firstOfEach(SelectParts $parts): string
     {
-        $around = $this->dialect->quote(($parts->alias)());
+        $around = $this->spelling->quote(($parts->alias)());
         $list = $parts->list;
         $names = [];
 
         foreach ($list as $i => $item) {
             // the values of EXISTS and of a scalar subquery have no names
             if (preg_match('/ AS (`(?:[^`]|``)+`)$/D', $item, $name) !== 1) {
-                $name = [1 => $this->dialect->quote('v' . $i)];
+                $name = [1 => $this->spelling->quote('v' . $i)];
                 $list[$i] = $item . ' AS ' . $name[1];
             }
 
@@ -777,12 +777,12 @@ final class MySqlWriter extends Writer
         $order = [];
 
         foreach ($parts->orderBy as $i => $key) {
-            $column = $this->dialect->quote('__o' . ($i + 1));
+            $column = $this->spelling->quote('__o' . ($i + 1));
             $list[] = $key->sql . ' AS ' . $column;
             $order[] = $key->readAs($around . '.' . $column);
         }
 
-        $number = $this->dialect->quote('__n');
+        $number = $this->spelling->quote('__n');
         $list[] = 'ROW_NUMBER() OVER (PARTITION BY ' . implode(', ', array_map(static fn (SortKey $key): string => $key->sql, $parts->distinctOn))
             . $this->orderBy(array_map(static fn (SortKey $key): SortKey => $key->written(), $parts->first)) . ') AS ' . $number;
         $rows = $this->selected(new SelectParts(
@@ -811,7 +811,7 @@ final class MySqlWriter extends Writer
             throw new PlacementException(PlacementError::JoinTypeNotSupported, 'FULL JOIN.');
         }
 
-        if ($lateral && !$this->dialect->atLeast('8.0.14')) {
+        if ($lateral && !$this->spelling->atLeast('8.0.14')) {
             throw new PlacementException(PlacementError::LateralNotSupported, 'The subquery has to be LATERAL here.');
         }
 
@@ -844,7 +844,7 @@ final class MySqlWriter extends Writer
      */
     protected function compared(SetOperator $operator, bool $distinct, array $queries, array $columns, Closure $alias): string
     {
-        if ($this->dialect->atLeast('8.0.31')) {
+        if ($this->spelling->atLeast('8.0.31')) {
             return parent::compared($operator, $distinct, $queries, $columns, $alias);
         }
 
@@ -852,11 +852,11 @@ final class MySqlWriter extends Writer
             throw new PlacementException(PlacementError::FeatureNotSupported, $operator->value . ' ALL.');
         }
 
-        $first = $this->dialect->quote($alias());
+        $first = $this->spelling->quote($alias());
         $conditions = [];
 
         foreach (array_slice($queries, 1) as $query) {
-            $other = $this->dialect->quote($alias());
+            $other = $this->spelling->quote($alias());
             $same = array_map(fn (string $c): string => $this->nullSafeEquals($first . '.' . $c, $other . '.' . $c), $columns);
             $conditions[] = ($operator === SetOperator::Except ? 'NOT ' : '')
                 . 'EXISTS (SELECT 1 FROM (' . $query . ') AS ' . $other . ' WHERE ' . implode(' AND ', $same) . ')';
@@ -868,7 +868,7 @@ final class MySqlWriter extends Writer
 
     protected function checkWithOnce(): void
     {
-        if (!$this->dialect->atLeast('8.0.46')) {
+        if (!$this->spelling->atLeast('8.0.46')) {
             throw new PlacementException(PlacementError::FeatureNotSupported, 'The same rows of a query with randomness, read twice: this version is not known to compute WITH once.');
         }
     }
@@ -989,16 +989,16 @@ final class MySqlWriter extends Writer
     /** The row alias; VALUES(col) before 8.0.19, which has none. */
     protected function excludedRow(bool $values): string
     {
-        return $values && !$this->dialect->atLeast('8.0.19') ? 'VALUES(%s)' : $this->dialect->quote('excluded') . '.%s';
+        return $values && !$this->spelling->atLeast('8.0.19') ? 'VALUES(%s)' : $this->spelling->quote('excluded') . '.%s';
     }
 
     protected function conflicting(string $rows, bool $values): string
     {
-        $alias = ' AS ' . $this->dialect->quote('excluded');
+        $alias = ' AS ' . $this->spelling->quote('excluded');
 
         return match (true) {
             !$values => ' SELECT * FROM (' . ltrim($rows) . ')' . $alias,
-            $this->dialect->atLeast('8.0.19') => $rows . $alias,
+            $this->spelling->atLeast('8.0.19') => $rows . $alias,
             default => $rows,
         };
     }

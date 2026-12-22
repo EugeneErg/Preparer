@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Compiler\Writing;
 use EugeneErg\Preparer\Enum\Nulls;
 
 /**
- * One key of an ORDER BY, rendered; how its NULLs are put where they are asked for is the dialect's.
+ * One key of an ORDER BY, rendered; how its NULLs are put where they are asked for is the database's.
  *
  * @internal
  */

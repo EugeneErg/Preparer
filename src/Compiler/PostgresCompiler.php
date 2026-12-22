@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
-use EugeneErg\Preparer\Compiler\Dialect\PostgresDialect;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresReading;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
+use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
 use EugeneErg\Preparer\Query\Statement;
 
 /** PostgreSQL. The rules it follows are in docs/placement.md; tests/Placement is its specification. */
@@ -20,11 +22,11 @@ final class PostgresCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
-        return Compilation::compile($statement, $this->dialect());
+        return Compilation::compile($statement, new PostgresDatabase($this->questionMarks, $this->version));
     }
 
-    public function dialect(): PostgresDialect
+    public function schema(): SchemaReading
     {
-        return new PostgresDialect($this->questionMarks, $this->version);
+        return new PostgresReading(new PostgresSpelling($this->version));
     }
 }

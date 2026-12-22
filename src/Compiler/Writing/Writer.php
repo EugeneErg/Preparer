@@ -6,7 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Writing;
 
 use Closure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
-use EugeneErg\Preparer\Compiler\Dialect\Dialect;
+use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Compiler\Plain\Place;
@@ -46,7 +46,7 @@ use LogicException;
  *
  * @internal
  */
-abstract class Writer implements QueryWriter
+abstract class Writer
 {
     private const NUMBERS = [SqlType::Integer, SqlType::Numeric, SqlType::Float];
 
@@ -66,7 +66,7 @@ abstract class Writer implements QueryWriter
     private ?string $excluded = null;
 
     /** @param bool $inline values written into the text instead of parameters (DDL, views) */
-    public function __construct(protected readonly Dialect $dialect, private readonly bool $inline = false)
+    public function __construct(protected readonly Spelling $spelling, private readonly bool $inline = false)
     {
     }
 
@@ -91,7 +91,7 @@ abstract class Writer implements QueryWriter
             [],
             $secret,
             [],
-            $this->dialect->literal(...),
+            $this->spelling->literal(...),
             $this->searches ? $this->searchSeesUncommitted() : null,
         );
     }
@@ -106,7 +106,7 @@ abstract class Writer implements QueryWriter
         }
 
         if ($body instanceof Plain\Insert) {
-            return $this->hinted($this->insert($body, $statement)); // WITH goes where the dialect wants it
+            return $this->hinted($this->insert($body, $statement)); // WITH goes where the database wants it
         }
 
         $sql = $body instanceof Plain\Select ? $this->select($body) : $this->modify($body);
@@ -114,7 +114,7 @@ abstract class Writer implements QueryWriter
         return $this->with($statement) . $this->hinted($sql);
     }
 
-    /** The dialect's hint for the whole statement, after its first word (MySQL: SET_VAR). */
+    /** The database's hint for the whole statement, after its first word (MySQL: SET_VAR). */
     private function hinted(string $sql): string
     {
         $hint = $this->longConcat ? $this->longConcatHint() : '';
@@ -140,8 +140,8 @@ abstract class Writer implements QueryWriter
             $set = $conflict->set === null ? null : $this->assigned($this->assignments($conflict->set, $conflict->place, $conflict->where));
             $end = $this->onConflict(
                 $this->table($insert->into),
-                array_map(fn (string $name): string => $this->dialect->quote($name), $conflict->columns),
-                $this->dialect->quote($insert->columns[0]),
+                array_map(fn (string $name): string => $this->spelling->quote($name), $conflict->columns),
+                $this->spelling->quote($insert->columns[0]),
                 $set,
                 $conflict->where === null ? null : $this->value($conflict->where),
             );
@@ -178,7 +178,7 @@ abstract class Writer implements QueryWriter
         $assigned = [];
 
         foreach ($set as $column => $value) {
-            $assigned[$this->dialect->quote((string) $column)] = $this->value($value);
+            $assigned[$this->spelling->quote((string) $column)] = $this->value($value);
         }
 
         return $assigned;
@@ -190,7 +190,7 @@ abstract class Writer implements QueryWriter
         $items = [];
 
         foreach ($values as $name => $value) {
-            $items[] = $this->value($value) . ' AS ' . $this->dialect->quote((string) $name);
+            $items[] = $this->value($value) . ' AS ' . $this->spelling->quote((string) $name);
         }
 
         return $items === [] ? '' : $this->returningClause($items);
@@ -198,12 +198,12 @@ abstract class Writer implements QueryWriter
 
     private function table(Table|View $table): string
     {
-        return ($table->getSchema() === null ? '' : $this->dialect->quote($table->getSchema()) . '.') . $this->dialect->quote($table->getName());
+        return ($table->getSchema() === null ? '' : $this->spelling->quote($table->getSchema()) . '.') . $this->spelling->quote($table->getName());
     }
 
     private function place(Plain\Place $place): string
     {
-        return $place->table === null ? $this->dialect->quote((string) $place->alias) : $this->table($place->table);
+        return $place->table === null ? $this->spelling->quote((string) $place->alias) : $this->table($place->table);
     }
 
     // ---------------------------------------------------------------- WITH
@@ -217,7 +217,7 @@ abstract class Writer implements QueryWriter
                 $this->checkWithOnce();
             }
 
-            $items[] = $this->dialect->quote($entry->name)
+            $items[] = $this->spelling->quote($entry->name)
                 . ($query->recursive ? ' (' . $this->names($entry->columns) . ')' : '')
                 . ' AS' . ($entry->once === null ? '' : $this->withMaterialized($entry->once))
                 . ' (' . $this->select($entry->body ?? throw new LogicException('An empty entry of WITH.'))
@@ -230,7 +230,7 @@ abstract class Writer implements QueryWriter
     /** @param list<string> $names */
     private function names(array $names): string
     {
-        return implode(', ', array_map(fn (string $name): string => $this->dialect->quote($name), $names));
+        return implode(', ', array_map(fn (string $name): string => $this->spelling->quote($name), $names));
     }
 
     private function alias(): string
@@ -251,7 +251,7 @@ abstract class Writer implements QueryWriter
         $positions = [];
 
         foreach ($s->bare || $union !== null ? [] : $s->list as $name => $value) {
-            $list[] = $this->value($value) . ' AS ' . $this->dialect->quote((string) $name);
+            $list[] = $this->value($value) . ' AS ' . $this->spelling->quote((string) $name);
 
             // written twice, its constants would be other parameters and it another expression: GROUP BY 1, ORDER BY 1;
             // MySQL also reads DISTINCT … ORDER BY by the names and numbers of the list only
@@ -261,11 +261,11 @@ abstract class Writer implements QueryWriter
         }
 
         if ($union?->numbered === true) {
-            $list[] = $part . ' AS ' . $this->dialect->quote('k');
+            $list[] = $part . ' AS ' . $this->spelling->quote('k');
         }
 
         foreach ($union === null ? [] : $union->columns as $name => $type) {
-            $list[] = (isset($s->list[$name]) ? $this->value($s->list[$name]) : 'CAST(NULL AS ' . $this->castType($type) . ')') . ' AS ' . $this->dialect->quote((string) $name);
+            $list[] = (isset($s->list[$name]) ? $this->value($s->list[$name]) : 'CAST(NULL AS ' . $this->castType($type) . ')') . ' AS ' . $this->spelling->quote((string) $name);
         }
 
         $group = array_map(fn (Plain\Value $v): string => (string) ($positions[(string) $v->of->identity()][0] ?? $this->value($v)), $s->groupBy);
@@ -330,7 +330,7 @@ abstract class Writer implements QueryWriter
 
         if ($source instanceof Plain\Unnest) {
             $arrays = array_map(fn (Plain\Value $v): string => $this->value($v), $source->arrays);
-            $names = array_map(fn (string $name): string => $this->dialect->quote($name), $source->of->names);
+            $names = array_map(fn (string $name): string => $this->spelling->quote($name), $source->of->names);
 
             return $source->of->ranges !== null
                 ? $this->unnestRanges($arrays[0], $alias, $names[0], $names[1])
@@ -339,7 +339,7 @@ abstract class Writer implements QueryWriter
 
         return match (true) {
             $source instanceof Table, $source instanceof View => $this->table($source),
-            $source instanceof Plain\With => $this->dialect->quote($source->name),
+            $source instanceof Plain\With => $this->spelling->quote($source->name),
             $source instanceof Plain\Select => '(' . $this->select($source) . ')',
             $source instanceof Plain\Union => '(' . $this->union($source) . ')',
             $source instanceof Plain\Numbers => '(' . implode(' UNION ALL ', array_map(
@@ -361,7 +361,7 @@ abstract class Writer implements QueryWriter
 
         return $union->operator === SetOperator::Union
             ? implode($union->distinct ? ' UNION ' : ' UNION ALL ', $parts)
-            : $this->compared($union->operator, $union->distinct, $parts, array_map(fn ($c): string => $this->dialect->quote((string) $c), array_keys($union->columns)), fn (): string => $this->alias());
+            : $this->compared($union->operator, $union->distinct, $parts, array_map(fn ($c): string => $this->spelling->quote((string) $c), array_keys($union->columns)), fn (): string => $this->alias());
     }
 
     private function typedCell(Plain\Value $cell): string
@@ -405,7 +405,7 @@ abstract class Writer implements QueryWriter
             $order->nulls,
             $nullable,
             $position[0] ?? null,
-            $position !== null && $distinct ? $this->dialect->quote($position[1]) : null,
+            $position !== null && $distinct ? $this->spelling->quote($position[1]) : null,
             $plain && $grouped && $of instanceof F\FunctionCall && !self::has($order->value, static fn (Plain\Value $v): bool => $v instanceof Plain\Aggregated || $v instanceof Plain\Nested),
         );
     }
@@ -456,7 +456,7 @@ abstract class Writer implements QueryWriter
                 throw new PlacementException(PlacementError::ParamInDdl, sprintf('Parameter :%s.', $value->name));
             }
 
-            return $this->dialect->literal($value);
+            return $this->spelling->literal($value);
         }
 
         $this->params[] = $value;
@@ -479,7 +479,7 @@ abstract class Writer implements QueryWriter
             $v instanceof Plain\Nested => $this->nested($v),
             $v instanceof Plain\ZeroIfNull => 'COALESCE(' . $this->value($v->value) . ', 0)',
             $v instanceof Plain\Typed => 'CAST(' . $this->value($v->value) . ' AS ' . $this->castType($v->of->sqlType()) . ')',
-            $v instanceof Plain\OfPart => sprintf('CASE WHEN %s.%s = %d THEN %s END', $this->place($v->column->place), $this->dialect->quote('k'), $v->part, $this->column($v->column)),
+            $v instanceof Plain\OfPart => sprintf('CASE WHEN %s.%s = %d THEN %s END', $this->place($v->column->place), $this->spelling->quote('k'), $v->part, $this->column($v->column)),
             $v instanceof Plain\InSets => $this->inSets($v),
             default => throw new LogicException('No writing for ' . $v::class),
         };
@@ -490,12 +490,12 @@ abstract class Writer implements QueryWriter
         return match (true) {
             $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
             $e instanceof Param => $this->param($e),
-            $e instanceof RawSql => $e->family === $this->dialect->family()
+            $e instanceof RawSql => $e->family === $this->spelling->family()
                 ? $e->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('SQL of %s read from the database: %s', $e->family, $e->sql)),
             $e instanceof Excluded => $this->excluded === null
                 ? throw new LogicException('excluded() is a value of onConflictUpdate() only.')
-                : sprintf($this->excluded, $this->dialect->quote($e->column)),
+                : sprintf($this->excluded, $this->spelling->quote($e->column)),
             $e instanceof DefaultValue => 'DEFAULT',
             default => throw new LogicException('Not a constant: ' . $e::class),
         };
@@ -504,7 +504,7 @@ abstract class Writer implements QueryWriter
     private function column(Plain\Column $column): string
     {
         $place = $column->place;
-        $sql = ($place->alias === null && $place->table === null ? '' : $this->place($place) . '.') . $this->dialect->quote($column->name);
+        $sql = ($place->alias === null && $place->table === null ? '' : $this->place($place) . '.') . $this->spelling->quote($column->name);
 
         // a column kept in another form is read as what its type says (bit(n) as a number…)
         return $column->kept === null ? $sql : $this->readColumn($column->kept, $sql);
@@ -558,7 +558,7 @@ abstract class Writer implements QueryWriter
             $value = ($aggregate->distinct ? 'DISTINCT ' : '') . $value;
 
             return $aggregate instanceof A\StringAgg
-                ? $this->stringAgg($value, $this->dialect->literal($aggregate->separator), $this->orders($v->order), $filter)
+                ? $this->stringAgg($value, $this->spelling->literal($aggregate->separator), $this->orders($v->order), $filter)
                 : $this->arrayAgg($value, $this->orders($v->order), $aggregate->of, $filter);
         }
 
@@ -746,7 +746,7 @@ abstract class Writer implements QueryWriter
     }
 
     /**
-     * What the dialect made of the same values, written otherwise.
+     * What the database made of the same values, written otherwise.
      *
      * @param array<int, Plain\Value> $known
      */
@@ -757,7 +757,7 @@ abstract class Writer implements QueryWriter
             : throw new LogicException('A value nobody gave.'));
     }
 
-    /** Full-text search (docs/search.md): the text as the dialect searches it, the search as parameters. */
+    /** Full-text search (docs/search.md): the text as the database searches it, the search as parameters. */
     private function search(Plain\Applied $v, F\TextMatch|F\TextScore $c): string
     {
         $param = fn (string $value): string => $this->param($value);
@@ -878,7 +878,7 @@ abstract class Writer implements QueryWriter
     {
     }
 
-    /** INSERT INTO … and its rows, WITH (or "") where the dialect wants it. */
+    /** INSERT INTO … and its rows, WITH (or "") where the database wants it. */
     protected function inserted(string $into, string $with, string $rows): string
     {
         return $with . $into . $rows;
@@ -972,13 +972,13 @@ abstract class Writer implements QueryWriter
     /** What an address sorts by, as PostgreSQL sorts inet (MySqlInet). */
     abstract protected function inetSort(string $inet): string;
 
-    /** RANGE_AGG of $value (ranges or multiranges, $of): a multirange; $filter where the dialect has no FILTER. */
+    /** RANGE_AGG of $value (ranges or multiranges, $of): a multirange; $filter where the database has no FILTER. */
     abstract protected function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string;
 
     /** UNNEST(m) WITH ORDINALITY AS $alias($value, $ordinality) of a multirange: its ranges, in order. */
     abstract protected function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string;
 
-    /** A subquery of EXISTS or IN, as the dialect has to have it. */
+    /** A subquery of EXISTS or IN, as the database has to have it. */
     abstract protected function semijoin(string $query): string;
 
     /** The type an array of these elements is cast to in queries (docs/arrays.md). */
@@ -1025,7 +1025,7 @@ abstract class Writer implements QueryWriter
      */
     abstract protected function enumSort(string $value, array $values): string;
 
-    /** A column read where this dialect keeps it in another form: bit(n) as a number, money as numeric. */
+    /** A column read where this database keeps it in another form: bit(n) as a number, money as numeric. */
     abstract protected function readColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
 
     /** A value written into such a column: a number into bit(n), a MAC address in one spelling. */
@@ -1050,7 +1050,7 @@ abstract class Writer implements QueryWriter
     abstract protected function random(): string;
 
     /**
-     * A function of the common set, written so that it means the same in this dialect (docs/functions.md).
+     * A function of the common set, written so that it means the same in this database (docs/functions.md).
      *
      * @param list<string> $args the arguments, written
      * @param list<SqlType> $types their types
@@ -1100,7 +1100,7 @@ abstract class Writer implements QueryWriter
 
     /**
      * ARRAY_AGG(value ORDER BY …): NULLs among the elements, NULL over no rows; $filter — only the rows
-     * where it holds, when the dialect has no FILTER.
+     * where it holds, when the database has no FILTER.
      *
      * @param list<string> $order
      */

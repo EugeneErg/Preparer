@@ -18,11 +18,11 @@ final readonly class CompiledQuery
     /**
      * @param list<int|float|string|bool|null|Param> $params
      * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> $columns what the statement returns (select list or RETURNING): alias => type
-     * @param list<string> $statements when the dialect needs several statements for it (DDL): all of them, in order;
+     * @param list<string> $statements when the database needs several statements for it (DDL): all of them, in order;
      *        $sql is then them joined by ";\n", for reading
      * @param list<int> $secretParams positions in $params of secret values
      * @param list<string> $secretTexts secret values written into the text (passwords in DDL), as written
-     * @param (Closure(int|float|string|bool|null): string)|null $literal how the dialect writes a value
+     * @param (Closure(int|float|string|bool|null): string)|null $literal how the database writes a value
      * @param bool|null $searchSeesUncommitted a full-text search is in it (docs/search.md): whether it finds rows
      *        not yet committed by the transaction it runs in (MySQL's index does not: compiled outside one it is
      *        refused inside one); null — no search
@@ -37,6 +37,18 @@ final readonly class CompiledQuery
         public ?Closure $literal = null,
         public ?bool $searchSeesUncommitted = null,
     ) {
+    }
+
+    /**
+     * Statements without parameters: of tables, of rights.
+     *
+     * @param non-empty-list<string> $statements
+     * @param list<string> $secretTexts
+     * @param (Closure(int|float|string|bool|null): string)|null $literal
+     */
+    public static function ofStatements(array $statements, array $secretTexts = [], ?Closure $literal = null): self
+    {
+        return new self(implode(";\n", $statements), statements: count($statements) > 1 ? $statements : [], secretTexts: $secretTexts, literal: $literal);
     }
 
     /**

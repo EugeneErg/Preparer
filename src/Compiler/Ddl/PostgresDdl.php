@@ -30,7 +30,7 @@ final class PostgresDdl extends StandardDdl
     /** Of what the functions use (docs/geometry.md): on the Earth the column's geography, a solid polygon's figure. */
     protected function spatialIndex(string $name, string $table, string $column, bool $nullable, ColumnType $type): string
     {
-        $of = $this->dialect->quote($column);
+        $of = $this->spelling->quote($column);
         $of = match (true) {
             $type->kind === TypeKind::Line => throw new PlacementException(PlacementError::FeatureNotSupported, 'PostgreSQL has no index of endless lines (docs/geometry.md).'),
             $type->kind === TypeKind::Circle => $of,
@@ -39,12 +39,12 @@ final class PostgresDdl extends StandardDdl
             default => $of,
         };
 
-        return 'CREATE INDEX ' . $this->dialect->quote($name) . ' ON ' . $table . " USING gist ($of)";
+        return 'CREATE INDEX ' . $this->spelling->quote($name) . ' ON ' . $table . " USING gist ($of)";
     }
 
     protected function vectorIndex(string $name, string $table, string $column): string
     {
-        return 'CREATE INDEX ' . $this->dialect->quote($name) . ' ON ' . $table . ' USING gin (' . $this->dialect->quote($column) . ')';
+        return 'CREATE INDEX ' . $this->spelling->quote($name) . ' ON ' . $table . ' USING gin (' . $this->spelling->quote($column) . ')';
     }
 
     protected function generatedClause(ColumnType $type): ?string
@@ -54,7 +54,7 @@ final class PostgresDdl extends StandardDdl
         }
 
         return match (true) {
-            $type->sources !== [] => 'GENERATED ALWAYS AS (' . PostgresSearch::tsVector(array_map(fn (string $name): string => $this->dialect->quote($name), $type->sources), (string) $type->language) . ') STORED',
+            $type->sources !== [] => 'GENERATED ALWAYS AS (' . PostgresSearch::tsVector(array_map(fn (string $name): string => $this->spelling->quote($name), $type->sources), (string) $type->language) . ') STORED',
             $type->generated !== null => 'GENERATED ALWAYS AS (' . $type->generated . ') STORED',
             default => null,
         };
@@ -62,9 +62,9 @@ final class PostgresDdl extends StandardDdl
 
     protected function fulltextIndex(string $name, string $table, array $columns, string $language): array
     {
-        $vector = PostgresSearch::tsVector(array_map(fn (string $name): string => $this->dialect->quote($name), $columns), $language);
+        $vector = PostgresSearch::tsVector(array_map(fn (string $name): string => $this->spelling->quote($name), $columns), $language);
 
-        return ['CREATE INDEX ' . $this->dialect->quote($name) . ' ON ' . $table . ' USING gin (' . $vector . ')'];
+        return ['CREATE INDEX ' . $this->spelling->quote($name) . ' ON ' . $table . ' USING gin (' . $vector . ')'];
     }
 
     protected function typeCheck(ColumnType $type, string $column): ?string
@@ -91,7 +91,7 @@ final class PostgresDdl extends StandardDdl
             $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Array => PostgresArrays::jsonCheck($column, $type),
             $type->kind === TypeKind::Array => sprintf('array_ndims(%1$s) <= 1', $column) . ($type->length === null ? '' : sprintf(' AND cardinality(%s) <= %d', $column, $type->length)),
             $type->kind === TypeKind::Enum && PostgresColumns::nativeEnum($type) => null,
-            $type->kind === TypeKind::Enum => sprintf('%s IN (%s)', $column, implode(', ', array_map(fn (string $v): string => $this->dialect->literal($v), $type->values))),
+            $type->kind === TypeKind::Enum => sprintf('%s IN (%s)', $column, implode(', ', array_map(fn (string $v): string => $this->spelling->literal($v), $type->values))),
             $type->kind === TypeKind::Bytes && $type->length !== null
                 => sprintf('octet_length(%s) %s %d', $column, $type->fixed ? '=' : '<=', $type->length),
             default => null,
@@ -110,12 +110,12 @@ final class PostgresDdl extends StandardDdl
 
     protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string
     {
-        return 'DROP INDEX ' . ($ifExists ? 'IF EXISTS ' : '') . ($schema === null ? '' : $this->dialect->quote($schema) . '.') . $this->dialect->quote($index);
+        return 'DROP INDEX ' . ($ifExists ? 'IF EXISTS ' : '') . ($schema === null ? '' : $this->spelling->quote($schema) . '.') . $this->spelling->quote($index);
     }
 
     protected function dropConstraint(Constraint|string $constraint, string $table): string
     {
-        return 'DROP CONSTRAINT ' . $this->dialect->quote(is_string($constraint) ? $constraint : $constraint->nameIn($table));
+        return 'DROP CONSTRAINT ' . $this->spelling->quote(is_string($constraint) ? $constraint : $constraint->nameIn($table));
     }
 
     protected function generatedValue(ColumnType $type, string $sql): string
@@ -126,14 +126,14 @@ final class PostgresDdl extends StandardDdl
 
         // PostgreSQL counts text::enum as one that may change, and takes none such here: the values are written out
         $enum = PostgresColumns::enumType($type);
-        $values = implode(' ', array_map(fn (string $v): string => 'WHEN ' . $this->dialect->literal($v) . ' THEN CAST(' . $this->dialect->literal($v) . " AS $enum)", $type->values));
+        $values = implode(' ', array_map(fn (string $v): string => 'WHEN ' . $this->spelling->literal($v) . ' THEN CAST(' . $this->spelling->literal($v) . " AS $enum)", $type->values));
 
         return "CASE CAST($sql AS text) $values ELSE CASE WHEN CAST(CAST($sql AS text) || ' is no value of the enum' AS integer) IS NULL THEN CAST(NULL AS $enum) END END";
     }
 
     protected function generatedColumn(string $expression, bool $stored): string
     {
-        return $stored || $this->dialect->atLeast('18')
+        return $stored || $this->spelling->atLeast('18')
             ? "GENERATED ALWAYS AS ($expression) " . ($stored ? 'STORED' : 'VIRTUAL')
             : throw new PlacementException(PlacementError::FeatureNotSupported, 'PostgreSQL computes a column when read from version 18 on: before it only stored: true (docs/ddl.md).');
     }
@@ -147,7 +147,7 @@ final class PostgresDdl extends StandardDdl
             "$of " . ($nullable ? 'DROP NOT NULL' : 'SET NOT NULL'),
             ...match (true) {
                 $generated !== null && $generated === $was => [],
-                $generated !== null => $was !== null && $this->dialect->atLeast('17') && substr($generated, -7) === substr($was, -7)
+                $generated !== null => $was !== null && $this->spelling->atLeast('17') && substr($generated, -7) === substr($was, -7)
                     ? ["$of SET EXPRESSION AS " . substr($generated, strlen('GENERATED ALWAYS AS '), -7)]
                     : throw new PlacementException(PlacementError::FeatureNotSupported, 'PostgreSQL makes no plain column generated, and changes an expression from version 17 on: drop the column and add it anew (docs/ddl.md).'),
                 $was !== null => ["$of DROP EXPRESSION", ...($default === null ? [] : ["$of SET $default"])],
@@ -158,7 +158,7 @@ final class PostgresDdl extends StandardDdl
 
     protected function renameTo(string $name, ?string $schema): string
     {
-        return $this->dialect->quote($name);
+        return $this->spelling->quote($name);
     }
 
     /**
@@ -181,7 +181,7 @@ final class PostgresDdl extends StandardDdl
 
         return [
             // the enum of a set is marked so: an array of an enum is a set only by it (docs/set.md)
-            'create' => ["CREATE TYPE $name AS ENUM (" . implode(', ', array_map(fn (string $v): string => $this->dialect->literal($v), $type->values)) . ')',
+            'create' => ["CREATE TYPE $name AS ENUM (" . implode(', ', array_map(fn (string $v): string => $this->spelling->literal($v), $type->values)) . ')',
                 ...($type->kind === TypeKind::Set ? ["COMMENT ON TYPE $name IS 'set'"] : [])],
             'drop' => ["DROP TYPE IF EXISTS $name"],
         ];
@@ -205,7 +205,7 @@ final class PostgresDdl extends StandardDdl
             ...$this->columnTypes($new)['create'],
             "ALTER TABLE $table ALTER COLUMN $column TYPE " . PostgresColumns::enumType($new) . "$array USING CAST(CAST($column AS text$array) AS " . PostgresColumns::enumType($new) . "$array)",
             'DROP TYPE IF EXISTS ' . PostgresColumns::enumType($type),
-            'ALTER TYPE ' . PostgresColumns::enumType($new) . ' RENAME TO ' . $this->dialect->quote($name),
+            'ALTER TYPE ' . PostgresColumns::enumType($new) . ' RENAME TO ' . $this->spelling->quote($name),
         ];
     }
 }

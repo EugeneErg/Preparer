@@ -50,7 +50,7 @@ final class Connection
     /** The schema as the database has it: tables(), table('users') as a Table, schemas(). */
     public function schema(): SchemaReader
     {
-        return new SchemaReader($this->pdo, $this->compiler->dialect());
+        return new SchemaReader($this->pdo, $this->compiler->schema());
     }
 
     /**
@@ -96,7 +96,7 @@ final class Connection
     private function resultTypes(\PDOStatement $result, array $known): array
     {
         $types = $known;
-        $dialect = $this->compiler->dialect();
+        $reading = $this->compiler->schema();
 
         for ($i = 0, $n = $result->columnCount(); $i < $n; $i++) {
             $meta = $result->getColumnMeta($i);
@@ -105,7 +105,7 @@ final class Connection
                 continue;
             }
 
-            $types[(string) $meta['name']] = $dialect->resultType($meta);
+            $types[(string) $meta['name']] = $reading->resultType($meta);
         }
 
         return $types;

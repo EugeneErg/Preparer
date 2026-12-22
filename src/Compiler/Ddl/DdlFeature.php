@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
-/** What a dialect may lack in DDL. */
+/** What a database may lack in DDL. */
 enum DdlFeature: string
 {
     case CheckConstraints = 'CHECK constraints';

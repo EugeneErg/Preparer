@@ -41,7 +41,7 @@ final class MySqlDdl extends StandardDdl
             throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('MySQL\'s SPATIAL index takes no NULL: %s is to be NOT NULL (docs/geometry.md).', $column));
         }
 
-        return 'CREATE SPATIAL INDEX ' . $this->dialect->quote($name) . ' ON ' . $table . ' (' . $this->dialect->quote($column) . ')';
+        return 'CREATE SPATIAL INDEX ' . $this->spelling->quote($name) . ' ON ' . $table . ' (' . $this->spelling->quote($column) . ')';
     }
 
     protected function vectorIndex(string $name, string $table, string $column): string
@@ -64,7 +64,7 @@ final class MySqlDdl extends StandardDdl
         return [
             'SET @preparer_stopwords = @@SESSION.innodb_ft_enable_stopword',
             'SET SESSION innodb_ft_enable_stopword = OFF',
-            'CREATE FULLTEXT INDEX ' . $this->dialect->quote($name) . ' ON ' . $table . ' (' . implode(', ', array_map(fn (string $name): string => $this->dialect->quote($name), $columns)) . ')',
+            'CREATE FULLTEXT INDEX ' . $this->spelling->quote($name) . ' ON ' . $table . ' (' . implode(', ', array_map(fn (string $name): string => $this->spelling->quote($name), $columns)) . ')',
             'SET SESSION innodb_ft_enable_stopword = @preparer_stopwords',
         ];
     }
@@ -94,7 +94,7 @@ final class MySqlDdl extends StandardDdl
             TypeKind::Months => 'INT',
             TypeKind::Duration => 'BIGINT',
             TypeKind::Interval => 'VARCHAR(48)', // '14 93784.000007': months, seconds
-            TypeKind::Set => 'SET(' . implode(', ', array_map(fn (string $v): string => $this->dialect->literal($v), $type->values)) . ')',
+            TypeKind::Set => 'SET(' . implode(', ', array_map(fn (string $v): string => $this->spelling->literal($v), $type->values)) . ')',
             TypeKind::Inet, TypeKind::Cidr => 'VARBINARY(17)', // the address's bytes and the mask's (MySqlInet)
             TypeKind::Range, TypeKind::MultiRange => 'JSON', // a JSON value of ours (MySqlRanges, MySqlMultiRanges), kept by a CHECK
             TypeKind::Array => $type->matrix
@@ -111,7 +111,7 @@ final class MySqlDdl extends StandardDdl
             TypeKind::Bits => sprintf('BIT(%d)', $type->length),
             TypeKind::Money => 'DECIMAL(19, 2)',
             TypeKind::Macaddr => ($type->bytes === 8 ? 'CHAR(23)' : 'CHAR(17)') . ' COLLATE utf8mb4_bin', // one spelling, kept by writeColumn and a CHECK
-            TypeKind::Enum => 'ENUM(' . implode(', ', array_map(fn (string $v): string => $this->dialect->literal($v), $type->values)) . ') COLLATE ' . $this->collation($type),
+            TypeKind::Enum => 'ENUM(' . implode(', ', array_map(fn (string $v): string => $this->spelling->literal($v), $type->values)) . ') COLLATE ' . $this->collation($type),
             TypeKind::Raw => (string) $type->raw,
             // the words of a text with their places: in MySQL its FULLTEXT index, no value (docs/search.md)
             TypeKind::Point => 'POINT SRID 0',
@@ -173,8 +173,8 @@ final class MySqlDdl extends StandardDdl
             $type->kind === TypeKind::Months => sprintf('%s BETWEEN %d AND %d', $column, -MySqlDates::MONTHS, MySqlDates::MONTHS),
             $type->kind === TypeKind::Duration => sprintf('%s BETWEEN %d AND %d', $column, -MySqlDates::MICROSECONDS, MySqlDates::MICROSECONDS),
             $type->kind === TypeKind::Interval => sprintf("REGEXP_LIKE(%s, '%s')", $column, MySqlDates::INTERVAL_TEXT),
-            $type->kind === TypeKind::Array => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->dialect->literal(MySqlArrays::schema($type)), $column),
-            in_array($type->kind, [TypeKind::Range, TypeKind::MultiRange], true) => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->dialect->literal(MySqlArrays::rangeSchema($type)), $column),
+            $type->kind === TypeKind::Array => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->spelling->literal(MySqlArrays::schema($type)), $column),
+            in_array($type->kind, [TypeKind::Range, TypeKind::MultiRange], true) => sprintf('JSON_SCHEMA_VALID(%s, %s)', $this->spelling->literal(MySqlArrays::rangeSchema($type)), $column),
             default => null,
         };
     }
@@ -210,8 +210,8 @@ final class MySqlDdl extends StandardDdl
     protected function supports(DdlFeature $feature): bool
     {
         return match ($feature) {
-            DdlFeature::CheckConstraints => $this->dialect->atLeast('8.0.16'),
-            DdlFeature::DropConstraintByName => $this->dialect->atLeast('8.0.19'),
+            DdlFeature::CheckConstraints => $this->spelling->atLeast('8.0.16'),
+            DdlFeature::DropConstraintByName => $this->spelling->atLeast('8.0.19'),
             DdlFeature::RenameWithOtherChanges => true,
             DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists, DdlFeature::PartialIndexes, DdlFeature::IndexNullsOrder,
             DdlFeature::ReplaceMaterializedView, DdlFeature::SetDefaultAction, DdlFeature::DropSchemaRestrict => false,
@@ -237,7 +237,7 @@ final class MySqlDdl extends StandardDdl
             throw new PlacementException(PlacementError::FeatureNotSupported, 'DROP INDEX IF EXISTS.');
         }
 
-        return 'DROP INDEX ' . $this->dialect->quote($index) . ' ON ' . $table;
+        return 'DROP INDEX ' . $this->spelling->quote($index) . ' ON ' . $table;
     }
 
     protected function dropConstraint(Constraint|string $constraint, string $table): string
@@ -247,10 +247,10 @@ final class MySqlDdl extends StandardDdl
                 throw new PlacementException(PlacementError::FeatureNotSupported, 'DROP CONSTRAINT by name before MySQL 8.0.19: give the constraint itself.');
             }
 
-            return 'DROP CONSTRAINT ' . $this->dialect->quote($constraint);
+            return 'DROP CONSTRAINT ' . $this->spelling->quote($constraint);
         }
 
-        $name = $this->dialect->quote($constraint->nameIn($table));
+        $name = $this->spelling->quote($constraint->nameIn($table));
 
         return match ($constraint->kind) {
             ConstraintKind::PrimaryKey => 'DROP PRIMARY KEY',
@@ -279,7 +279,7 @@ final class MySqlDdl extends StandardDdl
     /** Qualified, or MySQL would move the table into the default database. */
     protected function renameTo(string $name, ?string $schema): string
     {
-        return ($schema === null ? '' : $this->dialect->quote($schema) . '.') . $this->dialect->quote($name);
+        return ($schema === null ? '' : $this->spelling->quote($schema) . '.') . $this->spelling->quote($name);
     }
 
     /** LONGTEXT, LONGBLOB, JSON: no plain default, no key without a prefix. */
