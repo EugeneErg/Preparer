@@ -38,7 +38,7 @@ trait MySqlReading
     {
         return "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE = 'YES' AS nullable,
                 COLUMN_DEFAULT AS `default`, EXTRA AS extra, EXTRA LIKE '%auto_increment%' AS identity, COLLATION_NAME AS collation,
-                SRS_ID AS srid
+                SRS_ID AS srid, NULLIF(GENERATION_EXPRESSION, '') AS `generated`
             FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
     }
@@ -261,12 +261,26 @@ trait MySqlReading
         };
     }
 
+    public function readGenerated(array $column, ColumnType $type): ?array
+    {
+        return is_string($column['generated'] ?? null) ? [$column['generated'], str_contains(strtoupper((string) $column['extra']), 'STORED')] : null;
+    }
+
     public function readCondition(string $sql, Table $table): Expression
     {
-        // _utf8mb4'a' — the character set of a literal; \' — a quote inside one
+        // information_schema escapes the whole text once more: _utf8mb4\'a\'
+        if (preg_match("/_[a-z0-9]+\\\\'/i", $sql) === 1) {
+            $sql = (string) preg_replace('/\\\\(.)/s', '$1', $sql);
+        }
+
+        // _utf8mb4'a' — the character set of a literal; in it \' and '' are a quote, \\ a backslash
         $plain = (string) preg_replace_callback(
-            "/_[a-z0-9]+\\\\'((?:[^\\\\]|\\\\.)*?)\\\\'|_[a-z0-9]+'((?:[^']|'')*)'/i",
-            static fn (array $m): string => "'" . str_replace(["\\\\'", "'"], ["'", "''"], $m[1] !== '' ? $m[1] : ($m[2] ?? '')) . "'",
+            "/_[a-z0-9]+'((?:[^'\\\\]|\\\\.|'')*)'/is",
+            static fn (array $m): string => "'" . str_replace("'", "''", (string) preg_replace_callback(
+                "/\\\\(.)|''/s",
+                static fn (array $e): string => isset($e[1]) ? (['n' => "\n", 'r' => "\r", 't' => "\t", '0' => "\0", 'Z' => "\x1a"][$e[1]] ?? $e[1]) : "'",
+                $m[1],
+            )) . "'",
             $sql,
         );
 

@@ -120,6 +120,13 @@ final class DdlBuilder
 
         $table = new Table($name, $schema, $columns);
 
+        // read now, that a mistake is told here
+        foreach ($columns as $column) {
+            if ($column->generated !== null) {
+                ($column->generated)($table);
+            }
+        }
+
         foreach ($checks as $check) {
             $table->check($this->condition($check, $table));
         }
@@ -239,6 +246,7 @@ final class DdlBuilder
             $column = match ($option->name) {
                 'default' => $column->default(AbstractType::of($b->expr($b->nodes($option)[0], new Scope()))),
                 'references' => $this->references($column, $option),
+                'generated' => $this->generated($column, $option),
                 default => $column,
             };
 
@@ -622,6 +630,29 @@ final class DdlBuilder
         $scope->add($table, $table->getName());
 
         return new BooleanType($this->builder->expr($expression, $scope));
+    }
+
+    /**
+     * GENERATED ALWAYS AS (…) STORED | VIRTUAL: which is written, the databases' own defaults differ.
+     *
+     * @param Column<AbstractType> $column
+     * @return Column<AbstractType>
+     */
+    private function generated(Column $column, Node $node): Column
+    {
+        $b = $this->builder;
+        $kept = $node->get('kept');
+
+        if (!$kept instanceof Token) {
+            throw $b->error($node, 'Write GENERATED ALWAYS AS (…) STORED — kept in the row, or VIRTUAL — computed when read.');
+        }
+
+        return $column->generated(function (Table $table) use ($b, $node): AbstractType {
+            $scope = new Scope(new SelectQuery());
+            $scope->add($table, $table->getName());
+
+            return AbstractType::of($b->expr($b->nodes($node)[0], $scope));
+        }, strcasecmp(trim($kept->value), 'stored') === 0);
     }
 
     /** geometry(PointZ, 4326): the figure, what its points hold (Z, M, ZM), the SRID. */

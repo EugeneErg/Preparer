@@ -50,6 +50,26 @@ abstract class SchemaResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('a CHECK with quotes, backslashes and line breaks in its values is read back as it was')]
+    public function testQuotedValues(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $t = new Table('s_hand', columns: ['name' => Column::varchar(20)]);
+        $t->check($t->getString('name')->in("o'ne", 'back\\slash', "two\nlines", '"', '%'));
+        $db->execute(new CreateTable($t));
+        $read = $db->schema()->table('s_hand');
+        self::assertNotNull($read);
+        $db->execute(new DropTable([$t]));
+        $db->execute(new CreateTable($read));
+
+        foreach (["o'ne", 'back\\slash', "two\nlines", '"', '%'] as $value) {
+            self::assertSame(1, $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['name' => $value])), $value);
+        }
+
+        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['name' => 'backslash']));
+    }
+
     /** @return array{Table, Table, Table} users, orders, order lines: every option and constraint we write */
     private static function tables(): array
     {

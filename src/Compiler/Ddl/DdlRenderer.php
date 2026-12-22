@@ -196,8 +196,13 @@ final class DdlRenderer
         $parts = [$this->dialect->quote($name), $this->dialect->columnType($column->type)];
         $generated = $this->dialect->generatedClause($column->type);
 
+        $generated ??= $this->generated($table, $column);
+
         if ($generated !== null) {
-            $parts[] = $generated;
+            // MySQL takes the SRID of a generated column after its expression
+            $srid = preg_match('/^(.+)( SRID \d+)$/', $parts[1], $m) === 1 ? $m[2] : '';
+            $parts[1] = $srid === '' ? $parts[1] : $m[1];
+            $parts[] = $generated . $srid;
         }
 
         if (!$column->nullable) {
@@ -224,6 +229,20 @@ final class DdlRenderer
         }
 
         return implode(' ', $parts);
+    }
+
+    /** GENERATED ALWAYS AS (…) of a column, its expression over the table; null for a plain one. */
+    private function generated(Table $table, ?Column $column): ?string
+    {
+        if ($column?->generated === null) {
+            return null;
+        }
+
+        $expression = ($column->generated)($table)->expression;
+        $sql = $this->expression($expression, $table);
+
+        // the database's own, read from it and not understood: as it is
+        return $this->dialect->generatedColumn($expression instanceof \EugeneErg\Preparer\Expression\RawSql ? $sql : $this->dialect->generatedValue($column->type, $sql), $column->stored);
     }
 
     private function constraint(Table $table, Constraint $constraint): string
@@ -331,6 +350,8 @@ final class DdlRenderer
                             $column->default instanceof Now,
                             $column->type,
                         ),
+                        $this->generated($table, $column),
+                        $this->generated($table, $old),
                     );
 
                     // a dialect that alters by the whole definition (MySQL's MODIFY) has the CHECK in it
