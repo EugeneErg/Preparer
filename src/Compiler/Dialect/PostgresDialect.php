@@ -111,16 +111,6 @@ final class PostgresDialect implements Dialect
         return PostgresArrays::value($elements, $of);
     }
 
-    public function supportsLateral(): bool
-    {
-        return true;
-    }
-
-    public function supportsJoin(JoinType $type): bool
-    {
-        return true;
-    }
-
     public function divide(string $left, string $right): string
     {
         return "CAST($left AS numeric) / $right";
@@ -140,11 +130,6 @@ final class PostgresDialect implements Dialect
     public function extract(DatePart $part, string $value): string
     {
         return "CAST(FLOOR(EXTRACT({$part->value} FROM $value)) AS integer)";
-    }
-
-    public function supportsReturning(): bool
-    {
-        return true;
     }
 
     public function deleteFrom(string $table, string $alias): string
@@ -742,49 +727,9 @@ final class PostgresDialect implements Dialect
         return $this->quote($name);
     }
 
-    public function withInsideInsert(): bool
-    {
-        return false;
-    }
-
-    public function supportsSetOperator(SetOperator $operator): bool
-    {
-        return true;
-    }
-
     public function nullSafeEquals(string $left, string $right): string
     {
         return "$left IS NOT DISTINCT FROM $right";
-    }
-
-    public function supportsOnConflict(): bool
-    {
-        return true;
-    }
-
-    public function supportsDistinctOn(): bool
-    {
-        return true;
-    }
-
-    public function supportsRowAlias(): bool
-    {
-        return true;
-    }
-
-    public function assignsInOrder(): bool
-    {
-        return false;
-    }
-
-    public function supportsLock(LockMode $mode, LockWait $wait): bool
-    {
-        return true;
-    }
-
-    public function computesWithOnce(): bool
-    {
-        return true;
     }
 
     public function withMaterialized(bool $once): string
@@ -938,14 +883,9 @@ final class PostgresDialect implements Dialect
         };
     }
 
-    public function supportsAggregateFilter(): bool
+    public function stringAgg(string $value, string $separator, array $order, ?string $filter): string
     {
-        return true;
-    }
-
-    public function stringAgg(string $value, string $separator, array $order): string
-    {
-        return 'STRING_AGG(CAST(' . $value . ' AS text), ' . $separator . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ')';
+        return self::filtered('STRING_AGG(CAST(' . $value . ' AS text), ' . $separator . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ')', $filter);
     }
 
     public function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string
@@ -957,10 +897,10 @@ final class PostgresDialect implements Dialect
 
         // arrays gathered: an array of arrays, jsonb
         if ($of->nested()) {
-            return 'jsonb_agg(' . ($distinct ? 'DISTINCT ' : '') . PostgresArrays::toJson($value, $of->inner()) . $orderBy . ')';
+            return self::filtered('jsonb_agg(' . ($distinct ? 'DISTINCT ' : '') . PostgresArrays::toJson($value, $of->inner()) . $orderBy . ')', $filter);
         }
 
-        return 'ARRAY_AGG(' . ($distinct ? 'DISTINCT ' : '') . 'CAST(' . $value . ' AS ' . PostgresArrays::element($of->elementType(), $of->element) . ')' . $orderBy . ')';
+        return self::filtered('ARRAY_AGG(' . ($distinct ? 'DISTINCT ' : '') . 'CAST(' . $value . ' AS ' . PostgresArrays::element($of->elementType(), $of->element) . ')' . $orderBy . ')', $filter);
     }
 
     public function boolAggregate(bool $and): string
@@ -973,17 +913,12 @@ final class PostgresDialect implements Dialect
         return '';
     }
 
-    public function supportsGroupingSets(): bool
-    {
-        return true;
-    }
-
-    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable, ?string $test = null): string
+    public function orderItem(Writing\SortKey $key): string
     {
         // PostgreSQL's own: NULL greater than any value; NULLS … only where that is not what is asked
-        $own = $descending ? Nulls::First : Nulls::Last;
+        $own = $key->descending ? Nulls::First : Nulls::Last;
 
-        return $key . ($descending ? ' DESC' : '') . ($nulls === $own || !$nullable ? '' : ' NULLS ' . strtoupper($nulls->value));
+        return $key . ($key->descending ? ' DESC' : '') . ($key->nulls === $own || !$key->nullable ? '' : ' NULLS ' . strtoupper($key->nulls->value));
     }
 
     public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string
@@ -1083,7 +1018,7 @@ final class PostgresDialect implements Dialect
 
     public function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string
     {
-        return 'range_agg(' . ($filter === null ? $value : "CASE WHEN $filter THEN $value END") . ')';
+        return self::filtered('range_agg(' . $value . ')', $filter);
     }
 
     public function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string
@@ -1139,14 +1074,34 @@ final class PostgresDialect implements Dialect
         return "CAST($sql AS timestamptz)";
     }
 
-    public function ordersRows(): bool
+    public function select(): Writing\SelectWriter
     {
-        return true;
+        return new Writing\PostgresSelect($this);
     }
 
-    public function fractionsAreText(): bool
+    public function modify(): Writing\ModifyWriter
     {
-        return false;
+        return new Writing\PostgresModify();
+    }
+
+    public function rowOrder(\EugeneErg\Preparer\Expression\Function\RowOrder $order, bool $volatile): \EugeneErg\Preparer\Expression\Expression
+    {
+        return $order; // an index on (a, b) reads it
+    }
+
+    public function fraction(string $sql, int|float|string|null $value, bool $known): string
+    {
+        return $known ? $sql : $this->constant($sql, SqlType::Numeric, $value);
+    }
+
+    public function aggregate(string $function, ?string $value, bool $distinct, ?string $filter): string
+    {
+        return self::filtered($function . '(' . ($value === null ? '*' : ($distinct ? 'DISTINCT ' : '') . $value) . ')', $filter);
+    }
+
+    private static function filtered(string $aggregate, ?string $filter): string
+    {
+        return $filter === null ? $aggregate : $aggregate . ' FILTER (WHERE ' . $filter . ')';
     }
 
     public function constant(string $sql, SqlType $type, int|float|string|null $value): string
