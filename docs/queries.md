@@ -205,14 +205,14 @@ FROM orders
 ORDER BY user_id, total DESC
 ```
 ```php
-$q = (new SelectQuery())->from($o)->orderBy($o->user_id)->orderBy($o->total, desc: true)->select([…]);
-$dearest = $q->distinctOn([$o->user_id], limit: 10);   // новый запрос, предел — его
+$q = (new SelectQuery(limit: 10))->from($o)->distinctOn($o->user_id)
+    ->orderBy($o->user_id)->orderBy($o->total, desc: true)->select([…]);   // предел — уже отобранных строк
 ```
 
 - В скобках — на что одна строка; `ORDER BY` начинается с того же, а дальше говорит, какая из строк первая. Иначе — ошибка.
 - Без `ORDER BY` берётся любая строка. Равные по всему порядку — тоже любая из них: добавьте ключ, `…, total DESC, id`.
 - Другой порядок результата — снаружи: `SELECT … FROM (SELECT DISTINCT ON …) x ORDER BY x.total`.
-- Запись PostgreSQL; в обеих базах собирается через `ROW_NUMBER() OVER (PARTITION BY …) = 1`.
+- Запись PostgreSQL, туда и уходит как есть; в MySQL собирается через `ROW_NUMBER() OVER (PARTITION BY …) = 1`.
 - Когда рядом есть сами пользователи, то же делает `CORRELATE (FROM orders o WHERE … ORDER BY … LIMIT 1)`, и пользователь без заказов остаётся.
 
 ## Ещё не сделано

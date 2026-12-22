@@ -354,7 +354,7 @@ final class Builder
     private function empty(Node $node, bool $unordered = false): SelectQuery
     {
         return new SelectQuery(
-            $node->get('distinct') !== null,
+            $node->get('distinct') !== null && $this->first($node, 'distinctOn', false) === null,
             !$unordered && ($limit = $node->get('limit')) instanceof Token ? (int) $limit->value : null,
             !$unordered && ($offset = $node->get('offset')) instanceof Token ? (int) $offset->value : 0,
         );
@@ -413,8 +413,7 @@ final class Builder
     private function select(Node $node, ?Scope $outer, ?array &$items = null, bool $unordered = false): SelectQuery
     {
         $this->paging($node);
-        $on = $this->first($node, 'distinctOn', false);
-        $query = $on === null ? $this->empty($node, $unordered) : new SelectQuery();
+        $query = $this->empty($node, $unordered);
         $scope = new Scope($query, $outer);
         $exists = $node === $this->existsSelect;
 
@@ -478,16 +477,12 @@ final class Builder
             $this->lock($lock, $query, $scope);
         }
 
-        if ($on !== null) {
-            $by = array_map(fn (Node $e): AbstractType => AbstractType::of($this->byName($e, $scope, true)), $this->nodes($on));
-            $of = $this->empty($node, $unordered);
+        if (($on = $this->first($node, 'distinctOn', false)) !== null) {
+            $query->distinctOn(...array_map(fn (Node $e): AbstractType => AbstractType::of($this->byName($e, $scope, true)), $this->nodes($on)));
 
             try {
-                $result = $query->distinctOn($by !== [] ? $by : throw $this->error($on, 'DISTINCT ON names what one row is of.'), $of->limit, $of->offset);
-                $query->unordered();
-
-                return $result;
-            } catch (\InvalidArgumentException $e) {
+                $query->orderOfFirst();
+            } catch (\LogicException $e) {
                 throw $this->error($on, $e->getMessage());
             }
         }

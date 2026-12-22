@@ -52,7 +52,7 @@ $q = Sql::select("
 | `x LIKE 'a!%' ESCAPE '!'` | символ перед `%` или `_`, чтобы искать их самих; без `ESCAPE` это обратная черта | `->like('a!%', '!')` |
 | `VALUES (1, DEFAULT)`, `SET x = DEFAULT` | значение колонки по умолчанию | `Sql::default()` |
 | `SELECT … UNION [ALL] SELECT … ORDER BY x LIMIT n` | и сам по себе, и везде, где запрос; порядок и предел — всего результата, одной части — в скобках (docs/queries.md, §2) | `(new SelectQuery(limit: n))->from($union)->select($union->all())->orderBy(…)` |
-| `SELECT DISTINCT ON (user_id) … ORDER BY user_id, total DESC` | первая строка каждого `user_id`, целиком: в скобках — на что одна строка, в `ORDER BY` дальше — какая из них первая (docs/queries.md, §9) | `$q->distinctOn([$o->user_id], limit: n)` |
+| `SELECT DISTINCT ON (user_id) … ORDER BY user_id, total DESC` | первая строка каждого `user_id`, целиком: в скобках — на что одна строка, в `ORDER BY` дальше — какая из них первая (docs/queries.md, §9) | `$q->distinctOn($o->user_id)` |
 | `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new SelectQuery(limit: n, offset: m)` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
 | `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |

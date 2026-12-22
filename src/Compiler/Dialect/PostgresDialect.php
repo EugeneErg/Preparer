@@ -762,6 +762,11 @@ final class PostgresDialect implements Dialect
         return true;
     }
 
+    public function supportsDistinctOn(): bool
+    {
+        return true;
+    }
+
     public function supportsRowAlias(): bool
     {
         return true;

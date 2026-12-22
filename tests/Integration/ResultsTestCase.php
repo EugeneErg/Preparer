@@ -432,6 +432,12 @@ abstract class ResultsTestCase extends TestCase
             'SELECT COUNT(*) AS n, SUM(x.total) AS s FROM (SELECT DISTINCT ON (user_id) total FROM orders ORDER BY user_id, total DESC) x' => [['2', '13']],
             'SELECT DISTINCT ON (user_id) user_id FROM orders' => [['1'], ['2']],
             'SELECT DISTINCT ON (big) o.total > 6 AS big, o.id FROM orders o WHERE o.user_id = 1 AND o.total > 6 ORDER BY big, o.id DESC' => [['1', '12']],
+            // of each user, chosen among the user's own; counted after the choice
+            'SELECT u.name, (SELECT DISTINCT ON (o.user_id) o.id FROM orders o WHERE o.user_id = u.id ORDER BY o.user_id, o.total DESC) AS id FROM users u' => [['Ann', '12'], ['Bob', '20'], ['Cid', null]],
+            'SELECT u.name, x.count() AS n FROM users u CORRELATE (SELECT DISTINCT ON (o.user_id) o.id FROM orders o WHERE o.user_id = u.id ORDER BY o.user_id, o.id) x' => [['Ann', '1'], ['Bob', '1'], ['Cid', '0']],
+            'SELECT u.name, x.total FROM users u JOIN (SELECT DISTINCT ON (user_id) user_id, total FROM orders ORDER BY user_id, id DESC) x ON x.user_id = u.id' => [['Ann', '9'], ['Bob', '4']],
+            'SELECT u.name FROM users u WHERE u.id IN (SELECT DISTINCT ON (user_id) user_id FROM orders ORDER BY user_id)' => [['Ann'], ['Bob']],
+            'SELECT DISTINCT ON (o.user_id) o.user_id, o.total > 6 AS big, COUNT(*) AS n FROM orders o GROUP BY o.user_id, o.total > 6 ORDER BY o.user_id, n DESC LIMIT 1' => [['1', '1', '2']],
             '(SELECT DISTINCT ON (user_id) id FROM orders ORDER BY user_id, id DESC) UNION ALL SELECT id FROM users WHERE id = 3' => [['3'], ['12'], ['20']],
         ] as $sql => $expected) {
             self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
@@ -439,11 +445,11 @@ abstract class ResultsTestCase extends TestCase
 
         $orders = new Table('orders');
         [$id, $user, $total] = [$orders->getInteger('id'), $orders->getInteger('user_id'), $orders->getNumeric('total')];
-        $dearest = (new SelectQuery())->from($orders)->orderBy($user)->orderBy($total, desc: true)->select(['id' => $id])->distinctOn([$user]);
+        $dearest = (new SelectQuery())->from($orders)->orderBy($user)->orderBy($total, desc: true)->select(['id' => $id])->distinctOn($user);
         self::assertSame([['12'], ['20']], $this->rows($dearest));
 
         $this->expectExceptionMessage('ORDER BY begins with what DISTINCT ON names');
-        (new SelectQuery())->from($orders)->orderBy($total)->select(['id' => $id])->distinctOn([$user]);
+        $this->rows((new SelectQuery())->from($orders)->orderBy($total)->select(['id' => $id])->distinctOn($user));
     }
 
     #[TestDox('A fraction next to a whole-number column: compared, counted and chosen as a number, exactly')]

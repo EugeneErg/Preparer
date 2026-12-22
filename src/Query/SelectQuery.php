@@ -23,7 +23,6 @@ use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
 use EugeneErg\Preparer\Expression\Exists;
-use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
@@ -65,6 +64,9 @@ final class SelectQuery implements Source, Statement
 
     /** @var list<AbstractType> */
     private array $groupBy = [];
+
+    /** @var list<AbstractType> */
+    private array $distinctOn = [];
 
     /** @var array{string, list<list<AbstractType>>}|null ROLLUP / CUBE / GROUPING SETS and their lists */
     private ?array $grouping = null;
@@ -280,6 +282,60 @@ final class SelectQuery implements Source, Statement
         return $this;
     }
 
+    /**
+     * DISTINCT ON (…): of the rows with the same values here one, the first by orderBy() — the dearest order of each
+     * user, whole. The query's limit is of these rows.
+     *
+     *     $q->distinctOn($o->user_id)->orderBy($o->user_id)->orderBy($o->total, desc: true)->select([…]);
+     *
+     * As in PostgreSQL, orderBy() begins with these values; without it any row of each is taken, and so are rows equal
+     * by the whole order. In MySQL it is written with ROW_NUMBER().
+     */
+    public function distinctOn(AbstractType $value, AbstractType ...$more): self
+    {
+        $this->assertOwn();
+
+        if ($this->distinct) {
+            throw new InvalidArgumentException('DISTINCT and DISTINCT ON are not taken together: one is of whole rows, the other of the values named.');
+        }
+
+        array_push($this->distinctOn, $value, ...array_values($more));
+
+        return $this;
+    }
+
+    /** @return list<AbstractType> */
+    public function getDistinctOn(): array
+    {
+        return $this->origin?->getDistinctOn() ?? $this->distinctOn;
+    }
+
+    /**
+     * What says which row of each is the first: orderBy() after the values of distinctOn(), which it begins with.
+     *
+     * @internal
+     * @return list<Order>
+     */
+    public function orderOfFirst(): array
+    {
+        $by = array_unique(array_map(static fn (AbstractType $v): string => (string) $v->expression->identity(), $this->getDistinctOn()));
+        $order = $this->getOrderBy();
+        $begins = array_map(static fn (Order $o): string => (string) $o->value->identity(), array_slice($order, 0, count($by)));
+
+        if ($order !== [] && array_diff($by, $begins) !== []) {
+            throw new LogicException(
+                'ORDER BY begins with what DISTINCT ON names, then says which row of each is the first: DISTINCT ON (user_id) … ORDER BY user_id, total DESC.'
+                . ' To order the result otherwise, read it: SELECT … FROM (SELECT DISTINCT ON …) x ORDER BY x.total.',
+            );
+        }
+
+        if ($this->getLock() !== null) {
+            throw new LogicException('Rows of DISTINCT ON are not locked: FOR … is of the rows of a plain SELECT.');
+        }
+
+        return array_slice($order, count($by));
+    }
+
     /** @param array<string, AbstractType> $values alias => value */
     public function select(array $values): self
     {
@@ -287,42 +343,6 @@ final class SelectQuery implements Source, Statement
         $this->select = array_merge($this->select, $values);
 
         return $this;
-    }
-
-    /**
-     * DISTINCT ON (…): of the rows of this query with the same $by one, the first by its orderBy() — the dearest order
-     * of each user, whole. What is returned is a query of these rows, in the same order, with this query's select():
-     *
-     *     $q->orderBy($o->user_id)->orderBy($o->total, desc: true)->select([…]);
-     *     $dearest = $q->distinctOn([$o->user_id]);
-     *
-     * As in PostgreSQL, orderBy() begins with $by; without it any row of each is taken. Rows equal by the whole order:
-     * any of them. $limit and $offset are of the result. Written as ROW_NUMBER() = 1, the same in every database.
-     *
-     * @param non-empty-list<AbstractType> $by
-     */
-    public function distinctOn(array $by, ?int $limit = null, int $offset = 0): self
-    {
-        if ($this->distinct || $this->limit !== null || $this->offset !== 0 || $this->lock !== null) {
-            throw new InvalidArgumentException('distinctOn() is of a query without DISTINCT, LIMIT and FOR UPDATE: the limit of the result is distinctOn($by, limit: 10).');
-        }
-
-        $keys = array_values(array_unique(array_map(static fn (AbstractType $v): string => (string) $v->expression->identity(), $by)));
-        $order = $this->getOrderBy();
-        $first = array_unique(array_map(static fn (Order $o): string => (string) $o->value->identity(), array_slice($order, 0, count($keys))));
-
-        if ($order !== [] && array_diff($keys, $first) !== []) {
-            throw new InvalidArgumentException(
-                'ORDER BY begins with what DISTINCT ON names, then says which row of each is the first: DISTINCT ON (user_id) … ORDER BY user_id, total DESC.'
-                . ' To order the result otherwise, read it: SELECT … FROM (SELECT DISTINCT ON …) x ORDER BY x.total.',
-            );
-        }
-
-        $window = new Window($this, array_map(static fn (AbstractType $v): Expression => $v->expression, $by), array_slice($order, count($keys)));
-        $result = (new self(false, $limit, $offset))->from($this)->where($window->rowNumber()->equals(1))->select($this->getSelect());
-        $result->orderBy = $order;
-
-        return $result;
     }
 
     /**
@@ -534,13 +554,6 @@ final class SelectQuery implements Source, Statement
     public function window(): Window
     {
         return new Window($this);
-    }
-
-    /** @internal its order is taken by the query over it */
-    public function unordered(): void
-    {
-        $this->assertOwn();
-        $this->orderBy = [];
     }
 
     /** @return list<Join> */

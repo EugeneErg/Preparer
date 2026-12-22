@@ -273,6 +273,17 @@ final class SyntaxTest extends TestCase
         }
     }
 
+    #[TestDox('DISTINCT ON is itself in PostgreSQL and ROW_NUMBER() in MySQL')]
+    public function testDistinctOn(): void
+    {
+        $query = Sql::select('SELECT DISTINCT ON (user_id) user_id, id FROM orders ORDER BY user_id, total DESC LIMIT 5');
+        self::assertSame(
+            'SELECT DISTINCT ON ("t1"."user_id") "t1"."user_id" AS "user_id", "t1"."id" AS "id" FROM "orders" AS "t1" ORDER BY "t1"."user_id", "t1"."total" DESC LIMIT 5',
+            (new PostgresCompiler())->compile($query)->sql,
+        );
+        self::assertStringContainsString('ROW_NUMBER() OVER (PARTITION BY `t1`.`user_id`', (new \EugeneErg\Preparer\Compiler\MySqlCompiler())->compile($query)->sql);
+    }
+
     #[TestDox('CORRELATE in the wrong place says what to write')]
     public function testCorrelateErrors(): void
     {

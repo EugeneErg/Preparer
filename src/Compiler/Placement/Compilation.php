@@ -478,7 +478,7 @@ final class Compilation
                 continue;
             }
 
-            if (($source->limit !== null || $source->offset > 0)
+            if (($source->limit !== null || $source->offset > 0 || $source->getDistinctOn() !== [])
                 && !$this->fullOrder($source, array_map(static fn (Order $o): Expression => $o->value, $source->getOrderBy()))
             ) {
                 return true;
@@ -1135,6 +1135,13 @@ final class Compilation
 
         $refused = match (true) {
             $query->limit !== null || $query->offset !== 0 => 'the rows are counted off (limit, offset) before it',
+            $query->getDistinctOn() !== [] && array_filter(
+                Walk::sources($on),
+                static fn (Source $s): bool => in_array($s, Walk::subtreeSources($query), true) && array_diff(
+                    Walk::columnsOf($on, $s),
+                    ...array_map(static fn (AbstractType $v): array => $v->expression instanceof Field ? Walk::columnsOf($v->expression, $s) : [], $query->getDistinctOn()),
+                ) !== [],
+            ) !== [] => 'the first rows are chosen (DISTINCT ON) before it',
             Walk::countsOf($on, $query), Walk::windowsOf($on, $query) => 'it asks for an aggregate or a window of the subquery',
             Walk::subqueries($on) !== [] => 'it has a subquery of its own',
             $query->getGroupBy() !== [] || $query->getGrouping() !== null => array_filter(
@@ -2030,7 +2037,7 @@ final class Compilation
             return;
         }
 
-        $simple = $query->limit === null && $query->offset === 0 && !$query->distinct
+        $simple = $query->limit === null && $query->offset === 0 && !$query->distinct && $query->getDistinctOn() === []
             && !Walk::aggregates($query) && array_filter($other, $looksOut) === [];
         $keys = [];
 
@@ -2270,7 +2277,23 @@ final class Compilation
 
         $whereOut = $where;
 
-        $sql = 'SELECT ' . ($query->distinct ? 'DISTINCT ' : '') . ($select === [] ? '1' : implode(', ', $select));
+        $first = $query->getDistinctOn() === [] ? null : $query->orderOfFirst();
+        $numbered = $first !== null && !$this->dialect->supportsDistinctOn();
+        $distinct = $query->distinct ? 'DISTINCT ' : '';
+
+        if ($first !== null && !$numbered) {
+            $distinct = 'DISTINCT ON (' . implode(', ', array_map(
+                fn (AbstractType $v): string => (string) ($positions[(string) $v->expression->identity()][0] ?? $this->ref($q, $v->expression)),
+                $query->getDistinctOn(),
+            )) . ') ';
+        }
+
+        if ($numbered) {
+            [$select, $around] = $this->numbered($q, $select, $first, $aggregates);
+            $orderBy = [];
+        }
+
+        $sql = 'SELECT ' . $distinct . ($select === [] ? '1' : implode(', ', $select));
 
         foreach ($children as $i => $child) {
             $item = $bodies[spl_object_id($child)];
@@ -2289,6 +2312,11 @@ final class Compilation
         $sql .= $grouping !== null && $mask === null && $grouping[0] === 'ROLLUP' && !$this->dialect->supportsGroupingSets() ? ' WITH ROLLUP' : '';
         $sql .= $having === [] ? '' : ' HAVING ' . $this->allOf($having);
         $sql .= $orderBy === [] ? '' : ' ORDER BY ' . implode(', ', $orderBy);
+
+        if ($numbered) {
+            return $around[0] . '(' . $sql . ')' . $around[1] . $this->dialect->limitOffset($query->limit, $query->offset);
+        }
+
         $sql .= $this->dialect->limitOffset($query->limit, $query->offset);
 
         if ($query->getLock() !== null && $override === null) {
@@ -2506,6 +2534,48 @@ final class Compilation
 
     /** What a value sorts by: an enum column in its list's order in every dialect (docs/ddl.md). */
     /** A sort key with its direction and where its NULLs go, as each dialect can say it. */
+    /**
+     * DISTINCT ON where the dialect has none: the rows numbered within each, the first ones read. The order of the
+     * result goes along as columns.
+     *
+     * @param list<string> $select
+     * @param list<Order> $first
+     * @return array{list<string>, array{string, string}} the list inside, and what stands before and after the query
+     */
+    private function numbered(Node $q, array $select, array $first, bool $grouped): array
+    {
+        $around = $this->dialect->quote($this->nextAlias());
+        $names = [];
+
+        foreach ($select as $i => $sql) {
+            // the values of EXISTS and of a scalar subquery have no names
+            if (preg_match('/ AS (`(?:[^`]|``)+`)$/D', $sql, $name) !== 1) {
+                $name = [1 => $this->dialect->quote('v' . $i)];
+                $select[$i] = $sql . ' AS ' . $name[1];
+            }
+
+            $names[] = $around . '.' . $name[1] . ' AS ' . $name[1];
+        }
+
+        $order = [];
+
+        foreach ($q->query()->getOrderBy() as $i => $by) {
+            $key = $this->dialect->quote('__o' . ($i + 1));
+            $select[] = $this->sortKey($q, $by->value) . ' AS ' . $key;
+            $order[] = $this->dialect->orderItem($around . '.' . $key, $by->descending, $by->nulls(), true);
+        }
+
+        $over = 'PARTITION BY ' . implode(', ', array_map(fn (AbstractType $v): string => $this->ref($q, $v->expression), $q->query()->getDistinctOn()))
+            . ($first === [] ? '' : ' ORDER BY ' . implode(', ', array_map(fn (Order $o): string => $this->orderItem($q, $o, grouped: $grouped), $first)));
+        $number = $this->dialect->quote('__n');
+        $select[] = 'ROW_NUMBER() OVER (' . $over . ') AS ' . $number;
+
+        return [$select, [
+            'SELECT ' . ($names === [] ? '1' : implode(', ', $names)) . ' FROM ',
+            ' AS ' . $around . ' WHERE ' . $around . '.' . $number . ' = 1' . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)),
+        ]];
+    }
+
     private static function hasConstant(Expression $expression): bool
     {
         return $expression instanceof Literal || $expression instanceof Param
@@ -2639,7 +2709,7 @@ final class Compilation
     {
         $query = $part->query();
 
-        return $query->limit !== null || $query->offset !== 0 || $query->getOrderBy() !== [] ? '(' . $sql . ')' : $sql;
+        return $query->limit !== null || $query->offset !== 0 || $query->getOrderBy() !== [] || $query->getDistinctOn() !== [] ? '(' . $sql . ')' : $sql;
     }
 
     private function renderSource(Node $node): string
