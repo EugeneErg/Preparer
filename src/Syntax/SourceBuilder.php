@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\ArrayType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\MultiRangeType;
@@ -128,6 +129,10 @@ final class SourceBuilder
         if ($first instanceof Node && $first->name === 'unnest') {
             $source = $this->unnest($first, $scope);
             $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'unnestAlias'), 'name')->value);
+        } elseif ($first instanceof Node && $first->name === 'rows') {
+            $source = $this->rows($first, $scope);
+            $named = $this->tree->first($first, 'rowsAlias', false);
+            $alias = $named === null ? null : $this->tree->unquote($this->tree->token($named, 'name')->value);
         } elseif ($first instanceof Node) {
             $source = $this->builder->queries->query($this->tree->first($first, 'query'), $scope);
         } elseif ($first->name === 'object') {
@@ -147,6 +152,35 @@ final class SourceBuilder
         }
 
         return $source;
+    }
+
+    /** (VALUES (1, 'a'), (2, 'b')) AS v (id, name): each database would name the columns its own way, so the names are said. */
+    private function rows(Node $node, Scope $scope): Values
+    {
+        $columns = $this->tree->first($node, 'columns', false)
+            ?? throw $this->tree->error($node, 'Name the columns of the rows: (VALUES (1, 2), (3, 4)) AS v (a, b).');
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name'));
+
+        if (count(array_unique(array_map(static fn (string $n): string => strtolower($n), $names))) !== count($names)) {
+            throw $this->tree->error($columns, 'Two columns of the rows have one name.');
+        }
+
+        $rows = [];
+
+        foreach ($this->tree->all($node, 'row') as $row) {
+            $cells = $this->tree->nodes($row);
+
+            if (count($cells) !== count($names)) {
+                throw $this->tree->error($row, sprintf('%d values for %d columns.', count($cells), count($names)));
+            }
+
+            $rows[] = array_combine($names, array_map(
+                fn (Node $cell): mixed => ChangeBuilder::cell(AbstractType::of($this->builder->expressions->expr($cell, $scope))),
+                $cells,
+            ));
+        }
+
+        return new Values(...$rows);
     }
 
     /**

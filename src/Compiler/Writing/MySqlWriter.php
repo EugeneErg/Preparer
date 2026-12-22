@@ -751,6 +751,15 @@ final class MySqlWriter extends Writer
         return $scale <= 30 && $precision <= 65 ? sprintf('CAST(%s AS DECIMAL(%d, %d))', $sql, $precision, $scale) : $sql;
     }
 
+    protected function rowCell(string $sql, SqlType $type): string
+    {
+        // compared as our columns are, case and accents counting, and with a column of any other collation; without
+        // it the connection's collation is the column's, and MySQL refuses to compare the two
+        return $type === SqlType::String
+            ? 'CAST(' . $sql . ' AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_as_cs'
+            : parent::rowCell($sql, $type);
+    }
+
     protected function typedValue(string $sql, SqlType $type): string
     {
         return $sql;

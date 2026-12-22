@@ -495,6 +495,17 @@ final class SqlGrammar
                         Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
                     ),
                     Peg::ref('object'),
+                    // (VALUES (1, 'a'), (2, 'b')) AS v (id, name) of the standard
+                    Peg::node(
+                        'rows',
+                        self::sym('('),
+                        self::kw('values'),
+                        Peg::ref('sourceRow'),
+                        Peg::many(self::sym(','), Peg::ref('sourceRow')),
+                        self::sym(')'),
+                        Peg::optional(Peg::node('rowsAlias', Peg::ref('alias'))),
+                        Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
+                    ),
                     Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')),
                     Peg::ref('name'),
                 ),
@@ -538,6 +549,7 @@ final class SqlGrammar
                 Peg::optional(Peg::ref('returning')),
             ),
             'valuesRow' => Peg::node('row', self::sym('('), Peg::ref('written'), Peg::many(self::sym(','), Peg::ref('written')), self::sym(')')),
+            'sourceRow' => Peg::node('row', self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
             // a value put into a column
             'written' => Peg::choice(Peg::node('default', self::kw('default')), Peg::ref('expr')),
             // ON CONFLICT [(key)] DO NOTHING | ON CONFLICT (key) DO UPDATE SET … [WHERE …]; the new row is excluded.col

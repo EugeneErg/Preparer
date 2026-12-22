@@ -216,7 +216,7 @@ final class CasesTest extends PlacementTestCase
 
         $this->assertCompiles(
             'SELECT "t1"."id" AS "id"
-             FROM (VALUES (CAST($1 AS integer), CAST($2 AS boolean)), ($3, $4)) AS "t1" ("id", "is_new")
+             FROM (VALUES (CAST($1 AS bigint), CAST($2 AS boolean)), ($3, $4)) AS "t1" ("id", "is_new")
              WHERE "t1"."is_new"',
             [1, false, 2, true],
             $q,

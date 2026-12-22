@@ -81,6 +81,27 @@ abstract class QueriesResultsTestCase extends TestCase
         ]);
     }
 
+    #[TestDox('(VALUES …) AS v (a, b): rows written in the query; a column is typed by all its cells, not the first')]
+    public function testRowsInFrom(): void
+    {
+        $staff = self::staff();
+        $all = fn (SelectQuery $q): array => $this->db()->fetchAll($q);
+
+        self::assertSame(
+            [['name' => 'Dev', 'bonus' => 50], ['name' => 'Boss', 'bonus' => 100]],
+            $all(Sql::select("SELECT s.name, v.bonus FROM {$staff} s JOIN (VALUES ('Boss', 100), ('Dev', :bonus)) AS v (name, bonus) USING (name) ORDER BY bonus", ['bonus' => 50])),
+        );
+        self::assertSame(
+            [['name' => 'Boss'], ['name' => 'QA']],
+            $all(Sql::select("SELECT s.name FROM {$staff} s WHERE s.name IN (SELECT n FROM (VALUES ('QA'), ('Boss')) v (n)) ORDER BY s.name")),
+        );
+        // NULL first says nothing: 9 before 10, not '10' before '9'
+        self::assertSame([['b' => 10], ['b' => 11], ['b' => null]], $all(Sql::select('SELECT a + 1 b FROM (VALUES (NULL), (10), (9)) v (a) ORDER BY a')));
+        self::assertSame([['a' => 1], ['a' => 3000000000]], $all(Sql::select('SELECT * FROM (VALUES (1), (3000000000)) v (a) ORDER BY a')));
+        self::assertEquals([1.5, 2.0], array_column($all(Sql::select('SELECT a FROM (VALUES (2), (1.5)) v (a) ORDER BY a')), 'a'));
+        self::assertSame([['a' => [1, 2]], ['a' => [3]]], $all(Sql::select('SELECT a FROM (VALUES (ARRAY[1, 2]), (ARRAY[3])) v (a)')));
+    }
+
     #[TestDox('A query read twice (copy) through one WITH; WITH RECURSIVE: the chain of bosses')]
     public function testCte(): void
     {
