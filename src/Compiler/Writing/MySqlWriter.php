@@ -652,7 +652,7 @@ final class MySqlWriter extends Writer
             $exact = $from === SqlType::String ? $text : $a;
 
             if ($to === SqlType::Numeric) {
-                [$precision, $scale] = $detail === '' ? [65, 30] : array_map(intval(...), explode(',', $detail));
+                [$precision, $scale] = $detail === '' ? [65, 30] : array_map(static fn (string $n): int => (int) $n, explode(',', $detail));
                 $fits[] = "ABS(CAST($exact AS DOUBLE)) < 1e35";
                 $fits[] = $detail === '' ? '' : "ABS(ROUND(CAST($exact AS DECIMAL(65, 30)), $scale)) < 1" . str_repeat('0', $precision - $scale);
             }

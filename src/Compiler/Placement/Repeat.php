@@ -79,7 +79,7 @@ final class Repeat
                 return true;
             }
 
-            return array_filter(Walk::windowParts($expression), self::volatile(...)) !== [];
+            return array_filter(Walk::windowParts($expression), static fn (Expression $e): bool => self::volatile($e)) !== [];
         }
 
         return match (true) {

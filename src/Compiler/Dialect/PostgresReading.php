@@ -199,7 +199,7 @@ trait PostgresReading
         // PostgreSQL's own enum: its values in their order, its type by name (docs/ddl.md, Т1); an array of an
         // enum marked 'set' is a set of ours (docs/set.md), any other an array of enums
         if (is_string($column['enum'] ?? null)) {
-            $values = array_values(array_map(strval(...), (array) json_decode($column['enum'], true)));
+            $values = array_values(array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : '', (array) json_decode($column['enum'], true)));
             $name = (string) ($column['type_name'] ?? '');
             $schema = is_string($column['type_schema'] ?? null) ? $column['type_schema'] : null;
             $array = str_ends_with((string) $column['type'], '[]');

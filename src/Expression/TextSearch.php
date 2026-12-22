@@ -78,7 +78,7 @@ final readonly class TextSearch
         foreach ($this->branches as $branch) {
             foreach ($branch as $term) {
                 if (!$term['negated']) {
-                    $needed[implode(' ', array_map(mb_strtolower(...), $term['words']))] = $term['words'];
+                    $needed[implode(' ', array_map(static fn (string $w): string => mb_strtolower($w), $term['words']))] = $term['words'];
                 }
             }
         }

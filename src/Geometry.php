@@ -32,7 +32,7 @@ final readonly class Geometry implements \Stringable
     {
         $numbers = array_values(array_filter([$x, $y, $z, $m], static fn (?float $n): bool => $n !== null));
 
-        return self::earth(new self('Point', array_map(self::number(...), $numbers), $srid, [], Dimension::of($z !== null, $m !== null)));
+        return self::earth(new self('Point', array_map(static fn (float $n): float => self::number($n), $numbers), $srid, [], Dimension::of($z !== null, $m !== null)));
     }
 
     /** x of a point; on the Earth its longitude. */
@@ -189,7 +189,7 @@ final readonly class Geometry implements \Stringable
             return $text . ' EMPTY';
         }
 
-        $point = static fn (array $p): string => implode(' ', array_map(self::text(...), $p));
+        $point = static fn (array $p): string => implode(' ', array_map(static fn (float $n): string => self::text($n), $p));
         $line = static fn (array $l): string => '(' . implode(', ', array_map($point, $l)) . ')';
         $polygon = static fn (array $rings): string => '(' . implode(', ', array_map($line, $rings)) . ')';
 
@@ -383,7 +383,7 @@ final readonly class Geometry implements \Stringable
             self::expect($wkt, $at, $close);
         }
 
-        return array_map(floatval(...), preg_split('/\s+/', trim($m[1])) ?: []);
+        return array_map(static fn (string $n): float => (float) $n, preg_split('/\s+/', trim($m[1])) ?: []);
     }
 
     private static function expect(string $wkt, int &$at, string $char): void

@@ -35,7 +35,7 @@ final class ArraySpelling
             TypeKind::Duration => 'interval day to second',
             TypeKind::Interval => 'interval',
             // the values URL-encoded: no quote and no comma of theirs in it, as the spelling is kept in a CHECK's text
-            TypeKind::Enum => 'enum(' . implode(',', array_map(rawurlencode(...), $type->values)) . ')',
+            TypeKind::Enum => 'enum(' . implode(',', array_map(static fn (string $v): string => rawurlencode($v), $type->values)) . ')',
             default => $type->length === null ? 'text' : sprintf('varchar(%d)', $type->length),
         };
     }
@@ -49,7 +49,7 @@ final class ArraySpelling
         }
 
         if (preg_match('/^enum\(([^()\s]+)\)$/', $spelling, $m) === 1) {
-            return ColumnType::enum(array_map(rawurldecode(...), explode(',', $m[1])));
+            return ColumnType::enum(array_map(static fn (string $v): string => rawurldecode($v), explode(',', $m[1])));
         }
 
         return match (true) {

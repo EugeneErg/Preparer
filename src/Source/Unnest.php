@@ -85,7 +85,7 @@ final class Unnest implements Source
             static fn (ArrayType|MultiRangeType $a): ArrayOf => $a instanceof ArrayType ? $a->elements() : throw new InvalidArgumentException('UNNEST of a multirange takes it alone.'),
             $this->ranges === null ? $arrays : [],
         );
-        $this->names = $names === [] ? [...array_map(self::defaultName(...), array_keys($arrays)), 'ordinality'] : $names;
+        $this->names = $names === [] ? [...array_map(static fn (int $i): string => self::defaultName($i), array_keys($arrays)), 'ordinality'] : $names;
 
         if (count($this->names) !== count($arrays) + 1 || count(array_unique(array_map('strtolower', $this->names))) !== count($this->names)) {
             throw new InvalidArgumentException('UNNEST names each array\'s column and the ordinality, all different.');

@@ -397,7 +397,7 @@ final class AccessBuilder
     /** @return non-empty-list<Grantee> */
     private function grantees(Node $list): array
     {
-        return $this->nonEmpty(array_map($this->grantee(...), $this->builder->all($list, 'account')), $list);
+        return $this->nonEmpty(array_map(fn (Node $n): Grantee => $this->grantee($n), $this->builder->all($list, 'account')), $list);
     }
 
     /** @return non-empty-list<Role> */

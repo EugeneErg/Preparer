@@ -354,12 +354,12 @@ final readonly class GeometryType extends AbstractType
             ? throw new \InvalidArgumentException('IN takes either one query or values.')
             : $this->figure($v)->expression, $values);
         array_map(fn (Expression $f) => self::comparable($this->expression, $f), $figures);
-        $points = array_map(self::asPoint(...), $figures);
+        $points = array_map(static fn (Expression $e): ?Expression => self::asPoint($e), $figures);
         $plane = $this->expression->sqlType() === SqlType::Point && !in_array(null, $points, true);
 
         return new BooleanType(new In(
             $plane ? $this->expression : self::asFigure($this->expression),
-            ...($plane ? array_filter($points, static fn (?Expression $p): bool => $p !== null) : array_map(self::asFigure(...), $figures)),
+            ...($plane ? array_filter($points, static fn (?Expression $p): bool => $p !== null) : array_map(static fn (Expression $e): Expression => self::asFigure($e), $figures)),
         ));
     }
 
@@ -393,7 +393,7 @@ final readonly class GeometryType extends AbstractType
         $args = $other === null ? [$this->expression] : self::unify($this->expression, $other->expression);
 
         if (in_array($fn, [Func::GeoZ, Func::GeoM, Func::GeoDistance3d], true)) {
-            $args = array_map(self::checked(...), $args); // elsewhere the height does not matter
+            $args = array_map(static fn (Expression $e): Expression => self::checked($e), $args); // elsewhere the height does not matter
         }
 
         $where = $args[0]->sqlType() === SqlType::Point ? 'points' : $where;

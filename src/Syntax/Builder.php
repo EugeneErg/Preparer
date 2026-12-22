@@ -1929,7 +1929,7 @@ final class Builder
     {
         $type = strtolower((string) preg_replace('/\s+/', ' ', trim($this->token($node, 'type')->value)));
         $sizes = $node->get('sizes');
-        $sizes = $sizes instanceof Token ? array_map(intval(...), explode(',', trim($sizes->value, "() \t\n\r"))) : [];
+        $sizes = $sizes instanceof Token ? array_map(static fn (string $n): int => (int) $n, explode(',', trim($sizes->value, "() \t\n\r"))) : [];
 
         if (count($sizes) > (['numeric' => 2, 'varchar' => 1, 'timestamp' => 1][$type] ?? 0)) {
             throw $this->error($node, 'Sizes go with numeric(10, 2), varchar(20) and timestamp(3).');
