@@ -66,6 +66,8 @@ final class Types
             SqlType::TextVector => \EugeneErg\Preparer\TextVector::of((string) $value),
             SqlType::Path => \EugeneErg\Preparer\Path::fromDatabase((string) $value),
             SqlType::Box => \EugeneErg\Preparer\Box::fromDatabase((string) $value),
+            SqlType::Circle => \EugeneErg\Preparer\Circle::fromDatabase((string) $value),
+            SqlType::Line => \EugeneErg\Preparer\Line::fromDatabase((string) $value),
             SqlType::Segment => \EugeneErg\Preparer\Segment::fromDatabase((string) $value),
             SqlType::SolidPolygon => \EugeneErg\Preparer\SolidPolygon::fromDatabase((string) $value),
             SqlType::Point => \EugeneErg\Preparer\Point::fromDatabase((string) $value),

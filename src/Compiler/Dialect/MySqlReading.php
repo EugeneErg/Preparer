@@ -288,7 +288,7 @@ trait MySqlReading
             $type->kind === TypeKind::Geometry && $type->shape === 'Polygon' && $type->srid === 0 && stripos($check, 'st_envelope(') !== false
                 => ColumnType::box(),
             $type->kind === TypeKind::Geometry && $type->shape === 'LineString' && $type->srid === 0 && stripos($check, 'st_numpoints(') !== false
-                => ColumnType::segment(),
+                => stripos($check, 'st_startpoint(') !== false ? ColumnType::line() : (stripos($check, 'st_endpoint(') !== false ? ColumnType::circle() : ColumnType::segment()),
             $type->kind === TypeKind::Geometry && $type->shape === null && $type->srid === 0 && stripos($check, 'st_isclosed(') !== false
                 => ColumnType::path(),
             // an address of ours (MySqlInet): its CHECK reads it by INET6_NTOA; a cidr's masks it by UNHEX

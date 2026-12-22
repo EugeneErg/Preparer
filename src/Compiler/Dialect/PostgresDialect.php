@@ -74,7 +74,7 @@ final class PostgresDialect implements Dialect
             SqlType::Set => 'bigint', // its bits in queries (docs/set.md)
             SqlType::TextVector => 'tsvector',
             SqlType::Geometry => 'geometry',
-            SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => 'text', // as point
+            SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box, SqlType::Circle, SqlType::Line => 'text', // as point
             SqlType::Point => 'text', // its text in queries: point has no = nor GROUP BY of its own (docs/geometry.md)
             SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
@@ -223,7 +223,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
             TypeKind::TextVector => 'tsvector',
-            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => $type->sqlType()->value, // point, polygon, path, lseg, box
+            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box, TypeKind::Circle, TypeKind::Line => $type->sqlType()->value, // point, polygon, path, lseg, box
             // PostGIS: geometry(Point, 4326); geography only as read from a database
             // of any dimension — geometry alone: PostGIS names no such type, a CHECK holds the rest (typeCheck)
             TypeKind::Geometry => ($type->geography ? 'geography' : 'geometry') . ($type->dimension === Dimension::Any || $type->shape === null && $type->srid === null && $type->dimension === Dimension::XY ? ''
@@ -407,6 +407,11 @@ final class PostgresDialect implements Dialect
     /** A figure of a plane, its text, from its points x y,x y,…: ((x,y),(x,y)) or, of an open path and a segment, [(x,y),(x,y)]. */
     private static function planeValue(string $points, string $kind): string
     {
+        // x y,r 0 and a b,c 0 (docs/geometry.md)
+        if ($kind === 'circle' || $kind === 'line') {
+            return "CAST(CAST(regexp_replace(CAST($points AS text), '^([^ ]+) ([^,]+),([^ ]+) .*$', '" . ($kind === 'circle' ? '<(\\1,\\2),\\3>' : '{\\1,\\2,\\3}') . "') AS $kind) AS text)";
+        }
+
         $round = in_array($kind, ['polygon', 'box', 'closed'], true);
         $text = ($round ? "'(('" : "'[('") . " || replace(replace(CAST($points AS text), ',', '),('), ' ', ',') || " . ($round ? "'))'" : "')]'");
 
@@ -415,6 +420,36 @@ final class PostgresDialect implements Dialect
             'box' => "CAST(CAST(CAST($text AS polygon) AS box) AS text)", // around its four corners
             'segment' => "CAST(CAST($text AS lseg) AS text)",
             default => "CAST(CAST($text AS path) AS text)",
+        };
+    }
+
+    /**
+     * Functions of a circle and an endless line, by PostgreSQL's own. Its operators take what is a hair farther
+     * (1e-6): they are for a GiST index of circles, the numbers decide.
+     *
+     * @param list<string> $args
+     */
+    private static function roundCall(Func $fn, ?string $option, array $args): string
+    {
+        if ($fn === Func::LineDistance) {
+            return '(' . self::own($args[0], 'line') . ' <-> ' . self::own($args[1], 'point') . ')';
+        }
+
+        $c = self::own($args[0], 'circle');
+        $other = isset($args[1]) ? self::own($args[1], (string) $option) : '';
+        $round = $option === 'circle';
+        $far = '(' . ($round ? "center($c) <-> center($other)" : "center($c) <-> $other") . ')';
+        $circle = static fn (string $radius): string => $round ? "circle(center($other), radius($other) + $radius)" : "circle($other, $radius)";
+        $n = 'CAST(' . ($args[2] ?? '0') . ' AS double precision)';
+
+        return match ($fn) {
+            Func::CircleCenter => "CAST(center($c) AS text)",
+            Func::CircleRadius => "radius($c)",
+            Func::CircleArea => "area($c)",
+            Func::CircleContains => $round ? "($c @> $other AND $far + radius($other) <= radius($c))" : "($c @> {$circle('0')} AND $far < radius($c))",
+            Func::CircleDistance => "GREATEST($far - radius($c)" . ($round ? " - radius($other)" : '') . ', 0)',
+            Func::CircleWithin => "($c && {$circle($n)} AND $far <= radius($c) + " . ($round ? "radius($other) + " : '') . "$n)",
+            default => throw new \LogicException('Not a function of circles: ' . $fn->value),
         };
     }
 
@@ -458,6 +493,8 @@ final class PostgresDialect implements Dialect
     {
         $of = $this->quote($column);
         $of = match (true) {
+            $type->kind === TypeKind::Line => throw new PlacementException(PlacementError::FeatureNotSupported, 'PostgreSQL has no index of endless lines (docs/geometry.md).'),
+            $type->kind === TypeKind::Circle => $of,
             $type->sqlType()->isPlaneFigure() => '(' . self::figure($of, $type->sqlType()) . ')',
             $type->srid === 4326 => "(CAST($of AS geography))",
             default => $of,
@@ -517,7 +554,7 @@ final class PostgresDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
             // geography read as the geometry of queries (docs/geometry.md)
-            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => "CAST($sql AS text)",
+            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box, TypeKind::Circle, TypeKind::Line => "CAST($sql AS text)",
             TypeKind::Geometry => $type->geography ? "CAST($sql AS geometry)" : $sql,
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
             // an interval is a number in queries, as in MySQL: months, microseconds
@@ -561,7 +598,7 @@ final class PostgresDialect implements Dialect
 
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
-            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => self::own($sql, $type->sqlType()->value),
+            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box, TypeKind::Circle, TypeKind::Line => self::own($sql, $type->sqlType()->value),
             TypeKind::Geometry => $type->geography ? "CAST($sql AS geography)" : $sql,
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
@@ -749,6 +786,10 @@ final class PostgresDialect implements Dialect
 
         if (str_starts_with($fn->value, 'geo_')) {
             return $this->geo($fn, $option, $args);
+        }
+
+        if (str_starts_with($fn->value, 'circle_') || $fn === Func::LineDistance) {
+            return self::roundCall($fn, $option, $args);
         }
 
         if (str_starts_with($fn->value, 'inet_')) {

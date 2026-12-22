@@ -175,6 +175,8 @@ abstract readonly class AbstractType
             SqlType::Path => new PathType($expression),
             SqlType::Segment => new SegmentType($expression),
             SqlType::Box => new BoxType($expression),
+            SqlType::Circle => new CircleType($expression),
+            SqlType::Line => new LineType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

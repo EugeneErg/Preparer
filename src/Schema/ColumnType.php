@@ -437,6 +437,18 @@ final readonly class ColumnType
         return new self(TypeKind::Box);
     }
 
+    /** A circle (docs/geometry.md): a centre and a radius on a plane — PostgreSQL's circle. */
+    public static function circle(): self
+    {
+        return new self(TypeKind::Circle);
+    }
+
+    /** An endless line (docs/geometry.md): ax + by + c = 0 on a plane — PostgreSQL's line. */
+    public static function line(): self
+    {
+        return new self(TypeKind::Line);
+    }
+
     /** A point of a plane (docs/geometry.md): x and y — PostgreSQL's own point, no PostGIS. */
     public static function point(): self
     {
@@ -529,6 +541,8 @@ final readonly class ColumnType
             TypeKind::Path => SqlType::Path,
             TypeKind::Segment => SqlType::Segment,
             TypeKind::Box => SqlType::Box,
+            TypeKind::Circle => SqlType::Circle,
+            TypeKind::Line => SqlType::Line,
             TypeKind::Geometry => SqlType::Geometry,
             TypeKind::Point => SqlType::Point,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,

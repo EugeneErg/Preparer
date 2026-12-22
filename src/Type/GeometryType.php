@@ -73,6 +73,7 @@ final readonly class GeometryType extends AbstractType
         return match ($e->sqlType()) {
             SqlType::Point => new Call(Func::PointToGeometry, SqlType::Geometry, null, $e),
             SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => new Call(Func::PlaneToGeometry, SqlType::Geometry, $e->sqlType()->value, $e),
+            SqlType::Circle, SqlType::Line => throw new \InvalidArgumentException(sprintf('A %s is no figure of the standard: it meets points of a plane by functions of its own (docs/geometry.md).', $e->sqlType()->value)),
             default => $e,
         };
     }

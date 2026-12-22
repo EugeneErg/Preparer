@@ -53,6 +53,16 @@ final class GeometryTest extends TestCase
         self::assertSame('LINESTRING Z (0 0 1, 1 1 2)', Geometry::lineString([[0, 0, 1], [1, 1, 2]])->wkt());
     }
 
+    #[TestDox('A circle and an endless line: as PostgreSQL writes them, a line through two points')]
+    public function testRound(): void
+    {
+        self::assertSame('<(1,2.5),3>', (string) \EugeneErg\Preparer\Circle::fromDatabase('<(1,2.5),3>'));
+        self::assertEquals(\EugeneErg\Preparer\Circle::of([1, 2], 3), \EugeneErg\Preparer\Circle::of(\EugeneErg\Preparer\Point::of(1, 2), 3));
+        self::assertSame('{1,-2,0.5}', (string) \EugeneErg\Preparer\Line::fromDatabase('{1,-2,0.5}'));
+        $line = \EugeneErg\Preparer\Line::through([1, 1], [3, 5]);
+        self::assertSame([0.0, 0.0], [$line->a * 1 + $line->b * 1 + $line->c, $line->a * 3 + $line->b * 5 + $line->c]);
+    }
+
     #[TestDox('Refused: an open ring, a short line, a latitude past 90 on the Earth, points of two dimensions')]
     public function testRefused(): void
     {

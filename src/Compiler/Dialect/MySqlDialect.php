@@ -50,6 +50,10 @@ final class MySqlDialect implements Dialect
 
     public function spatialIndex(string $name, string $table, string $column, bool $nullable, ColumnType $type): string
     {
+        if (in_array($type->kind, [TypeKind::Circle, TypeKind::Line], true)) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no index of circles and endless lines: it keeps their numbers (docs/geometry.md).');
+        }
+
         if ($nullable) {
             throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('MySQL\'s SPATIAL index takes no NULL: %s is to be NOT NULL (docs/geometry.md).', $column));
         }
@@ -259,7 +263,7 @@ final class MySqlDialect implements Dialect
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
             SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
             SqlType::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).'),
-            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box, SqlType::Circle, SqlType::Line => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
         };
     }
 
@@ -454,7 +458,7 @@ final class MySqlDialect implements Dialect
             TypeKind::SolidPolygon => 'POLYGON SRID 0', // its holes refused by a CHECK
             // a closed one is the only line of a MULTILINESTRING: JSON would lose the last digit of a coordinate
             TypeKind::Path => 'GEOMETRY SRID 0',
-            TypeKind::Segment => 'LINESTRING SRID 0',
+            TypeKind::Segment, TypeKind::Circle, TypeKind::Line => 'LINESTRING SRID 0',
             TypeKind::Box => 'POLYGON SRID 0',
             // POINT SRID 4326: the SRID kept with the type, as SHOW CREATE TABLE writes it
             TypeKind::Geometry => !in_array($type->dimension, [Dimension::XY, Dimension::Any], true) ? throw self::flat() : strtoupper($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ' SRID ' . $type->srid),
@@ -556,6 +560,9 @@ final class MySqlDialect implements Dialect
             $type->kind === TypeKind::SolidPolygon => sprintf('ST_NumInteriorRings(%s) = 0', $column),
             // a rectangle is the polygon of its own bounds, written in one order of corners
             $type->kind === TypeKind::Box => sprintf('%1$s = ST_Envelope(%1$s)', $column),
+            // x y, r 0 and a b, c 0: the numbers exact (docs/geometry.md)
+            $type->kind === TypeKind::Circle => sprintf('ST_NumPoints(%1$s) = 2 AND ST_Y(ST_EndPoint(%1$s)) = 0 AND ST_X(ST_EndPoint(%1$s)) >= 0', $column),
+            $type->kind === TypeKind::Line => sprintf('ST_NumPoints(%1$s) = 2 AND ST_Y(ST_EndPoint(%1$s)) = 0 AND (ABS(ST_X(ST_StartPoint(%1$s))) > 0.000001 OR ABS(ST_Y(ST_StartPoint(%1$s))) > 0.000001)', $column),
             $type->kind === TypeKind::Segment => sprintf('ST_NumPoints(%s) = 2', $column),
             $type->kind === TypeKind::Path => sprintf(
                 "ST_GeometryType(%1\$s) = 'LINESTRING' OR (ST_GeometryType(%1\$s) = 'MULTILINESTRING' AND ST_NumGeometries(%1\$s) = 1 AND ST_IsClosed(%1\$s) = 1)",
@@ -727,6 +734,10 @@ final class MySqlDialect implements Dialect
 
         if (str_starts_with($fn->value, 'inet_')) {
             return MySqlInet::call($fn, $args, self::fail(...));
+        }
+
+        if (str_starts_with($fn->value, 'circle_') || $fn === Func::LineDistance) {
+            return self::roundCall($fn, $option, $args);
         }
 
         // figures (docs/geometry.md): MySQL measures by the SRID itself — metres on the Earth
@@ -1052,6 +1063,37 @@ final class MySqlDialect implements Dialect
     public function moment(string $sql): string
     {
         return "CAST($sql AS DATETIME(6))";
+    }
+
+    /**
+     * Functions of a circle and an endless line, kept as LINESTRING(x y, r 0) and LINESTRING(a b, c 0).
+     *
+     * @param list<string> $args
+     */
+    private static function roundCall(Func $fn, ?string $option, array $args): string
+    {
+        $center = static fn (string $c): string => "ST_StartPoint($c)";
+        $last = static fn (string $c): string => "ST_X(ST_EndPoint($c))";
+        [$c, $other] = $args + [1 => ''];
+
+        if ($fn === Func::LineDistance) {
+            [$a, $b] = ["ST_X({$center($c)})", "ST_Y({$center($c)})"];
+
+            return "(ABS($a * ST_X($other) + $b * ST_Y($other) + {$last($c)}) / SQRT($a * $a + $b * $b))";
+        }
+
+        $round = $option === 'circle';
+        $far = "ST_Distance({$center($c)}, " . ($round ? $center($other) : $other) . ')';
+
+        return match ($fn) {
+            Func::CircleCenter => $center($c),
+            Func::CircleRadius => $last($c),
+            Func::CircleArea => "(PI() * {$last($c)} * {$last($c)})",
+            Func::CircleContains => $round ? "($far + {$last($other)} <= {$last($c)})" : "($far < {$last($c)})",
+            Func::CircleDistance => "GREATEST($far - {$last($c)}" . ($round ? " - {$last($other)}" : '') . ', 0)',
+            Func::CircleWithin => "($far <= {$last($c)} + " . ($round ? $last($other) . ' + ' : '') . "$args[2])",
+            default => throw new \LogicException('Not a function of circles: ' . $fn->value),
+        };
     }
 
     private static function flat(): PlacementException
