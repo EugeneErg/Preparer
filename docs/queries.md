@@ -113,6 +113,15 @@ $top3 = (new SelectQuery())->from($ranked)
 
 - Без части строк: `rows(-1, 1, Exclude::CurrentRow)` — соседи без самой строки (`EXCLUDE CURRENT ROW`), `Exclude::Group` — без неё и равных ей, `Exclude::Ties` — без равных, но с ней.
 - В PostgreSQL всё это родное. В MySQL `GROUPS` — это `RANGE` по номеру группы (`DENSE_RANK()` во вложенном запросе), `EXCLUDE` — рамка по кускам вокруг исключённого, результаты сложены. E15 там: `EXCLUDE GROUP / TIES` из `ROWS`, `EXCLUDE` из `RANGE` по дробному числу, `NTH_VALUE` с `EXCLUDE`, `RANGE` от края до расстояния по колонке, где бывает NULL, — с `EXCLUDE` или в месяцах.
+- Пропуская пустые: `$w->lastValue($p->price, ignoreNulls: true)` — `LAST_VALUE(price) IGNORE NULLS OVER (ORDER BY day)`, последнее известное значение. Так же `lag`, `lead`, `firstValue`, `nthValue`.
+
+  | day | price | `LAST_VALUE(price)` | `… IGNORE NULLS` |
+  |---|---|---|---|
+  | 1 | 100 | 100 | 100 |
+  | 2 | NULL | NULL | 100 |
+  | 3 | 120 | 120 | 120 |
+
+  Родное с PostgreSQL 19. До него и в MySQL значения нумеруются во вложенном запросе, и нужное берётся по номеру; вместе с `EXCLUDE` там E15.
 - `lastValue` без рамки видит строки только до текущей (так в SQL): для последней строки партиции задайте `rows(null, null)`.
 - Использованное в другом запросе, окно поднимается из своего как колонка (и через DISTINCT/GROUP BY по тем же правилам, что поле, E4).
 - В WHERE, ON, GROUP BY и HAVING своего же запроса окна ещё не существует — E17. Отфильтровать по нему — в запросе, который читает этот, как в примере выше.

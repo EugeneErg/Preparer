@@ -293,7 +293,7 @@ abstract class Writer
     // ---------------------------------------------------------------- a query
 
     /** The rows of the query being written are groups. */
-    private bool $grouped = false;
+    protected bool $grouped = false;
 
     /** @param Plain\Union|null $union it is part number $part of */
     private function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0): string
@@ -462,7 +462,7 @@ abstract class Writer
         $of = $order->value->of;
         $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
         // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
-        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Random || $of instanceof A\Count
+        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Random || $of instanceof A\Count || $of instanceof F\IsNull
             || $of instanceof WindowFunction && in_array($of->name, ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'COUNT'], true);
         $nullable = !$known || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
         $plain = in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
@@ -507,7 +507,7 @@ abstract class Writer
     }
 
     /** @param \Closure(Plain\Value): bool $what */
-    private static function has(Plain\Value $value, \Closure $what): bool
+    protected static function has(Plain\Value $value, \Closure $what): bool
     {
         return $what($value) || $value instanceof Plain\Applied && array_filter($value->arguments, static fn (Plain\Value $a): bool => self::has($a, $what)) !== [];
     }
@@ -545,7 +545,7 @@ abstract class Writer
             $v instanceof Plain\Column => $this->column($v),
             $v instanceof Plain\Applied => $this->applied($v),
             $v instanceof Plain\Aggregated => $this->aggregated($v),
-            $v instanceof Plain\Windowed => $this->window($v),
+            $v instanceof Plain\Windowed => IgnoredNulls::text($v, $this->spelling->family(), $this->window(...), $this->value(...)) ?? $this->window($v),
             $v instanceof Plain\Nested => $this->nested($v),
             $v instanceof Plain\ZeroIfNull => 'COALESCE(' . $this->value($v->value) . ', 0)',
             $v instanceof Plain\Typed => 'CAST(' . $this->value($v->value) . ' AS ' . $this->castType($v->of->sqlType()) . ')',
@@ -750,7 +750,7 @@ abstract class Writer
                 => $function->name . '(CASE WHEN ' . $this->value($v->filter) . ' THEN ' . ($arguments[0] ?? '1') . ' END)',
             $v->filter !== null => $this->aggregate($function->name, $arguments[0] ?? null, false, $this->value($v->filter)),
             $function->name === 'COUNT' && $arguments === [] => 'COUNT(*)',
-            default => $function->name . '(' . implode(', ', $arguments) . ')',
+            default => $function->name . '(' . implode(', ', $arguments) . ')' . ($function->ignoreNulls ? ' IGNORE NULLS' : ''),
         } . ' OVER (' . implode(' ', $over) . ')';
     }
 
@@ -1089,7 +1089,7 @@ abstract class Writer
     /** What the database lacks in the query, said in other queries: an ordinary query → an ordinary query. */
     protected function adapted(Plain\Select $select): Plain\Select
     {
-        return $select;
+        return IgnoredNulls::split($select, fn (): string => $this->alias());
     }
 
     /** @param list<string> $of quoted aliases */

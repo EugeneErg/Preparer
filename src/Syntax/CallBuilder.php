@@ -115,6 +115,13 @@ final class CallBuilder
             throw $this->tree->error($filter, sprintf('FILTER is for COUNT, SUM, AVG, MIN and MAX: %s is of every row.', $name));
         }
 
+        $nulls = $node->get('nulls');
+        $ignore = $nulls instanceof Token && strtolower($nulls->value[0]) === 'i';
+
+        if ($nulls instanceof Token && !in_array($name, ['LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'], true)) {
+            throw $this->tree->error($nulls, sprintf('IGNORE NULLS is for LAG, LEAD, FIRST_VALUE, LAST_VALUE and NTH_VALUE, not %s.', $name));
+        }
+
         $filter = $filter === null ? null : $this->builder->expressions->expr($this->tree->nodes($filter)[0], $scope);
         $window = $over->name === 'windowSpec'
             ? $this->over($over, $query, $scope)
@@ -143,11 +150,11 @@ final class CallBuilder
             'ROW_NUMBER', 'RANK', 'DENSE_RANK' => new WindowFunction($name, $window, SqlType::Integer),
             'PERCENT_RANK', 'CUME_DIST' => new WindowFunction($name, $window, SqlType::Float),
             'NTILE' => new WindowFunction($name, $window, SqlType::Integer, [], [max(1, $integer(0, 1))]),
-            'LAG', 'LEAD' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [$integer(1, 1)], $values[2] ?? null),
-            'NTH_VALUE' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [max(1, $integer(1, 1))]),
+            'LAG', 'LEAD' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [$integer(1, 1)], $values[2] ?? null, ignoreNulls: $ignore),
+            'NTH_VALUE' => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], [max(1, $integer(1, 1))], ignoreNulls: $ignore),
             'COUNT' => new WindowFunction($name, $window, SqlType::Integer, $type === null ? [] : [$type], filter: $filter),
             'SUM', 'AVG' => new WindowFunction($name, $window, SqlType::Numeric, [$values[0]], filter: $filter),
-            default => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], filter: $filter),
+            default => new WindowFunction($name, $window, $values[0]->sqlType(), [$values[0]], filter: $filter, ignoreNulls: $ignore),
         };
     }
 

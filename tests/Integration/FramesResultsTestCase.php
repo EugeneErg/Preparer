@@ -100,6 +100,53 @@ abstract class FramesResultsTestCase extends TestCase
         self::assertGreaterThan(150, $checked);
     }
 
+    #[TestDox('IGNORE NULLS of LAG, LEAD and of the values of a frame: as if the rows without the value were not there')]
+    public function testIgnoreNulls(): void
+    {
+        $f = $this->table();
+        [$id, $v] = [$f->getInteger('id'), $f->getInteger('v')];
+        $values = array_column(self::ROWS, 3);
+        $known = static fn (int $from, int $to): array => array_values(array_filter(array_slice($values, max($from, 0), max($to + 1 - max($from, 0), 0)), static fn (?int $x): bool => $x !== null));
+
+        foreach (['ROWS', 'GROUPS', 'RANGE'] as $kind) {
+            foreach ([[null, 0], [null, -1], [-2, 2], [-1, 1], [0, null], [1, 3], [null, null]] as [$start, $end]) {
+                $q = (new SelectQuery())->from($f);
+                $w = $q->window()->orderBy($id);
+                $w = match ($kind) {
+                    'ROWS' => $w->rows($start, $end),
+                    'GROUPS' => $w->groups($start, $end),
+                    'RANGE' => $w->range($start, $end),
+                };
+                $q->select([
+                    'id' => $id,
+                    'first' => $w->firstValue($v, ignoreNulls: true),
+                    'last' => $w->lastValue($v, ignoreNulls: true),
+                    'second' => $w->nthValue($v, 2, ignoreNulls: true),
+                    'before' => $w->lag($v, ignoreNulls: true),
+                    'after' => $w->lead($v, 2, -1, ignoreNulls: true),
+                ])->orderBy($id);
+                $expected = [];
+
+                foreach (array_keys($values) as $i) {
+                    $in = $known($start === null ? 0 : $i + $start, $end === null ? count($values) : $i + $end);
+                    $before = $known(0, $i - 1);
+                    $expected[] = [$i + 1, $in[0] ?? null, $in[count($in) - 1] ?? null, $in[1] ?? null, $before[count($before) - 1] ?? null, $known($i + 1, count($values))[1] ?? -1];
+                }
+
+                self::assertEquals($expected, array_map('array_values', $this->db()->fetchAll($q)), "$kind " . var_export($start, true) . ' ' . var_export($end, true));
+            }
+        }
+
+        // equal by the order: the last of them all, whichever row it is
+        self::assertEquals([[1, 10], [2, 10], [3, 7], [7, 30]], array_map('array_values', $this->db()->fetchAll(Sql::select(
+            'SELECT x.id, x.n FROM (SELECT id, LAST_VALUE(v) IGNORE NULLS OVER (ORDER BY k, v) n FROM f) x WHERE x.id IN (1, 2, 3, 7) ORDER BY x.id',
+        ))));
+        // of groups, by an expression they are grouped by
+        self::assertEquals([[1, null], [2, 1], [4, 2]], array_map('array_values', $this->db()->fetchAll(Sql::select(
+            'SELECT ABS(k) a, LAG(ABS(k)) IGNORE NULLS OVER (ORDER BY ABS(k)) b FROM f WHERE k < 5 GROUP BY ABS(k) ORDER BY a',
+        ))));
+    }
+
     #[TestDox('First and last values of a frame without its row; NULLs first; a fraction; a window beside groups')]
     public function testOthers(): void
     {

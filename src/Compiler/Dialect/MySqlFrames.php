@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use Closure;
 use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Compiler\Writing\IgnoredNulls;
 use EugeneErg\Preparer\Compiler\Writing\InnerWindows;
 use EugeneErg\Preparer\Enum\Exclude;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -25,7 +26,7 @@ use EugeneErg\Preparer\Query\Window;
  */
 final class MySqlFrames
 {
-    private const FRAMED = ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'];
+    private const FRAMED = ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE', IgnoredNulls::FIRST, IgnoredNulls::LAST];
 
     /** @param Closure(): string $alias */
     public static function ranked(Plain\Select $select, Closure $alias): Plain\Select
@@ -211,7 +212,7 @@ final class MySqlFrames
         $window = new Window($f->window->context, $f->window->partition, $f->window->order, $frame);
 
         return new Plain\Windowed(
-            new WindowFunction($f->name, $window, $f->type, $f->arguments, $f->numbers, $f->default, $f->filter),
+            new WindowFunction($f->name, $window, $f->type, $f->arguments, $f->numbers, $f->default, $f->filter, $f->ignoreNulls),
             $v->arguments,
             $v->default,
             $v->partition,

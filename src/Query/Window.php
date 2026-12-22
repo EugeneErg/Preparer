@@ -148,14 +148,15 @@ final readonly class Window
 
     /**
      * The value $offset rows before this one; $default (or NULL) where there is no such row.
+     * With $ignoreNulls — the $offset-th before it that is not NULL, as in lead(), firstValue() and the others.
      *
      * @template T of AbstractType
      * @param T $value
      * @return T
      */
-    public function lag(AbstractType $value, int $offset = 1, int|float|string|bool|null $default = null): AbstractType
+    public function lag(AbstractType $value, int $offset = 1, int|float|string|bool|null $default = null, bool $ignoreNulls = false): AbstractType
     {
-        return $this->shifted('LAG', $value, $offset, $default);
+        return $this->shifted('LAG', $value, $offset, $default, $ignoreNulls);
     }
 
     /**
@@ -165,9 +166,9 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    public function lead(AbstractType $value, int $offset = 1, int|float|string|bool|null $default = null): AbstractType
+    public function lead(AbstractType $value, int $offset = 1, int|float|string|bool|null $default = null, bool $ignoreNulls = false): AbstractType
     {
-        return $this->shifted('LEAD', $value, $offset, $default);
+        return $this->shifted('LEAD', $value, $offset, $default, $ignoreNulls);
     }
 
     /**
@@ -175,9 +176,9 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    public function firstValue(AbstractType $value): AbstractType
+    public function firstValue(AbstractType $value, bool $ignoreNulls = false): AbstractType
     {
-        return $this->same('FIRST_VALUE', $value);
+        return $this->same('FIRST_VALUE', $value, ignoreNulls: $ignoreNulls);
     }
 
     /**
@@ -188,9 +189,9 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    public function lastValue(AbstractType $value): AbstractType
+    public function lastValue(AbstractType $value, bool $ignoreNulls = false): AbstractType
     {
-        return $this->same('LAST_VALUE', $value);
+        return $this->same('LAST_VALUE', $value, ignoreNulls: $ignoreNulls);
     }
 
     /**
@@ -200,13 +201,13 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    public function nthValue(AbstractType $value, int $n): AbstractType
+    public function nthValue(AbstractType $value, int $n, bool $ignoreNulls = false): AbstractType
     {
         if ($n < 1) {
             throw new InvalidArgumentException('NTH_VALUE counts from 1.');
         }
 
-        return new ($value::class)(new WindowFunction('NTH_VALUE', $this, $value->expression->sqlType(), [$value->expression], [$n]));
+        return new ($value::class)(new WindowFunction('NTH_VALUE', $this, $value->expression->sqlType(), [$value->expression], [$n], ignoreNulls: $ignoreNulls));
     }
 
     /** COUNT over the frame: rows, or non-NULL values; with $filter — only those where it holds, as in sum() and the others. */
@@ -266,9 +267,9 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    private function same(string $name, AbstractType $value, ?BooleanType $filter = null): AbstractType
+    private function same(string $name, AbstractType $value, ?BooleanType $filter = null, bool $ignoreNulls = false): AbstractType
     {
-        return new ($value::class)(new WindowFunction($name, $this, $value->expression->sqlType(), [$value->expression], filter: $filter?->expression));
+        return new ($value::class)(new WindowFunction($name, $this, $value->expression->sqlType(), [$value->expression], filter: $filter?->expression, ignoreNulls: $ignoreNulls));
     }
 
     /**
@@ -276,7 +277,7 @@ final readonly class Window
      * @param T $value
      * @return T
      */
-    private function shifted(string $name, AbstractType $value, int $offset, int|float|string|bool|null $default): AbstractType
+    private function shifted(string $name, AbstractType $value, int $offset, int|float|string|bool|null $default, bool $ignoreNulls): AbstractType
     {
         if ($offset < 0) {
             throw new InvalidArgumentException(sprintf('%s takes a non-negative offset; the other direction is %s.', $name, $name === 'LAG' ? 'LEAD' : 'LAG'));
@@ -289,6 +290,7 @@ final readonly class Window
             [$value->expression],
             [$offset],
             $default === null ? null : new Literal($default),
+            ignoreNulls: $ignoreNulls,
         ));
     }
 }

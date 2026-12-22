@@ -29,7 +29,7 @@ final class InnerWindows
     }
 
     /**
-     * @param Closure(Plain\Windowed, Closure(Plain\Value): Plain\Value): Plain\Windowed $over the same window over what
+     * @param Closure(Plain\Windowed, Closure(Plain\Value): Plain\Value): Plain\Value $over the same window over what
      *     its second argument gives: a value of the inner query as its column
      */
     public function split(Plain\Select $select, Closure $over): Plain\Select

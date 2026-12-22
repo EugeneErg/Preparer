@@ -533,6 +533,22 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('GROUPS are of rows equal by the order', 'SELECT COUNT(*) OVER (GROUPS 1 PRECEDING) s FROM orders');
     }
 
+    #[TestDox('IGNORE NULLS: PostgreSQL 19 has its own, the others number the values in a query inside')]
+    public function testIgnoreNulls(): void
+    {
+        $query = Sql::select('SELECT LAG(total, 1, 0) IGNORE NULLS OVER (ORDER BY id) p FROM orders');
+        self::assertSame(
+            'SELECT LAG("t1"."total", 1, $1) IGNORE NULLS OVER (ORDER BY "t1"."id") AS "p" FROM "orders" AS "t1"',
+            (new \EugeneErg\Preparer\Compiler\PostgresCompiler(version: '19.0'))->compile($query)->sql,
+        );
+        self::assertStringContainsString(
+            'FROM (SELECT "t1"."total" AS "w1", COUNT("t1"."total") OVER (ORDER BY "t1"."id" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS "w2" FROM "orders" AS "t1") AS "t2"',
+            (new \EugeneErg\Preparer\Compiler\PostgresCompiler())->compile($query)->sql,
+        );
+        $this->assertSql('SELECT LAG("t1"."total", 1) OVER (ORDER BY "t1"."id") AS "p" FROM "orders" AS "t1"', Sql::select('SELECT LAG(total) RESPECT NULLS OVER (ORDER BY id) p FROM orders'));
+        $this->assertSyntaxError('IGNORE NULLS is for LAG', 'SELECT SUM(total) IGNORE NULLS OVER (ORDER BY id) p FROM orders');
+    }
+
     #[TestDox('WINDOW w AS (…): written where it is used; a window stands on the ones before it and adds what they have not')]
     public function testNamedWindows(): void
     {
