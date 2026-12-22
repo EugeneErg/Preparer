@@ -34,7 +34,7 @@ final class InsertQuery implements Statement
     ) {
     }
 
-    /** @param array<string, AbstractType|int|float|string|bool|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\SolidPolygon|list<mixed>|null> $values column => value */
+    /** @param array<string, AbstractType|int|float|string|bool|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value */
     public function set(array $values): self
     {
         foreach ($values as $column => $value) {

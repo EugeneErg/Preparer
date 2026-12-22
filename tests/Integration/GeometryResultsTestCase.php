@@ -10,14 +10,18 @@ use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Geometry;
+use EugeneErg\Preparer\Path;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Segment;
 use EugeneErg\Preparer\SolidPolygon;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\GeometryType;
+use EugeneErg\Preparer\Type\PathType;
+use EugeneErg\Preparer\Type\SegmentType;
 use EugeneErg\Preparer\Type\SolidPolygonType;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -380,6 +384,95 @@ abstract class GeometryResultsTestCase extends TestCase
         // a figure of the database may have holes
         $this->expectException(\InvalidArgumentException::class);
         $this->db()->execute(Sql::statement("UPDATE {$t} SET zone = shape"));
+    }
+
+    #[TestDox('paths and segments: open and closed told apart, every digit kept; length with the closing part; as lines of the standard among others; read back with their indexes')]
+    public function testPathsAndSegments(): void
+    {
+        $t = new Table('g_lines', columns: ['id' => Column::integer()->primaryKey(), 'way' => Column::path(), 'part' => Column::segment(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new CreateIndex('g_lines_way', $t, [$t->way], spatial: true));
+        $this->db()->execute(new CreateIndex('g_lines_part', $t, [$t->part], spatial: true));
+        $corner = [[0, 0], [4, 0], [4, 3]];
+        // 0.1 + 0.2 and the like: what JSON of MySQL would round
+        $fine = [[0.1 + 0.2, -9.80908925027372e-7], [1e9 / 7, 123456789.12345679], [1, 2 / 3]];
+        $ways = [Path::open($corner), Path::closed($corner), Path::open([...$corner, [0, 0]]), Path::closed($fine), Path::closed([[0, 0], [5, 0]])];
+        $parts = [Segment::of([0, 0], [3, 4]), Segment::of([3, 4], [0, 0]), Segment::of($fine[0], $fine[1]), Segment::of([1, 1], [1, 1]), Segment::of([9, 9], [9, 10])];
+        $rows = [];
+
+        foreach ($ways as $i => $way) {
+            $rows[] = ['id' => $i + 1, 'way' => $way, 'part' => $parts[$i], 'shape' => $i % 2 === 0 ? $way : $parts[$i]];
+        }
+
+        $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
+        $way = PathType::of($t->way->expression);
+        $part = SegmentType::of($t->part->expression);
+        self::assertInstanceOf(PathType::class, $way);
+        self::assertInstanceOf(SegmentType::class, $part);
+        $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
+            static fn (array $r): int => (int) $r['id'],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+        );
+
+        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['way' => $t->way, 'part' => $t->part, 'figure' => $way->figure(), 'closed' => $way->isClosed(), 'length' => $way->length()]));
+        self::assertEquals($ways, array_column($read, 'way'));
+        self::assertEquals($parts, array_column($read, 'part'));
+        self::assertEquals(array_map(static fn (Path $p): Geometry => $p->geometry(), $ways), array_column($read, 'figure'));
+        self::assertSame([false, true, false, true, true], array_map(boolval(...), array_column($read, 'closed')));
+        self::assertSame([7.0, 12.0, 12.0], array_map(floatval(...), array_slice(array_column($read, 'length'), 0, 3)));
+        self::assertSame(10.0, (float) (is_numeric($read[4]['length']) ? $read[4]['length'] : -1));
+
+        self::assertSame([1], $ids($way->equals($ways[0])), 'by its points, not their number as PostgreSQL\'s path = path');
+        self::assertSame([2], $ids($way->equals($ways[1])));
+        self::assertSame([1, 2], $ids($way->in($ways[0], $ways[1])));
+        self::assertSame([3], $ids($way->same($ways[2])));
+        self::assertSame([1], $ids($part->equals($parts[0])), 'from and to in their order');
+        self::assertSame([2, 3], $ids($way->withinDistance('POINT(2 1.5)', 0)), 'only the closed way comes back through it');
+        self::assertSame([5], $ids($part->withinDistance(Geometry::point(9, 11), 1)));
+        self::assertSame([1, 2, 3, 5], $ids($way->intersects($parts[0])));
+        self::assertSame([1], array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll(
+            Sql::select("SELECT id FROM {$t} WHERE ST_Length(part) = 5 AND ST_Length(way) = 7"),
+        )));
+
+        $table = $this->db()->schema()->table('g_lines');
+        self::assertNotNull($table);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($table))->sql);
+        $indexes = array_map(fn (\EugeneErg\Preparer\Ddl\DdlStatement $i): string => $this->db()->compile($i)->sql, $this->db()->schema()->indexes('g_lines'));
+        sort($indexes);
+        self::assertSame([
+            $this->db()->compile(new CreateIndex('g_lines_part', $t, [$t->part], spatial: true))->sql,
+            $this->db()->compile(new CreateIndex('g_lines_way', $t, [$t->way], spatial: true))->sql,
+        ], $indexes);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'way' => $ways[0], 'part' => Geometry::of('LINESTRING(0 0, 1 1, 2 2)'), 'shape' => null])));
+    }
+
+    #[TestDox('same() and nullIf() compare figures, NULL the same as NULL')]
+    public function testSame(): void
+    {
+        $t = new Table('g_same', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'at' => Geometry::point(1, 1), 'shape' => Geometry::point(1, 1)],
+            ['id' => 2, 'at' => null, 'shape' => null],
+            ['id' => 3, 'at' => Geometry::point(1, 1), 'shape' => null],
+        )));
+        $at = GeometryType::of($t->at->expression);
+        $shape = GeometryType::of($t->shape->expression);
+        self::assertInstanceOf(GeometryType::class, $at);
+        self::assertInstanceOf(GeometryType::class, $shape);
+        self::assertSame(
+            [[true, true, false, null], [true, false, true, null], [false, true, false, null]],
+            array_map(
+                static fn (array $r): array => [(bool) $r['both'], (bool) $r['one'], (bool) $r['none'], $r['gone']],
+                $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+                    'both' => $at->same($shape), 'one' => $at->same('POINT(1 1)'), 'none' => $at->same(null), 'gone' => $at->nullIf(Geometry::point(1, 1)),
+                ])),
+            ),
+        );
     }
 
     #[TestDox('an empty point into a column of points of a plane is refused, not made NULL')]

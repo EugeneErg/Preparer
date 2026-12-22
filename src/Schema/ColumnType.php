@@ -414,6 +414,18 @@ final readonly class ColumnType
         return new self(TypeKind::SolidPolygon);
     }
 
+    /** A path (docs/geometry.md): points on a plane joined one after another, open or closed — PostgreSQL's path. */
+    public static function path(): self
+    {
+        return new self(TypeKind::Path);
+    }
+
+    /** A segment (docs/geometry.md): two points on a plane — PostgreSQL's lseg. */
+    public static function segment(): self
+    {
+        return new self(TypeKind::Segment);
+    }
+
     /** A point of a plane, geometry('Point', 0): PostgreSQL's own point (docs/ddl.md, Т2). */
     public function planePoint(): bool
     {
@@ -502,6 +514,8 @@ final readonly class ColumnType
             TypeKind::Set => SqlType::Set,
             TypeKind::TextVector => SqlType::TextVector,
             TypeKind::SolidPolygon => SqlType::SolidPolygon,
+            TypeKind::Path => SqlType::Path,
+            TypeKind::Segment => SqlType::Segment,
             TypeKind::Geometry => $this->planePoint() ? SqlType::Point : SqlType::Geometry,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,

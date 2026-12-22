@@ -64,6 +64,8 @@ final class Types
             SqlType::String, SqlType::Json => (string) $value,
             SqlType::Inet => \EugeneErg\Preparer\Inet::of((string) $value),
             SqlType::TextVector => \EugeneErg\Preparer\TextVector::of((string) $value),
+            SqlType::Path => \EugeneErg\Preparer\Path::fromDatabase((string) $value),
+            SqlType::Segment => \EugeneErg\Preparer\Segment::fromDatabase((string) $value),
             SqlType::SolidPolygon => \EugeneErg\Preparer\SolidPolygon::fromDatabase((string) $value),
             SqlType::Geometry, SqlType::Point => \EugeneErg\Preparer\Geometry::fromDatabase((string) $value),
             SqlType::Set => $value, // its values come by its list (a ColumnType of the result)

@@ -125,10 +125,9 @@ final class SchemaReader
             $fulltext = $this->dialect->fulltextColumn($row);
 
             // GiST / SPATIAL of a figure column (docs/geometry.md)
-            $figures = array_map(static fn (Column $c): \EugeneErg\Preparer\Schema\TypeKind => $c->type->kind, $source->getColumns());
-            $spatial = $this->dialect->spatialColumn($row, array_keys($figures, \EugeneErg\Preparer\Schema\TypeKind::SolidPolygon, true));
+            $spatial = $this->dialect->spatialColumn($row, array_keys(array_filter($source->getColumns(), static fn (Column $c): bool => $c->type->sqlType()->isPlaneFigure())));
 
-            if ($spatial !== null && in_array($figures[$spatial] ?? null, [\EugeneErg\Preparer\Schema\TypeKind::Geometry, \EugeneErg\Preparer\Schema\TypeKind::SolidPolygon], true)) {
+            if ($spatial !== null && ($source->getColumns()[$spatial] ?? null)?->type->sqlType()->isFigure() === true) {
                 $indexes[] = new CreateIndex((string) $row['name'], $source, [$source->__get($spatial)], spatial: true);
                 continue;
             }

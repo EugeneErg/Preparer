@@ -285,6 +285,10 @@ trait MySqlReading
                 => $type->limited(bytes: (int) $m[1]),
             $type->kind === TypeKind::Geometry && $type->shape === 'Polygon' && $type->srid === 0 && stripos($check, 'st_numinteriorrings(') !== false
                 => ColumnType::solidPolygon(),
+            $type->kind === TypeKind::Geometry && $type->shape === 'LineString' && $type->srid === 0 && stripos($check, 'st_numpoints(') !== false
+                => ColumnType::segment(),
+            $type->kind === TypeKind::Geometry && $type->shape === null && $type->srid === 0 && stripos($check, 'st_isclosed(') !== false
+                => ColumnType::path(),
             // an address of ours (MySqlInet): its CHECK reads it by INET6_NTOA; a cidr's masks it by UNHEX
             $type->kind === TypeKind::Bytes && $type->length === 17 && !$type->fixed && stripos($check, 'inet6_ntoa(') !== false
                 => stripos($check, 'unhex(') !== false ? ColumnType::cidr() : ColumnType::inet(),

@@ -52,6 +52,10 @@ enum TypeKind
     case Geometry;
     /** One outline on a plane, no holes: PostgreSQL's polygon, a checked POLYGON in MySQL (docs/geometry.md). */
     case SolidPolygon;
+    /** Points on a plane joined one after another, open or closed: PostgreSQL's path (docs/geometry.md). */
+    case Path;
+    /** Two points on a plane: PostgreSQL's lseg. */
+    case Segment;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }
