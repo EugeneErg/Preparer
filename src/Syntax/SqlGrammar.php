@@ -514,6 +514,7 @@ final class SqlGrammar
                         Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
                     ),
                     Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')),
+                    Peg::ref('inSchema'),
                     Peg::ref('name'),
                 ),
                 Peg::optional(Peg::ref('alias')),
@@ -608,7 +609,9 @@ final class SqlGrammar
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
                 Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
             ),
-            'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
+            // shop.users: the table's name in a query is still users
+            'inSchema' => Peg::node('inSchema', Peg::ref('name'), self::sym('.'), Peg::ref('member name')),
+            'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('inSchema'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
             // SET a[i] = x: one element of an array (the standard's; past the end the array grows)
             'assign' => Peg::node('assign', Peg::ref('column'), Peg::optional(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))), self::sym('='), Peg::ref('written')),
             'returning' => Peg::node('returning', self::kw('returning'), Peg::ref('items')),
@@ -801,6 +804,8 @@ final class SqlGrammar
                     self::sym(')'),
                 ),
                 // INTERVAL n unit (MySQL) or INTERVAL 'n unit' (PostgreSQL): only next to + or -
+                // DATE '2026-01-02', TIMESTAMP '2026-01-02 10:20:30[.5][+02:00]' of the standard
+                self::ws(Peg::node('moment', Peg::token('text', Peg::pattern("(?<kind>date|timestamp)\\s*'(?<value>[^']*)'", 'i')))),
                 Peg::node(
                     'interval',
                     self::kw('interval'),

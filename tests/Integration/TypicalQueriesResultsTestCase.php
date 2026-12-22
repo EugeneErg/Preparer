@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use DateTimeImmutable;
 use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
@@ -109,6 +111,30 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'two columns changing places' => ['UPDATE {orders} a SET user_id = total, total = user_id WHERE id = 1', [['1', '10', '1'], ['2', '1', '20'], ['3', '2', '5']]];
     }
 
+    #[TestDox('DATE and TIMESTAMP written in the query, of a table that is not described; tables in a schema')]
+    public function testWrittenDates(): void
+    {
+        $this->pdo?->exec('DROP TABLE IF EXISTS days');
+        $this->pdo?->exec('CREATE TABLE days (id int PRIMARY KEY, d date, t timestamp(6))');
+        $this->pdo?->exec("INSERT INTO days VALUES (1, '2026-01-01', '2026-01-01 10:00:00'), (2, '2026-01-02', '2026-01-02 10:00:00.5'), (3, '2026-02-01', '2026-02-01 00:00:00')");
+        $ids = fn (SelectQuery $q): array => array_column(self::sorted($this->db()->fetchAll($q)), 0);
+
+        self::assertSame(['2', '3'], $ids(Sql::select("SELECT id FROM days WHERE d >= DATE '2026-01-02'")));
+        self::assertSame(['1'], $ids(Sql::select("SELECT id FROM days WHERE d = DATE '2026-01-31' - INTERVAL '30' DAY")));
+        self::assertSame(['1', '2'], $ids(Sql::select("SELECT id FROM days WHERE d BETWEEN DATE '2026-01-01' AND DATE '2026-01-31'")));
+        self::assertSame(['2'], $ids(Sql::select("SELECT id FROM days WHERE t = TIMESTAMP '2026-01-02 10:00:00.5'")));
+        self::assertEquals(
+            [['d' => new DateTimeImmutable('2026-01-02'), 't' => new DateTimeImmutable('2026-01-02 10:20:30')]],
+            $this->db()->fetchAll(Sql::select("SELECT DATE '2026-01-02' d, TIMESTAMP '2026-01-02 10:20:30' t")),
+        );
+
+        $schema = $this->pdo?->query("SELECT table_schema FROM information_schema.tables WHERE table_name = 'days'") ?: throw new \LogicException('No tables.');
+        $schema = $schema->fetchColumn();
+        self::assertIsString($schema);
+        $this->db()->execute(Sql::statement(sprintf('UPDATE "%s".days SET id = 10 WHERE days.id = 1', $schema))); // @phpstan-ignore preparer.sqlNotLiteral (the name is of the test's own schema)
+        self::assertSame(['2', '3', '10'], array_column(self::sorted($this->db()->fetchAll(Sql::statement(sprintf('SELECT CAST(days.id AS text) id FROM "%s".days', $schema)))), 0)); // @phpstan-ignore preparer.sqlNotLiteral (the name is of the test's own schema)
+    }
+
     #[DataProvider('refused')]
     #[TestDox('Refused, with what to write: $_dataName')]
     public function testRefused(string $sql, string $hint): void
@@ -190,6 +216,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'natural join' => ['SELECT u.name FROM users u NATURAL JOIN orders o', 'write JOIN x USING (id)'];
         yield 'natural join without another name' => ['SELECT orders.total FROM users NATURAL LEFT JOIN orders', 'write JOIN x USING (id)'];
         yield 'an order of a change without a limit' => ['DELETE FROM orders ORDER BY id', 'which rows its LIMIT takes'];
+        yield 'no such day' => ["SELECT DATE '2026-02-30' d", 'There is no such day: 2026-02-30'];
+        yield 'a day written otherwise' => ["SELECT DATE '30.01.2026' d", "A date is written DATE '2026-01-31'"];
         yield 'lateral' => ['SELECT u.name, x.total FROM users u JOIN LATERAL (SELECT o.total FROM orders o WHERE o.user_id = u.id LIMIT 1) x ON TRUE', 'LATERAL is not needed'];
         yield 'any' => ['SELECT name FROM users WHERE id = ANY (SELECT user_id FROM orders)', '.some(x = col)'];
         yield 'all' => ['SELECT id FROM orders WHERE total >= ALL (SELECT total FROM orders)', '.every(x < col)'];

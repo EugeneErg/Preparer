@@ -231,7 +231,7 @@ final class ChangeBuilder
     {
         $first = $node->children[0];
         $table = $first instanceof Token && $first->name === 'object' ? $this->tree->object($first) : null;
-        $table ??= $first instanceof Token ? new Table($this->tree->unquote($first->value)) : null;
+        $table ??= $first instanceof Token ? new Table($this->tree->unquote($first->value)) : $this->tree->tableInSchema($first);
 
         if (!$table instanceof Table) {
             throw $this->tree->error($node, 'The target must be a table.');

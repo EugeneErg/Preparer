@@ -814,6 +814,11 @@ final class MySqlWriter extends Writer
     }
 
     /** MySQL 8.0.19+ reads the offset and gives the time in the session's zone, as a TIMESTAMP column shows it. */
+    protected function dateOf(string $sql, bool $day): string
+    {
+        return "CAST($sql AS " . ($day ? 'DATE' : 'DATETIME(6)') . ')';
+    }
+
     protected function moment(string $sql): string
     {
         return "CAST($sql AS DATETIME(6))";

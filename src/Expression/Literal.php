@@ -12,7 +12,6 @@ final readonly class Literal implements Expression
 {
     public SqlType $type;
 
-
     public int|float|string|bool|null $value;
 
     /** From a Secret: bound as usual, printed as '***'. */
@@ -31,8 +30,10 @@ final readonly class Literal implements Expression
      * A date is passed as 'Y-m-d H:i:s[.u]' text, which both PostgreSQL and MySQL read as a timestamp;
      * an interval as its number of months or microseconds.
      */
-    public function __construct(int|float|string|bool|\DateTimeInterface|\DateInterval|Secret|null $value, ?SqlType $type = null, ?string $instant = null, bool $moment = false)
-    {
+    public function __construct(int|float|string|bool|\DateTimeInterface|\DateInterval|Secret|null $value, ?SqlType $type = null, ?string $instant = null, bool $moment = false,
+        /** DATE '…' or TIMESTAMP '…' of the string syntax: 'date' or 'timestamp', the type it is written with, whatever it meets. */
+        public ?string $written = null,
+    ) {
         $this->secret = $value instanceof Secret;
         $value = $value instanceof Secret ? $value->reveal() : $value;
 
@@ -60,7 +61,7 @@ final readonly class Literal implements Expression
     /** The same value as another type, its offset kept. */
     public function retyped(SqlType $type): self
     {
-        return new self($this->value, $type, $this->instant, $this->moment);
+        return new self($this->value, $type, $this->instant, $this->moment, $this->written);
     }
 
     public function sqlType(): SqlType
@@ -74,6 +75,6 @@ final readonly class Literal implements Expression
             return 'secret#' . spl_object_id($this); // never part of a text that could be printed
         }
 
-        return 'literal#' . $this->type->value . ($this->moment ? '@' : ':') . var_export($this->value, true);
+        return 'literal#' . $this->type->value . ($this->moment ? '@' : ':') . $this->written . var_export($this->value, true);
     }
 }

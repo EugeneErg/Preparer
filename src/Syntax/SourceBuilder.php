@@ -168,6 +168,9 @@ final class SourceBuilder
             $source = $this->rows($first, $scope);
             $named = $this->tree->first($first, 'rowsAlias', false);
             $alias = $named === null ? null : $this->tree->unquote($this->tree->token($named, 'name')->value);
+        } elseif ($first instanceof Node && $first->name === 'inSchema') {
+            $source = $this->tree->tableInSchema($first);
+            $alias ??= $source->getName();
         } elseif ($first instanceof Node) {
             $source = $this->builder->queries->query($this->tree->first($first, 'query'), $scope);
         } elseif ($first->name === 'object') {

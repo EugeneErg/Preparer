@@ -25,6 +25,7 @@ use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\InetType;
 use EugeneErg\Preparer\Type\NumericType;
@@ -72,6 +73,7 @@ final class ExpressionBuilder
             'exists' => $this->exists($node, $scope),
             'rowsCall' => $this->builder->calls->rowsCall($node, $scope),
             'window' => $this->builder->calls->window($node, $scope),
+            'moment' => $this->moment($node),
             'call' => $this->builder->calls->call($node, $scope),
             'cast' => $this->builder->casts->cast($node, $scope),
             'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->builder->comparisons->each($parts, $scope)),
@@ -266,5 +268,27 @@ final class ExpressionBuilder
         }
 
         return new Exists($this->builder->queries->asQuery($query));
+    }
+
+    /** DATE '…', TIMESTAMP '…': of the type it says, whatever it is compared with; a wrong one is said here. */
+    private function moment(Node $node): Expression
+    {
+        $text = $this->tree->token($node, 'text');
+        $date = strtolower($text->groups['kind']) === 'date';
+        $value = trim($text->groups['value']);
+        $form = $date ? '/^(\\d{4})-(\\d\\d)-(\\d\\d)$/D' : '/^(\\d{4})-(\\d\\d)-(\\d\\d) ([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,6})?(?: ?[+-]\\d\\d:\\d\\d)?$/D';
+
+        if (preg_match($form, $value, $m) !== 1) {
+            throw $this->tree->error($text, $date ? "A date is written DATE '2026-01-31'." : "A moment is written TIMESTAMP '2026-01-31 10:20:30', with a part of a second and a zone if need be: '2026-01-31 10:20:30.5+02:00'.");
+        }
+
+        if (!checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            throw $this->tree->error($text, sprintf('There is no such day: %s.', substr($value, 0, 10)));
+        }
+
+        // with a zone — a moment, in a session of any; without — what is written
+        return preg_match('/[+-]\\d\\d:\\d\\d$/D', $value) === 1 && !$date
+            ? (new Literal(new \DateTimeImmutable($value)))->asMoment()
+            : new Literal($value, SqlType::DateTime, written: $date ? 'date' : 'timestamp');
     }
 }
