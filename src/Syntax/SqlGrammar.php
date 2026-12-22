@@ -447,9 +447,13 @@ final class SqlGrammar
                 Peg::optional(
                     self::kw('fetch'),
                     self::ws(Peg::token('first', Peg::pattern('(?:first|next)\b', 'i'))),
-                    self::ws(Peg::token('limit', Peg::pattern('\d+'))),
+                    Peg::choice(
+                        self::ws(Peg::token('limit', Peg::pattern('\d+'))),
+                        // as PostgreSQL writes a view back
+                        Peg::seq(Peg::token('bracket', self::sym('(')), self::ws(Peg::token('limit', Peg::pattern('\d+'))), self::sym(')')),
+                    ),
                     self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))),
-                    self::kw('only'),
+                    Peg::choice(self::kw('only'), Peg::token('ties', Peg::seq(self::kw('with'), self::kw('ties')))),
                 ),
             ),
             // FOR UPDATE | SHARE | NO KEY UPDATE | KEY SHARE [OF …] [NOWAIT | SKIP LOCKED]

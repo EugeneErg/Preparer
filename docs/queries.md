@@ -215,6 +215,25 @@ $q = (new SelectQuery(limit: 10))->from($o)->distinctOn($o->user_id)
 - Запись PostgreSQL, туда и уходит как есть; в MySQL собирается через `ROW_NUMBER() OVER (PARTITION BY …) = 1`.
 - Когда рядом есть сами пользователи, то же делает `CORRELATE (FROM orders o WHERE … ORDER BY … LIMIT 1)`, и пользователь без заказов остаётся.
 
+## 10. Первые и все равные последней: WITH TIES
+
+Три самых дорогих заказа и все, кто делит с третьим его место:
+
+```sql
+FROM orders o ORDER BY o.total DESC FETCH FIRST 3 ROWS WITH TIES
+```
+```php
+$q = (new SelectQuery(limit: 3, ties: true))->from($o)->orderBy($o->total, desc: true);
+```
+
+| total | `ONLY` | `WITH TIES` |
+|---|---|---|
+| 50, 30, **20, 20**, 10 | 50, 30, 20 (какой из двух — неизвестно) | 50, 30, 20, 20 |
+
+- Равные — по всему `ORDER BY`; без него — ошибка. `LIMIT n` так не умеет: это запись стандарта, `FETCH FIRST`.
+- `FETCH FIRST 1 ROWS WITH TIES` — не одна строка, а все первые: компилятор это учитывает.
+- PostgreSQL с 13 умеет сам. В MySQL и до 13 — `RANK() OVER (ORDER BY …) <= n`; там же `FOR UPDATE` вместе с ним — E15.
+
 ## Ещё не сделано
 
 - В строковом синтаксисе пока нет копий, рекурсии, OVER, ON CONFLICT и FOR UPDATE — только объектами.

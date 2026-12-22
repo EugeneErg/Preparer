@@ -170,7 +170,7 @@ final class Tree
      */
     private function within(SelectQuery $query, Expression $on): ?Expression
     {
-        if ($query->limit === 1 && $query->offset === 0) {
+        if ($query->isOne() && $query->offset === 0) {
             return null;
         }
 

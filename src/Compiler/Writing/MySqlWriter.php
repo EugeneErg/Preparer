@@ -767,26 +767,19 @@ final class MySqlWriter extends Writer
 
     protected function assemble(SelectParts $parts): string
     {
-        return $parts->distinctOn === [] ? parent::assemble($parts) : $this->firstOfEach($parts);
+        return match (true) {
+            $parts->ties => $this->tied($parts),
+            $parts->distinctOn !== [] => $this->firstOfEach($parts),
+            default => parent::assemble($parts),
+        };
     }
 
     /** No DISTINCT ON: the rows numbered within each, the first ones read. The order of the result goes along as columns. */
     private function firstOfEach(SelectParts $parts): string
     {
         $around = $this->spelling->quote(($parts->alias)());
-        $list = $parts->list;
-        $names = [];
-
-        foreach ($list as $i => $item) {
-            // the values of EXISTS and of a scalar subquery have no names
-            if (preg_match('/ AS (`(?:[^`]|``)+`)$/D', $item, $name) !== 1) {
-                $name = [1 => $this->spelling->quote('v' . $i)];
-                $list[$i] = $item . ' AS ' . $name[1];
-            }
-
-            $names[] = $around . '.' . $name[1] . ' AS ' . $name[1];
-        }
-
+        [$list, $columns] = $this->named($parts->list);
+        $names = array_map(static fn (string $c): string => $around . '.' . $c . ' AS ' . $c, $columns);
         $order = [];
 
         foreach ($parts->orderBy as $i => $key) {

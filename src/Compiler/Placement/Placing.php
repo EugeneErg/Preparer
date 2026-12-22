@@ -339,6 +339,6 @@ final class Placing
     private function perRow(Node $child): bool
     {
         return $child->inline
-            || ($child->joinType === JoinType::Correlate && $child->isQuery() && $child->query()->limit !== 1);
+            || ($child->joinType === JoinType::Correlate && $child->isQuery() && !$child->query()->isOne());
     }
 }

@@ -130,7 +130,11 @@ final class Queries
         $plain->orderBy = $this->unwinding->lifting->onlyAsked($q) ? [] : $this->unwinding->values->orders($q, $query->getOrderBy(), $grouping !== null);
         $plain->distinctOn = $this->unwinding->values->all($q, $values($query->getDistinctOn()));
         $plain->first = $query->getDistinctOn() === [] ? [] : $this->unwinding->values->orders($q, $query->orderOfFirst());
-        [$plain->distinct, $plain->limit, $plain->offset] = [$query->distinct, $query->limit, $query->offset];
+        [$plain->distinct, $plain->limit, $plain->offset, $plain->ties] = [$query->distinct, $query->limit, $query->offset, $query->ties];
+
+        if ($query->ties && $query->getOrderBy() === []) {
+            throw new LogicException('WITH TIES takes the rows equal to the last one by ORDER BY, and there is none.');
+        }
 
         if ($query->getLock() !== null && !$bare) {
             [$mode, $wait, $of] = $query->getLock();

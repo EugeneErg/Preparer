@@ -56,6 +56,9 @@ final class Select
 
     public int $offset = 0;
 
+    /** With all that are equal to the last of them by the order. */
+    public bool $ties = false;
+
     /** Read twice, it could give other rows: random(), a limit without a full order. */
     public bool $differs = false;
 

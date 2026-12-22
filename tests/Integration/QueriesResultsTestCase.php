@@ -38,7 +38,7 @@ abstract class QueriesResultsTestCase extends TestCase
     /** A clean place for the tables of this test. */
     abstract protected static function prepare(PDO $pdo): void;
 
-    /** Another compiler for the same database, to run what it emulates (MySQL before 8.0.31). */
+    /** Another compiler for the same database, to run what it emulates (MySQL before 8.0.31, PostgreSQL before 13). */
     protected function older(): ?Compiler
     {
         return null;
@@ -79,6 +79,37 @@ abstract class QueriesResultsTestCase extends TestCase
             'team' => Column::varchar(5)->notNull(),
             'salary' => Column::integer()->notNull(),
         ]);
+    }
+
+    #[TestDox('WITH TIES: the first rows and all equal to the last of them')]
+    public function testWithTies(): void
+    {
+        $s = self::staff();
+
+        foreach ([null, $this->older()] as $compiler) {
+            $db = new Connection($this->pdo ?? throw new \LogicException('No PDO.'), $compiler);
+            $names = static function (SelectQuery $q) use ($db): array {
+                $names = array_column($db->fetchAll($q), 'name');
+                sort($names);
+
+                return $names;
+            };
+
+            self::assertSame(['Boss', 'Dev', 'Ops'], $names(Sql::select("SELECT name FROM {$s} ORDER BY salary DESC FETCH FIRST 2 ROWS WITH TIES")));
+            self::assertSame(['Boss', 'Dev', 'Ops'], $names((new SelectQuery(limit: 2, ties: true))->from($s)->orderBy($s->salary, desc: true)->select(['name' => $s->name])));
+            self::assertSame(['Dev', 'Ops'], $names(Sql::select("SELECT name FROM {$s} ORDER BY salary DESC OFFSET 1 ROWS FETCH FIRST 1 ROWS WITH TIES")));
+            self::assertCount(1, $names(Sql::select("SELECT name FROM {$s} ORDER BY salary DESC OFFSET 2 ROWS FETCH FIRST 1 ROWS WITH TIES")));
+            self::assertSame([], $names(Sql::select("SELECT name FROM {$s} ORDER BY salary FETCH FIRST 0 ROWS WITH TIES")));
+            self::assertSame([50, 30], array_column($db->fetchAll(Sql::select("SELECT DISTINCT salary FROM {$s} ORDER BY salary DESC FETCH FIRST 2 ROWS WITH TIES")), 'salary'));
+            self::assertSame([51, 31, 31], array_column($db->fetchAll(Sql::select("SELECT salary + 1 more FROM {$s} ORDER BY more DESC FETCH FIRST 2 ROWS WITH TIES")), 'more'));
+            self::assertSame(['a', 'b'], array_column($db->fetchAll(Sql::select("SELECT DISTINCT ON (team) team FROM {$s} ORDER BY team, salary FETCH FIRST 2 ROWS WITH TIES")), 'team'));
+            // FETCH FIRST 1 ROWS WITH TIES is not one row: counted, joined, read twice
+            self::assertSame(
+                [['team' => 'a', 'n' => 1], ['team' => 'b', 'n' => 1]],
+                $db->fetchAll(Sql::select("SELECT t.team, x.count() n FROM (SELECT DISTINCT team FROM {$s}) t CORRELATE (FROM {$s->copy()} x WHERE x.team = t.team ORDER BY x.salary DESC FETCH FIRST 1 ROWS WITH TIES) x ORDER BY t.team")),
+            );
+            self::assertSame(['Dev', 'Ops'], $names(Sql::select("SELECT a.name FROM (SELECT DISTINCT salary FROM {$s} WHERE salary = 30) t JOIN (FROM {$s->copy()} a WHERE a.salary = t.salary ORDER BY a.salary FETCH FIRST 1 ROWS WITH TIES) a")));
+        }
     }
 
     #[TestDox('(VALUES …) AS v (a, b): rows written in the query; a column is typed by all its cells, not the first')]

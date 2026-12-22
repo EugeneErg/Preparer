@@ -41,7 +41,7 @@ final class Copies
         }
 
         // nothing but values of it: it is not joined, the one reading is this
-        if ($context->tally === null && $context->isQuery() && $context->query()->limit !== 1 && !$this->unwinding->tree->isAggregated($context->source)
+        if ($context->tally === null && $context->isQuery() && !$context->query()->isOne() && !$this->unwinding->tree->isAggregated($context->source)
             && ($context->children[0] ?? null)?->tally !== $context) {
             return $context;
         }
