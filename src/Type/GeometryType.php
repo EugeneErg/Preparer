@@ -145,24 +145,7 @@ final readonly class GeometryType extends AbstractType
         }
     }
 
-    /**
-     * This figure, said to be of a dimension: a column of any (Column::geometry()) has a height only so —
-     * $t->shape->as(Dimension::XYZ)->z(). A row of another dimension then fails.
-     */
-    public function as(Dimension $dimension): self
-    {
-        $known = self::dimensionOf($this->expression);
-
-        if ($dimension === Dimension::Any || $known === $dimension) {
-            return $this;
-        }
-
-        return $known === null || $known === Dimension::Any
-            ? new self(new Call(Func::GeoAs, SqlType::Geometry, $dimension->value, $this->expression))
-            : throw new \InvalidArgumentException(sprintf('This figure is %s, not %s (docs/geometry.md).', $known->value, $dimension->value));
-    }
-
-    /** The height of a point: of a figure known to have one — by its column, or as(Dimension::XYZ). PostGIS only. */
+    /** The height of a point: of a figure known to have one — by its column: described, or said, $t->column('shape', Column::geometry('Point', 0, Dimension::XYZ)). PostGIS only. */
     public function z(): NumericType
     {
         $this->needs('a height', static fn (Dimension $d): bool => $d->hasZ(), $this->expression);
@@ -170,7 +153,7 @@ final readonly class GeometryType extends AbstractType
         return $this->measure(Func::GeoZ, SqlType::Float);
     }
 
-    /** The measure of a point: of a figure known to have one — by its column, or as(Dimension::XYM). PostGIS only. */
+    /** The measure of a point: of a figure known to have one — as z(). PostGIS only. */
     public function m(): NumericType
     {
         $this->needs('a measure', static fn (Dimension $d): bool => $d->hasM(), $this->expression);
@@ -198,7 +181,7 @@ final readonly class GeometryType extends AbstractType
             $known = self::dimensionOf($figure);
 
             if ($known === null || $known === Dimension::Any) {
-                throw new PlacementException(PlacementError::TypeUnknown, sprintf('Whether the figure has %s is not known: ->as(Dimension::…) says it.', $what));
+                throw new PlacementException(PlacementError::TypeUnknown, sprintf('Whether the figure has %s is not known: $table->column(\'shape\', Column::geometry(\'Point\', $srid, Dimension::…)) says it.', $what));
             }
 
             if (!$has($known)) {
@@ -255,7 +238,7 @@ final readonly class GeometryType extends AbstractType
         // PostGIS counts the height in a length on the Earth, and in no other measure: x and y alone, as distance()
         return self::dimensionOf($this->expression) === Dimension::XY
             ? $this->measure(Func::GeoLength, SqlType::Float)
-            : (new self(new Call(Func::GeoFlat, SqlType::Geometry, null, self::bare($this->expression))))->measure(Func::GeoLength, SqlType::Float);
+            : (new self(new Call(Func::GeoFlat, SqlType::Geometry, null, $this->expression)))->measure(Func::GeoLength, SqlType::Float);
     }
 
     /** Whether the other is inside this one: none of it outside, some of it past the boundary. */
@@ -379,10 +362,12 @@ final readonly class GeometryType extends AbstractType
         ));
     }
 
-    /** Without as(): the column itself, for its index to serve. */
-    private static function bare(Expression $e): Expression
+    /** A column whose dimension is said by hand: a row of another one fails, PostGIS alone would give NULL or a wrong distance. */
+    private static function checked(Expression $e): Expression
     {
-        return $e instanceof Call && $e->fn === Func::GeoAs ? $e->arguments->toArray()[0] : $e;
+        $dimension = $e instanceof Field && $e->isNamed() ? self::dimensionOf($e) : null;
+
+        return $dimension === null ? $e : new Call(Func::GeoAs, SqlType::Geometry, $dimension->value, $e);
     }
 
     /** @return array{Expression, Expression} this and the other, to be compared */
@@ -404,9 +389,12 @@ final readonly class GeometryType extends AbstractType
         }
 
         $where = $srids === [] ? null : ($srids[0] === 4326 ? 'earth' : 'plane');
-        $said = in_array($fn, [Func::GeoZ, Func::GeoM, Func::GeoDistance3d], true); // elsewhere the height does not matter
         $args = $other === null ? [$this->expression] : self::unify($this->expression, $other->expression);
-        $args = $said ? $args : array_map(self::bare(...), $args);
+
+        if (in_array($fn, [Func::GeoZ, Func::GeoM, Func::GeoDistance3d], true)) {
+            $args = array_map(self::checked(...), $args); // elsewhere the height does not matter
+        }
+
         $where = $args[0]->sqlType() === SqlType::Point ? 'points' : $where;
 
         return new NumericType(new Call($fn, $type, $where, ...$args));

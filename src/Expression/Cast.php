@@ -138,7 +138,7 @@ final class Cast
                 ? throw new LogicException('A conversion makes a date and time without a zone: Column::timestamp(). A moment needs to know whose clock it was.')
                 : $type . ($to->fraction === null || $to->fraction === 6 ? '' : ':' . $to->fraction),
             TypeKind::Geometry => $to->shape !== null || $to->srid !== null || $to->dimension !== \EugeneErg\Preparer\Enum\Dimension::Any
-                ? throw new LogicException('A figure is converted to Column::geometry() or Column::point(); its dimension is said by ->as(Dimension::…) (docs/geometry.md).')
+                ? throw new LogicException('A figure is converted to Column::geometry() or Column::point(); its dimension is said by $table->column(…) (docs/geometry.md).')
                 : $type,
             TypeKind::Point, TypeKind::Boolean, TypeKind::Json, TypeKind::Inet, TypeKind::Array => $type,
             default => throw self::unsupported($to),

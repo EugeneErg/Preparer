@@ -548,12 +548,12 @@ abstract class GeometryResultsTestCase extends TestCase
 
         if ($this->driver === 'mysql') {
             $bare = new Table('g');
-            $shape = $bare->column('shape', Column::geometry());
+            $shape = $bare->column('shape', Column::geometry(null, null, Dimension::XYZ));
 
             foreach ([
                 new CreateTable($t),
                 (new SelectQuery())->select(['v' => GeometryType::value(Geometry::point(1, 2, z: 3))]),
-                (new SelectQuery())->from($bare)->select(['v' => $shape->as(Dimension::XYZ)->z()]),
+                (new SelectQuery())->from($bare)->select(['v' => $shape->z()]),
             ] as $i => $query) {
                 try {
                     $this->db()->compile($query);
@@ -586,7 +586,7 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertEquals($row, $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select(array_map(static fn (string $n) => $t->{$n}, array_combine(array_keys($row), array_keys($row))))));
 
         $one = fn (\EugeneErg\Preparer\Type\AbstractType $v, int $id = 1): mixed => ($this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals($id))->select(['v' => $v])) ?? [])['v'] ?? null;
-        $high = $t->shape->as(Dimension::XYZ);
+        $high = $t->column('shape', Column::geometry('Point', null, Dimension::XYZ));
         self::assertSame(8848.86, $one($t->peak->z()));
         self::assertSame(7.0, $one($t->mark->m()));
         self::assertSame(9.0, $one($high->z()));
@@ -603,9 +603,9 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertEquals($row['flat'], $one($t->flat->to(Column::point())->to(Column::geometry())));
 
         // a row of another dimension than said
-        foreach ([$high->z(), $high, $high->distance3d(Geometry::point(1, 2, z: 0)), $t->some->as(Dimension::XYZ)->z(), $t->shape->to(Column::point())] as $i => $value) {
+        foreach ([$high->z(), $high->distance3d(Geometry::point(1, 2, z: 0)), $t->column('some', Column::geometry('Point', 0, Dimension::XYZ))->z(), $t->shape->to(Column::point())] as $i => $value) {
             try {
-                $one($value, $i === 4 ? 1 : 2);
+                $one($value, $i === 3 ? 1 : 2);
                 self::fail('another dimension #' . $i);
             } catch (\EugeneErg\Preparer\Database\QueryException $e) {
                 self::assertMatchesRegularExpression('/not a (figure XYZ|point of a plane)/', $e->getMessage(), '#' . $i);
@@ -633,7 +633,7 @@ abstract class GeometryResultsTestCase extends TestCase
             'has a measure is not known' => static fn () => $t->shape->m(),
             'XY has not a height' => static fn () => $t->at->z(),
             'XYZ has not a measure' => static fn () => $t->peak->m(),
-            'This figure is XY, not XYZ' => static fn () => $t->at->as(Dimension::XYZ),
+            'is described with another type' => static fn () => $t->column('at', Column::geometry('Point', 4326, Dimension::XYZ)),
             'XYZ is never the same as one XY' => static fn () => $t->peak->equals(Geometry::point(1, 2, 4326)),
             'XY is never the same as one XYZ' => static fn () => Sql::select("SELECT 1 AS a FROM {$t} WHERE at = ST_GeomFromText('POINT Z (1 2 3)', 4326)"),
             'no distance with a height' => static fn () => $t->peak->distance3d(Geometry::point(1, 2, 4326, z: 3)),
