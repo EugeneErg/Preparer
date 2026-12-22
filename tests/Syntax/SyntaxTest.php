@@ -420,6 +420,24 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('Write PERCENTILE_CONT(0.5)', 'SELECT MEDIAN(total) m FROM orders');
     }
 
+    #[TestDox('shop.users in every statement; DATE and TIMESTAMP of the type they say')]
+    public function testSchemasAndDates(): void
+    {
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name" FROM "shop"."users" AS "t1" INNER JOIN "log"."users" AS "t2" ON "t2"."id" = "t1"."id"',
+            Sql::select('SELECT users.name FROM shop.users JOIN log.users l ON l.id = users.id'),
+        );
+        $this->assertSql('INSERT INTO "shop"."users" ("id") VALUES ($1)', Sql::insert('INSERT INTO shop.users (id) VALUES (1)'), [1]);
+        $this->assertSql('DELETE FROM "shop"."users" AS "t1" WHERE "t1"."id" = $1', Sql::delete('DELETE FROM shop.users WHERE id = 1'), [1]);
+        // a name of WITH is without a schema
+        self::assertStringContainsString('"shop"."t"', (new PostgresCompiler())->compile(Sql::select('WITH t AS (SELECT 1 a) SELECT x.a, t.a b FROM shop.t x CROSS JOIN t'))->sql);
+        $this->assertSql(
+            'SELECT "t1"."id" AS "id" FROM "orders" AS "t1" WHERE "t1"."day" = CAST($1 AS date) AND "t1"."at" > CAST($2 AS timestamp) AND "t1"."at" < CAST($3 AS timestamptz)',
+            Sql::select("SELECT id FROM orders WHERE day = DATE '2026-01-02' AND at > TIMESTAMP '2026-01-02 10:00:00' AND at < TIMESTAMP '2026-01-03 10:00:00+02:00'"),
+            ['2026-01-02', '2026-01-02 10:00:00', '2026-01-03 10:00:00.000000+02:00'],
+        );
+    }
+
     #[TestDox('Errors: position of a syntax error, unused binding, ambiguous column, unknown name')]
     public function testErrors(): void
     {

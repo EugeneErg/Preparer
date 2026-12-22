@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
+use EugeneErg\Preparer\Source\Table;
 
 /**
  * The parse tree read: its nodes and words, the values bound to :names, errors that say where.
@@ -218,6 +219,14 @@ final class Tree
         if ($unused !== []) {
             throw $this->error($root, 'Bindings not used in the string: ' . implode(', ', $unused) . '.');
         }
+    }
+
+    /** shop.users */
+    public function tableInSchema(Node $node): Table
+    {
+        [$schema, $name] = $this->tokens($node, 'name');
+
+        return new Table($this->unquote($name->value), $this->unquote($schema->value));
     }
 
     public function error(Node|Token|null $at, string $message): SyntaxException

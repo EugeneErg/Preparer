@@ -546,6 +546,7 @@ abstract class Writer
     private function given(Expression $e): string
     {
         return match (true) {
+            $e instanceof Literal && $e->written !== null => $this->dateOf($this->param($e->value), $e->written === 'date'),
             $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
             $e instanceof Param => $this->param($e),
             $e instanceof RawSql => $e->family === $this->spelling->family()
@@ -1255,6 +1256,12 @@ abstract class Writer
      * @param list<string> $order the value itself, ascending or not
      */
     abstract protected function percentile(A\Percentile $of, string $value, array $order, ?string $filter): string;
+
+    /** A text as a day, or as a day and a time on its own clock. */
+    protected function dateOf(string $sql, bool $day): string
+    {
+        return "CAST($sql AS " . ($day ? 'date' : 'timestamp') . ')';
+    }
 
     /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
     abstract protected function moment(string $sql): string;
