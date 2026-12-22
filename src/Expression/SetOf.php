@@ -56,7 +56,7 @@ final readonly class SetOf
     {
         $values = json_decode($option, true);
 
-        return is_array($values) && $values !== [] && array_is_list($values) ? new self(array_map(strval(...), $values)) : throw new InvalidArgumentException('Not a set: ' . $option);
+        return is_array($values) && $values !== [] && array_is_list($values) ? new self(array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : throw new InvalidArgumentException('Not a set: ' . $option), $values)) : throw new InvalidArgumentException('Not a set: ' . $option);
     }
 
     /**

@@ -56,7 +56,7 @@ final class Walk
     public static function subtreeExpressions(Source $source): array
     {
         if ($source instanceof Union) {
-            return array_merge([], ...array_map(self::subtreeExpressions(...), $source->parts));
+            return array_merge([], ...array_map(static fn (Source $s): array => self::subtreeExpressions($s), $source->parts));
         }
 
         if (!$source instanceof SelectQuery) {
@@ -102,17 +102,17 @@ final class Walk
             $expression instanceof Field => [$expression->source],
             $expression instanceof Aggregate => array_merge(
                 [$expression->context],
-                ...array_map(self::sources(...), $expression->parts()),
+                ...array_map(static fn (Expression $e): array => self::sources($e), $expression->parts()),
             ),
             $expression instanceof Exists, $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery, $expression instanceof \EugeneErg\Preparer\Expression\ValueQuery => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::sources($expression->value)],
             $expression instanceof FunctionCall => array_merge(
                 [],
-                ...array_map(self::sources(...), $expression->arguments->toArray()),
+                ...array_map(static fn (Expression $e): array => self::sources($e), $expression->arguments->toArray()),
             ),
             $expression instanceof WindowFunction => array_merge(
                 [$expression->window->context],
-                ...array_map(self::sources(...), self::windowParts($expression)),
+                ...array_map(static fn (Expression $e): array => self::sources($e), self::windowParts($expression)),
             ),
             default => [],
         };
@@ -149,12 +149,12 @@ final class Walk
         return match (true) {
             $expression instanceof Exists, $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery, $expression instanceof \EugeneErg\Preparer\Expression\ValueQuery => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::subqueries($expression->value)],
-            $expression instanceof Aggregate => array_merge([], ...array_map(self::subqueries(...), $expression->parts())),
+            $expression instanceof Aggregate => array_merge([], ...array_map(static fn (Expression $e): array => self::subqueries($e), $expression->parts())),
             $expression instanceof FunctionCall => array_merge(
                 [],
-                ...array_map(self::subqueries(...), $expression->arguments->toArray()),
+                ...array_map(static fn (Expression $e): array => self::subqueries($e), $expression->arguments->toArray()),
             ),
-            $expression instanceof WindowFunction => array_merge([], ...array_map(self::subqueries(...), self::windowParts($expression))),
+            $expression instanceof WindowFunction => array_merge([], ...array_map(static fn (Expression $e): array => self::subqueries($e), self::windowParts($expression))),
             default => [],
         };
     }
@@ -181,7 +181,7 @@ final class Walk
             return [$expression];
         }
 
-        return array_merge([], ...array_map(self::conjuncts(...), $expression->arguments->toArray()));
+        return array_merge([], ...array_map(static fn (Expression $e): array => self::conjuncts($e), $expression->arguments->toArray()));
     }
 
     /**
@@ -199,7 +199,7 @@ final class Walk
             default => [],
         };
 
-        return array_merge($expression instanceof Aggregate ? [$expression->context] : [], ...array_map(self::contexts(...), $parts));
+        return array_merge($expression instanceof Aggregate ? [$expression->context] : [], ...array_map(static fn (Expression $e): array => self::contexts($e), $parts));
     }
 
     /** Its rows are not all the matching ones: an aggregate over them is one of a query around it. */

@@ -33,7 +33,7 @@ final class ArrayText
             }, $items);
         }
 
-        if (array_filter($items, is_array(...)) !== []) {
+        if (array_filter($items, static fn (mixed $i): bool => is_array($i)) !== []) {
             throw new UnexpectedValueException('A matrix (an array of more dimensions) in a column read as an array: declare it as one (docs/arrays.md).');
         }
 

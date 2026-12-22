@@ -111,7 +111,7 @@ final readonly class SetType extends AbstractType
         return match (true) {
             $value instanceof self => $value->expression,
             is_string($value) => self::value($this->values(), $value)->expression,
-            is_array($value) => self::value($this->values(), array_map(strval(...), $value))->expression,
+            is_array($value) => self::value($this->values(), array_map(static fn (int|float|string|bool $v): string => (string) $v, $value))->expression,
             default => throw new InvalidArgumentException('A set is compared with a set: its values as a list or as text.'),
         };
     }

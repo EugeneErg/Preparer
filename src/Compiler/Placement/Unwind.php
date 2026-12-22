@@ -724,7 +724,7 @@ final class Unwind
         $read = [...self::expressions($set ?? []), ...self::expressions($statement->getReturning())];
         $used = [];
 
-        foreach (array_merge([], ...array_map(Walk::sources(...), $read)) as $source) {
+        foreach (array_merge([], ...array_map(static fn (Expression $e): array => Walk::sources($e), $read)) as $source) {
             $used[spl_object_id($source)] = true;
         }
 

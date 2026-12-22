@@ -175,7 +175,7 @@ final class AccessRenderer
 
     private function dropUser(DropUser $drop): string
     {
-        $names = implode(', ', array_map($this->grantee(...), $drop->who));
+        $names = implode(', ', array_map(fn (Grantee $g): string => $this->grantee($g), $drop->who));
         $keyword = $this->postgres() ? 'ROLE' : 'USER'; // MySQL drops roles with DROP USER too
 
         return 'DROP ' . $keyword . ' ' . ($drop->ifExists ? 'IF EXISTS ' : '') . $names;
@@ -436,7 +436,7 @@ final class AccessRenderer
             throw new InvalidArgumentException('No one to give to or take from.');
         }
 
-        return implode(', ', array_map($this->grantee(...), $grantees));
+        return implode(', ', array_map(fn (Grantee $g): string => $this->grantee($g), $grantees));
     }
 
     private function grantee(Grantee $grantee): string

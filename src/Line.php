@@ -66,6 +66,6 @@ final readonly class Line implements PlaneFigure
     /** As PostgreSQL writes it: {1,2,3}. */
     public function __toString(): string
     {
-        return '{' . implode(',', array_map(Geometry::text(...), [$this->a, $this->b, $this->c])) . '}';
+        return '{' . implode(',', array_map(static fn (float $n): string => Geometry::text($n), [$this->a, $this->b, $this->c])) . '}';
     }
 }

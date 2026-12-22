@@ -79,7 +79,7 @@ abstract readonly class AbstractType
     /** The first of this and the others that is not NULL; the type stays this one's. */
     public function coalesce(self|int|float|string|bool|DateTimeInterface ...$others): static
     {
-        return new static(new Coalesce($this->expression, ...array_map($this->operand(...), array_values($others))));
+        return new static(new Coalesce($this->expression, ...array_map(fn (self|int|float|string|bool|DateTimeInterface $o): Expression => $this->operand($o), array_values($others))));
     }
 
     /**
