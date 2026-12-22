@@ -25,6 +25,8 @@ final readonly class SortKey
         public ?string $listed = null,
         /** A computed value the rows are grouped by. */
         public bool $grouped = false,
+        /** One of the values of ROLLUP, CUBE, GROUPING SETS: GROUPING() of it can be asked. */
+        public bool $inSets = false,
     ) {
     }
 
@@ -37,7 +39,7 @@ final readonly class SortKey
     /** The value itself, not its place in the list. */
     public function written(): self
     {
-        return new self($this->sql, $this->descending, $this->nulls, $this->nullable, grouped: $this->grouped);
+        return new self($this->sql, $this->descending, $this->nulls, $this->nullable, grouped: $this->grouped, inSets: $this->inSets);
     }
 
     public function __toString(): string

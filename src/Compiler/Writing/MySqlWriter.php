@@ -18,6 +18,7 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
 use EugeneErg\Preparer\Compiler\Dialect\WholeMonths;
+use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Compiler\Plain\Place;
 use EugeneErg\Preparer\Compiler\Plain\Reading;
 use EugeneErg\Preparer\Compiler\Plain\Value;
@@ -335,9 +336,10 @@ final class MySqlWriter extends Writer
         return "JSON_SET($json, " . implode(', ', $sets) . ')';
     }
 
-    protected function enumSort(string $value, array $values): string
+    protected function enumSort(string $value, array $values, bool $text): string
     {
-        return $value; // an ENUM sorts by its list already
+        // an ENUM sorts by its list already
+        return $text ? "NULLIF(FIELD($value, " . implode(', ', array_map(fn (string $v): string => $this->spelling->literal($v), $values)) . '), 0)' : $value;
     }
 
     protected function nullSafeEquals(string $left, string $right): string
@@ -556,9 +558,11 @@ final class MySqlWriter extends Writer
         $own = $key->descending ? Nulls::Last : Nulls::First;
         $plain = $key . ($key->descending ? ' DESC' : '');
         // a grouped expression is known by itself, not inside x IS NULL; of a DISTINCT query — by its name
-        $test = $key->grouped ? 'ANY_VALUE(' . $key->sql . ')' : $key->listed ?? $key->sql;
+        $test = ($key->grouped ? 'ANY_VALUE(' . $key->sql . ')' : $key->listed ?? $key->sql) . ' IS NULL';
+        // the total row of ROLLUP is NULL where the column never is: MySQL takes x IS NULL for false there
+        $test = $key->inSets ? "(GROUPING($key->sql) = 1 OR $test)" : $test;
 
-        return $key->nulls === $own || !$key->nullable ? $plain : $test . ' IS NULL' . ($key->nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
+        return $key->nulls === $own || !$key->nullable ? $plain : $test . ($key->nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
     }
 
     protected function inetSort(string $inet): string
@@ -807,10 +811,6 @@ final class MySqlWriter extends Writer
 
     protected function joinWord(JoinType $type, bool $lateral, bool $conditioned): string
     {
-        if ($type === JoinType::Full) {
-            throw new PlacementException(PlacementError::JoinTypeNotSupported, 'FULL JOIN.');
-        }
-
         if ($lateral && !$this->spelling->atLeast('8.0.14')) {
             throw new PlacementException(PlacementError::LateralNotSupported, 'The subquery has to be LATERAL here.');
         }
@@ -818,8 +818,17 @@ final class MySqlWriter extends Writer
         return parent::joinWord($type, $lateral, $conditioned);
     }
 
+    protected function adapted(Plain\Select $select): Plain\Select
+    {
+        $select = (new FullJoin(fn (): string => $this->alias()))->replace($select);
+
+        return $select->grouping !== null && !$this->writesGrouping($select->grouping[0], $select->keys !== [])
+            ? (new SpreadGrouping())->spread($select)
+            : $select;
+    }
+
     /** Only WITH ROLLUP, and it would roll up the keys of a joined subquery too. */
-    protected function writesGrouping(string $mode, bool $withKeys): bool
+    private function writesGrouping(string $mode, bool $withKeys): bool
     {
         return $mode === 'ROLLUP' && !$withKeys;
     }

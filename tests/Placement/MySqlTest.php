@@ -61,16 +61,38 @@ final class MySqlTest extends TestCase
         self::assertStringContainsString('INNER JOIN LATERAL', (new MySqlCompiler('8.0.14'))->compile($q)->sql);
     }
 
-    #[TestDox('E11. No FULL JOIN in MySQL')]
-    public function testNoFullJoin(): void
+    #[TestDox('FULL JOIN is made of LEFT JOIN and the rows of the other side without a match')]
+    public function testFullJoin(): void
     {
+        $a = new Table('a');
+        $b = new Table('b');
+        $on = $b->getInteger('id')->equals($a->getInteger('id'));
+        $q = (new SelectQuery())->from($a)->from($b, $on, JoinType::Full)->select(['x' => $a->getInteger('x'), 'y' => $b->getInteger('y')]);
+
+        self::assertSame(
+            'SELECT `t3`.`c1` AS `x`, `t3`.`c2` AS `y` FROM (SELECT `t1`.`x` AS `c1`, `t2`.`y` AS `c2` FROM `a` AS `t1` LEFT JOIN `b` AS `t2` ON `t2`.`id` = `t1`.`id`'
+            . ' UNION ALL SELECT NULL AS `c1`, `t2`.`y` AS `c2` FROM `b` AS `t2` WHERE NOT EXISTS (SELECT 1 FROM `a` AS `t1` WHERE `t2`.`id` = `t1`.`id`)) AS `t3`',
+            (new MySqlCompiler())->compile($q)->sql,
+        );
+    }
+
+    #[TestDox('E15. FULL JOIN reads both sides twice: rows that could differ, and rows to lock, are refused')]
+    public function testFullJoinRefused(): void
+    {
+        $a = new Table('a');
+        $b = new Table('b');
+        $some = (new SelectQuery(limit: 3))->from($b);
+        $q = (new SelectQuery())->from($a)
+            ->from($some, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full)
+            ->select(['id' => $a->getInteger('id')]);
+        $this->assertRefuses(PlacementError::FeatureNotSupported, $q, new MySqlCompiler());
+
         $a = new Table('a');
         $b = new Table('b');
         $q = (new SelectQuery())->from($a)
             ->from($b, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full)
-            ->select(['id' => $a->getInteger('id')]);
-
-        $this->assertRefuses(PlacementError::JoinTypeNotSupported, $q, new MySqlCompiler());
+            ->select(['id' => $a->getInteger('id')])->lock();
+        $this->assertRefuses(PlacementError::FeatureNotSupported, $q, new MySqlCompiler());
     }
 
     #[TestDox('OFFSET without LIMIT gets the documented "no limit" value')]

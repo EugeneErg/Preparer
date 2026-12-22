@@ -205,7 +205,7 @@ final class PostgresWriter extends Writer
     }
 
     /** An enum sorts in its list's order: the position in the list. */
-    protected function enumSort(string $value, array $values): string
+    protected function enumSort(string $value, array $values, bool $text): string
     {
         return sprintf('array_position(ARRAY[%s]::text[], (%s)::text)', implode(', ', array_map(fn (int|float|string|bool|null $v): string => $this->spelling->literal($v), $values)), $value);
     }

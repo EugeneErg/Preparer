@@ -56,6 +56,9 @@ final class Select
 
     public int $offset = 0;
 
+    /** Read twice, it could give other rows: random(), a limit without a full order. */
+    public bool $differs = false;
+
     /** @var array{LockMode, LockWait, list<Place>}|null */
     public ?array $lock = null;
 }

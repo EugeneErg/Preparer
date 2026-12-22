@@ -28,14 +28,22 @@ final class Repeat
     /**
      * Two evaluations could give different rows: Sql::random(), limit/offset or an order-dependent window
      * without a full order (by a unique key of the only table), SKIP LOCKED. Unsure counts as yes.
+     *
+     * @param array<int, true> $seen recursive queries being looked into
      */
-    public static function differs(SelectQuery $query): bool
+    public static function differs(SelectQuery $query, array $seen = []): bool
     {
         foreach (Walk::allSources($query) as $source) {
             if ($source instanceof Recursive) {
                 $definition = $source->getDefinition();
 
-                if (self::differs($definition->query) || self::differs($definition->step)) {
+                if (isset($seen[spl_object_id($definition)])) {
+                    continue; // a recursive query reading itself
+                }
+
+                $seen[spl_object_id($definition)] = true;
+
+                if (self::differs($definition->query, $seen) || self::differs($definition->step, $seen)) {
                     return true;
                 }
             }

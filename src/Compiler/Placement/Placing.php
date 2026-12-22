@@ -136,12 +136,36 @@ final class Placing
 
     /**
      * @param array<Order> $orders
+     * @param bool $inSets of rows of grouping sets: a value outside its set is NULL
      *
      * @return list<Plain\Order>
      */
-    public function orders(Node $q, array $orders): array
+    public function orders(Node $q, array $orders, bool $inSets = false): array
     {
-        return array_map(fn (Order $o): Plain\Order => new Plain\Order($this->at($q, $o->value), $o->descending, $o->nulls()), array_values($orders));
+        return array_map(fn (Order $o): Plain\Order => new Plain\Order(
+            $this->at($q, $o->value),
+            $o->descending,
+            $o->nulls(),
+            $inSets && $o->value instanceof Field || $this->lacking($q, $o->value),
+        ), array_values($orders));
+    }
+
+    /** A column or an aggregate whose row an outer join between it and $q may lack: NULL there, though it is never NULL itself. */
+    private function lacking(Node $q, Expression $value): bool
+    {
+        $source = match (true) {
+            $value instanceof Field => $value->source,
+            $value instanceof Aggregate => $value->context,
+            default => null,
+        };
+
+        for ($n = $source === null ? null : $this->unwinding->tree->find($q, $source); $n !== null && !$n->isAncestorOrSelfOf($q); $n = $n->parent) {
+            if ($n->mayLack()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function field(Node $q, Field $field): Plain\Value

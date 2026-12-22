@@ -11,7 +11,7 @@ use EugeneErg\Preparer\Query\Statement;
 
 /**
  * MySQL 8.0. The version decides what is available: LATERAL from 8.0.14 (E7 below),
- * VALUES ROW(…) from 8.0.19 (UNION ALL below). No FULL JOIN (E11).
+ * VALUES ROW(…) from 8.0.19 (UNION ALL below). FULL JOIN is made of LEFT JOIN and UNION ALL.
  */
 final class MySqlCompiler implements Compiler
 {
