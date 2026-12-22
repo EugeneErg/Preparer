@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Compiler\Dialect\MySqlDialect;
-use EugeneErg\Preparer\Compiler\Placement\Compilation;
 use EugeneErg\Preparer\Query\Statement;
 
 /**
@@ -35,7 +34,7 @@ final class MySqlCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
-        return (new Compilation($this->dialect()))->compile($statement);
+        return Compilation::compile($statement, $this->dialect());
     }
 
     public function dialect(): MySqlDialect

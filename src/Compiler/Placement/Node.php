@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -19,10 +20,14 @@ use EugeneErg\Preparer\Source\Union;
  */
 final class Node
 {
+    /** How its columns are read by others. */
+    public Plain\Place $place;
+
+
     /** @var list<Node> in from() order (copies made by the compiler come last) */
     public array $children = [];
 
-    /** @var array<string, array{string, string}> values lifted out of this subquery: identity => [alias, sql] */
+    /** @var array<string, array{string, Plain\Value}> values lifted out of this subquery: identity => [name, value] */
     public array $columns = [];
 
     public int $columnCounter = 0;
@@ -63,9 +68,6 @@ final class Node
     /** For the body of a WITH entry: computed once for sure (true), or left to the planner (false). */
     public ?bool $once = null;
 
-    /** Columns are written with this instead of the alias (the table name of an upsert's target). */
-    public ?string $qualifier = null;
-
     /** For a compiler-made copy: the node it copies. */
     public ?Node $originalOf = null;
 
@@ -86,6 +88,7 @@ final class Node
         public readonly ?Expression $on = null,
         public readonly bool $hidden = false,
     ) {
+        $this->place = new Plain\Place($alias ?? '');
     }
 
     public function query(): SelectQuery

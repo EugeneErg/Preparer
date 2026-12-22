@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect\Writing;
 
+use EugeneErg\Preparer\Compiler\Plain\Place;
+use EugeneErg\Preparer\Compiler\Plain\Value;
 use EugeneErg\Preparer\Source\Table;
-use EugeneErg\Preparer\Type\BooleanType;
 
 /** @internal */
 final readonly class PostgresModify implements ModifyWriter
@@ -15,7 +16,7 @@ final readonly class PostgresModify implements ModifyWriter
         return $with . $into . $rows;
     }
 
-    public function assignments(array $set, Table $target, ?BooleanType $where = null): array
+    public function assignments(array $set, Place $target, ?Value $where = null): array
     {
         return $set;
     }

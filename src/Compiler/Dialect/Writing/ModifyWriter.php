@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect\Writing;
 
+use EugeneErg\Preparer\Compiler\Plain\Place;
+use EugeneErg\Preparer\Compiler\Plain\Value;
 use EugeneErg\Preparer\Source\Table;
-use EugeneErg\Preparer\Type\AbstractType;
-use EugeneErg\Preparer\Type\BooleanType;
 
 /**
  * How a dialect writes INSERT, UPDATE and DELETE, as SelectWriter does SELECT.
@@ -21,10 +21,10 @@ interface ModifyWriter
     /**
      * Assignments in an order where each value reads the columns as they were.
      *
-     * @param array<string, AbstractType> $set
-     * @return array<string, AbstractType>
+     * @param array<string, Value> $set
+     * @return array<string, Value>
      */
-    public function assignments(array $set, Table $target, ?BooleanType $where = null): array;
+    public function assignments(array $set, Place $target, ?Value $where = null): array;
 
     /** @param non-empty-list<string> $items */
     public function returning(array $items): string;

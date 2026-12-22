@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Database\RowMapper;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Type\NumericType;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -708,6 +709,21 @@ abstract class ResultsTestCase extends TestCase
         $q = (new SelectQuery())->from($v)->where($v->getBoolean('is_new'))->select(['id' => $v->getInteger('id')]);
 
         self::assertSame([['2']], $this->rows($q));
+    }
+
+    #[TestDox('A computed column of the query around, read inside a subquery: it is one value there')]
+    public function testComputedOutside(): void
+    {
+        $emp = new Table('employees');
+        $other = new Table('employees');
+        $q = (new SelectQuery())->from($emp);
+        $q->select(['name' => $emp->getString('name'), 'sum' => $emp->getInteger('id')->plus($emp->getInteger('boss_id'))]);
+        $sum = $q->column('sum');
+        self::assertInstanceOf(NumericType::class, $sum);
+        $q->where((new SelectQuery())->from($other)->where($other->getInteger('id')->times(6)->equals($sum->times(2)))->exists());
+
+        // (2 + 1) * 2 = 1 * 6, and not 2 + 1 * 2
+        self::assertSame([['Dev', '3']], $this->rows($q));
     }
 
     #[TestDox('C13–C14. Union: NULL fill and a part column')]
