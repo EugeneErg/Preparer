@@ -37,6 +37,11 @@ final readonly class StringAgg extends Aggregate
         return $this->order;
     }
 
+    public function manner(): string
+    {
+        return $this->separator;
+    }
+
     public function sqlType(): SqlType
     {
         return SqlType::String;

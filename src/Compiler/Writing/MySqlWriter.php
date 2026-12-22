@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlJson;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlMultiRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlJsonBuild;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlFrames;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlCovariance;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlPercentile;
 use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Span;
@@ -686,6 +687,18 @@ final class MySqlWriter extends Writer
         $this->longConcat = true;
 
         return MySqlPercentile::of($of, $value, $order, $filter);
+    }
+
+    protected function mode(\EugeneErg\Preparer\Expression\Aggregate\Mode $of, string $value, array $order, ?string $filter): string
+    {
+        $this->longConcat = true;
+
+        return MySqlPercentile::mode($of, $value, $order, $filter);
+    }
+
+    protected function covariance(\EugeneErg\Preparer\Expression\Aggregate\Covariance $of, string $value, string $other, ?string $filter): string
+    {
+        return MySqlCovariance::of($of, $value, $other, $filter);
     }
 
     /** GROUP_CONCAT stops at group_concat_max_len (1024 by default): lifted for this statement only. */

@@ -188,6 +188,10 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'overlaps' => ["SELECT (DATE '2026-01-05', DATE '2026-01-01') OVERLAPS (DATE '2026-01-04', INTERVAL '5' DAY) a, (DATE '2026-01-01', DATE '2026-01-03') OVERLAPS (DATE '2026-01-03', DATE '2026-01-04') b", [['1', '']]];
         yield 'columns named by places' => ['SELECT x.who, x.n FROM (SELECT user_id, COUNT(*) FROM orders GROUP BY user_id) x (who, n)', [['1', '2'], ['2', '1']]];
         yield 'joined first' => ["SELECT u.name, o.id FROM users u LEFT JOIN (orders o JOIN users z ON z.id = o.user_id AND z.name = 'a') ON o.user_id = u.id", [['a', '1'], ['a', '2'], ['b', null], ['c', null]]];
+        yield 'rollup beside a value' => ['SELECT user_id, id, SUM(total) s FROM orders GROUP BY user_id, ROLLUP (id)', [['1', null, '30'], ['1', '1', '10'], ['1', '2', '20'], ['2', null, '5'], ['2', '3', '5']]];
+        yield 'rollups multiplied' => ['SELECT user_id, total, COUNT(*) n FROM orders WHERE id < 3 GROUP BY ROLLUP (user_id), CUBE (total)', [[null, null, '2'], [null, '10', '1'], [null, '20', '1'], ['1', null, '2'], ['1', '10', '1'], ['1', '20', '1']]];
+        yield 'rollup by a list' => ['SELECT user_id, id, COUNT(*) n FROM orders GROUP BY ROLLUP ((user_id, id))', [[null, null, '3'], ['1', '1', '1'], ['1', '2', '1'], ['2', '3', '1']]];
+        yield 'rollup of an expression' => ['SELECT user_id + 1 u, COUNT(*) n FROM orders GROUP BY ROLLUP (user_id + 1)', [[null, '3'], ['2', '2'], ['3', '1']]];
         yield 'like escape' => ["SELECT name FROM users WHERE name LIKE 'a!%' ESCAPE '!'", []];
         yield 'between' => ['SELECT id FROM orders WHERE total BETWEEN 1 AND 10', [['1'], ['3']]];
         yield 'is distinct' => ['SELECT id FROM orders WHERE total IS DISTINCT FROM 5', [['1'], ['2']]];

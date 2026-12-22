@@ -336,7 +336,8 @@ abstract class Writer
         $first = array_map($key, $s->first);
         $groupBy = $s->grouping === null ? [...$group, ...$keys] : [$this->grouping(
             $s->grouping[0],
-            array_map(fn (array $set): array => array_map(fn (Plain\Value $v): string => $this->value($v), $set), $s->grouping[1]),
+            // with constants it is known by its number in the list, as in $group
+            array_map(fn (array $set): array => array_map(fn (Plain\Value $v): string => (string) (self::hasConstant($v) ? $positions[(string) $v->of->identity()][0] ?? $this->value($v) : $this->value($v)), $set), $s->grouping[1]),
             $keys,
         )];
 
@@ -703,6 +704,14 @@ abstract class Writer
             return $aggregate instanceof A\StringAgg
                 ? $this->stringAgg($value, $this->spelling->literal($aggregate->separator), $this->orders($v->order), $filter)
                 : $this->arrayAgg($value, $this->orders($v->order), $aggregate->of, $filter);
+        }
+
+        if ($aggregate instanceof A\Covariance) {
+            return $this->covariance($aggregate, (string) $value, $this->value($v->order[0]->value), $filter);
+        }
+
+        if ($aggregate instanceof A\Mode) {
+            return $this->mode($aggregate, (string) $value, $this->orders($v->order), $filter);
         }
 
         if ($aggregate instanceof A\Percentile) {
@@ -1353,6 +1362,13 @@ abstract class Writer
 
     /** A hint for a statement that joins strings (MySQL: no 1024-byte limit for it); '' when none is needed. */
     abstract protected function longConcatHint(): string;
+
+    /**
+     * @param list<string> $order the value itself, ascending or not
+     */
+    abstract protected function mode(A\Mode $of, string $value, array $order, ?string $filter): string;
+
+    abstract protected function covariance(A\Covariance $of, string $value, string $other, ?string $filter): string;
 
     /**
      * @param list<string> $order the value itself, ascending or not

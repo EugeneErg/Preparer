@@ -430,11 +430,15 @@ final class SqlGrammar
                     Peg::seq(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
                 ),
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
-                Peg::optional(Peg::node('group', self::kw('group'), self::kw('by'), Peg::choice(
-                    Peg::node('rollup', self::ws(Peg::token('mode', Peg::pattern('(?:rollup|cube)(?=\s*\()', 'i'))), self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
-                    Peg::node('sets', self::kw('grouping'), self::kw('sets'), self::sym('('), Peg::ref('groupingSet'), Peg::many(self::sym(','), Peg::ref('groupingSet')), self::sym(')')),
-                    Peg::seq(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), Peg::optional(Peg::token('withRollup', Peg::seq(self::kw('with'), self::kw('rollup'))))),
-                ))),
+                // GROUP BY a, ROLLUP (b, c), GROUPING SETS ((d), ()); GROUP BY a, b WITH ROLLUP
+                Peg::optional(Peg::node(
+                    'group',
+                    self::kw('group'),
+                    self::kw('by'),
+                    Peg::ref('groupItem'),
+                    Peg::many(self::sym(','), Peg::ref('groupItem')),
+                    Peg::optional(Peg::token('withRollup', Peg::seq(self::kw('with'), self::kw('rollup')))),
+                )),
                 Peg::optional(Peg::node('having', self::kw('having'), Peg::ref('expr'))),
                 Peg::optional(Peg::node('windows', self::kw('window'), Peg::ref('namedWindow'), Peg::many(self::sym(','), Peg::ref('namedWindow')))),
                 Peg::ref('ordering'),
@@ -474,8 +478,13 @@ final class SqlGrammar
                 Peg::node('item', Peg::ref('expr'), Peg::optional(Peg::ref('alias'))),
             ),
             'alias' => Peg::seq(Peg::optional(self::kw('as')), Peg::ref('name')),
+            'groupItem' => Peg::choice(
+                Peg::node('rollup', self::ws(Peg::token('mode', Peg::pattern('(?:rollup|cube)(?=\s*\()', 'i'))), self::sym('('), Peg::ref('groupingSet'), Peg::many(self::sym(','), Peg::ref('groupingSet')), self::sym(')')),
+                Peg::node('sets', self::kw('grouping'), self::kw('sets'), self::sym('('), Peg::ref('groupingSet'), Peg::many(self::sym(','), Peg::ref('groupingSet')), self::sym(')')),
+                Peg::ref('expr'),
+            ),
             'groupingSet' => Peg::node('set', Peg::choice(
-                Peg::seq(self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
+                Peg::seq(self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')'), Peg::and(Peg::choice(self::sym(','), self::sym(')')))),
                 Peg::ref('expr'),
             )),
             'orderItem' => Peg::node(
@@ -690,10 +699,11 @@ final class SqlGrammar
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name'))),
                 Peg::node(
                     'call',
-                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|percentile_cont|percentile_disc|median|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|percentile_cont|percentile_disc|mode|median|corr|covar_pop|covar_samp|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::choice(
                         Peg::token('star', self::sym('*')),
+                        Peg::and(self::sym(')')), // MODE() WITHIN GROUP (…)
                         Peg::seq(
                             Peg::optional(Peg::token('distinct', self::kw('distinct'))),
                             Peg::ref('expr'),

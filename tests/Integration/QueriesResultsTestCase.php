@@ -297,6 +297,49 @@ abstract class QueriesResultsTestCase extends TestCase
         );
     }
 
+    #[TestDox('MODE, CORR, COVAR: in a group, with a filter, of the rows of each row, over no rows')]
+    public function testModeAndCorrelation(): void
+    {
+        $s = self::staff();
+        // salaries: a — 10, 30, 50; b — 20, 30
+        self::assertEquals([['often' => 30, 'team' => 'b', 'last' => 'a', 'none' => null]], $this->db()->fetchAll(Sql::select(<<<SQL
+            SELECT MODE() WITHIN GROUP (ORDER BY salary) often, MODE() WITHIN GROUP (ORDER BY team) FILTER (WHERE salary < 30 AND team = 'b') team,
+                MODE() WITHIN GROUP (ORDER BY team DESC) last, MODE() WITHIN GROUP (ORDER BY name) FILTER (WHERE id < 0) none
+            FROM {$s}
+            SQL)));
+        self::assertEquals(
+            [['name' => 'Boss', 'm' => 30], ['name' => 'Dev', 'm' => 10], ['name' => 'Jr', 'm' => null]],
+            $this->db()->fetchAll(Sql::select("SELECT s.name, x.mode(x.salary) m FROM {$s} s CORRELATE {$s->copy()} x ON x.boss_id = s.id WHERE s.team = 'a' ORDER BY s.id")),
+        );
+        $q = (new SelectQuery())->from($s);
+        $up = $s->salary->times(3)->plus(7);
+        $row = $this->db()->fetchAll($q->select([
+            'up' => $q->corr($s->salary, $up),
+            'down' => $q->corr($s->salary, Sql::value(0)->minus($s->salary)),
+            'same' => $q->corr($s->salary, Sql::value(5)),
+            'float' => $q->corr($s->salary->to(Column::float()), $up->to(Column::float())),
+            'cov' => $q->covariance($s->salary, $up),
+            'few' => $q->covariance($s->salary, $up, $s->salary->less(20)),
+        ]))[0];
+        self::assertNull($row['same']);
+        self::assertNull($row['few']);
+        // the variance of the sample is 220
+        self::assertEqualsWithDelta(['up' => 1, 'down' => -1, 'float' => 1, 'cov' => 660], array_filter($row, static fn (mixed $v): bool => $v !== null), 1e-9);
+    }
+
+    #[TestDox('Of two aggregates over one column each query takes the one it asks for: another filter, fraction or separator is another value')]
+    public function testAggregatesToldApart(): void
+    {
+        $s = self::staff();
+        $team = (new SelectQuery())->from($s)->groupBy($s->team);
+        $team->select(['team' => $s->team, 'all' => $team->sum($s->salary), 'middle' => $team->median($s->salary), 'names' => $team->stringAgg($s->name, ',', [$s->id])]);
+        self::assertEquals([['big' => 80, 'low' => 10, 'names' => 'Boss/Dev/Jr'], ['big' => 30, 'low' => 20, 'names' => 'Ops/QA']], $this->db()->fetchAll((new SelectQuery())->from($team)->select([
+            'big' => $team->sum($s->salary, filter: $s->salary->greater(20)),
+            'low' => $team->percentileCont($s->salary, 0),
+            'names' => $team->stringAgg($s->name, '/', [$s->id]),
+        ])->orderBy($s->team)));
+    }
+
     #[TestDox('INTERSECT and EXCEPT, DISTINCT and ALL; MySQL before 8.0.31 by [NOT] EXISTS')]
     public function testSetOperators(): void
     {

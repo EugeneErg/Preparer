@@ -15,6 +15,8 @@ use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
 use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
 use EugeneErg\Preparer\Expression\Aggregate\JsonArrayAgg;
 use EugeneErg\Preparer\Expression\Aggregate\JsonObjectAgg;
+use EugeneErg\Preparer\Expression\Aggregate\Covariance;
+use EugeneErg\Preparer\Expression\Aggregate\Mode;
 use EugeneErg\Preparer\Expression\Aggregate\Percentile;
 use EugeneErg\Preparer\Expression\Aggregate\StdDev;
 use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
@@ -75,8 +77,11 @@ final class SelectQuery implements Source, Statement
     /** @var list<AbstractType> */
     private array $distinctOn = [];
 
-    /** @var array{string, list<list<AbstractType>>}|null ROLLUP / CUBE / GROUPING SETS and their lists */
-    private ?array $grouping = null;
+    /** @var list<GroupingSets> ROLLUP, CUBE, GROUPING SETS: each grouping of one with each of the others */
+    private array $groupings = [];
+
+    /** @var list<AbstractType> what stands in GROUP BY beside them */
+    private array $plainGroups = [];
 
     /** @var list<Order> */
     private array $orderBy = [];
@@ -250,43 +255,60 @@ final class SelectQuery implements Source, Statement
         return $this;
     }
 
+    /** GROUP BY a, b. Beside a ROLLUP, a CUBE or GROUPING SETS — in each of their groupings: GROUP BY a, ROLLUP (b). */
     public function groupBy(AbstractType ...$values): self
     {
         $this->assertOwn();
         array_push($this->groupBy, ...array_values($values));
+        array_push($this->plainGroups, ...array_values($values));
 
         return $this;
     }
 
     /**
      * GROUP BY ROLLUP (a, b): the groups by a and b, subtotals by a, and the grand total — the rolled-up
-     * columns are NULL in the subtotal rows (grouping($a) tells such a NULL from a NULL value).
+     * columns are NULL in the subtotal rows (grouping($a) tells such a NULL from a NULL value). A list is
+     * one step: groupByRollup([$a, $b], $c) — ROLLUP ((a, b), c).
+     *
+     * @param AbstractType|list<AbstractType> ...$values
      */
-    public function groupByRollup(AbstractType ...$values): self
+    public function groupByRollup(AbstractType|array ...$values): self
     {
-        return $this->grouped('ROLLUP', [array_values($values)]);
-    }
-
-    /** GROUP BY CUBE (a, b): every combination of the columns. PostgreSQL only (E15 in MySQL). */
-    public function groupByCube(AbstractType ...$values): self
-    {
-        return $this->grouped('CUBE', [array_values($values)]);
+        return $this->grouped('ROLLUP', array_values($values));
     }
 
     /**
-     * GROUP BY GROUPING SETS ((a, b), (a), ()): exactly these groupings, one after another. PostgreSQL only.
+     * GROUP BY CUBE (a, b): every combination of the columns, or of lists of them.
+     *
+     * @param AbstractType|list<AbstractType> ...$values
+     */
+    public function groupByCube(AbstractType|array ...$values): self
+    {
+        return $this->grouped('CUBE', array_values($values));
+    }
+
+    /**
+     * GROUP BY GROUPING SETS ((a, b), (a), ()): exactly these groupings, one after another.
      *
      * @param list<AbstractType> ...$sets
      */
     public function groupingSets(array ...$sets): self
     {
-        return $this->grouped('GROUPING SETS', array_values(array_map('array_values', $sets)));
+        return $this->grouped('GROUPING SETS', array_values($sets));
     }
 
     /** @return array{string, list<list<AbstractType>>}|null */
     public function getGrouping(): ?array
     {
-        return $this->origin?->getGrouping() ?? $this->grouping;
+        if ($this->origin !== null) {
+            return $this->origin->getGrouping();
+        }
+
+        return match (count($this->groupings)) {
+            0 => null,
+            1 => $this->plainGroups === [] ? $this->groupings[0]->written() : ['GROUPING SETS', GroupingSets::product($this->plainGroups, $this->groupings)],
+            default => ['GROUPING SETS', GroupingSets::product($this->plainGroups, $this->groupings)],
+        };
     }
 
     /** 1 in the rows where $value is rolled up (a subtotal), 0 elsewhere. */
@@ -605,6 +627,30 @@ final class SelectQuery implements Source, Statement
         return new ($value::class)(new Percentile($this, new Order($value->expression, $desc), $fraction, false, $filter?->expression));
     }
 
+    /**
+     * MODE(): the most frequent of the values, NULLs skipped; of several as frequent — the first by their order.
+     *
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function mode(AbstractType $value, bool $desc = false, ?BooleanType $filter = null): AbstractType
+    {
+        return new ($value::class)(new Mode($this, new Order($value->expression, $desc), $filter?->expression));
+    }
+
+    /** CORR: how close two values go together, from -1 (one grows, the other falls) to 1; NULL where one never changes. */
+    public function corr(NumericType $value, NumericType $other, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new Covariance($this, Covariance::CORR, $value->expression, $other->expression, $filter?->expression));
+    }
+
+    /** COVAR_SAMP: the covariance of a sample; NULL over fewer than two rows. */
+    public function covariance(NumericType $value, NumericType $other, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new Covariance($this, Covariance::SAMPLE, $value->expression, $other->expression, $filter?->expression));
+    }
+
     /** Sample standard deviation. */
     public function stdDev(NumericType $value, ?BooleanType $filter = null): NumericType
     {
@@ -677,25 +723,14 @@ final class SelectQuery implements Source, Statement
         return $this->origin?->getSelect() ?? $this->select;
     }
 
-    /** @param list<list<AbstractType>> $sets */
-    private function grouped(string $mode, array $sets): self
+    /** @param list<AbstractType|list<AbstractType>> $steps */
+    private function grouped(string $mode, array $steps): self
     {
         $this->assertOwn();
+        $this->groupings[] = $grouping = new GroupingSets($mode, array_map(static fn (AbstractType|array $s): array => is_array($s) ? $s : [$s], $steps));
 
-        if ($this->grouping !== null || $this->groupBy !== []) {
-            throw new LogicException('A query is grouped once: plain, ROLLUP, CUBE or GROUPING SETS.');
-        }
-
-        $this->grouping = [$mode, $sets];
-        $all = [];
-
-        foreach ($sets as $set) {
-            foreach ($set as $value) {
-                $all[(string) $value->expression->identity()] = $value;
-            }
-        }
-
-        $this->groupBy = array_values($all); // every grouped value: what may stand next to aggregates
+        // every grouped value: what may stand next to aggregates
+        $this->groupBy = GroupingSets::once([...$this->groupBy, ...array_merge([], ...$grouping->steps)]);
 
         return $this;
     }
