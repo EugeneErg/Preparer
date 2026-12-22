@@ -57,6 +57,12 @@ final readonly class MixedType extends AbstractType
         return new StringType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::text()));
     }
 
+    /** Whatever the column is: 5 and 0.5 are true, 0 false, a text by its words (true, yes, on, 1…); another value fails. */
+    public function toBoolean(): BooleanType
+    {
+        return new BooleanType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::boolean()));
+    }
+
     public function toDateTime(): DateTimeType
     {
         return new DateTimeType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::dateTime()));

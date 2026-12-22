@@ -1010,6 +1010,14 @@ final class PostgresDialect implements Dialect
             return "($a <> 0)";
         }
 
+        // whatever the column is, its text tells: 5, 0.5, true, 'yes'
+        if ($to === SqlType::Boolean && $from === SqlType::Unknown) {
+            $word = "LOWER(BTRIM(CAST($a AS text)))";
+
+            return "CASE WHEN $word IN (" . self::TRUE_WORDS . ") THEN TRUE WHEN $word IN (" . self::FALSE_WORDS . ") THEN FALSE"
+                . " WHEN $word ~ '" . self::JSON_NUMBER . "' THEN CAST($word AS numeric) <> 0 ELSE CAST($word AS boolean) END";
+        }
+
         $type = match (true) {
             $detail === '' => $this->castType($to),
             $to === SqlType::Integer => ['2' => 'smallint', '8' => 'bigint'][rtrim($detail, '!')] ?? 'integer',

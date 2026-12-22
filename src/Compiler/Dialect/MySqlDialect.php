@@ -1027,11 +1027,14 @@ final class MySqlDialect implements Dialect
             return $checked(implode(' AND ', array_filter($fits)), "CAST($exact AS $type)", $to === SqlType::Numeric ? 'numeric' : 'double precision');
         }
 
-        if ($to === SqlType::Boolean && $from === SqlType::String) {
-            $word = "LOWER(TRIM($text))"; // the words PostgreSQL reads
+        // of an unknown type too: whatever the column is, its text tells — 5, 0.5, 'yes'; a bit is a byte
+        if ($to === SqlType::Boolean && ($from === SqlType::String || $from === SqlType::Unknown)) {
+            $word = "LOWER(TRIM($text))";
+            $any = $from === SqlType::String ? '' : " WHEN CAST($a AS BINARY) = 0x01 THEN TRUE WHEN CAST($a AS BINARY) = 0x00 THEN FALSE"
+                . " WHEN REGEXP_LIKE($word, '" . self::JSON_NUMBER . "') THEN CAST($word AS DOUBLE) <> 0";
 
-            return "CASE WHEN $a IS NULL THEN NULL WHEN $word IN ('t', 'tr', 'tru', 'true', 'y', 'ye', 'yes', 'on', '1') THEN TRUE"
-                . " WHEN $word IN ('f', 'fa', 'fal', 'fals', 'false', 'n', 'no', 'of', 'off', '0') THEN FALSE ELSE " . $fails('boolean') . ' END';
+            return "CASE WHEN $a IS NULL THEN NULL WHEN $word IN (" . self::TRUE_WORDS . ") THEN TRUE WHEN $word IN (" . self::FALSE_WORDS . ") THEN FALSE$any ELSE "
+                . $fails('boolean') . ' END';
         }
 
         if ($to === SqlType::DateTime && $from === SqlType::String) {

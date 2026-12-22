@@ -142,7 +142,7 @@ abstract class ConversionsResultsTestCase extends TestCase
         self::assertSame(['v' => 12], $this->db()->fetchOne(Sql::select("SELECT CAST(x AS integer) AS v FROM {$t}")));
         self::assertSame(12, $this->read($t, $t->column('x', Column::text())->to(Column::integer())));
 
-        foreach ([Column::boolean(), Column::inet(), Column::array(Column::text())] as $type) {
+        foreach ([Column::inet(), Column::array(Column::text())] as $type) {
             try {
                 $t->x->to($type);
                 self::fail($type->type->kind->name);
@@ -152,7 +152,32 @@ abstract class ConversionsResultsTestCase extends TestCase
         }
 
         $this->expectException(PlacementException::class);
-        Sql::select("SELECT CAST(x AS boolean) AS v FROM {$t}");
+        Sql::select("SELECT CAST(x AS inet) AS v FROM {$t}");
+    }
+
+    #[TestDox('any value is made a boolean without its type, the same in both databases')]
+    public function testUnknownBoolean(): void
+    {
+        $t = new Table('c_values');
+
+        foreach ([
+            [Column::integer(), 5, true], [Column::integer(), 0, false], [Column::integer(), -1, true], [Column::bigInt(), 3000000000, true],
+            [Column::decimal(5, 1), '0.5', true], [Column::decimal(5, 1), '0.0', false], [Column::double(), 1e-9, true], [Column::double(), 0.0, false],
+            [Column::boolean(), true, true], [Column::boolean(), false, false], [Column::bits(1), 1, true], [Column::bits(1), 0, false],
+            [Column::text(), 'true', true], [Column::text(), 'FALSE', false], [Column::text(), ' yes ', true], [Column::text(), '0', false], [Column::text(), '2', true],
+            [Column::enum(['no', 'yes']), 'no', false], [Column::json(), 'true', true], [Column::json(), 'false', false],
+            [Column::text(), 'abc', 'fails'], [Column::text(), '', 'fails'], [Column::date(), '2026-01-02', 'fails'], [Column::integer(), null, null],
+        ] as [$column, $value, $expected]) {
+            $this->table($column, $value);
+
+            try {
+                $actual = [$this->read($t, $t->x->toBoolean()), ($this->db()->fetchOne(Sql::select("SELECT CAST(x AS boolean) AS v FROM {$t}")) ?? [])['v'] ?? null];
+            } catch (QueryException) {
+                $actual = ['fails', 'fails'];
+            }
+
+            self::assertSame([$expected, $expected], $actual, json_encode($value) . ' of ' . $column->type->kind->name);
+        }
     }
 
     #[TestDox('values written in the query are what they are, not their text')]

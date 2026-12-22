@@ -47,7 +47,7 @@ in both.
 ## Conversions
 
 `->to(Column::…)` is `CAST(x AS type)`: `$t->price->to(Column::decimal(10, 2))`, `CAST(price AS numeric(10, 2))`.
-`toInteger()`, `toNumeric()`, `toString()`, `toDateTime()` are short for the usual ones. Saying what a column *is* —
+`toInteger()`, `toNumeric()`, `toString()`, `toBoolean()`, `toDateTime()` are short for the usual ones. Saying what a column *is* —
 `$t->column('x', Column::integer())` (docs/ddl.md) — sends nothing to the database; `to()` makes another value, and a plain
 index on `x` does not serve it.
 
@@ -67,8 +67,10 @@ before the database; so are figures, sets, ranges, unsigned integers and a momen
 A whole number of unknown size (`getInteger('x')`, `count()`) into `integer` is not checked in MySQL.
 
 **Of an unknown type** (`$t->x` of a table that is not described) it is the database's own `CAST`, by its own rules: numbers,
-text, dates, JSON. Into a boolean, an address, an array the query itself depends on what the column is, so its type is asked
-for (E14): `$t->column('x', Column::text())->to(Column::boolean())`.
+text, dates, JSON. Into a boolean it is the same in both databases: by the value's text, 5 and 0.5 are true, 0 false, `'yes'`
+true, `'abc'` and a date fail (MySQL's own `x <> 0` makes `'true'` false; PostgreSQL's `CAST` refuses 0.5); NULL stays NULL. Into
+an address, an array the query itself depends on what the column is, so its type is asked for (E14):
+`$t->column('x', Column::text())->to(Column::inet())`.
 
 ## Any type
 

@@ -20,7 +20,8 @@ use LogicException;
 /**
  * CAST(x AS type) (docs/functions.md, Conversions). Of a known type it means the same in every dialect: what is no
  * value of the new type fails. A column of unknown type is cast by the database's own rules, where the query is the
- * same whatever is in it; where it is not (boolean, addresses, arrays…), the type is asked for (E14).
+ * same whatever is in it (to a boolean — by its text, the same in both); where it is not (addresses, arrays…), the
+ * type is asked for (E14).
  *
  * The option of Func::Cast is the behaviour of the new type and, after a colon, its details:
  * integer[:bytes[!]] (! — a wider integer, to be checked), numeric[:precision,scale], float[:bytes],
@@ -38,7 +39,7 @@ final class Cast
 
         if ($from === SqlType::Unknown) {
             return match ($type) {
-                SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::DateTime, SqlType::Json => new Call(Func::Cast, $type, $target, $value),
+                SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Json => new Call(Func::Cast, $type, $target, $value),
                 default => throw new PlacementException(PlacementError::TypeUnknown, sprintf(
                     '%s is made %s: how, depends on what it is now.',
                     $value instanceof Field ? '"' . $value->name . '", a column of unknown type,' : 'A value of unknown type',

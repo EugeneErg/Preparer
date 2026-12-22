@@ -104,6 +104,12 @@ final readonly class NumericType extends AbstractType
         return new self(new Call(Func::Sign, SqlType::Integer, null, $this->expression));
     }
 
+    /** Not zero. */
+    public function toBoolean(): BooleanType
+    {
+        return new BooleanType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::boolean()));
+    }
+
     /** Whole: a fraction is rounded, halves away from zero. */
     public function toInteger(): self
     {
