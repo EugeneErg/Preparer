@@ -44,6 +44,13 @@ Plain `LIKE` and `=` on strings follow the column's collation in MySQL (often ca
 case-sensitive in PostgreSQL. That is the schema's choice, not emulated; use `ilike()` to ignore case
 in both.
 
+## Fractions
+
+A fraction of PHP is a decimal in both databases: `total > 5.5`, `total * 1.5`, `GREATEST(total, 7.5)` count exactly,
+whether `total` is a whole number or not. It is written with its type — `CAST($1 AS numeric)`, `CAST(? AS DECIMAL(2, 1))`:
+without it PostgreSQL reads the parameter as the column's type and refuses `5.5` next to an integer, and MySQL reads a text —
+`GREATEST(10, '7.5')` is `7.5` there, and a product with it is a float.
+
 ## Conversions
 
 `->to(Column::…)` is `CAST(x AS type)`: `$t->price->to(Column::decimal(10, 2))`, `CAST(price AS numeric(10, 2))`.

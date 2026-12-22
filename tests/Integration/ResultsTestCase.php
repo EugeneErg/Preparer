@@ -446,6 +446,26 @@ abstract class ResultsTestCase extends TestCase
         (new SelectQuery())->from($orders)->orderBy($total)->select(['id' => $id])->distinctOn([$user]);
     }
 
+    #[TestDox('A fraction next to a whole-number column: compared, counted and chosen as a number, exactly')]
+    public function testFractions(): void
+    {
+        foreach ([
+            'SELECT o.id FROM orders o WHERE o.total > 6.5 AND o.id < 100000000000000000000.0' => [['11'], ['12']],
+            'SELECT o.id FROM orders o WHERE o.total BETWEEN 3.5 AND 5' => [['10'], ['20']],
+            'SELECT o.id FROM orders o WHERE o.total IN (4.0, 7.5)' => [['20']],
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.total) > (1, 8.5)' => [['12'], ['20']],
+            'SELECT o.id FROM orders o WHERE o.total * 0.1 = 0.7' => [['11']],
+            'SELECT o.id FROM orders o WHERE GREATEST(o.id, 9.5) = 20' => [['20']],
+            'SELECT o.id FROM orders o WHERE CASE WHEN o.id > 11 THEN o.total ELSE 0.5 END = 0.5' => [['10'], ['11']],
+            'SELECT o.id FROM orders o WHERE NULLIF(o.total, 5.5) = 5' => [['10']],
+            // the greatest as a number, not as a text: \'9.5\' > \'10\'
+            'SELECT o.id FROM orders o ORDER BY COALESCE(o.id, 9.5) DESC LIMIT 1' => [['20']],
+            "SELECT CASE WHEN 0.1 + 0.2 = 0.3 THEN 'exact' ELSE 'float' END AS a" => [['exact']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+    }
+
     #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]
     public function testCorrelateRows(): void
     {

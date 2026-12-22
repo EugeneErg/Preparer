@@ -44,8 +44,14 @@ interface Dialect extends SchemaReading
     /** (a, b) > (x, y) is read by an index on (a, b). */
     public function ordersRows(): bool;
 
-    /** A number given by PHP next to such numbers only (1 + 1, 9 < 10): PostgreSQL would take them for texts. */
-    public function constant(string $sql, SqlType $type): string;
+    /**
+     * A number given by PHP where nothing around says its type: next to such numbers only (1 + 1, 9 < 10), or a fraction
+     * next to anything (total > 5.5, GREATEST(total, 7.5)). $value: what it is, null for one bound later.
+     */
+    public function constant(string $sql, SqlType $type, int|float|string|null $value): string;
+
+    /** A fraction comes as text, and next to it numbers are compared as texts or counted as floats, whatever the column. */
+    public function fractionsAreText(): bool;
 
     /**
      * UNNEST(a, b, …) WITH ORDINALITY AS alias(values…, ordinality): a FROM item reading the arrays of the
