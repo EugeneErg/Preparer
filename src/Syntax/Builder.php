@@ -1276,7 +1276,8 @@ final class Builder
 
             $figure = fn (Expression $e): GeometryType => $e->sqlType()->isFigure()
                 ? new GeometryType($e->sqlType()->isPlaneFigure() ? GeometryType::asFigure($e) : $e)
-                : throw $this->error($node, strtoupper($name) . ' takes figures: a column of them or ST_GeomFromText(…) (docs/geometry.md).');
+                : throw $this->error($node, strtoupper($name) . ' takes figures: a column of them or ST_GeomFromText(…) (docs/geometry.md).'
+                    . ($e->sqlType() === SqlType::Unknown ? ' The type of this one is not known: {$table->column(\'at\', Column::point())} says it.' : ''));
             $a = $figure($first);
 
             return match ($name) {

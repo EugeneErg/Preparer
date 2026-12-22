@@ -65,7 +65,7 @@ final readonly class RangeOf
             $expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Unnest => $expression->source->ranges !== null
                 && $expression->name !== $expression->source->names[1] ? $expression->source->ranges->multi(false) : null,
             $expression instanceof ColumnValue => self::column($expression->column),
-            $expression instanceof Field && $expression->source instanceof Table => self::column($expression->source->getColumns()[$expression->name]->type ?? null),
+            $expression instanceof Field && $expression->source instanceof Table => self::column($expression->columnType()),
             default => null,
         };
     }

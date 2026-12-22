@@ -27,6 +27,7 @@ final class ExtensionTest extends TestCase
             'a range ends in its own type' => ['ranges.php'],
             'an address is compared with addresses' => ['inet.php'],
             'a set takes its values as text or a list' => ['set.php'],
+            'a column of a table that is not described has the type said' => ['typed.php'],
         ];
     }
 

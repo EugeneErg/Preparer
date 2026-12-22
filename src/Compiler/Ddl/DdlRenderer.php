@@ -401,7 +401,7 @@ final class DdlRenderer
 
         // a tsvector column: the index of its words, made in its language (docs/search.md)
         if ($field instanceof Field && $field->type === SqlType::TextVector && $field->source === $statement->table) {
-            $made = ($statement->table->getColumns()[$field->name] ?? null)?->type->language;
+            $made = $field->columnType()?->language;
 
             if ($made !== null && $statement->fulltext !== true && $made !== $language) {
                 throw new LogicException(sprintf('The text vector %s is made in \'%s\', the index in \'%s\' (docs/search.md).', $field->name, $made, $language));
@@ -443,7 +443,7 @@ final class DdlRenderer
 
         $column = $statement->table->getColumns()[$field->name] ?? null;
 
-        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable, $column->type ?? \EugeneErg\Preparer\Schema\ColumnType::geometry());
+        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable, $field->columnType() ?? \EugeneErg\Preparer\Schema\ColumnType::geometry());
     }
 
     private function createIndex(CreateIndex $statement): string
@@ -479,10 +479,10 @@ final class DdlRenderer
     private function indexPart(CreateIndex $statement, \EugeneErg\Preparer\Expression\Expression $expression): string
     {
         if ($expression instanceof Field && $expression->source === $statement->table) {
-            $definition = $statement->table->getColumns()[$expression->name] ?? null;
+            $type = $expression->columnType();
 
-            if ($definition !== null) {
-                $this->dialect->checkKeyType($definition->type, $expression->name);
+            if ($type !== null) {
+                $this->dialect->checkKeyType($type, $expression->name);
             }
 
             return $this->dialect->quote($expression->name);
@@ -491,10 +491,10 @@ final class DdlRenderer
         // A string-valued expression over a TEXT/BLOB/JSON column is no key in MySQL either.
         if (in_array($expression->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
             foreach ($this->fieldsOf($expression) as $field) {
-                $definition = $statement->table->getColumns()[$field->name] ?? null;
+                $type = $field->columnType();
 
-                if ($definition !== null && $field->source === $statement->table) {
-                    $this->dialect->checkKeyType($definition->type, $field->name);
+                if ($type !== null && $field->source === $statement->table) {
+                    $this->dialect->checkKeyType($type, $field->name);
                 }
             }
         }

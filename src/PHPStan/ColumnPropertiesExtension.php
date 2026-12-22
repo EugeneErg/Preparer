@@ -131,11 +131,11 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
         };
     }
 
-    /** The literal columns array the table was built with, or null when it is not known. */
+    /** The literal columns array the table was built with, or null when it is not known: none given, or not a literal. */
     private function columns(ClassReflection $classReflection): ?Type
     {
         $columns = $classReflection->getActiveTemplateTypeMap()->getType('TColumns');
 
-        return $columns !== null && $columns->getConstantArrays() !== [] ? $columns : null;
+        return $columns !== null && $columns->getConstantArrays() !== [] && !$columns->isIterableAtLeastOnce()->no() ? $columns : null;
     }
 }

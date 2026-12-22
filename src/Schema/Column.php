@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Schema;
 use DateTimeInterface;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\TypedValue;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -460,6 +461,22 @@ final readonly class Column
     public function accentInsensitive(bool $insensitive = true): self
     {
         return $this->with(type: $this->type->accentInsensitive($insensitive));
+    }
+
+    /**
+     * A value for a column of this type, where the table is not described and cannot say it:
+     *
+     *     (new UpdateQuery($places))->set(['at' => Column::point()->value(Point::of(1, 2))])
+     *
+     * Only in set() of INSERT and UPDATE; in conditions the column says its type: $table->column('at', Column::point()).
+     *
+     * @param AbstractType|int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null $value
+     * @return T
+     */
+    public function value(AbstractType|int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|array|null $value): AbstractType
+    {
+        /** @var T */
+        return AbstractType::of(new TypedValue($this->type, ($value instanceof AbstractType ? $value : AbstractType::ofValue($value))->expression));
     }
 
     /** @return self<T> */

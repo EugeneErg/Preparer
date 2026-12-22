@@ -7,9 +7,11 @@ namespace EugeneErg\Preparer\Source;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\ReferenceAction;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -24,7 +26,8 @@ use InvalidArgumentException;
  *     ]);
  *     $users->email;                       // StringType, typed by the schema
  *
- * Without columns it is just a name: $users->email is then of unknown type, getString('email') types it.
+ * Without columns it is just a name: $users->email is then of unknown type; column('email', Column::text()) says it,
+ * and getString('email') for short.
  * PHPStan knows the columns from the array given (extension.neon): $users->email is StringType there too,
  * and $users->emial an error. (The properties of the class itself have names no column is likely to have.)
  *
@@ -51,19 +54,11 @@ final class Table implements Source
         $this->tableName = $name;
         $this->tableSchema = $schema;
 
-        // an enum is its type of the database where there is one (docs/ddl.md, Т1): <table>_<column>, unless read with its own
         foreach ($columns as $column => $definition) {
-            $type = $definition->type;
+            $type = $this->ownType((string) $column, $definition->type);
 
-            if (in_array($type->kind, [\EugeneErg\Preparer\Schema\TypeKind::Enum, \EugeneErg\Preparer\Schema\TypeKind::Set], true) && $type->raw === null && !$type->caseInsensitive) {
-                $columns[$column] = $definition->withType($type->named($name . '_' . $column, $schema));
-            }
-
-            // an array of enums: its elements' type is the column's (<table>_<column>)
-            $element = $type->element;
-
-            if ($type->kind === \EugeneErg\Preparer\Schema\TypeKind::Array && $element !== null && $element->kind === \EugeneErg\Preparer\Schema\TypeKind::Enum && $element->raw === null) {
-                $columns[$column] = $definition->withType(\EugeneErg\Preparer\Schema\ColumnType::array($element->named($name . '_' . $column, $schema), $type->length));
+            if ($type !== $definition->type) {
+                $columns[$column] = $definition->withType($type);
             }
         }
 
@@ -104,6 +99,47 @@ final class Table implements Source
             ?? throw new InvalidArgumentException(sprintf('Table "%s" has no column "%s".', $this->tableName, $column));
 
         return AbstractType::of(new Field($this, $column, $definition->type->sqlType()));
+    }
+
+    /**
+     * A column of a table that is not described, its type said here: the same Column the table would be made with.
+     *
+     *     $places = new Table('places');
+     *     $places->column('at', Column::point())->x()
+     *     Sql::select("SELECT ST_X({$places->column('at', Column::point())}) FROM {$places}")
+     *
+     * The type is taken at its word: if the column of the database is another, the database says so. Only the type
+     * counts here; NOT NULL, keys and defaults do not. A described table knows its columns itself: a type other
+     * than the described one is an error (except for a type the library does not know, read from the database).
+     *
+     * @template T of AbstractType
+     * @param Column<T> $type
+     * @return T
+     */
+    public function column(string $name, Column $type): AbstractType
+    {
+        $own = $this->typeOf($name, $type->type);
+
+        /** @var T */
+        return AbstractType::of(new Field($this, $name, $own->sqlType(), named: $own));
+    }
+
+    /**
+     * The type of a column, said by hand: as this table keeps it; an error if the table is described otherwise.
+     *
+     * @internal
+     */
+    public function typeOf(string $name, ColumnType $type): ColumnType
+    {
+        $this->field($name, SqlType::Unknown); // a described table has the column
+        $own = $this->ownType($name, $type);
+        $described = ($this->tableColumns[$name] ?? null)?->type;
+
+        return $described === null || $described->sqlType() === SqlType::Unknown || $described == $own ? $own : throw new InvalidArgumentException(sprintf(
+            'The column "%s" of the table "%s" is described with another type: take it as it is, $table->%1$s.',
+            $name,
+            $this->tableName,
+        ));
     }
 
     public function __isset(string $column): bool
@@ -227,5 +263,22 @@ final class Table implements Source
         }
 
         return new Field($this, $name, $type);
+    }
+
+    /** An enum is its type of the database where there is one (docs/ddl.md, Т1): <table>_<column>, unless read with its own. */
+    private function ownType(string $column, ColumnType $type): ColumnType
+    {
+        $name = $this->tableName . '_' . $column;
+
+        if (in_array($type->kind, [TypeKind::Enum, TypeKind::Set], true) && $type->raw === null && !$type->caseInsensitive) {
+            return $type->named($name, $this->tableSchema);
+        }
+
+        $element = $type->element;
+
+        // an array of enums: its elements' type is the column's
+        return $type->kind === TypeKind::Array && $element !== null && $element->kind === TypeKind::Enum && $element->raw === null
+            ? ColumnType::array($element->named($name, $this->tableSchema), $type->length)
+            : $type;
     }
 }

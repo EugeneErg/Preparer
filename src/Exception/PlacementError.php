@@ -44,7 +44,7 @@ enum PlacementError: string
             self::ParamInDdl => 'DDL takes no parameters: give the value itself, not a :name to bind later.',
             self::WindowInFilter => 'A window function exists only after its query filters and groups: put the query into from() of another and filter there on the value.',
             self::AmbiguousCopy => 'Several copies of the query are in reach and the query itself is not: take the source through one of them, $copy->of($source).',
-            self::TypeUnknown => 'The type is needed here: write the column typed, e.g. {$t->getString(\'name\')}.',
+            self::TypeUnknown => 'The type is needed here: say it where the column is read, $table->column(\'at\', Column::point()), or describe the table (docs/ddl.md).',
         };
     }
 }

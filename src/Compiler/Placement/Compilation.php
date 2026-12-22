@@ -66,6 +66,7 @@ use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\ColumnValue;
 use EugeneErg\Preparer\Expression\Function\Random;
+use EugeneErg\Preparer\Expression\Function\TypedValue;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\OnConflict;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -1236,7 +1237,7 @@ final class Compilation
                 return $this->refUnionField($node, $field);
             }
 
-            $type = $field->source instanceof Table ? ($field->source->getColumns()[$field->name] ?? null)?->type : null;
+            $type = $field->columnType();
             $sql = $this->column($node, $field->name);
 
             // a column kept in another form is read as what its type says (bit(n) as a number…)
@@ -2219,6 +2220,18 @@ final class Compilation
     private function into(Table $table, string $column, Expression $value): Expression
     {
         $type = ($table->getColumns()[$column] ?? null)?->type;
+
+        // the type said by hand, for a table that is not described: Column::point()->value(…)
+        if ($value instanceof TypedValue) {
+            $type = $table->typeOf($column, $value->column);
+            $value = $value->arguments->toArray()[0];
+        } elseif (($type === null || $type->sqlType() === SqlType::Unknown) && $value instanceof Call && in_array($value->fn, [Func::PointValue, Func::PlaneValue], true)) {
+            throw new PlacementException(PlacementError::TypeUnknown, sprintf(
+                'A figure is written into "%s", a column of unknown type (in set() — Column::point()->value(…)).',
+                $column,
+            ));
+        }
+
         $of = $type === null ? null : \EugeneErg\Preparer\Expression\ArrayOf::ofColumn($type);
 
         // a date into a column with a time zone: the same moment, its offset kept (docs/functions.md)
@@ -2285,7 +2298,7 @@ final class Compilation
 
     private function sortKey(Node $q, Expression $value): string
     {
-        $type = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null)?->type : null;
+        $type = $value instanceof Field ? $value->columnType() : null;
 
         $of = \EugeneErg\Preparer\Expression\ArrayOf::of($value);
 
@@ -2522,6 +2535,10 @@ final class Compilation
         $first = $call->arguments->toArray()[0] ?? null;
         $text = $first instanceof Literal && is_string($first->value) ? $first->value : null;
 
+        if ($call instanceof TypedValue) {
+            throw new LogicException('Column::…->value(…) is a value to write: it stands alone in set() of INSERT or UPDATE. In conditions the column says its type: $table->column(\'at\', Column::point()).');
+        }
+
         if ($call instanceof ColumnValue) {
             return $this->dialect->writeColumn($call->column, $this->ref($q, $call->arguments->toArray()[0]));
         }
@@ -2534,7 +2551,7 @@ final class Compilation
                 throw new LogicException('A text vector is searched alone: its words are already those of its columns (docs/search.md).');
             }
 
-            $made = $first instanceof Field && $first->source instanceof Table ? ($first->source->getColumns()[$first->name] ?? null)?->type->language : null;
+            $made = $first instanceof Field ? $first->columnType()?->language : null;
 
             if ($made !== null && $made !== $call->search->language) {
                 throw new LogicException(sprintf('The text vector %s is made in \'%s\', the search is in \'%s\': it would miss word forms (docs/search.md).', $first->name, $made, $call->search->language));

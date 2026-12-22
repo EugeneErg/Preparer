@@ -24,7 +24,7 @@ final readonly class SetOf
     public static function of(Expression $expression): ?self
     {
         $type = match (true) {
-            $expression instanceof Field && $expression->source instanceof Table => $expression->source->getColumns()[$expression->name]->type ?? null,
+            $expression instanceof Field => $expression->columnType(),
             $expression instanceof ColumnValue => $expression->column,
             default => null,
         };
