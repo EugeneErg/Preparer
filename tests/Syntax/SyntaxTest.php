@@ -416,6 +416,45 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('needs a name', "SELECT {$u}.id + 1 FROM {$u}");
     }
 
+    #[TestDox('USING: the name alone is the one column of both sides; two on the left are ambiguous')]
+    public function testUsing(): void
+    {
+        $join = 'FROM "users" AS "t1" %s JOIN "orders" AS "t2" ON "t1"."id" = "t2"."id"';
+        $this->assertSql('SELECT "t1"."id" AS "id" ' . sprintf($join, 'INNER'), Sql::select('SELECT id FROM users u JOIN orders o USING (id)'));
+        $this->assertSql('SELECT "t2"."id" AS "id" ' . sprintf($join, 'RIGHT'), Sql::select('SELECT id FROM users u RIGHT JOIN orders o USING (id)'));
+        $this->assertSql('SELECT COALESCE("t1"."id", "t2"."id") AS "id" ' . sprintf($join, 'FULL'), Sql::select('SELECT id FROM users u FULL JOIN orders o USING (id)'));
+        $this->assertSql(
+            'SELECT "t1"."day" AS "day" FROM "users" AS "t1" LEFT JOIN "orders" AS "t2" ON ("t1"."id" = "t2"."id") AND ("t1"."day" = "t2"."day")',
+            Sql::select('SELECT day FROM users u LEFT JOIN orders o USING (id, day)'),
+        );
+        // the merged column is one on the left of the next USING
+        $this->assertSql(
+            'SELECT "t1"."id" AS "id" ' . sprintf($join, 'INNER') . ' INNER JOIN "refunds" AS "t3" ON "t1"."id" = "t3"."id"',
+            Sql::select('SELECT id FROM users u JOIN orders o USING (id) JOIN refunds r USING (id)'),
+        );
+        $this->assertSyntaxError('Column "id" is ambiguous', 'SELECT u.id FROM users u JOIN orders o ON o.user_id = u.id JOIN refunds r USING (id)');
+        $this->assertSyntaxError('Column "total" is ambiguous', 'SELECT total FROM users u JOIN orders o USING (id)');
+    }
+
+    #[TestDox('A column without its source: of the only described table that has it, else ambiguous; from inside — of the query around')]
+    public function testColumnsAlone(): void
+    {
+        $u = new Table('users', columns: ['id' => Column::integer(), 'name' => Column::text()]);
+        $o = new Table('orders', columns: ['id' => Column::integer(), 'user_id' => Column::integer()]);
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name" FROM "users" AS "t1" INNER JOIN "orders" AS "t2" ON "t2"."user_id" = "t1"."id"',
+            Sql::select("SELECT name FROM {$u} u JOIN {$o} o ON user_id = u.id"),
+        );
+        $this->assertSql(
+            'SELECT "t1"."id" AS "id", "t1"."name" AS "name", "t2"."user_id" AS "user_id" FROM "users" AS "t1" INNER JOIN "orders" AS "t2" ON "t1"."id" = "t2"."id"',
+            Sql::select("SELECT * FROM {$u} u JOIN {$o} o USING (id)"),
+        );
+        $this->assertSyntaxError('Column "id" is ambiguous', "SELECT id FROM {$u} u JOIN {$o} o ON user_id = u.id");
+        $this->assertSyntaxError('No source here has a column "total"', "SELECT total FROM {$u} u JOIN {$o} o USING (id)");
+        $this->assertSyntaxError('nothing on the left has a column "user_id"', "SELECT name FROM {$u} u JOIN {$o} o USING (user_id)");
+        $this->assertSyntaxError('the joined source has no column "name"', "SELECT name FROM {$u} u JOIN {$o} o USING (name)");
+    }
+
     /** @param list<int|float|string|bool|null> $params */
     private function assertSql(string $expected, Statement $statement, array $params = []): void
     {

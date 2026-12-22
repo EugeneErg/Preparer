@@ -78,6 +78,18 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['10'], ['12'], ['20']], $this->rows($q));
     }
 
+    #[TestDox('USING: the common column once, of whichever side has the row; names of the query around from inside')]
+    public function testUsing(): void
+    {
+        $u = new Table('users', columns: ['id' => Column::integer(), 'name' => Column::text()]);
+        $e = new Table('employees', columns: ['id' => Column::integer(), 'boss_id' => Column::integer()]);
+
+        self::assertSame([['1', 'Ann', null], ['2', 'Bob', '1'], ['3', 'Cid', null]], $this->rows(Sql::select("SELECT * FROM {$u} u LEFT JOIN {$e} e USING (id) ORDER BY id")));
+        self::assertSame([['1', 'Ann'], ['2', 'Bob'], ['3', 'Cid']], $this->rows(Sql::select("SELECT id, name FROM {$e} e RIGHT JOIN {$u} u USING (id) ORDER BY id")));
+        self::assertSame([['Bob']], $this->rows(Sql::select("SELECT name FROM {$u} u WHERE EXISTS (SELECT 1 FROM {$e} e WHERE e.id = u.id AND boss_id = 1 AND name <> 'Ann')")));
+        self::assertSame([['1'], ['2']], $this->rows(Sql::select("SELECT id FROM {$u} u JOIN {$e} e USING (id) JOIN {$e->copy()} m USING (id) GROUP BY id ORDER BY id")));
+    }
+
     #[TestDox('C3. Users joined with their orders (decorrelated)')]
     public function testC3(): void
     {

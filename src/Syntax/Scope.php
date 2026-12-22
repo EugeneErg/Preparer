@@ -30,6 +30,9 @@ final class Scope
     /** @var list<Expression> the select list, for GROUP BY 1 */
     public array $list = [];
 
+    /** @var array<string, CommonColumn> of USING, by its name */
+    public array $common = [];
+
     /** A part that may name columns of the select list is being read. */
     public bool $reading = false;
 

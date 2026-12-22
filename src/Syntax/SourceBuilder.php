@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Coalesce;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
@@ -58,8 +59,15 @@ final class SourceBuilder
             'correlate' => JoinType::Correlate,
             default => throw $this->tree->error($node, 'Unknown join.'),
         };
+        $before = $scope->sources;
         $source = $this->source($this->tree->first($node, 'source'), $scope);
         $on = $this->tree->first($node, 'on', false);
+        $common = $this->tree->first($node, 'common', false);
+        $condition = match (true) {
+            $on !== null => $this->builder->expressions->condition($on, $scope),
+            $common !== null => $this->using($common, $before, $source, $joinType, $scope),
+            default => null,
+        };
 
         if (($word = $node->get('correlateJoin')) instanceof Token) {
             $this->tree->canonical($word, 'CORRELATE x ON …');
@@ -69,7 +77,7 @@ final class SourceBuilder
         if ($joinType === JoinType::Correlate && !$source instanceof SelectQuery) {
             $rows = (new SelectQuery())->from($source);
             $scope->correlated($source, $rows);
-            $add($rows, $on === null ? null : $this->builder->expressions->condition($on, $scope), $joinType);
+            $add($rows, $condition, $joinType);
 
             return;
         }
@@ -80,7 +88,36 @@ final class SourceBuilder
             $scope->correlated($source->getJoins()[0]->source, $source);
         }
 
-        $add($source, $on === null ? null : $this->builder->expressions->condition($on, $scope), $joinType);
+        $add($source, $condition, $joinType);
+    }
+
+    /**
+     * USING (a, b), as the standard has it: each name is one column of the left side — two of them are ambiguous — and one
+     * of the right; after it the name alone is the one of both.
+     *
+     * @param list<Source> $left
+     */
+    private function using(Node $node, array $left, Source $right, JoinType $type, Scope $scope): BooleanType
+    {
+        $condition = null;
+
+        foreach ($this->tree->tokens($node, 'name') as $token) {
+            $name = $this->tree->unquote($token->value);
+            $a = $this->builder->names->among($token, $name, $left, $scope->common)
+                ?? throw $this->tree->error($token, sprintf('USING (%1$s): nothing on the left has a column "%1$s".', $name));
+            $b = $this->builder->names->among($token, $name, [$right], [])
+                ?? throw $this->tree->error($token, sprintf('USING (%1$s): the joined source has no column "%1$s".', $name));
+            $equal = new BooleanType($this->builder->comparisons->comparison($node, '=', $a, $b));
+            $condition = $condition === null ? $equal : $condition->and($equal);
+            // the side that always has a row says the value; of FULL JOIN — whichever is there
+            $scope->common[strtolower($name)] = new CommonColumn($name, match ($type) {
+                JoinType::Right => $b,
+                JoinType::Full => new Coalesce($a, $b),
+                default => $a,
+            }, [...($scope->common[strtolower($name)]->of ?? array_values(array_filter($left, fn (Source $s): bool => $this->builder->names->has($s, $name) !== false))), $right]);
+        }
+
+        return $condition ?? throw $this->tree->error($node, 'USING names the columns.');
     }
 
     private function source(Node $node, Scope $scope): Source

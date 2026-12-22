@@ -202,7 +202,7 @@ final class ComparisonBuilder
         }
     }
 
-    private function comparison(Node $node, string $op, Expression $left, Expression $right): Expression
+    public function comparison(Node $node, string $op, Expression $left, Expression $right): Expression
     {
         // to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…'): full-text search (docs/search.md)
         if ($op === '@@') {
