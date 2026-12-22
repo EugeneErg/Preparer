@@ -139,7 +139,7 @@ final class FunctionsTest extends TestCase
         $from = new DateTimeImmutable('2026-01-01');
         $this->assertSameAs($q, Sql::select("
             SELECT EXTRACT(YEAR FROM {$events}.at) AS y, EXTRACT(MONTH FROM {$events}.at) AS m
-            FROM {$events} WHERE {$events}.at < CURRENT_TIMESTAMP AND {$events}.at >= {$q2($from)}
+            FROM {$events} WHERE {$events}.at < CURRENT_TIMESTAMP AND {$events->getDateTime('at')} >= {$q2($from)}
         "));
     }
 

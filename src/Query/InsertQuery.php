@@ -34,7 +34,7 @@ final class InsertQuery implements Statement
     ) {
     }
 
-    /** @param array<string, AbstractType|int|float|string|bool|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value */
+    /** @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value */
     public function set(array $values): self
     {
         foreach ($values as $column => $value) {
@@ -62,7 +62,7 @@ final class InsertQuery implements Statement
      * $where: update only when it holds (otherwise the row is left as it is).
      *
      * @param non-empty-list<string> $columns
-     * @param array<string, AbstractType|int|float|string|bool|null> $set column => value
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|null> $set column => value
      */
     public function onConflictUpdate(array $columns, array $set, ?BooleanType $where = null): self
     {
