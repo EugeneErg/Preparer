@@ -157,6 +157,25 @@ final class Table implements Source
     }
 
     /**
+     * Every described column, for select(): SELECT * — $q->select($users->all()).
+     *
+     * @return non-empty-array<string, AbstractType>
+     */
+    public function all(): array
+    {
+        $all = [];
+
+        foreach (array_keys($this->tableColumns) as $name) {
+            $all[(string) $name] = $this->__get((string) $name);
+        }
+
+        return $all !== [] ? $all : throw new InvalidArgumentException(sprintf(
+            'The table "%1$s" is not described, so its columns are not known: name the columns, or describe it, new Table(\'%1$s\', columns: […]).',
+            $this->tableName,
+        ));
+    }
+
+    /**
      * The unique keys known from the schema: the primary key and every unique one, as column lists.
      *
      * @return list<list<string>>

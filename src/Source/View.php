@@ -85,6 +85,23 @@ final class View implements Source
             ?? throw new InvalidArgumentException(sprintf('View "%s" has no column "%s".', $this->viewName, $column))));
     }
 
+    /**
+     * Every column, for select(): SELECT * — $q->select($view->all()).
+     *
+     * @return array<string, AbstractType>
+     */
+    public function all(): array
+    {
+        $names = $this->viewColumns !== [] || !$this->viewQuery instanceof SelectQuery ? $this->viewColumns : $this->viewQuery->getSelect();
+        $all = [];
+
+        foreach (array_keys($names) as $name) {
+            $all[(string) $name] = $this->__get((string) $name);
+        }
+
+        return $all;
+    }
+
     public function __isset(string $column): bool
     {
         return $this->typeOf($column) !== null;

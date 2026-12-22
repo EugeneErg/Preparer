@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Source;
 
@@ -22,6 +23,15 @@ final class Scope
 
     /** @var array<int, SelectQuery> source id => the rows it is attached with by CORRELATE: what o.count() counts */
     private array $rows = [];
+
+    /** @var array<string, Expression> lower-case name => a column of the select list, for GROUP BY, HAVING, ORDER BY */
+    public array $selected = [];
+
+    /** @var list<Expression> the select list, for GROUP BY 1 */
+    public array $list = [];
+
+    /** A part that may name columns of the select list is being read. */
+    public bool $reading = false;
 
     /** @var list<Scope> scopes of subqueries written inside this one */
     private array $children = [];
