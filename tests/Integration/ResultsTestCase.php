@@ -299,6 +299,26 @@ abstract class ResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('a AND (b OR c) keeps its parentheses in WHERE, ON, HAVING')]
+    public function testOrNextToAnd(): void
+    {
+        foreach ([
+            // without the parentheses the second half would be true for other users too
+            'SELECT u.name FROM users u WHERE u.id = 2 AND (u.id = 1 OR u.id > 1)' => [['Bob']],
+            'SELECT u.name FROM users u WHERE (u.id = 1 OR u.id > 1) AND u.id = 1' => [['Ann']],
+            'SELECT u.name, o.total FROM users u LEFT JOIN orders o ON o.user_id = u.id AND (o.total = 4 OR o.total > 8)' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
+            'SELECT u.name, o.total FROM users u JOIN orders o ON o.user_id = u.id AND (o.total = 4 OR o.total > 6) WHERE u.id = 1' => [['Ann', '7'], ['Ann', '9']],
+            'SELECT o.user_id, COUNT(*) AS n FROM orders o GROUP BY o.user_id HAVING COUNT(*) > 1 AND (MAX(o.total) > 8 OR MIN(o.total) < 5)' => [['1', '3']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+
+        $users = new Table('users');
+        $id = $users->getInteger('id');
+        $q = (new SelectQuery())->from($users)->where($id->equals(2))->where($id->equals(1)->or($id->greater(1)))->select(['name' => $users->getString('name')]);
+        self::assertSame([['Bob']], $this->rows($q));
+    }
+
     #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]
     public function testCorrelateRows(): void
     {

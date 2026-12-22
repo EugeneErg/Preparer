@@ -151,6 +151,9 @@ final class Compilation
     /** A full-text search is in the statement (docs/search.md). */
     private bool $searches = false;
 
+    /** @var array<string, true> conditions that are an OR: in parentheses next to others */
+    private array $loose = [];
+
     /** A STRING_AGG / GROUP_CONCAT is in the statement: MySQL lifts its length limit for it. */
     private bool $longConcat = false;
 
@@ -992,7 +995,7 @@ final class Compilation
             ? $this->dialect->deleteFrom($table, $alias)
             : 'UPDATE ' . $table . ' AS ' . $alias . ' SET ' . implode(', ', $set);
 
-        return $head . ($where === [] ? '' : ' WHERE ' . implode(' AND ', $where)) . $this->returning($returning);
+        return $head . ($where === [] ? '' : ' WHERE ' . $this->allOf($where)) . $this->returning($returning);
     }
 
     /** @param list<string> $items */
@@ -1292,6 +1295,34 @@ final class Compilation
                 : sprintf($this->excluded, $this->dialect->quote($expression->column)),
             default => throw new LogicException('Unknown expression ' . $expression::class),
         };
+    }
+
+    /** A condition that may stand next to others: allOf() joins them. */
+    private function condition(Node $q, Expression $condition): string
+    {
+        $sql = $this->ref($q, $condition);
+
+        if ($condition instanceof AnyOf || $condition instanceof RawSql) {
+            $root = $this->root ?? $this;
+            $root->loose[$sql] = true;
+        }
+
+        return $sql;
+    }
+
+    /**
+     * Conditions joined by AND: an OR among them in parentheses, as AND binds tighter; alone it needs none.
+     *
+     * @param list<string> $conditions
+     */
+    private function allOf(array $conditions): string
+    {
+        $loose = ($this->root ?? $this)->loose;
+
+        return implode(' AND ', count($conditions) < 2 ? $conditions : array_map(
+            static fn (string $sql): string => isset($loose[$sql]) ? '(' . $sql . ')' : $sql,
+            $conditions,
+        ));
     }
 
     private function refField(Node $q, Field $field): string
@@ -2003,7 +2034,7 @@ final class Compilation
         $on = [];
 
         if ($child->on !== null) {
-            $on[] = $this->ref($q, $child->on);
+            $on[] = $this->condition($q, $child->on);
         }
 
         if ($child->kind === PlacementKind::Decorrelated) {
@@ -2034,7 +2065,7 @@ final class Compilation
             $keyword .= ' LATERAL';
         }
 
-        $condition = $keyword === 'CROSS JOIN' ? '' : ' ON ' . ($on === [] ? 'TRUE' : implode(' AND ', $on));
+        $condition = $keyword === 'CROSS JOIN' ? '' : ' ON ' . ($on === [] ? 'TRUE' : $this->allOf($on));
 
         return [$keyword, $condition];
     }
@@ -2130,9 +2161,9 @@ final class Compilation
             }
 
             if (Walk::countsOf($condition, $query)) {
-                $having[] = $this->ref($q, $condition);
+                $having[] = $this->condition($q, $condition);
             } else {
-                $where[] = $this->ref($q, $condition);
+                $where[] = $this->condition($q, $condition);
             }
         }
 
@@ -2162,7 +2193,7 @@ final class Compilation
 
         // 5. having, order by
         foreach ($query->getHaving() as $condition) {
-            $having[] = $this->ref($q, $condition->expression);
+            $having[] = $this->condition($q, $condition->expression);
         }
 
         // grouped by its keys, its rows have no order of their own
@@ -2201,10 +2232,10 @@ final class Compilation
             )) . ') AS ' . explode('.', $mask[0])[0];
         }
 
-        $sql .= $where === [] ? '' : ' WHERE ' . implode(' AND ', $where);
+        $sql .= $where === [] ? '' : ' WHERE ' . $this->allOf($where);
         $sql .= $groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $groupBy);
         $sql .= $grouping !== null && $mask === null && $grouping[0] === 'ROLLUP' && !$this->dialect->supportsGroupingSets() ? ' WITH ROLLUP' : '';
-        $sql .= $having === [] ? '' : ' HAVING ' . implode(' AND ', $having);
+        $sql .= $having === [] ? '' : ' HAVING ' . $this->allOf($having);
         $sql .= $orderBy === [] ? '' : ' ORDER BY ' . implode(', ', $orderBy);
         $sql .= $this->dialect->limitOffset($query->limit, $query->offset);
 

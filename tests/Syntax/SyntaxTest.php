@@ -206,6 +206,15 @@ final class SyntaxTest extends TestCase
         );
     }
 
+    #[TestDox('DELETE and UPDATE … WHERE a AND (b OR c) touch no other rows: the OR keeps its parentheses')]
+    public function testOrInModifying(): void
+    {
+        foreach (['DELETE FROM orders', 'UPDATE orders SET total = 0'] as $head) {
+            $sql = (new PostgresCompiler())->compile(Sql::statement($head . ' WHERE user_id = 1 AND (id = 2 OR id = 3)'))->sql;
+            self::assertMatchesRegularExpression('/"user_id" = \\$\\d AND \\(\\("t1"\\."id" = \\$\\d\\) OR \\("t1"\\."id" = \\$\\d\\)\\)$/', $sql);
+        }
+    }
+
     #[TestDox('CORRELATE in the wrong place says what to write')]
     public function testCorrelateErrors(): void
     {
