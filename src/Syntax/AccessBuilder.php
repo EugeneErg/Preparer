@@ -39,7 +39,7 @@ use EugeneErg\Preparer\Type\AbstractType;
  */
 final class AccessBuilder
 {
-    public function __construct(private readonly Builder $builder)
+    public function __construct(private readonly Tree $tree)
     {
     }
 
@@ -49,26 +49,25 @@ final class AccessBuilder
             'createUser' => $this->createUser($node),
             'alterUser' => $this->alterUser($node),
             'dropUser' => new DropUser(
-                $this->nonEmpty(array_map(fn (Node $a): User|Role => $this->account($a, $this->isUser($node)), $this->builder->all($node, 'account')), $node),
+                $this->nonEmpty(array_map(fn (Node $a): User|Role => $this->account($a, $this->isUser($node)), $this->tree->all($node, 'account')), $node),
                 $node->get('ifExists') !== null,
             ),
             'renameUser' => $this->rename($node),
             'grant' => $this->grant($node),
             'revoke' => $this->revoke($node),
             'changeOwner' => $this->changeOwner($node),
-            default => throw $this->builder->error($node, 'Unexpected ' . $node->name . '.'),
+            default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
         };
     }
 
     private function createUser(Node $node): AccessStatement
     {
-        $b = $this->builder;
-        $account = $b->first($node, 'account');
+        $account = $this->tree->first($node, 'account');
         $options = $this->options($node);
 
         if (!$this->isUser($node)) {
             if ($options !== ['login' => false] && $options !== []) {
-                throw $b->error($node, 'A role has no password or limits here: create a USER to log in.');
+                throw $this->tree->error($node, 'A role has no password or limits here: create a USER to log in.');
             }
 
             $role = $this->account($account, false);
@@ -77,12 +76,12 @@ final class AccessBuilder
         }
 
         if (isset($options['login']) || isset($options['locked'])) {
-            throw $b->error($node, 'A new user can log in; lock it with ALTER USER … NOLOGIN.');
+            throw $this->tree->error($node, 'A new user can log in; lock it with ALTER USER … NOLOGIN.');
         }
 
         if (array_key_exists('limit', $options) && $options['limit'] === null) {
             // a new user has no limit unless told: CONNECTION LIMIT NULL would be a second spelling of nothing
-            $b->canonical($node, 'no CONNECTION LIMIT: a new user has none unless given one');
+            $this->tree->canonical($node, 'no CONNECTION LIMIT: a new user has none unless given one');
         }
 
         $user = $this->account($account, true);
@@ -99,12 +98,11 @@ final class AccessBuilder
 
     private function alterUser(Node $node): AlterUser
     {
-        $b = $this->builder;
-        $alter = new AlterUser($this->account($b->first($node, 'account'), $this->isUser($node)));
+        $alter = new AlterUser($this->account($this->tree->first($node, 'account'), $this->isUser($node)));
         $options = $this->options($node);
 
         if (isset($options['until']) || isset($options['superuser'])) {
-            throw $b->error($node, 'ALTER USER changes the password, the connection limit and whether it can log in.');
+            throw $this->tree->error($node, 'ALTER USER changes the password, the connection limit and whether it can log in.');
         }
 
         if (isset($options['password'])) {
@@ -125,13 +123,12 @@ final class AccessBuilder
     /** @return array{password?: Secret, limit?: int|null, until?: DateTimeImmutable, superuser?: bool, login?: bool, locked?: bool} */
     private function options(Node $node): array
     {
-        $b = $this->builder;
         $options = [];
 
         foreach ($node->children as $option) {
             if ($option instanceof Token) {
                 if (in_array($option->name, ['lock', 'unlock'], true)) {
-                    $b->canonical($option, $option->name === 'lock' ? 'NOLOGIN' : 'LOGIN');
+                    $this->tree->canonical($option, $option->name === 'lock' ? 'NOLOGIN' : 'LOGIN');
                 }
 
                 match ($option->name) {
@@ -144,29 +141,29 @@ final class AccessBuilder
             }
 
             if ($option->name === 'password' && preg_match('/^\s*identified\b/i', $option->text)) {
-                $b->canonical($option, "PASSWORD '…'");
+                $this->tree->canonical($option, "PASSWORD '…'");
             }
 
             if ($option->name === 'limit' && preg_match('/^\s*max_user_connections\b/i', $option->text)) {
-                $b->canonical($option, 'CONNECTION LIMIT n (-1: no limit)');
+                $this->tree->canonical($option, 'CONNECTION LIMIT n (-1: no limit)');
             }
 
-            $number = $option->name === 'limit' && $option->get('noLimit') === null ? (int) trim($b->token($option, 'number')->value) : null;
+            $number = $option->name === 'limit' && $option->get('noLimit') === null ? (int) trim($this->tree->token($option, 'number')->value) : null;
 
             if ($number === 0 || $number === -1) {
                 // 0 is no limit in MySQL and no connections in PostgreSQL, -1 no limit in PostgreSQL: magic numbers
-                $b->canonical($option, 'CONNECTION LIMIT NULL for no limit, NOLOGIN for no connections');
+                $this->tree->canonical($option, 'CONNECTION LIMIT NULL for no limit, NOLOGIN for no connections');
             }
 
             if ($number !== null && $number < -1) {
-                throw $b->error($option, 'A connection limit is at least 1, or NULL for none.');
+                throw $this->tree->error($option, 'A connection limit is at least 1, or NULL for none.');
             }
 
             match ($option->name) {
                 'password' => $options['password'] = $this->secret($option),
                 // NULL is no limit, as null in objects; -1 and 0 only in a database's own text
                 'limit' => $options['limit'] = $number === null || $number <= 0 ? null : $number,
-                'validUntil' => $options['until'] = new DateTimeImmutable($this->text($b->first($option, 'string'))),
+                'validUntil' => $options['until'] = new DateTimeImmutable($this->text($this->tree->first($option, 'string'))),
                 default => null,
             };
         }
@@ -176,30 +173,28 @@ final class AccessBuilder
 
     private function secret(Node $option): Secret
     {
-        $b = $this->builder;
-
-        if (($param = $b->first($option, 'param', false)) !== null) {
-            $name = $b->token($param, 'param')->groups['name'] ?? '';
-            $value = $b->binding($name) ?? throw $b->error($param, sprintf('No value for :%s: pass it in the bindings.', $name));
+        if (($param = $this->tree->first($option, 'param', false)) !== null) {
+            $name = $this->tree->token($param, 'param')->groups['name'] ?? '';
+            $value = $this->tree->binding($name) ?? throw $this->tree->error($param, sprintf('No value for :%s: pass it in the bindings.', $name));
 
             return $value instanceof Secret ? $value : Secret::of(is_int($value) ? $value : (string) $value);
         }
 
-        return Secret::of($this->text($b->first($option, 'string')));
+        return Secret::of($this->text($this->tree->first($option, 'string')));
     }
 
     private function rename(Node $node): RenameUser
     {
         if (preg_match('/^\s*rename\b/i', $node->text)) {
-            $this->builder->canonical($node, 'ALTER USER name RENAME TO new_name');
+            $this->tree->canonical($node, 'ALTER USER name RENAME TO new_name');
         }
 
-        $accounts = $this->builder->all($node, 'account');
+        $accounts = $this->tree->all($node, 'account');
         $who = $this->account($accounts[0], $this->isUser($node));
         $new = $this->account($accounts[1], $this->isUser($node));
 
         if ($new->host !== $who->host) {
-            throw $this->builder->error($accounts[1], 'A new name keeps the host: RENAME USER changes the name only.');
+            throw $this->tree->error($accounts[1], 'A new name keeps the host: RENAME USER changes the name only.');
         }
 
         return new RenameUser($who, $new->name);
@@ -207,20 +202,19 @@ final class AccessBuilder
 
     private function grant(Node $node): AccessStatement
     {
-        $b = $this->builder;
-        $to = $this->grantees($b->first($node, 'grantees'));
+        $to = $this->grantees($this->tree->first($node, 'grantees'));
         $with = array_map(static fn (Token $t): string => $t->name, array_values(array_filter(
-            ($options = $b->first($node, 'withOptions', false)) === null ? [] : $options->children,
+            ($options = $this->tree->first($node, 'withOptions', false)) === null ? [] : $options->children,
             static fn ($c): bool => $c instanceof Token,
         )));
 
         if (preg_match('/\badmin\s+true\b/i', $node->text)) {
-            $b->canonical($node, 'WITH ADMIN OPTION');
+            $this->tree->canonical($node, 'WITH ADMIN OPTION');
         }
 
-        if (($roles = $b->first($node, 'roles', false)) !== null) {
+        if (($roles = $this->tree->first($node, 'roles', false)) !== null) {
             if (in_array('grantOption', $with, true)) {
-                throw $b->error($node, 'A role is given on WITH ADMIN OPTION, rights WITH GRANT OPTION.');
+                throw $this->tree->error($node, 'A role is given on WITH ADMIN OPTION, rights WITH GRANT OPTION.');
             }
 
             return new GrantRole(
@@ -232,7 +226,7 @@ final class AccessBuilder
         }
 
         if (array_diff($with, ['grantOption']) !== []) {
-            throw $b->error($node, 'Rights are given WITH GRANT OPTION; ADMIN and INHERIT are for roles.');
+            throw $this->tree->error($node, 'Rights are given WITH GRANT OPTION; ADMIN and INHERIT are for roles.');
         }
 
         [$privileges, $on] = $this->rights($node);
@@ -242,21 +236,20 @@ final class AccessBuilder
 
     private function revoke(Node $node): AccessStatement
     {
-        $b = $this->builder;
-        $from = $this->grantees($b->first($node, 'grantees'));
+        $from = $this->grantees($this->tree->first($node, 'grantees'));
         $option = $node->get('optionOnly');
         $admin = $option instanceof Token && stripos($option->value, 'admin') !== false;
 
-        if (($roles = $b->first($node, 'roles', false)) !== null) {
+        if (($roles = $this->tree->first($node, 'roles', false)) !== null) {
             if ($node->get('cascade') !== null || $node->get('ifGranted') !== null || ($option !== null && !$admin)) {
-                throw $b->error($node, 'A role is taken back plainly, or its ADMIN OPTION FOR.');
+                throw $this->tree->error($node, 'A role is taken back plainly, or its ADMIN OPTION FOR.');
             }
 
             return new RevokeRole($this->roles($roles), $this->members($from, $node), $admin);
         }
 
         if ($admin) {
-            throw $b->error($node, 'ADMIN OPTION is for roles; rights have GRANT OPTION.');
+            throw $this->tree->error($node, 'ADMIN OPTION is for roles; rights have GRANT OPTION.');
         }
 
         [$privileges, $on] = $this->rights($node);
@@ -267,8 +260,7 @@ final class AccessBuilder
     /** @return array{non-empty-list<Privilege>, Table|View|non-empty-list<AbstractType>|TablesOf} */
     private function rights(Node $node): array
     {
-        $b = $this->builder;
-        $list = $b->first($node, 'privileges');
+        $list = $this->tree->first($node, 'privileges');
         $on = $this->target($node);
 
         if ($list->get('all') !== null) {
@@ -278,14 +270,14 @@ final class AccessBuilder
         $privileges = [];
         $columns = null;
 
-        foreach ($b->all($list, 'privilege') as $privilege) {
-            $privileges[] = Privilege::from(strtoupper(trim($b->token($privilege, 'right')->value)));
-            $names = ($names = $b->first($privilege, 'nameList', false)) === null
+        foreach ($this->tree->all($list, 'privilege') as $privilege) {
+            $privileges[] = Privilege::from(strtoupper(trim($this->tree->token($privilege, 'right')->value)));
+            $names = ($names = $this->tree->first($privilege, 'nameList', false)) === null
                 ? null
-                : array_map(fn (Token $t): string => $b->unquote($t->value), $b->tokens($names, 'name'));
+                : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($names, 'name'));
 
             if ($columns !== null && $names !== $columns || ($columns === null && $privileges !== [$privileges[0]] && $names !== null)) {
-                throw $b->error($privilege, 'Rights on columns name the same columns for every right in one statement.');
+                throw $this->tree->error($privilege, 'Rights on columns name the same columns for every right in one statement.');
             }
 
             $columns ??= $names;
@@ -296,7 +288,7 @@ final class AccessBuilder
         }
 
         if (!$on instanceof Table) {
-            throw $b->error($node, 'Rights on columns are given on a table.');
+            throw $this->tree->error($node, 'Rights on columns are given on a table.');
         }
 
         return [$this->nonEmpty($privileges, $list), $this->nonEmpty(array_map(
@@ -307,41 +299,38 @@ final class AccessBuilder
 
     private function target(Node $node): Table|View|TablesOf
     {
-        $b = $this->builder;
-
-        if (($existing = $b->first($node, 'existing', false)) !== null) {
+        if (($existing = $this->tree->first($node, 'existing', false)) !== null) {
             return TablesOf::existing($this->name($existing));
         }
 
-        if (($always = $b->first($node, 'always', false)) !== null) {
-            $creators = ($list = $b->first($always, 'creators', false)) === null ? [] : $this->grantees($list);
+        if (($always = $this->tree->first($node, 'always', false)) !== null) {
+            $creators = ($list = $this->tree->first($always, 'creators', false)) === null ? [] : $this->grantees($list);
 
             return TablesOf::always($this->name($always), ...$creators);
         }
 
-        $target = $b->first($node, 'ddlTarget');
+        $target = $this->tree->first($node, 'ddlTarget');
         $first = $target->children[0];
 
         if ($first instanceof Token && $first->name === 'object') {
-            $object = $b->object($first);
+            $object = $this->tree->object($first);
 
-            return $object instanceof Table || $object instanceof View ? $object : throw $b->error($target, 'Rights are on a table or a view.');
+            return $object instanceof Table || $object instanceof View ? $object : throw $this->tree->error($target, 'Rights are on a table or a view.');
         }
 
-        $names = array_map(fn (Token $t): string => $b->unquote($t->value), $b->tokens($target, 'name'));
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($target, 'name'));
 
         return count($names) === 2 ? new Table($names[1], $names[0]) : new Table($names[0]);
     }
 
     private function changeOwner(Node $node): ChangeOwner
     {
-        $b = $this->builder;
-        $kind = strtolower((string) preg_replace('/\s+/', ' ', trim($b->token($node, 'kind')->value)));
-        $target = $b->first($node, 'ddlTarget');
-        $owner = $this->account($b->first($node, 'account'), false);
+        $kind = strtolower((string) preg_replace('/\s+/', ' ', trim($this->tree->token($node, 'kind')->value)));
+        $target = $this->tree->first($node, 'ddlTarget');
+        $owner = $this->account($this->tree->first($node, 'account'), false);
         $first = $target->children[0];
-        $object = $first instanceof Token && $first->name === 'object' ? $b->object($first) : null;
-        $names = array_map(fn (Token $t): string => $b->unquote($t->value), $b->tokens($target, 'name'));
+        $object = $first instanceof Token && $first->name === 'object' ? $this->tree->object($first) : null;
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($target, 'name'));
         [$name, $schema] = count($names) === 2 ? [$names[1], $names[0]] : [$names[0] ?? '', null];
 
         $what = match ($kind) {
@@ -361,19 +350,18 @@ final class AccessBuilder
 
         return match (true) {
             $grantee instanceof User, $grantee instanceof Role => $grantee,
-            default => throw $this->builder->error($node, 'PUBLIC is everyone, not a user or a role.'),
+            default => throw $this->tree->error($node, 'PUBLIC is everyone, not a user or a role.'),
         };
     }
 
     private function grantee(Node $node): Grantee
     {
-        $b = $this->builder;
         $first = $node->children[0];
 
         if ($first instanceof Token && $first->name === 'object') {
-            $object = $b->object($first);
+            $object = $this->tree->object($first);
 
-            return $object instanceof Grantee ? $object : throw $b->error($node, 'A user or a role is expected here.');
+            return $object instanceof Grantee ? $object : throw $this->tree->error($node, 'A user or a role is expected here.');
         }
 
         if ($first instanceof Token && $first->name === 'public') {
@@ -381,13 +369,13 @@ final class AccessBuilder
         }
 
         $parts = array_values(array_filter($node->children, static fn ($c): bool => !($c instanceof Token && $c->value === '@')));
-        $name = $parts[0] instanceof Node ? $this->text($parts[0]) : $b->unquote($parts[0]->value);
-        $hostNode = $b->first($node, 'host', false);
+        $name = $parts[0] instanceof Node ? $this->text($parts[0]) : $this->tree->unquote($parts[0]->value);
+        $hostNode = $this->tree->first($node, 'host', false);
         $host = null;
 
         if ($hostNode !== null) {
             $hostPart = $hostNode->children[0];
-            $host = $hostPart instanceof Node ? $this->text($hostPart) : $b->unquote($hostPart->value);
+            $host = $hostPart instanceof Node ? $this->text($hostPart) : $this->tree->unquote($hostPart->value);
         }
 
         // Which it is matters only for CREATE / DROP; elsewhere a name is a name.
@@ -397,13 +385,13 @@ final class AccessBuilder
     /** @return non-empty-list<Grantee> */
     private function grantees(Node $list): array
     {
-        return $this->nonEmpty(array_map(fn (Node $n): Grantee => $this->grantee($n), $this->builder->all($list, 'account')), $list);
+        return $this->nonEmpty(array_map(fn (Node $n): Grantee => $this->grantee($n), $this->tree->all($list, 'account')), $list);
     }
 
     /** @return non-empty-list<Role> */
     private function roles(Node $list): array
     {
-        return $this->nonEmpty(array_map(fn (Node $a): Role => (fn (User|Role $r): Role => $r instanceof Role ? $r : new Role($r->name, $r->host))($this->account($a, false)), $this->builder->all($list, 'account')), $list);
+        return $this->nonEmpty(array_map(fn (Node $a): Role => (fn (User|Role $r): Role => $r instanceof Role ? $r : new Role($r->name, $r->host))($this->account($a, false)), $this->tree->all($list, 'account')), $list);
     }
 
     /**
@@ -413,26 +401,26 @@ final class AccessBuilder
     private function members(array $grantees, Node $at): array
     {
         return $this->nonEmpty(array_map(
-            fn (Grantee $g): User|Role => $g instanceof User || $g instanceof Role ? $g : throw $this->builder->error($at, 'A role is given to users and roles, not to PUBLIC.'),
+            fn (Grantee $g): User|Role => $g instanceof User || $g instanceof Role ? $g : throw $this->tree->error($at, 'A role is given to users and roles, not to PUBLIC.'),
             $grantees,
         ), $at);
     }
 
     private function isUser(Node $node): bool
     {
-        return strtolower(trim($this->builder->token($node, 'kind')->value)) === 'user';
+        return strtolower(trim($this->tree->token($node, 'kind')->value)) === 'user';
     }
 
     private function name(Node $node): string
     {
-        $names = $this->builder->tokens($node, 'name');
+        $names = $this->tree->tokens($node, 'name');
 
-        return $this->builder->unquote(($names[0] ?? throw $this->builder->error($node, 'A name is expected.'))->value);
+        return $this->tree->unquote(($names[0] ?? throw $this->tree->error($node, 'A name is expected.'))->value);
     }
 
     private function text(Node $string): string
     {
-        return str_replace("''", "'", $this->builder->token($string, 'string')->groups['value'] ?? '');
+        return str_replace("''", "'", $this->tree->token($string, 'string')->groups['value'] ?? '');
     }
 
     /**
@@ -442,6 +430,6 @@ final class AccessBuilder
      */
     private function nonEmpty(array $items, Node $at): array
     {
-        return $items === [] ? throw $this->builder->error($at, 'Something is missing here.') : $items;
+        return $items === [] ? throw $this->tree->error($at, 'Something is missing here.') : $items;
     }
 }

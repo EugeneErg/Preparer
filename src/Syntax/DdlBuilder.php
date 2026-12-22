@@ -42,19 +42,17 @@ use EugeneErg\Preparer\Type\BooleanType;
  */
 final class DdlBuilder
 {
-    public function __construct(private readonly Builder $builder)
+    public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
     }
 
     public function statement(Node $node): DdlStatement
     {
-        $b = $this->builder;
-
         return match ($node->name) {
             'createTable' => $this->createTable($node),
             'alterTable' => $this->alterTable($node),
             'dropTable' => new DropTable(
-                $this->nonEmpty(array_map(fn (Node $t): Table => $this->table($t), $b->all($node, 'ddlTarget')), $node),
+                $this->nonEmpty(array_map(fn (Node $t): Table => $this->table($t), $this->tree->all($node, 'ddlTarget')), $node),
                 $node->get('ifExists') !== null,
                 $node->get('cascade') !== null,
             ),
@@ -62,15 +60,15 @@ final class DdlBuilder
             'createIndex' => $this->createIndex($node),
             'dropIndex' => new DropIndex(
                 $this->name($node),
-                $this->table($b->first($node, 'ddlTarget')),
+                $this->table($this->tree->first($node, 'ddlTarget')),
                 $node->get('ifExists') !== null,
             ),
             'createView' => $this->createView($node),
-            'dropView' => new DropView($this->view($b->first($node, 'ddlTarget'), $node->get('materialized') !== null), $node->get('ifExists') !== null, $node->get('cascade') !== null),
-            'refresh' => new RefreshMaterializedView($this->view($b->first($node, 'ddlTarget'), true)),
+            'dropView' => new DropView($this->view($this->tree->first($node, 'ddlTarget'), $node->get('materialized') !== null), $node->get('ifExists') !== null, $node->get('cascade') !== null),
+            'refresh' => new RefreshMaterializedView($this->view($this->tree->first($node, 'ddlTarget'), true)),
             'createSchema' => new CreateSchema($this->name($node), $node->get('ifNotExists') !== null),
             'dropSchema' => new DropSchema($this->name($node), $node->get('ifExists') !== null, $node->get('cascade') !== null),
-            default => throw $b->error($node, 'Unexpected ' . $node->name . '.'),
+            default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
         };
     }
 
@@ -78,34 +76,33 @@ final class DdlBuilder
 
     private function createTable(Node $node): DdlStatement
     {
-        $b = $this->builder;
-        $target = $b->first($node, 'ddlTarget');
+        $target = $this->tree->first($node, 'ddlTarget');
         $ifNotExists = $node->get('ifNotExists') !== null;
 
-        if (($as = $b->first($node, 'as', false)) !== null) {
-            return new CreateTableAs($this->table($target), $b->asQuery($b->query($b->first($as, 'query'), null)), $ifNotExists);
+        if (($as = $this->tree->first($node, 'as', false)) !== null) {
+            return new CreateTableAs($this->table($target), $this->builder->queries->asQuery($this->builder->queries->query($this->tree->first($as, 'query'), null)), $ifNotExists);
         }
 
-        $definition = $b->first($node, 'definition', false);
+        $definition = $this->tree->first($node, 'definition', false);
 
         if ($definition === null) {
             $table = $this->table($target);
 
             return $table->getColumns() === []
-                ? throw $b->error($node, 'CREATE TABLE needs its columns: (…), AS SELECT …, or a table object with them.')
+                ? throw $this->tree->error($node, 'CREATE TABLE needs its columns: (…), AS SELECT …, or a table object with them.')
                 : new CreateTable($table, $ifNotExists);
         }
 
         [$name, $schema] = $this->tableName($target);
 
         if ($this->isObject($target) && $this->table($target)->getColumns() !== []) {
-            throw $b->error($node, 'The table object has its columns already: write CREATE TABLE {$table} alone.');
+            throw $this->tree->error($node, 'The table object has its columns already: write CREATE TABLE {$table} alone.');
         }
 
         $columns = [];
         $checks = [];
 
-        foreach ($b->all($definition, 'columnDef') as $columnNode) {
+        foreach ($this->tree->all($definition, 'columnDef') as $columnNode) {
             [$column, $check] = $this->column($columnNode, null);
             $columns[$this->name($columnNode)] = $column;
 
@@ -127,7 +124,7 @@ final class DdlBuilder
             $table->check($this->condition($check, $table));
         }
 
-        foreach ($b->all($definition, 'tableConstraint') as $constraint) {
+        foreach ($this->tree->all($definition, 'tableConstraint') as $constraint) {
             $this->addTo($table, $this->constraint($constraint, $table));
         }
 
@@ -136,10 +133,9 @@ final class DdlBuilder
 
     private function alterTable(Node $node): DdlStatement
     {
-        $b = $this->builder;
-        $table = $this->table($b->first($node, 'ddlTarget'));
+        $table = $this->table($this->tree->first($node, 'ddlTarget'));
 
-        if (($rename = $b->first($node, 'renameTable', false)) !== null) {
+        if (($rename = $this->tree->first($node, 'renameTable', false)) !== null) {
             return new RenameTable($table, $this->name($rename));
         }
 
@@ -147,14 +143,14 @@ final class DdlBuilder
         /** @var array<string, Column> $altered columns changed piece by piece, in one definition each */
         $altered = [];
 
-        foreach ($b->nodes($node) as $change) {
+        foreach ($this->tree->nodes($node) as $change) {
             match ($change->name) {
                 'addColumn' => $this->addColumn($alter, $change, $table),
                 'dropColumn' => $alter->dropColumn($this->name($change)),
                 'renameColumn' => $alter->renameColumn(...$this->names($change)),
-                'modifyColumn' => $alter->alterColumn($this->name($b->first($change, 'columnDef')), $this->column($b->first($change, 'columnDef'), $table)[0]),
+                'modifyColumn' => $alter->alterColumn($this->name($this->tree->first($change, 'columnDef')), $this->column($this->tree->first($change, 'columnDef'), $table)[0]),
                 'alterColumn' => $altered[$this->name($change)] = $this->alterColumn($change, $table, $altered[$this->name($change)] ?? null),
-                'addConstraint' => $alter->addConstraint($this->constraint($b->first($change, 'tableConstraint'), $table)),
+                'addConstraint' => $alter->addConstraint($this->constraint($this->tree->first($change, 'tableConstraint'), $table)),
                 'dropConstraint' => $alter->dropConstraint($this->name($change)),
                 default => null,
             };
@@ -169,7 +165,7 @@ final class DdlBuilder
 
     private function addColumn(AlterTable $alter, Node $change, Table $table): void
     {
-        $definition = $this->builder->first($change, 'columnDef');
+        $definition = $this->tree->first($change, 'columnDef');
         [$column, $check] = $this->column($definition, $table);
         $alter->addColumn($this->name($definition), $column);
 
@@ -185,24 +181,23 @@ final class DdlBuilder
      */
     private function alterColumn(Node $change, Table $table, ?Column $current): Column
     {
-        $b = $this->builder;
         $name = $this->name($change);
-        $current ??= $table->getColumns()[$name] ?? throw $b->error($change, sprintf(
+        $current ??= $table->getColumns()[$name] ?? throw $this->tree->error($change, sprintf(
             'ALTER COLUMN %s changes one thing and keeps the rest, which is known only from the table\'s schema: '
                 . 'write ALTER TABLE {$table} with the table object, or MODIFY COLUMN %1$s with the whole definition.',
             $name,
         ));
 
-        if (($type = $b->first($change, 'setType', false)) !== null) {
+        if (($type = $this->tree->first($change, 'setType', false)) !== null) {
             if (!preg_match('/^\s*set\b/i', $type->text)) {
-                $b->canonical($type, 'ALTER COLUMN x SET DATA TYPE t');
+                $this->tree->canonical($type, 'ALTER COLUMN x SET DATA TYPE t');
             }
 
-            return $current->withType($this->type($b->first($type, 'type')));
+            return $current->withType($this->type($this->tree->first($type, 'type')));
         }
 
-        if (($default = $b->first($change, 'setDefault', false)) !== null) {
-            return $current->default(AbstractType::of($b->expr($b->nodes($default)[0], new Scope())));
+        if (($default = $this->tree->first($change, 'setDefault', false)) !== null) {
+            return $current->default(AbstractType::of($this->builder->expressions->expr($this->tree->nodes($default)[0], new Scope())));
         }
 
         return match (true) {
@@ -215,14 +210,13 @@ final class DdlBuilder
     /** @return array{Column<AbstractType>, ?Node} the column, and its CHECK for the table */
     private function column(Node $node, ?Table $table): array
     {
-        $b = $this->builder;
-        $column = Column::of($this->type($b->first($node, 'type')));
+        $column = Column::of($this->type($this->tree->first($node, 'type')));
         $check = null;
         $said = array_filter($node->children, static fn ($c): bool => $c instanceof Token && in_array($c->name, ['notNull', 'nullable', 'primaryKey', 'identity', 'always'], true));
 
         if ($said === []) {
             // SQL lets NULL in unless told otherwise, our columns are required unless told otherwise: say which.
-            throw $b->error($node, sprintf('Write NULL or NOT NULL for "%s".', $this->name($node)));
+            throw $this->tree->error($node, sprintf('Write NULL or NOT NULL for "%s".', $this->name($node)));
         }
 
         foreach ($node->children as $option) {
@@ -233,21 +227,21 @@ final class DdlBuilder
                     'identity' => $this->identity($option, $column),
                     'primaryKey' => $column->primaryKey(),
                     'unique' => $column->unique(),
-                    'always' => throw $b->error($option, 'GENERATED ALWAYS forbids giving the value: ours is BY DEFAULT (AUTO_INCREMENT in MySQL).'),
+                    'always' => throw $this->tree->error($option, 'GENERATED ALWAYS forbids giving the value: ours is BY DEFAULT (AUTO_INCREMENT in MySQL).'),
                     default => $column,
                 };
                 continue;
             }
 
             $column = match ($option->name) {
-                'default' => $column->default(AbstractType::of($b->expr($b->nodes($option)[0], new Scope()))),
+                'default' => $column->default(AbstractType::of($this->builder->expressions->expr($this->tree->nodes($option)[0], new Scope()))),
                 'references' => $this->references($column, $option),
                 'generated' => $this->generated($column, $option),
                 default => $column,
             };
 
             if ($option->name === 'check') {
-                $check = $b->nodes($option)[0];
+                $check = $this->tree->nodes($option)[0];
             }
         }
 
@@ -260,10 +254,9 @@ final class DdlBuilder
      */
     private function references(Column $column, Node $node): Column
     {
-        $b = $this->builder;
-        $target = $this->table($b->first($node, 'ddlTarget'));
-        $names = array_map(fn (Token $t): string => $b->unquote($t->value), $b->tokens($node, 'name'));
-        $referenced = $names[0] ?? throw $b->error($node, 'REFERENCES needs the column: REFERENCES users (id).');
+        $target = $this->table($this->tree->first($node, 'ddlTarget'));
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name'));
+        $referenced = $names[0] ?? throw $this->tree->error($node, 'REFERENCES needs the column: REFERENCES users (id).');
         [$onDelete, $onUpdate] = $this->actions($node);
 
         return $column->references($this->field($target, $referenced), $onDelete, $onUpdate);
@@ -271,17 +264,16 @@ final class DdlBuilder
 
     private function constraint(Node $node, Table $table): Constraint
     {
-        $b = $this->builder;
-        $name = ($named = $b->first($node, 'constraintName', false)) === null ? null : $this->name($named);
-        $body = $b->nodes($node)[count($b->nodes($node)) - 1];
-        $columns = fn (Node $n): array => array_map(fn (Token $t): string => $b->unquote($t->value), $b->tokens($n, 'name'));
-        $lists = $b->all($body, 'nameList');
+        $name = ($named = $this->tree->first($node, 'constraintName', false)) === null ? null : $this->name($named);
+        $body = $this->tree->nodes($node)[count($this->tree->nodes($node)) - 1];
+        $columns = fn (Node $n): array => array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($n, 'name'));
+        $lists = $this->tree->all($body, 'nameList');
 
         return match ($body->name) {
             'primaryKey' => Constraint::primaryKey($columns($lists[0]), $name),
             'unique' => Constraint::unique($columns($lists[0]), $name),
-            'foreignKey' => (function () use ($b, $body, $lists, $columns, $name): Constraint {
-                $target = $this->table($b->first($body, 'ddlTarget'));
+            'foreignKey' => (function () use ($body, $lists, $columns, $name): Constraint {
+                $target = $this->table($this->tree->first($body, 'ddlTarget'));
                 [$onDelete, $onUpdate] = $this->actions($body);
 
                 return Constraint::foreignKey(
@@ -292,7 +284,7 @@ final class DdlBuilder
                     $name,
                 );
             })(),
-            default => Constraint::check($this->condition($b->nodes($body)[0], $table), $name),
+            default => Constraint::check($this->condition($this->tree->nodes($body)[0], $table), $name),
         };
     }
 
@@ -306,9 +298,9 @@ final class DdlBuilder
     {
         $actions = ['delete' => ReferenceAction::NoAction, 'update' => ReferenceAction::NoAction];
 
-        foreach ($this->builder->all($node, 'refAction') as $action) {
-            $event = strtolower($this->builder->token($action, 'event')->value);
-            $what = strtoupper((string) preg_replace('/\s+/', ' ', trim($this->builder->token($action, 'action')->value)));
+        foreach ($this->tree->all($node, 'refAction') as $action) {
+            $event = strtolower($this->tree->token($action, 'event')->value);
+            $what = strtoupper((string) preg_replace('/\s+/', ' ', trim($this->tree->token($action, 'action')->value)));
             $actions[trim($event)] = ReferenceAction::from($what);
         }
 
@@ -317,50 +309,48 @@ final class DdlBuilder
 
     private function createIndex(Node $node): CreateIndex
     {
-        $b = $this->builder;
-        $table = $this->table($b->first($node, 'ddlTarget'));
+        $table = $this->table($this->tree->first($node, 'ddlTarget'));
         $scope = new Scope(new SelectQuery());
         $scope->add($table, $table->getName());
         $parts = [];
 
-        foreach ($b->nodes($node) as $part) {
+        foreach ($this->tree->nodes($node) as $part) {
             if ($part->name !== 'indexPart') {
                 continue;
             }
 
-            $value = $b->expr($b->nodes($part)[0], $scope);
+            $value = $this->builder->expressions->expr($this->tree->nodes($part)[0], $scope);
             $direction = $part->get('direction');
             $descending = $direction instanceof Token && strtolower($direction->value) === 'desc';
-            $nulls = $b->nulls($part);
+            $nulls = $this->builder->queries->nulls($part);
             $parts[] = $descending || $nulls !== null ? new Order($value, $descending, $nulls) : AbstractType::of($value);
         }
 
-        $where = $b->first($node, 'indexWhere', false);
+        $where = $this->tree->first($node, 'indexWhere', false);
         $vector = count($parts) === 1 && $parts[0] instanceof AbstractType && $parts[0]->expression instanceof \EugeneErg\Preparer\Expression\Function\TextVector
             ? $parts[0]->expression
             : null;
 
         // USING gin (to_tsvector('simple', column)): the full-text index (docs/search.md); GIN is otherwise PostgreSQL's alone
         if (($node->get('gin') !== null) !== ($vector !== null)) {
-            throw $b->error($node, "A full-text index: CREATE INDEX name ON table USING gin (to_tsvector('simple', column)) (docs/search.md).");
+            throw $this->tree->error($node, "A full-text index: CREATE INDEX name ON table USING gin (to_tsvector('simple', column)) (docs/search.md).");
         }
 
         return new CreateIndex(
             $this->name($node),
             $table,
-            $parts !== [] ? $parts : throw $b->error($node, 'An index needs a column or an expression.'),
+            $parts !== [] ? $parts : throw $this->tree->error($node, 'An index needs a column or an expression.'),
             $node->get('unique') !== null,
             $node->get('ifNotExists') !== null,
-            $where === null ? null : new BooleanType($b->expr($b->nodes($where)[0], $scope)),
+            $where === null ? null : new BooleanType($this->builder->expressions->expr($this->tree->nodes($where)[0], $scope)),
             $vector === null ? false : ($vector->language === 'simple' ? true : $vector->language),
         );
     }
 
     private function createView(Node $node): CreateView
     {
-        $b = $this->builder;
-        $target = $b->first($node, 'ddlTarget');
-        $query = $b->asQuery($b->query($b->first($node, 'query'), null));
+        $target = $this->tree->first($node, 'ddlTarget');
+        $query = $this->builder->queries->asQuery($this->builder->queries->query($this->tree->first($node, 'query'), null));
 
         [$name, $schema] = $this->tableName($target);
 
@@ -371,14 +361,13 @@ final class DdlBuilder
 
     private function type(Node $node): ColumnType
     {
-        $b = $this->builder;
-        $written = trim($b->token($node, 'typeName')->value);
+        $written = trim($this->tree->token($node, 'typeName')->value);
         $name = strtolower((string) preg_replace('/\s+/', ' ', $written));
-        $sizes = array_map(static fn (Token $t): int => (int) $t->value, $b->tokens($node, 'size'));
-        $size = fn (string $what): int => $sizes[0] ?? throw $b->error($node, sprintf('%s needs its %s: %s(…).', strtoupper($name), $what, $name));
+        $sizes = array_map(static fn (Token $t): int => (int) $t->value, $this->tree->tokens($node, 'size'));
+        $size = fn (string $what): int => $sizes[0] ?? throw $this->tree->error($node, sprintf('%s needs its %s: %s(…).', strtoupper($name), $what, $name));
 
         $unsigned = $node->get('unsigned') !== null;
-        $values = array_map(static fn (Token $t): string => str_replace("''", "'", substr($t->value, 1, -1)), $b->tokens($node, 'value'));
+        $values = array_map(static fn (Token $t): string => str_replace("''", "'", substr($t->value, 1, -1)), $this->tree->tokens($node, 'value'));
         $collationToken = $node->get('collation');
         $collation = $collationToken instanceof Token ? strtolower($collationToken->value) : '';
 
@@ -391,7 +380,7 @@ final class DdlBuilder
             'mediumblob' => 'varbinary(16777215)'][$name] ?? null;
 
         if ($one !== null) {
-            $b->canonical($node, $one);
+            $this->tree->canonical($node, $one);
         }
 
         // a name both databases use means what PostgreSQL means by it (text: no limit, timestamp: no zone, json: as written)
@@ -404,7 +393,7 @@ final class DdlBuilder
             'decimal', 'numeric' => ColumnType::decimal($size('precision'), $sizes[1] ?? 0),
             'real', 'float4' => ColumnType::real(),
             'double precision', 'double', 'float8' => ColumnType::double(),
-            'float' => throw $b->error($node, 'FLOAT is single precision in MySQL and double in PostgreSQL: write REAL or DOUBLE PRECISION.'),
+            'float' => throw $this->tree->error($node, 'FLOAT is single precision in MySQL and double in PostgreSQL: write REAL or DOUBLE PRECISION.'),
             'varchar', 'character varying' => ColumnType::varchar($size('length')),
             'char', 'character' => ColumnType::char($size('length')),
             'text', 'longtext' => ColumnType::text(),
@@ -421,9 +410,9 @@ final class DdlBuilder
             'year' => ColumnType::year(),
             'interval year to month' => ColumnType::months(),
             'interval' => ColumnType::interval(), // PostgreSQL's: months and time (the standard has no such type)
-            'interval day to second' => ($sizes[0] ?? 6) === 6 ? ColumnType::duration() : throw $b->error($node, 'A duration keeps microseconds: interval day to second, or (6).'),
-            'enum' => ColumnType::enum($values !== [] ? $values : throw $b->error($node, "ENUM needs its values: ENUM('a', 'b').")),
-            'set' => ColumnType::set($values !== [] ? $values : throw $b->error($node, "SET needs its values: SET('a', 'b') (docs/set.md).")),
+            'interval day to second' => ($sizes[0] ?? 6) === 6 ? ColumnType::duration() : throw $this->tree->error($node, 'A duration keeps microseconds: interval day to second, or (6).'),
+            'enum' => ColumnType::enum($values !== [] ? $values : throw $this->tree->error($node, "ENUM needs its values: ENUM('a', 'b').")),
+            'set' => ColumnType::set($values !== [] ? $values : throw $this->tree->error($node, "SET needs its values: SET('a', 'b') (docs/set.md).")),
             'jsonb' => ColumnType::json(),
             'json' => ColumnType::json(true),
             'uuid' => ColumnType::uuid(),
@@ -464,7 +453,7 @@ final class DdlBuilder
             'line' => ColumnType::line(),
             'box' => ColumnType::box(),
             // geometry(Point, 4326), PostGIS's spelling
-            'geometry' => self::geometry($b, $node, $sizes[0] ?? null),
+            'geometry' => $this->geometry($node, $sizes[0] ?? null),
             // not a type we know: as written, the dialect's own (ColumnType::raw)
             default => ColumnType::raw($written . ($sizes === [] ? '' : '(' . implode(', ', $sizes) . ')'), SqlType::Unknown),
         };
@@ -479,7 +468,7 @@ final class DdlBuilder
 
         // T ARRAY[n] ARRAY of the standard, inner first; T[] is how PostgreSQL writes one (its own text keeps it)
         if ($node->get('brackets') !== null) {
-            $b->canonical($node, $name . ' ARRAY');
+            $this->tree->canonical($node, $name . ' ARRAY');
         }
 
         $arrays = array_values(array_filter($node->children, static fn ($c): bool => $c instanceof Node && $c->name === 'arrayOf'));
@@ -492,7 +481,7 @@ final class DdlBuilder
 
             return $node->get('brackets') !== null && $arrays === [] ? ColumnType::array($type) : $type;
         } catch (\InvalidArgumentException $e) {
-            throw $b->error($node, $e->getMessage());
+            throw $this->tree->error($node, $e->getMessage());
         }
     }
 
@@ -503,7 +492,7 @@ final class DdlBuilder
     private function identity(Token $option, Column $column): Column
     {
         if (preg_match('/^\s*auto_increment\b/i', $option->value) === 1) {
-            $this->builder->canonical($option, 'GENERATED BY DEFAULT AS IDENTITY');
+            $this->tree->canonical($option, 'GENERATED BY DEFAULT AS IDENTITY');
         }
 
         return $column->identity();
@@ -511,14 +500,12 @@ final class DdlBuilder
 
     private function truncate(Node $node): TruncateTable
     {
-        $b = $this->builder;
-
         if (preg_match('/^\s*truncate\s+table\b/i', $node->text) !== 1) {
-            $b->canonical($node, 'TRUNCATE TABLE …');
+            $this->tree->canonical($node, 'TRUNCATE TABLE …');
         }
 
         return new TruncateTable(
-            $this->table($b->first($node, 'ddlTarget')),
+            $this->table($this->tree->first($node, 'ddlTarget')),
             // ours: restarted, the same in both databases; CONTINUE IDENTITY keeps the counter (PostgreSQL)
             !(($identity = $node->get('identity')) instanceof Token && str_starts_with(strtolower($identity->value), 'continue')),
             $node->get('cascade') !== null,
@@ -527,13 +514,12 @@ final class DdlBuilder
 
     private function table(Node $target): Table
     {
-        $b = $this->builder;
         $first = $target->children[0];
 
         if ($first instanceof Token && $first->name === 'object') {
-            $object = $b->object($first);
+            $object = $this->tree->object($first);
 
-            return $object instanceof Table ? $object : throw $b->error($target, 'A table is expected here.');
+            return $object instanceof Table ? $object : throw $this->tree->error($target, 'A table is expected here.');
         }
 
         [$name, $schema] = $this->tableName($target);
@@ -543,13 +529,12 @@ final class DdlBuilder
 
     private function view(Node $target, bool $materialized): View
     {
-        $b = $this->builder;
         $first = $target->children[0];
 
         if ($first instanceof Token && $first->name === 'object') {
-            $object = $b->object($first);
+            $object = $this->tree->object($first);
 
-            return $object instanceof View ? $object : throw $b->error($target, 'A view is expected here.');
+            return $object instanceof View ? $object : throw $this->tree->error($target, 'A view is expected here.');
         }
 
         [$name, $schema] = $this->tableName($target);
@@ -560,18 +545,17 @@ final class DdlBuilder
     /** @return array{string, ?string} name, schema */
     private function tableName(Node $target): array
     {
-        $b = $this->builder;
         $first = $target->children[0];
 
         if ($first instanceof Token && $first->name === 'object') {
-            $object = $b->object($first);
+            $object = $this->tree->object($first);
 
             return $object instanceof Table || $object instanceof View
                 ? [$object->getName(), $object->getSchema()]
-                : throw $b->error($target, 'A table or a view is expected here.');
+                : throw $this->tree->error($target, 'A table or a view is expected here.');
         }
 
-        $names = array_map(fn (Token $t): string => $b->unquote($t->value), $b->tokens($target, 'name'));
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($target, 'name'));
 
         return count($names) === 2 ? [$names[1], $names[0]] : [$names[0], null];
     }
@@ -585,17 +569,17 @@ final class DdlBuilder
 
     private function name(Node $node): string
     {
-        $names = $this->builder->tokens($node, 'name');
+        $names = $this->tree->tokens($node, 'name');
 
-        return $this->builder->unquote(($names[0] ?? throw $this->builder->error($node, 'A name is expected.'))->value);
+        return $this->tree->unquote(($names[0] ?? throw $this->tree->error($node, 'A name is expected.'))->value);
     }
 
     /** @return array{string, string} */
     private function names(Node $node): array
     {
-        $names = $this->builder->tokens($node, 'name');
+        $names = $this->tree->tokens($node, 'name');
 
-        return [$this->builder->unquote($names[0]->value), $this->builder->unquote(($names[1] ?? $names[0])->value)];
+        return [$this->tree->unquote($names[0]->value), $this->tree->unquote(($names[1] ?? $names[0])->value)];
     }
 
     private function field(Table $table, string $column): AbstractType
@@ -612,7 +596,7 @@ final class DdlBuilder
      */
     private function nonEmpty(array $items, Node $at): array
     {
-        return $items === [] ? throw $this->builder->error($at, 'Something is missing here.') : $items;
+        return $items === [] ? throw $this->tree->error($at, 'Something is missing here.') : $items;
     }
 
     /** A condition over the table's columns, bare or by the table's name. */
@@ -621,7 +605,7 @@ final class DdlBuilder
         $scope = new Scope(new SelectQuery());
         $scope->add($table, $table->getName());
 
-        return new BooleanType($this->builder->expr($expression, $scope));
+        return new BooleanType($this->builder->expressions->expr($expression, $scope));
     }
 
     /**
@@ -632,23 +616,22 @@ final class DdlBuilder
      */
     private function generated(Column $column, Node $node): Column
     {
-        $b = $this->builder;
         $kept = $node->get('kept');
 
         if (!$kept instanceof Token) {
-            throw $b->error($node, 'Write GENERATED ALWAYS AS (…) STORED — kept in the row, or VIRTUAL — computed when read.');
+            throw $this->tree->error($node, 'Write GENERATED ALWAYS AS (…) STORED — kept in the row, or VIRTUAL — computed when read.');
         }
 
-        return $column->generated(function (Table $table) use ($b, $node): AbstractType {
+        return $column->generated(function (Table $table) use ($node): AbstractType {
             $scope = new Scope(new SelectQuery());
             $scope->add($table, $table->getName());
 
-            return AbstractType::of($b->expr($b->nodes($node)[0], $scope));
+            return AbstractType::of($this->builder->expressions->expr($this->tree->nodes($node)[0], $scope));
         }, strcasecmp(trim($kept->value), 'stored') === 0);
     }
 
     /** geometry(PointZ, 4326): the figure, what its points hold (Z, M, ZM), the SRID. */
-    private static function geometry(Builder $b, Node $node, ?int $srid): ColumnType
+    private function geometry(Node $node, ?int $srid): ColumnType
     {
         $written = $node->get('shape');
 
@@ -664,7 +647,7 @@ final class DdlBuilder
         $shape = $types[array_search(strtolower($name), array_map('strtolower', $types), true) ?: 0] ?? null;
 
         if ($shape === null && !$any) {
-            throw $b->error($node, sprintf('No figure "%s": one of %s.', trim($written->value), implode(', ', $types)));
+            throw $this->tree->error($node, sprintf('No figure "%s": one of %s.', trim($written->value), implode(', ', $types)));
         }
 
         // geometry(Geometry) is PostGIS's geometry: of any dimension

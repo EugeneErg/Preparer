@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Syntax;
+
+use EugeneErg\PegParser\Nodes\Node;
+use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Exists;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\AllOf;
+use EugeneErg\Preparer\Expression\Function\AnyOf;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\CaseWhen;
+use EugeneErg\Preparer\Expression\Function\Concat;
+use EugeneErg\Preparer\Expression\Function\Divide;
+use EugeneErg\Preparer\Expression\Function\Equals;
+use EugeneErg\Preparer\Expression\Function\Extract;
+use EugeneErg\Preparer\Expression\Function\Minus;
+use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Expression\Function\Plus;
+use EugeneErg\Preparer\Expression\Function\Times;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\InetType;
+use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\RangeType;
+
+/**
+ * A value or a condition: hands each kind to who reads it, and counts.
+ *
+ * @internal
+ */
+final class ExpressionBuilder
+{
+    public function __construct(private readonly Builder $builder, private readonly Tree $tree)
+    {
+    }
+
+    public function condition(Node $node, Scope $scope): BooleanType
+    {
+        return new BooleanType($this->expr($this->tree->nodes($node)[0], $scope));
+    }
+
+    public function expr(Node $node, Scope $scope): Expression
+    {
+        $parts = $this->tree->nodes($node);
+
+        return match ($node->name) {
+            'or' => count($parts) === 1 ? $this->expr($parts[0], $scope) : new AnyOf(...$this->builder->comparisons->each($parts, $scope)),
+            'and' => count($parts) === 1 ? $this->expr($parts[0], $scope) : new AllOf(...$this->builder->comparisons->each($parts, $scope)),
+            'not' => count($this->tree->tokens($node, 'negate')) % 2 === 1 ? new Not($this->expr($parts[0], $scope)) : $this->expr($parts[0], $scope),
+            'compare' => $this->builder->comparisons->compare($node, $scope),
+            'access' => $this->builder->json->access($node, $scope),
+            'sum', 'product' => $this->arithmetic($node, $scope),
+            'jsonValue' => $this->builder->json->jsonValue($node, $scope),
+            'jsonQuery' => $this->builder->json->jsonQuery($node, $scope),
+            'trimFrom' => $this->builder->functions->trimFrom($node, $scope),
+            'regexFunction' => $this->builder->functions->regexFunction($node, $scope),
+            'jsonExists' => $this->builder->json->jsonExists($node, $scope),
+            'jsonRefused' => throw $this->tree->error($node, match (strtolower($this->tree->token($node, 'function')->value)) {
+                'json_contains' => "JSON_CONTAINS is MySQL's: compare as JSON, x -> 'tags' = CAST('[1, 2]' AS jsonb).",
+                default => "JSON_VALUE(json, '\$.a.b' RETURNING type ERROR ON ERROR) reads a scalar, json -> 'a' -> 'b' a part of JSON.",
+            }),
+            'unary' => $this->unary($node, $parts, $scope),
+            'paren' => $this->expr($parts[0], $scope),
+            'row' => throw $this->tree->error($node, '(a, b) is compared: =, <>, <, <=, >, >=, IN. It is no value by itself.'),
+            'exists' => $this->exists($node, $scope),
+            'rowsCall' => $this->builder->calls->rowsCall($node, $scope),
+            'window' => $this->builder->calls->window($node, $scope),
+            'call' => $this->builder->calls->call($node, $scope),
+            'cast' => $this->builder->casts->cast($node, $scope),
+            'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->builder->comparisons->each($parts, $scope)),
+            'substringFrom' => new Call(Func::Substring, SqlType::String, null, ...$this->builder->comparisons->each($parts, $scope)),
+            'timestampdiff' => $this->tree->native ? $this->builder->functions->diff($node, strtolower($this->tree->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope))
+                : throw $this->tree->error($node, "Write date_diff('unit', from, to) (one spelling per operation: docs/syntax.md, C5)."),
+            'quantified' => throw $this->tree->error($node, sprintf(
+                '%s (…) is not supported: write (SELECT …).every(x < col) or .some(x = col) — there NULL means no, not unknown.',
+                strtoupper($this->tree->token($node, 'quantifier')->value),
+            )),
+            'subqueryCall' => $this->builder->names->subqueryCall($node, $scope),
+            'subqueryValue' => $this->builder->names->subqueryValue($node, $scope),
+            'default' => new \EugeneErg\Preparer\Expression\DefaultValue(),
+            'interval' => $this->builder->intervals->intervalValue($node, $scope)->expression,
+            'array' => $this->builder->arrays->arrayValue($node, $scope),
+            'arrayQuery' => $this->builder->arrays->arrayQuery($node, $scope),
+            'case' => $this->caseWhen($node, $scope),
+            'function' => $this->builder->functions->function($node, $scope),
+            'extract' => strtolower($this->tree->token($node, 'part')->value) === 'isodow'
+                ? new Call(Func::DayOfWeek, SqlType::Integer, null, $this->expr($parts[0], $scope))
+                : new Extract(DatePart::from(strtoupper($this->tree->token($node, 'part')->value)), $this->expr($parts[0], $scope)),
+            'reference' => $this->builder->names->reference($node, $scope),
+            'column' => $this->builder->names->column($node, $scope),
+            'param' => $this->tree->param($node),
+            'number' => new Literal(str_contains($node->text, '.') ? (float) trim($node->text) : (int) trim($node->text)),
+            'string' => new Literal(str_replace("''", "'", $this->tree->token($node, 'string')->groups['value'] ?? '')),
+            'constant' => match (strtolower(trim($node->text))) {
+                'true' => new Literal(true),
+                'false' => new Literal(false),
+                default => new Literal(null),
+            },
+            default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
+        };
+    }
+
+    private function caseWhen(Node $node, Scope $scope): Expression
+    {
+        $subject = $this->tree->first($node, 'subject', false);
+        $subjectValue = $subject === null ? null : $this->expr($this->tree->nodes($subject)[0], $scope);
+        $arguments = [];
+
+        foreach ($this->tree->all($node, 'when') as $when) {
+            [$condition, $then] = $this->tree->nodes($when);
+            $value = $this->expr($condition, $scope);
+            // CASE x WHEN v THEN … is CASE WHEN x = v THEN …
+            $arguments[] = $subjectValue === null ? $value : new Equals($subjectValue, $value);
+            $arguments[] = $this->expr($then, $scope);
+        }
+
+        $else = $this->tree->first($node, 'else', false);
+
+        if ($else !== null) {
+            $arguments[] = $this->expr($this->tree->nodes($else)[0], $scope);
+        }
+
+        return new CaseWhen(...$arguments);
+    }
+
+    /** @param list<Node> $parts */
+    private function unary(Node $node, array $parts, Scope $scope): Expression
+    {
+        $value = $this->expr($parts[0], $scope);
+
+        foreach (array_slice($parts, 1) as $cast) {
+            if ($cast->name === 'subscript') {
+                $value = $this->builder->arrays->array($cast, $value)->at(new NumericType($this->expr($this->tree->nodes($cast)[0], $scope)))->expression;
+                continue;
+            }
+
+            $this->tree->canonical($cast, 'CAST(x AS type)');
+            $type = CastBuilder::typeOfName($this->tree->token($cast, 'type')->value);
+            $value = $this->builder->casts->jsonCast($cast, $value, $type) ?? $this->builder->casts->pgCast($value, $type);
+        }
+
+        return $node->get('minus') !== null ? self::negate($value) : $value;
+    }
+
+    private static function negate(Expression $value): Expression
+    {
+        if ($value instanceof Literal && (is_int($value->value) || is_float($value->value))) {
+            return new Literal(-$value->value, $value->type);
+        }
+
+        if ($value instanceof Literal && is_string($value->value) && is_numeric($value->value)) {
+            return new Literal(str_starts_with($value->value, '-') ? substr($value->value, 1) : '-' . $value->value, $value->type);
+        }
+
+        return new Minus(new Literal(0), $value);
+    }
+
+    private function arithmetic(Node $node, Scope $scope): Expression
+    {
+        $result = null;
+        $op = null;
+
+        foreach ($node->children as $child) {
+            if ($child instanceof Token) {
+                $op = $child->value;
+                continue;
+            }
+
+            $interval = $this->builder->intervals->intervalOf($child);
+
+            // INTERVAL '2' DAY next to a date: a number of that unit; other intervals are values, below
+            if ($interval !== null && ($result === null || !in_array($op, ['+', '-'], true) || $interval->get('toUnit') !== null || $this->builder->intervals->intervalAmountIsFraction($interval)
+                || in_array($result->sqlType(), [SqlType::Months, SqlType::Duration, SqlType::Interval], true))) {
+                $interval = null;
+            }
+
+            if ($interval !== null) {
+                [$amount, $unit] = $this->builder->intervals->interval($interval, $scope, $op === '-');
+                $result = new Call(Func::AddInterval, SqlType::DateTime, $unit->value, $result, $amount);
+                continue;
+            }
+
+            $value = $this->expr($child, $scope);
+            if ($result !== null && $op === '||' && ($result->sqlType() === SqlType::Array || $value->sqlType() === SqlType::Array)) {
+                $result = $this->builder->arrays->array($child, $result)->concat($this->builder->arrays->array($child, $value))->expression;
+                continue;
+            }
+
+            // addresses: ip + n, n + ip, ip - n, ip - ip (docs/inet.md)
+            if ($result !== null && ($result->sqlType() === SqlType::Inet || $value->sqlType() === SqlType::Inet)) {
+                $number = static fn (Expression $e): bool => in_array($e->sqlType(), [SqlType::Integer, SqlType::Numeric], true);
+                $result = match (true) {
+                    $result->sqlType() === SqlType::Inet && $value->sqlType() === SqlType::Inet && $op === '-' => (new InetType($result))->distance(new InetType($value))->expression,
+                    $result->sqlType() === SqlType::Inet && $number($value) && $op === '+' => (new InetType($result))->plus(new NumericType($value))->expression,
+                    $result->sqlType() === SqlType::Inet && $number($value) && $op === '-' => (new InetType($result))->minus(new NumericType($value))->expression,
+                    $value->sqlType() === SqlType::Inet && $number($result) && $op === '+' => (new InetType($value))->plus(new NumericType($result))->expression,
+                    default => throw $this->tree->error($child, 'An address takes + and - of a number, and - of an address (docs/inet.md).'),
+                };
+                continue;
+            }
+
+            // multiranges: + union, * intersection, - difference with a range or a multirange (docs/ranges.md)
+            if ($result !== null && ($result->sqlType() === SqlType::MultiRange || $value->sqlType() === SqlType::MultiRange)) {
+                $result = $this->builder->functions->multirangeArithmetic($child, (string) $op, $result, $value);
+                continue;
+            }
+
+            // ranges: + union, * intersection, - difference, as PostgreSQL's (docs/ranges.md)
+            if ($result !== null && ($result->sqlType() === SqlType::Range || $value->sqlType() === SqlType::Range)) {
+                if ($result->sqlType() !== SqlType::Range || $value->sqlType() !== SqlType::Range || !in_array($op, ['+', '*', '-'], true)) {
+                    throw $this->tree->error($child, 'Ranges are joined with ranges: + union, * intersection, - difference (docs/ranges.md).');
+                }
+
+                $range = new RangeType($result);
+                try {
+                    $result = (match ($op) {
+                        '+' => $range->union(new RangeType($value)),
+                        '*' => $range->intersect(new RangeType($value)),
+                        default => $range->minus(new RangeType($value)),
+                    })->expression;
+                } catch (\InvalidArgumentException $e) {
+                    throw $this->tree->error($child, $e->getMessage());
+                }
+                continue;
+            }
+
+            $result = $result === null ? $value : $this->builder->intervals->intervalArithmetic($child, $result, (string) $op, $value) ?? match ($op) {
+                '||' => new Concat($result, $value),
+                '+' => new Plus($result, $value),
+                '-' => new Minus($result, $value),
+                '*' => new Times($result, $value),
+                default => new Divide($result, $value),
+            };
+        }
+
+        return $result ?? throw $this->tree->error($node, 'Empty expression.');
+    }
+
+    private function exists(Node $node, Scope $scope): Exists
+    {
+        $first = $node->children[0];
+
+        if ($first instanceof Token) {
+            $source = $first->name === 'name' ? $this->builder->names->sourceNamed($node, $this->tree->unquote($first->value), $scope) : $this->tree->object($first);
+            $query = $source instanceof Source ? $scope->rowsOf($source) : null;
+
+            return $query !== null ? new Exists($query) : throw $this->tree->error($node, 'EXISTS asks of a query or of a source attached by CORRELATE.');
+        }
+
+        $written = $this->tree->first($first, 'query');
+        $before = $this->builder->queries->existsSelect;
+        $this->builder->queries->existsSelect = $this->builder->queries->simple($written);
+        $this->builder->queries->namelessSelect = $this->tree->nodes($written)[0];
+
+        try {
+            $query = $this->builder->queries->query($written, $scope);
+        } finally {
+            $this->builder->queries->existsSelect = $before;
+        }
+
+        return new Exists($this->builder->queries->asQuery($query));
+    }
+}

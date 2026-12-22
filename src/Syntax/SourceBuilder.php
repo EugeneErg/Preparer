@@ -1,0 +1,153 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Syntax;
+
+use EugeneErg\PegParser\Nodes\Node;
+use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Unnest;
+use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Type\ArrayType;
+use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\MultiRangeType;
+
+/**
+ * FROM: what is read, and how one is joined to another.
+ *
+ * @internal
+ */
+final class SourceBuilder
+{
+    public function __construct(private readonly Builder $builder, private readonly Tree $tree)
+    {
+    }
+
+    /** @param callable(Source, ?BooleanType, JoinType): mixed $add */
+    public function sources(Node $node, Scope $scope, callable $add): void
+    {
+        $first = $this->tree->first($node, 'source', false);
+
+        if ($first === null) {
+            return;
+        }
+
+        $add($this->source($first, $scope), null, JoinType::Inner);
+
+        foreach ($this->tree->all($node, 'join') as $join) {
+            $this->join($join, $scope, $add);
+        }
+    }
+
+    /** @param callable(Source, ?BooleanType, JoinType): mixed $add */
+    public function join(Node $node, Scope $scope, callable $add): void
+    {
+        $type = $node->get('type');
+        $joinType = match ($type instanceof Token ? strtolower($type->value) : 'inner') {
+            'inner', 'cross' => JoinType::Inner,
+            'left' => JoinType::Left,
+            'right' => JoinType::Right,
+            'full' => JoinType::Full,
+            'correlate' => JoinType::Correlate,
+            default => throw $this->tree->error($node, 'Unknown join.'),
+        };
+        $source = $this->source($this->tree->first($node, 'source'), $scope);
+        $on = $this->tree->first($node, 'on', false);
+
+        if (($word = $node->get('correlateJoin')) instanceof Token) {
+            $this->tree->canonical($word, 'CORRELATE x ON …');
+        }
+
+        // the rows of each row: what o.count() counts and EXISTS o asks of
+        if ($joinType === JoinType::Correlate && !$source instanceof SelectQuery) {
+            $rows = (new SelectQuery())->from($source);
+            $scope->correlated($source, $rows);
+            $add($rows, $on === null ? null : $this->builder->expressions->condition($on, $scope), $joinType);
+
+            return;
+        }
+
+        // CORRELATE (FROM orders o WHERE …): o.count() is of these rows
+        if ($joinType === JoinType::Correlate && $source->getOrigin() === null && count($source->getJoins()) === 1
+            && !$source->getJoins()[0]->source instanceof SelectQuery && !Walk::aggregates($source)) {
+            $scope->correlated($source->getJoins()[0]->source, $source);
+        }
+
+        $add($source, $on === null ? null : $this->builder->expressions->condition($on, $scope), $joinType);
+    }
+
+    private function source(Node $node, Scope $scope): Source
+    {
+        $first = $node->children[0];
+        $alias = $this->tree->aliasOf($node);
+
+        if ($first instanceof Node && $first->name === 'unnest') {
+            $source = $this->unnest($first, $scope);
+            $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'unnestAlias'), 'name')->value);
+        } elseif ($first instanceof Node) {
+            $source = $this->builder->queries->query($this->tree->first($first, 'query'), $scope);
+        } elseif ($first->name === 'object') {
+            $source = $this->tree->object($first);
+
+            if (!$source instanceof Source) {
+                throw $this->tree->error($node, 'This object is not a source: a table, a query, a union or Values.');
+            }
+        } else {
+            $name = $this->tree->unquote($first->value);
+            $source = $this->builder->with->cte($name, $node) ?? new Table($name);
+            $alias ??= $name;
+        }
+
+        if (!$scope->add($source, $alias)) {
+            throw $this->tree->error($node, sprintf('Two sources named "%s" in one query: give one of them another name with AS.', $alias));
+        }
+
+        return $source;
+    }
+
+    /**
+     * UNNEST(a, b) [WITH ORDINALITY] AS u(x, y[, n]): the arrays read in this scope, before the UNNEST;
+     * without names the columns are value, value2… and ordinality; without WITH ORDINALITY, no number.
+     */
+    private function unnest(Node $node, Scope $scope): Unnest
+    {
+        $values = array_map(
+            fn (Node $e): Expression => $this->builder->expressions->expr($e, $scope),
+            array_values(array_filter($this->tree->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['columns', 'unnestAlias'], true))),
+        );
+
+        // UNNEST(m) of a multirange: its ranges (docs/ranges.md)
+        if (count($values) === 1 && $values[0]->sqlType() === SqlType::MultiRange) {
+            $arrays = [$values[0]];
+            $unnest = Unnest::ranges(new MultiRangeType($values[0]));
+        } else {
+            $arrays = array_map(fn (Expression $e): ArrayType => $this->builder->arrays->array($node, $e), $values);
+            $unnest = Unnest::of(...$arrays);
+        }
+        $columns = $node->get('columns');
+
+        if (!$columns instanceof Node) {
+            return $unnest;
+        }
+
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name'));
+        $ordinality = $node->get('ordinality') !== null;
+
+        if (count($names) !== count($arrays) + ($ordinality ? 1 : 0)) {
+            throw $this->tree->error($columns, sprintf('UNNEST of %d arrays%s names %d columns.', count($arrays), $ordinality ? ' WITH ORDINALITY' : '', count($arrays) + ($ordinality ? 1 : 0)));
+        }
+
+        try {
+            return $unnest->named($ordinality ? $names : [...$names, 'ordinality']);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($columns, $e->getMessage());
+        }
+    }
+}

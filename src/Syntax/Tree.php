@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Syntax;
+
+use EugeneErg\PegParser\Nodes\Node;
+use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Enum\TimeUnit;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Param;
+
+/**
+ * The parse tree read: its nodes and words, the values bound to :names, errors that say where.
+ *
+ * @internal
+ */
+final class Tree
+{
+    /** @var array<string, true> */
+    private array $usedBindings = [];
+
+    /**
+     * @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret> $bindings
+     * @param bool $native the text a database wrote (a view, a default): its own spellings are read too;
+     *     a program's string has one spelling per operation (docs/syntax.md, C5)
+     */
+    public function __construct(
+        private readonly string $subject,
+        private readonly array $bindings,
+        public readonly bool $native = false,
+    ) {
+    }
+
+    /**
+     * One spelling per operation (C5): the standard's, else PostgreSQL's, else ours. Another one — a database's
+     * own or a synonym — is refused with the one to write, unless the text is a database's (a view read back).
+     */
+    public function canonical(Node|Token|null $at, string $write): void
+    {
+        if (!$this->native) {
+            throw $this->error($at, 'Write ' . $write . ' (one spelling per operation: docs/syntax.md, C5).');
+        }
+    }
+
+    /** 'i' ignores case, 'c' (or nothing) does not — the same in both databases. */
+    public function caseFlag(Node $node, ?Expression $flags): string
+    {
+        if ($flags === null) {
+            return 'c';
+        }
+
+        return $flags instanceof Literal && in_array($flags->value, ['i', 'c'], true)
+            ? $flags->value
+            : throw $this->error($node, "The flags of a regular expression are 'i' (ignore case) or 'c'.");
+    }
+
+    public function unit(Node $node, Expression $text): TimeUnit
+    {
+        $unit = $text instanceof Literal && is_string($text->value) ? TimeUnit::tryFrom(strtolower($text->value)) : null;
+
+        return $unit ?? throw $this->error($node, "The unit is written as text: 'second', 'minute', 'hour', 'day', 'week', 'month', 'quarter' or 'year'.");
+    }
+
+    /** The node itself under single-child wrappers (a term of a sum or product, a unary without minus). */
+    public function unwrap(Node $node): Node
+    {
+        while (in_array($node->name, ['or', 'and', 'not', 'compare', 'access', 'sum', 'product', 'unary', 'paren'], true)
+            && count($this->nodes($node)) >= 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null
+            && ($node->name === 'unary' || count($this->nodes($node)) === 1)) {
+            $node = $this->nodes($node)[0];
+        }
+
+        return $node;
+    }
+
+    /** A :name given in the bindings, for AccessBuilder (passwords); marks it used. */
+    public function binding(string $name): mixed
+    {
+        if (!array_key_exists($name, $this->bindings)) {
+            return null;
+        }
+
+        $this->usedBindings[$name] = true;
+
+        return $this->bindings[$name];
+    }
+
+    public function param(Node $node): Expression
+    {
+        $name = $this->token($node, 'param')->groups['name'] ?? '';
+
+        if (array_key_exists($name, $this->bindings)) {
+            $this->usedBindings[$name] = true;
+
+            return new Literal($this->bindings[$name]);
+        }
+
+        return new Param($name);
+    }
+
+    public function object(Token $token): object
+    {
+        if (preg_match('/' . Registry::PATTERN . '/u', $token->value, $m) !== 1) {
+            throw $this->error($token, 'Not an object token.');
+        }
+
+        return Registry::object((int) $m[1]);
+    }
+
+    /** @return list<Node> */
+    public function nodes(Node $node): array
+    {
+        return array_values(array_filter($node->children, static fn ($c): bool => $c instanceof Node));
+    }
+
+    /** @return list<Token> */
+    public function tokens(Node $node, string $name): array
+    {
+        return array_values(array_filter($node->children, static fn ($c): bool => $c instanceof Token && $c->name === $name));
+    }
+
+    public function token(Node $node, string $name): Token
+    {
+        return $this->tokens($node, $name)[0] ?? throw $this->error($node, 'Expected ' . $name . '.');
+    }
+
+    /** @return ($required is true ? Node : Node|null) */
+    public function first(?Node $node, string $name, bool $required = true): ?Node
+    {
+        foreach ($node === null ? [] : $node->children as $child) {
+            if ($child instanceof Node && $child->name === $name) {
+                return $child;
+            }
+        }
+
+        if ($required) {
+            throw $this->error($node, 'Expected ' . $name . '.');
+        }
+
+        return null;
+    }
+
+    /** @return list<Node> */
+    public function all(?Node $node, string $name): array
+    {
+        return $node === null ? [] : array_values(array_filter(
+            $node->children,
+            static fn ($c): bool => $c instanceof Node && $c->name === $name,
+        ));
+    }
+
+    /** x.name or name as a whole select item: its column is called name, as in SQL. */
+    public function writtenName(Node $item): ?string
+    {
+        $node = $this->nodes($item)[0] ?? null;
+
+        while ($node !== null && !in_array($node->name, ['column', 'reference'], true)) {
+            if ($node->name === 'subqueryValue') {
+                return null;
+            }
+
+            $children = $this->nodes($node);
+
+            if (count($children) !== 1 || $node->children !== $children && array_filter($node->children, static fn ($c): bool => $c instanceof Token) !== []) {
+                return null; // an operator or a function: no name of its own
+            }
+
+            $node = $children[0];
+        }
+
+        if ($node === null) {
+            return null;
+        }
+
+        $names = $node->name === 'column' ? $this->tokens($node, 'name') : $this->tokens($this->nodes($node)[0] ?? $node, 'name');
+
+        return $names === [] ? null : $this->unquote($names[count($names) - 1]->value);
+    }
+
+    /** The name given with AS (or without it) to a select item. */
+    public function nameOf(Node $node): ?string
+    {
+        $names = $this->tokens($node, 'name');
+
+        return isset($names[0]) ? $this->unquote($names[0]->value) : null;
+    }
+
+    /** The alias of a source or a target: the name after it, not the table name itself. */
+    public function aliasOf(Node $node): ?string
+    {
+        $names = $this->tokens($node, 'name');
+        $first = $node->children[0];
+        $alias = $first instanceof Token && $first->name === 'name' ? ($names[1] ?? null) : ($names[0] ?? null);
+
+        return $alias === null ? null : $this->unquote($alias->value);
+    }
+
+    public function unquote(string $name): string
+    {
+        $first = $name[0] ?? '';
+
+        if ($first === '`') {
+            $this->canonical(null, '"name" for a quoted name');
+        }
+
+        return $first === '"' || $first === '`'
+            ? str_replace($first . $first, $first, substr($name, 1, -1))
+            : $name;
+    }
+
+    public function checkBindings(Node $root): void
+    {
+        $unused = array_diff(array_keys($this->bindings), array_keys($this->usedBindings));
+
+        if ($unused !== []) {
+            throw $this->error($root, 'Bindings not used in the string: ' . implode(', ', $unused) . '.');
+        }
+    }
+
+    public function error(Node|Token|null $at, string $message): SyntaxException
+    {
+        return SyntaxException::at($this->subject, $at->offset ?? 0, $message);
+    }
+}
