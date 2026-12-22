@@ -102,6 +102,31 @@ final class Attaching
         return $result;
     }
 
+    /**
+     * @param callable(Source): bool $outside
+     * @param list<Source> $own of the subqueries around: theirs, not the outside
+     */
+    private function deep(Expression $expression, callable $outside, array $own): bool
+    {
+        foreach (Walk::subqueries($expression) as $query) {
+            $inside = [...$own, ...Walk::allSources($query)];
+
+            foreach (Walk::subtreeExpressions($query) as $inner) {
+                foreach (Walk::sources($inner) as $source) {
+                    if (!in_array($source, $inside, true) && $outside($source)) {
+                        return true;
+                    }
+                }
+
+                if ($this->deep($inner, $outside, $inside)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** Decides Plain / Decorrelated / Lateral for a subquery that is not first in its parent's FROM (П3). */
     public function classify(Node $child): void
     {
@@ -116,7 +141,8 @@ final class Attaching
 
             return $node === null || (!$child->isAncestorOrSelfOf($node) && !$original->isAncestorOrSelfOf($node));
         };
-        $looksOut = fn (Expression $e): bool => array_filter(Walk::sources($e), $outside) !== [];
+        // also from inside the subqueries of its values and conditions: EXISTS (… = u.id), with u beside this one
+        $looksOut = fn (Expression $e): bool => array_filter(Walk::sources($e), $outside) !== [] || $this->deep($e, $outside, []);
 
         $conditions = [...$this->conditions($query), ...($child->within === null ? [] : Walk::conjuncts($child->within))];
         $correlated = array_values(array_filter($conditions, $looksOut));
