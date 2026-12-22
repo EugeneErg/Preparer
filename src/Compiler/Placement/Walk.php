@@ -184,6 +184,30 @@ final class Walk
         return array_merge([], ...array_map(self::conjuncts(...), $expression->arguments->toArray()));
     }
 
+    /**
+     * The queries whose aggregates the expression takes, itself or in its parts.
+     *
+     * @return list<SelectQuery>
+     */
+    public static function contexts(Expression $expression): array
+    {
+        $parts = match (true) {
+            $expression instanceof Aggregate => $expression->parts(),
+            $expression instanceof FunctionCall => $expression->arguments->toArray(),
+            $expression instanceof WindowFunction => self::windowParts($expression),
+            $expression instanceof InQuery => [$expression->value],
+            default => [],
+        };
+
+        return array_merge($expression instanceof Aggregate ? [$expression->context] : [], ...array_map(self::contexts(...), $parts));
+    }
+
+    /** Its rows are not all the matching ones: an aggregate over them is one of a query around it. */
+    public static function counted(SelectQuery $query): bool
+    {
+        return ($query->limit !== null || $query->offset !== 0 || $query->distinct) && !self::aggregates($query);
+    }
+
     /** Uses an aggregate of itself, or groups: its rows collapse. */
     public static function aggregates(SelectQuery $query): bool
     {
