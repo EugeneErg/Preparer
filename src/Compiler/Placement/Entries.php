@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Placement;
+
+use EugeneErg\Preparer\Compiler\Placement\Repeat;
+use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Recursive;
+use InvalidArgumentException;
+
+/**
+ * WITH of a statement: queries shared by their readers, and recursive ones. One for the whole statement.
+ *
+ * @internal
+ */
+final class Entries
+{
+    private int $cteCounter = 0;
+
+    /** @var array<int, array{entry: Plain\With, leader: ?Node, owner: ?Unwinding}> */
+    private array $with = [];
+
+    /** @var list<Plain\With> */
+    private array $writing = [];
+
+    /** @var array<int, Plain\With> */
+    private array $recursiveSelf = [];
+
+    private bool $isRecursive = false;
+
+    public function __construct(private readonly Aliases $aliases)
+    {
+    }
+
+    /** @param list<string> $columns */
+    public function entry(int $id, ?string $name, array $columns, ?Node $leader = null, ?Unwinding $owner = null): Plain\With
+    {
+        if (!isset($this->with[$id])) {
+            $name ??= 'w' . ++$this->cteCounter;
+
+            foreach ($this->with as ['entry' => $entry]) {
+                if ($entry->name === $name) {
+                    throw new InvalidArgumentException(sprintf('Two different queries are named "%s" in WITH.', $name));
+                }
+            }
+
+            $this->with[$id] = ['entry' => new Plain\With($name, $columns, $leader?->once), 'leader' => $leader, 'owner' => $owner];
+        }
+
+        return $this->read($this->with[$id]['entry']);
+    }
+
+    /** Read inside the body of another entry, it stands before that one. */
+    private function read(Plain\With $entry): Plain\With
+    {
+        $writing = $this->writing;
+        $current = $writing[count($writing) - 1] ?? null;
+
+        if ($current !== null && $current !== $entry) {
+            $current->reads[spl_object_id($entry)] = $entry;
+        }
+
+        return $entry;
+    }
+
+    /**
+     * A copy() with randomness has an entry of its own; while an entry is made, the step's reference to itself means
+     * that entry.
+     */
+    public function recursive(Recursive $source): Plain\With
+    {
+        $definition = $source->getDefinition();
+        $definitionId = spl_object_id($definition);
+
+        if (isset($this->recursiveSelf[$definitionId])) {
+            return $this->read($this->recursiveSelf[$definitionId]);
+        }
+
+        $separate = $source->isSeparate()
+            && (Repeat::differs($definition->query) || Repeat::differs($definition->step));
+        $columns = array_map('strval', array_keys($definition->query->getSelect()));
+        $entry = $this->entry($separate ? spl_object_id($source) : $definitionId, $separate ? null : $definition->name, $columns);
+        $this->isRecursive = true;
+
+        if ($entry->body === null) {
+            $this->writing[] = $entry;
+            $this->recursiveSelf[$definitionId] = $entry;
+
+            try {
+                $entry->distinct = $definition->distinct;
+                $entry->body = $this->part($definition->query, $columns);
+                $entry->step = $this->part($definition->step, $columns);
+            } finally {
+                unset($this->recursiveSelf[$definitionId]);
+                array_pop($this->writing);
+            }
+        }
+
+        return $entry;
+    }
+
+    /**
+     * A query apart from this one, with these columns in this order; a bare value there is typed: the column has that
+     * type in every row.
+     *
+     * @param list<string> $columns
+     */
+    private function part(SelectQuery $query, array $columns): Plain\Select
+    {
+        $child = new Unwinding($this->aliases, $this);
+        $node = $child->tree->tree($query);
+
+        return $child->queries->build($node, static function () use ($child, $node, $query, $columns): array {
+            $list = [];
+
+            foreach ($columns as $c) {
+                $value = $child->values->at($node, $query->getSelect()[$c]->expression);
+                $list[$c] = $value instanceof Plain\Constant ? new Plain\Typed($value) : $value;
+            }
+
+            return $list;
+        });
+    }
+
+    /** @return list<Plain\With> */
+    public function entries(): array
+    {
+        // Shared queries are made last: by now every value lifted out of them is known.
+        do {
+            $missing = false;
+
+            foreach ($this->with as ['entry' => $entry, 'leader' => $leader, 'owner' => $owner]) {
+                if ($entry->body === null && $leader !== null && $owner !== null) {
+                    $missing = true;
+                    $this->writing[] = $entry;
+                    $entry->body = $owner->queries->build($leader);
+                    array_pop($this->writing);
+                }
+            }
+        } while ($missing); // a body may read other shared queries
+
+        // Each entry after the ones it reads; otherwise in order of first use.
+        $ordered = [];
+
+        while (count($ordered) < count($this->with)) {
+            foreach ($this->with as ['entry' => $entry]) {
+                if (!isset($ordered[spl_object_id($entry)]) && array_diff_key($entry->reads, $ordered) === []) {
+                    $ordered[spl_object_id($entry)] = $entry;
+                    continue 2;
+                }
+            }
+
+            throw new PlacementException(PlacementError::DependencyCycle, 'Queries in WITH read each other.');
+        }
+
+        return array_values($ordered);
+    }
+
+    public function isRecursive(): bool
+    {
+        return $this->isRecursive;
+    }
+}
