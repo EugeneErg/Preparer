@@ -27,6 +27,9 @@ final class Node
 
     public int $columnCounter = 0;
 
+    /** A column of its own select list is read outside: it is joined, though nothing is lifted. */
+    public bool $read = false;
+
     /** This subquery is grouped by its correlation keys for its parent (Correlate, or a copy for an aggregate). */
     public bool $groupedForParent = false;
 

@@ -357,6 +357,34 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['1', 'Ann']], $this->rows((new SelectQuery(limit: 1))->from($users)->orderBy($users->id)->select($users->all())));
     }
 
+    #[TestDox('A computed column of a subquery is that column outside: NULL where LEFT JOIN finds no row, and through GROUP BY and DISTINCT')]
+    public function testComputedColumnsOfSubqueries(): void
+    {
+        foreach ([
+            // Cid has no orders: neither the constant nor COALESCE is counted again outside
+            'SELECT u.name, x.has, x.t FROM users u LEFT JOIN (SELECT o.user_id, 1 AS has, COALESCE(o.total, 0) AS t FROM orders o WHERE o.id IN (10, 20)) x ON x.user_id = u.id'
+                => [['Ann', '1', '5'], ['Bob', '1', '4'], ['Cid', null, null]],
+            'SELECT u.name FROM users u LEFT JOIN (SELECT o.user_id, 1 AS has FROM orders o) x ON x.user_id = u.id WHERE x.has IS NULL' => [['Cid']],
+            'SELECT x.k, x.n FROM (SELECT o.total * 2 AS k, COUNT(*) AS n FROM orders o WHERE o.id > 11 GROUP BY k) x' => [['8', '1'], ['18', '1']],
+            'SELECT x.k FROM (SELECT DISTINCT o.user_id * 2 AS k FROM orders o) x' => [['2'], ['4']],
+            'SELECT u.name, x.d FROM users u JOIN (SELECT o.user_id + 0 AS k, o.total * 2 AS d FROM orders o) x ON x.k = u.id WHERE x.d > 10' => [['Ann', '14'], ['Ann', '18']],
+            // of each row: an aggregate has its row always, the last order may be none
+            'SELECT u.name, x.s FROM users u CORRELATE (SELECT COALESCE(SUM(o.total), 0) AS s FROM orders o WHERE o.user_id = u.id) x' => [['Ann', '21'], ['Bob', '4'], ['Cid', '0']],
+            'SELECT u.name, x.d FROM users u CORRELATE (SELECT COALESCE(o.total, 0) AS d FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC LIMIT 1) x' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
+            'SELECT u.name, x.sum(x.d) AS s FROM users u CORRELATE (SELECT o.total * 2 AS d FROM orders o WHERE o.user_id = u.id) x WHERE x.some(x.d > 10)' => [['Ann', '42']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $x = (new SelectQuery())->from($orders)->select(['user_id' => $orders->getInteger('user_id'), 't' => $orders->getNumeric('total')->coalesce(0)]);
+        self::assertSame([['Cid', null]], $this->rows((new SelectQuery())->from($users)
+            ->from($x, $orders->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Left)
+            ->where($x->column('t')->isNull())
+            ->select(['name' => $users->getString('name'), 't' => $x->column('t')])));
+    }
+
     #[TestDox('(SELECT …) as a value, CORRELATE (FROM …) asked by the name inside, IS DISTINCT FROM, LIKE … ESCAPE')]
     public function testValuesOfQueries(): void
     {
