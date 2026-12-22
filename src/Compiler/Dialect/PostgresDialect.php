@@ -885,7 +885,18 @@ final class PostgresDialect implements Dialect
 
     public function stringAgg(string $value, string $separator, array $order, ?string $filter): string
     {
-        return self::filtered('STRING_AGG(CAST(' . $value . ' AS text), ' . $separator . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ')', $filter);
+        $distinct = str_starts_with($value, 'DISTINCT ') ? 'DISTINCT ' : '';
+        $plain = substr($value, strlen($distinct));
+
+        // each once, in an order: STRING_AGG would have it only of the texts, 10 before 9 — an array has it of the values
+        if ($distinct !== '' && $order !== []) {
+            return 'ARRAY_TO_STRING(' . self::filtered(
+                'ARRAY_AGG(DISTINCT ' . $plain . ' ORDER BY ' . implode(', ', $order) . ')',
+                $plain . ' IS NOT NULL' . ($filter === null ? '' : ' AND (' . $filter . ')'),
+            ) . ', ' . $separator . ')';
+        }
+
+        return self::filtered('STRING_AGG(' . $distinct . 'CAST(' . $plain . ' AS text), ' . $separator . ($order === [] ? '' : ' ORDER BY ' . implode(', ', $order)) . ')', $filter);
     }
 
     public function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string
