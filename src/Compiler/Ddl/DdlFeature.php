@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Compiler\Dialect;
+namespace EugeneErg\Preparer\Compiler\Ddl;
 
 /** What a dialect may lack in DDL. */
 enum DdlFeature: string

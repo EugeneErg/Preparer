@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Enum\Dimension;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 
@@ -121,5 +124,81 @@ final class PostgresColumns
         $name = $type->raw ?? throw new \LogicException('An enum of no type name: a column of a table names it (docs/ddl.md, Т1).');
 
         return ($type->typeSchema === null ? '' : PostgresDialect::identifier($type->typeSchema) . '.') . PostgresDialect::identifier($name);
+    }
+
+    /** The type a column is made of. */
+    public static function columnType(ColumnType $type): string
+    {
+        // a type of the database's own, read from it: made as it was
+        if (self::native($type)) {
+            return (string) $type->raw;
+        }
+
+        return match ($type->kind) {
+            TypeKind::Integer => match (true) {
+                // the nearest type that holds the range; typeCheck() keeps the rest
+                $type->bytes === 8 && $type->unsigned => 'numeric(20, 0)',
+                $type->bytes === 8 || ($type->bytes === 4 && $type->unsigned) => 'bigint',
+                $type->bytes <= 2 && !($type->bytes === 2 && $type->unsigned) => 'smallint',
+                default => 'integer',
+            },
+            TypeKind::Decimal => sprintf('numeric(%d, %d)', $type->precision, $type->scale),
+            TypeKind::Float => $type->bytes === 4 ? 'real' : 'double precision',
+            TypeKind::String => self::stringType($type),
+            TypeKind::Boolean => 'boolean',
+            TypeKind::Date => 'date',
+            TypeKind::Time => ($type->fraction === 6 ? 'time' : sprintf('time(%d)', $type->fraction)) . ($type->timeZone ? ' with time zone' : ''),
+            TypeKind::DateTime => match (true) {
+                $type->fraction === 6 => $type->timeZone ? 'timestamptz' : 'timestamp',
+                default => sprintf('timestamp(%d)', $type->fraction) . ($type->timeZone ? ' with time zone' : ''),
+            },
+            TypeKind::Json => $type->verbatim ? 'json' : 'jsonb',
+            TypeKind::Months => 'interval year to month',
+            TypeKind::Duration => 'interval day to second(6)',
+            TypeKind::Interval => 'interval',
+            // an array of arrays is jsonb: T[] can only be a matrix
+            TypeKind::Range => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.')),
+            TypeKind::MultiRange => PostgresRanges::columnType($type->element ?? throw new \LogicException('A range without ends.'), true),
+            TypeKind::Array => match (true) {
+                // a matrix: T[] of two dimensions (docs/arrays.md)
+                $type->matrix => self::columnType($type->element->element ?? throw new \LogicException('A matrix without elements.')) . '[]',
+                $type->element?->kind === TypeKind::Array => 'jsonb',
+                default => self::columnType($type->element ?? throw new \LogicException('An array without elements.')) . '[]',
+            },
+            TypeKind::Uuid => 'uuid',
+            TypeKind::Bytes => 'bytea',
+            TypeKind::Year => 'smallint',
+            TypeKind::Bits => sprintf('bit(%d)', $type->length),
+            TypeKind::Money => 'money',
+            TypeKind::Macaddr => $type->bytes === 8 ? 'macaddr8' : 'macaddr',
+            TypeKind::Inet => 'inet',
+            TypeKind::Cidr => 'cidr',
+            TypeKind::TextVector => 'tsvector',
+            TypeKind::Point, TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box, TypeKind::Circle, TypeKind::Line => $type->sqlType()->value, // point, polygon, path, lseg, box
+            // PostGIS: geometry(Point, 4326); geography only as read from a database
+            // of any dimension — geometry alone: PostGIS names no such type, a CHECK holds the rest (typeCheck)
+            TypeKind::Geometry => ($type->geography ? 'geography' : 'geometry') . ($type->dimension === Dimension::Any || $type->shape === null && $type->srid === null && $type->dimension === Dimension::XY ? ''
+                : '(' . ($type->shape ?? 'Geometry') . $type->dimension->suffix() . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
+            // its own enum (docs/ddl.md, Т1); as text and a CHECK where it cannot be one (citext) or was made so
+            TypeKind::Enum => self::nativeEnum($type) ? self::enumType($type) : ($type->caseInsensitive ? 'citext' : 'text'),
+            // an array of its own enum: PostgreSQL has no set (docs/set.md)
+            TypeKind::Set => self::enumType($type) . '[]',
+            TypeKind::Raw => (string) $type->raw,
+        };
+    }
+
+    /** citext for a case-insensitive string (the extension must be there); accents have no such type. */
+    private static function stringType(ColumnType $type): string
+    {
+        if ($type->accentInsensitive) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'A string without regard to accents: PostgreSQL has no such type.');
+        }
+
+        return match (true) {
+            $type->caseInsensitive => 'citext',
+            $type->length === null => 'text', // a limit in bytes is a CHECK
+            $type->fixed => sprintf('char(%d)', $type->length),
+            default => sprintf('varchar(%d)', $type->length),
+        };
     }
 }

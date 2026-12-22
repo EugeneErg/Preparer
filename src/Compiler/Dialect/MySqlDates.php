@@ -14,6 +14,14 @@ final class MySqlDates
     /** An interval of both: months · 10²⁰ + microseconds. */
     public const SHIFT = '100000000000000000000';
 
+    /** The bounds of an interval column, which mark it as one (the standard's YEAR(4) TO MONTH, DAY(8) TO SECOND(6)). */
+    public const MONTHS = 119999;
+
+    public const MICROSECONDS = 8639999999999999999;
+
+    /** A mixed interval's text: months, then seconds to the microsecond. */
+    public const INTERVAL_TEXT = '^-?[0-9]+ -?[0-9]+[.][0-9]{6}$';
+
     /** The months of a mixed interval's number. */
     public static function intervalMonths(string $code): string
     {
@@ -26,6 +34,12 @@ final class MySqlDates
     {
         return "CAST(CAST($code AS DECIMAL(65, 0)) - ROUND(CAST($code AS DECIMAL(65, 0)) / " . self::SHIFT . ') * ' . self::SHIFT . ' AS SIGNED)';
     }
+
+    /*
+     * A derived table's values taken from the row outside are each a subquery of their own, as in MySqlArrays:
+     * MySQL 8.0 refuses a column of the outer row read both there and in a derived table further down
+     * ("Reference … not supported (forward reference in item list)").
+     */
 
     /** date + (months, time): months first going forward, time first going back — so it can be taken back (docs/intervals.md). */
     public static function addMixed(string $date, string $code): string

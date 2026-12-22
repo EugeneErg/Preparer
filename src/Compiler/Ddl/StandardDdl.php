@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
-use EugeneErg\Preparer\Compiler\Dialect\DdlFeature;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateIndex;
-use EugeneErg\Preparer\Ddl\RawDdl;
-use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
@@ -20,6 +17,7 @@ use EugeneErg\Preparer\Ddl\DropIndex;
 use EugeneErg\Preparer\Ddl\DropSchema;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Ddl\DropView;
+use EugeneErg\Preparer\Ddl\RawDdl;
 use EugeneErg\Preparer\Ddl\RefreshMaterializedView;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
@@ -27,15 +25,17 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Field;
-use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
+use EugeneErg\Preparer\Type\AbstractType;
 use LogicException;
 
 /**
@@ -44,14 +44,14 @@ use LogicException;
  *
  * @internal
  */
-final class DdlRenderer
+abstract class StandardDdl implements DdlWriter
 {
-    public function __construct(private readonly Dialect $dialect)
+    public function __construct(protected readonly Dialect $dialect)
     {
     }
 
     /** @return non-empty-list<string> one statement, or several when the dialect needs them */
-    public function render(DdlStatement $statement): array
+    public function write(DdlStatement $statement): array
     {
         return match (true) {
             $statement instanceof AlterTable => $this->alterTable($statement),
@@ -59,8 +59,8 @@ final class DdlRenderer
             $statement instanceof CreateTable => [...$this->types($statement->table, 'create'), $this->single($statement)],
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
             $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
-            $statement instanceof CreateIndex && $statement->searchLanguage() !== null => $this->fulltextIndex($statement),
-            $statement instanceof CreateIndex && $statement->spatial => [$this->spatialIndex($statement)],
+            $statement instanceof CreateIndex && $statement->searchLanguage() !== null => $this->createFulltextIndex($statement),
+            $statement instanceof CreateIndex && $statement->spatial => [$this->createSpatialIndex($statement)],
             default => [$this->single($statement)],
         };
     }
@@ -76,7 +76,7 @@ final class DdlRenderer
         $statements = [];
 
         foreach ($table->getColumns() as $column) {
-            array_push($statements, ...$this->dialect->columnTypes($column->type)[$which]);
+            array_push($statements, ...$this->columnTypes($column->type)[$which]);
         }
 
         return $statements;
@@ -96,7 +96,7 @@ final class DdlRenderer
             $type = $definition->type;
             $newName = $column === null ? $newTable . '_' . $name : ($column[0] === $name ? $table->getName() . '_' . $column[1] : null);
 
-            if ($newName === null || $this->dialect->columnTypes($type)['create'] === [] || $type->raw !== $table->getName() . '_' . $name) {
+            if ($newName === null || $this->columnTypes($type)['create'] === [] || $type->raw !== $table->getName() . '_' . $name) {
                 continue;
             }
 
@@ -114,15 +114,15 @@ final class DdlRenderer
             $statement instanceof CreateTableAs => 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
                 . $this->name($statement->table) . ' AS ' . $this->select($statement->query),
             $statement instanceof DropTable => $this->dropTable($statement),
-            $statement instanceof TruncateTable => $this->dialect->truncate(
+            $statement instanceof TruncateTable => $this->truncate(
                 $this->name($statement->table),
                 $statement->restartIdentity,
                 $statement->cascade,
             ),
             $statement instanceof RenameTable => 'ALTER TABLE ' . $this->name($statement->table) . ' RENAME TO '
-                . $this->dialect->renameTo($statement->newName, $statement->table->getSchema()),
+                . $this->renameTo($statement->newName, $statement->table->getSchema()),
             $statement instanceof CreateIndex => $this->createIndex($statement),
-            $statement instanceof DropIndex => $this->dialect->dropIndex(
+            $statement instanceof DropIndex => $this->dropIndex(
                 $statement->name,
                 $this->name($statement->table),
                 $statement->table->getSchema(),
@@ -193,8 +193,8 @@ final class DdlRenderer
 
     private function columnDefinition(Table $table, string $name, Column $column): string
     {
-        $parts = [$this->dialect->quote($name), $this->dialect->columnType($column->type)];
-        $generated = $this->dialect->generatedClause($column->type);
+        $parts = [$this->dialect->quote($name), $this->columnType($column->type)];
+        $generated = $this->generatedClause($column->type);
 
         $generated ??= $this->generated($table, $column);
 
@@ -210,7 +210,7 @@ final class DdlRenderer
         }
 
         if ($column->default !== null) {
-            $parts[] = $this->dialect->defaultClause(
+            $parts[] = $this->defaultClause(
                 $this->expression($column->default, $table),
                 $column->default instanceof Literal,
                 $column->default instanceof Now,
@@ -219,10 +219,10 @@ final class DdlRenderer
         }
 
         if ($column->identity) {
-            $parts[] = $this->dialect->identityClause();
+            $parts[] = $this->identityClause();
         }
 
-        $range = $this->dialect->typeCheck($column->type, $this->dialect->quote($name));
+        $range = $this->typeCheck($column->type, $this->dialect->quote($name));
 
         if ($range !== null) {
             $parts[] = 'CONSTRAINT ' . $this->dialect->quote($table->getName() . '_' . $name . '_type') . ' CHECK (' . $range . ')';
@@ -242,7 +242,7 @@ final class DdlRenderer
         $sql = $this->expression($expression, $table);
 
         // the database's own, read from it and not understood: as it is
-        return $this->dialect->generatedColumn($expression instanceof \EugeneErg\Preparer\Expression\RawSql ? $sql : $this->dialect->generatedValue($column->type, $sql), $column->stored);
+        return $this->generatedColumn($expression instanceof \EugeneErg\Preparer\Expression\RawSql ? $sql : $this->generatedValue($column->type, $sql), $column->stored);
     }
 
     private function constraint(Table $table, Constraint $constraint): string
@@ -254,7 +254,7 @@ final class DdlRenderer
                 $definition = $table->getColumns()[$column] ?? null;
 
                 if ($definition !== null) {
-                    $this->dialect->checkKeyType($definition->type, $column);
+                    $this->checkKeyType($definition->type, $column);
                 }
             }
         }
@@ -314,11 +314,11 @@ final class DdlRenderer
                 $old = $table->getColumns()[$name] ?? null;
 
                 if ($kind === 'addColumn') {
-                    array_push($before, ...$this->dialect->columnTypes($column->type)['create']);
-                } elseif ($this->dialect->columnTypes($column->type)['create'] !== []) {
-                    array_push($before, ...$this->dialect->retypeEnum($this->name($table), $this->dialect->quote($name), $column->type));
+                    array_push($before, ...$this->columnTypes($column->type)['create']);
+                } elseif ($this->columnTypes($column->type)['create'] !== []) {
+                    array_push($before, ...$this->retypeEnum($this->name($table), $this->dialect->quote($name), $column->type));
                 } elseif ($old !== null) {
-                    array_push($after, ...$this->dialect->columnTypes($old->type)['drop']);
+                    array_push($after, ...$this->columnTypes($old->type)['drop']);
                 }
 
                 $definition = $this->columnDefinition($table, $name, $column);
@@ -334,17 +334,17 @@ final class DdlRenderer
                     // (MySQL takes no name twice in one statement), the new one added where the dialect does not
                     $check = $table->getName() . '_' . $name . '_type';
 
-                    if ($old !== null && $this->dialect->typeCheck($old->type, $this->dialect->quote($name)) !== null) {
-                        $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dialect->dropConstraint($check, $table->getName());
+                    if ($old !== null && $this->typeCheck($old->type, $this->dialect->quote($name)) !== null) {
+                        $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName());
                     }
 
-                    $newCheck = $this->dialect->typeCheck($column->type, $this->dialect->quote($name));
-                    $altered = $this->dialect->alterColumn(
+                    $newCheck = $this->typeCheck($column->type, $this->dialect->quote($name));
+                    $altered = $this->alterColumn(
                         $this->dialect->quote($name),
                         $definition,
-                        $this->dialect->columnType($column->type),
+                        $this->columnType($column->type),
                         $column->nullable,
-                        $column->default === null ? null : $this->dialect->defaultClause(
+                        $column->default === null ? null : $this->defaultClause(
                             $this->expression($column->default, $table),
                             $column->default instanceof Literal,
                             $column->default instanceof Now,
@@ -364,12 +364,12 @@ final class DdlRenderer
             } elseif ($kind === 'dropColumn') {
                 $clauses[] = 'DROP COLUMN ' . $this->dialect->quote((string) $change[1]);
                 $old = $table->getColumns()[(string) $change[1]] ?? null;
-                array_push($after, ...($old === null ? [] : $this->dialect->columnTypes($old->type)['drop']));
+                array_push($after, ...($old === null ? [] : $this->columnTypes($old->type)['drop']));
             } elseif ($kind === 'renameColumn') {
                 array_push($after, ...$this->renameTypes($table, $table->getName(), [(string) $change[1], (string) $change[2]]));
                 $rename = 'RENAME COLUMN ' . $this->dialect->quote((string) $change[1]) . ' TO ' . $this->dialect->quote((string) $change[2]);
 
-                if ($this->dialect->supports(DdlFeature::RenameWithOtherChanges)) {
+                if ($this->supports(DdlFeature::RenameWithOtherChanges)) {
                     $clauses[] = $rename;
                 } else {
                     unset($clauses);
@@ -382,7 +382,7 @@ final class DdlRenderer
                 $clauses[] = 'ADD ' . $this->constraint($table, $change[1]);
             } else {
                 assert($change[1] instanceof Constraint || is_string($change[1]));
-                $clauses[] = $this->dialect->dropConstraint($change[1], $table->getName());
+                $clauses[] = $this->dropConstraint($change[1], $table->getName());
             }
         }
 
@@ -404,7 +404,7 @@ final class DdlRenderer
      *
      * @return non-empty-list<string>
      */
-    private function fulltextIndex(CreateIndex $statement): array
+    private function createFulltextIndex(CreateIndex $statement): array
     {
         $language = (string) $statement->searchLanguage();
         $parts = array_map(static fn (AbstractType|\EugeneErg\Preparer\Query\Order $p): ?\EugeneErg\Preparer\Expression\Expression => $p instanceof AbstractType ? $p->expression : null, $statement->parts);
@@ -428,7 +428,7 @@ final class DdlRenderer
                 throw new LogicException(sprintf('The text vector %s is made in \'%s\', the index in \'%s\' (docs/search.md).', $field->name, $made, $language));
             }
 
-            return [$this->dialect->vectorIndex($statement->name, $this->name($statement->table), $field->name)];
+            return [$this->vectorIndex($statement->name, $this->name($statement->table), $field->name)];
         }
 
         $columns = [];
@@ -445,11 +445,11 @@ final class DdlRenderer
             throw new LogicException('A full-text index is of columns, neither unique nor partial, nor IF NOT EXISTS (docs/search.md).');
         }
 
-        return $this->dialect->fulltextIndex($statement->name, $this->name($statement->table), $columns, $language);
+        return $this->fulltextIndex($statement->name, $this->name($statement->table), $columns, $language);
     }
 
-        /** An index of figures (docs/geometry.md): one geometry column of its table. */
-    private function spatialIndex(CreateIndex $statement): string
+    /** An index of figures (docs/geometry.md): one geometry column of its table. */
+    private function createSpatialIndex(CreateIndex $statement): string
     {
         $part = count($statement->parts) === 1 ? $statement->parts[0] : null;
         $field = $part instanceof AbstractType ? $part->expression : null;
@@ -464,7 +464,7 @@ final class DdlRenderer
 
         $column = $statement->table->getColumns()[$field->name] ?? null;
 
-        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable, $field->columnType() ?? \EugeneErg\Preparer\Schema\ColumnType::geometry());
+        return $this->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable, $field->columnType() ?? ColumnType::geometry());
     }
 
     private function createIndex(CreateIndex $statement): string
@@ -503,7 +503,7 @@ final class DdlRenderer
             $type = $expression->columnType();
 
             if ($type !== null) {
-                $this->dialect->checkKeyType($type, $expression->name);
+                $this->checkKeyType($type, $expression->name);
             }
 
             return $this->dialect->quote($expression->name);
@@ -515,7 +515,7 @@ final class DdlRenderer
                 $type = $field->columnType();
 
                 if ($type !== null && $field->source === $statement->table) {
-                    $this->dialect->checkKeyType($type, $field->name);
+                    $this->checkKeyType($type, $field->name);
                 }
             }
         }
@@ -530,7 +530,7 @@ final class DdlRenderer
         }
 
         return 'DROP TABLE ' . ($statement->ifExists ? 'IF EXISTS ' : '')
-            . implode(', ', array_map($this->name(...), $statement->tables)) . ($statement->cascade ? ' CASCADE' : '');
+            . implode(', ', array_map(fn (Table $t): string => $this->name($t), $statement->tables)) . ($statement->cascade ? ' CASCADE' : '');
     }
 
     private function createView(CreateView $statement): string
@@ -569,11 +569,11 @@ final class DdlRenderer
     {
         if (!$statement->cascade) {
             $this->need(DdlFeature::DropSchemaRestrict);
-        } elseif ($this->dialect->supports(DdlFeature::DropSchemaRestrict)) {
+        } elseif ($this->supports(DdlFeature::DropSchemaRestrict)) {
             $this->need(DdlFeature::Cascade);
         }
 
-        $cascade = $statement->cascade && $this->dialect->supports(DdlFeature::Cascade);
+        $cascade = $statement->cascade && $this->supports(DdlFeature::Cascade);
 
         return 'DROP SCHEMA ' . ($statement->ifExists ? 'IF EXISTS ' : '') . $this->dialect->quote($statement->name)
             . ($cascade ? ' CASCADE' : '');
@@ -586,7 +586,7 @@ final class DdlRenderer
             $expression instanceof Field => [$expression],
             $expression instanceof \EugeneErg\Preparer\Expression\Function\FunctionCall => array_merge(
                 [],
-                ...array_map($this->fieldsOf(...), $expression->arguments->toArray()),
+                ...array_map(fn (\EugeneErg\Preparer\Expression\Expression $e): array => $this->fieldsOf($e), $expression->arguments->toArray()),
             ),
             default => [],
         };
@@ -595,7 +595,7 @@ final class DdlRenderer
     /** Refuses what the dialect lacks; '' to concatenate when it has it. */
     private function need(DdlFeature $feature): string
     {
-        if (!$this->dialect->supports($feature)) {
+        if (!$this->supports($feature)) {
             throw new PlacementException(PlacementError::FeatureNotSupported, ucfirst($feature->value) . '.');
         }
 
@@ -611,7 +611,7 @@ final class DdlRenderer
     /** @param list<string> $columns */
     private function columns(array $columns): string
     {
-        return implode(', ', array_map($this->dialect->quote(...), $columns));
+        return implode(', ', array_map(fn (string $c): string => $this->dialect->quote($c), $columns));
     }
 
     private function viewQuery(\EugeneErg\Preparer\Query\SelectQuery|\EugeneErg\Preparer\Expression\RawSql $query): string
@@ -634,4 +634,103 @@ final class DdlRenderer
     {
         return $this->dialect->writer(inline: true)->write((new Unwind())->expression($expression, $table))->sql;
     }
+
+    // ---------------------------------------------------------------- words of the standard; a database overrides its own
+
+    /**
+     * Types a column has of its own (docs/ddl.md, Т1): made before its table, dropped after it.
+     *
+     * @return array{create: list<string>, drop: list<string>}
+     */
+    protected function columnTypes(ColumnType $type): array
+    {
+        return ['create' => [], 'drop' => []];
+    }
+
+    /**
+     * A column moved to its enum of other values: statements to run before the ALTER TABLE of its other changes.
+     *
+     * @return list<string>
+     */
+    protected function retypeEnum(string $table, string $column, ColumnType $type): array
+    {
+        return [];
+    }
+
+    /**
+     * The clause that makes a column generated (GENERATED ALWAYS AS (…) STORED), null for none: a tsvector
+     * of its source columns (docs/search.md).
+     */
+    protected function generatedClause(ColumnType $type): ?string
+    {
+        return null;
+    }
+
+    /** Refuses a key (primary, unique, foreign, index) the dialect cannot build on this type. */
+    protected function checkKeyType(ColumnType $type, string $column): void
+    {
+    }
+
+    protected function identityClause(): string
+    {
+        return 'GENERATED BY DEFAULT AS IDENTITY';
+    }
+
+    protected function truncate(string $table, bool $restartIdentity, bool $cascade): string
+    {
+        return 'TRUNCATE TABLE ' . $table . ($restartIdentity ? ' RESTART IDENTITY' : ' CONTINUE IDENTITY') . ($cascade ? ' CASCADE' : '');
+    }
+
+    // ---------------------------------------------------------------- words each database has its own
+
+    abstract protected function columnType(ColumnType $type): string;
+
+    /**
+     * The condition that keeps a column inside its type where this dialect's type is wider (an integer of 1
+     * byte in a smallint): written as CONSTRAINT <table>_<column>_type, and read back into the type.
+     */
+    abstract protected function typeCheck(ColumnType $type, string $column): ?string;
+
+    /** "DEFAULT …" for a column of this type. */
+    abstract protected function defaultClause(string $value, bool $isLiteral, bool $isNow, ColumnType $type): string;
+
+    abstract protected function supports(DdlFeature $feature): bool;
+
+    abstract protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string;
+
+    /** The clause of ALTER TABLE that drops it. */
+    abstract protected function dropConstraint(Constraint|string $constraint, string $table): string;
+
+    /**
+     * The clauses of ALTER TABLE that make the column what $definition says.
+     *
+     * @param string|null $generated the clause of a generated column (generatedColumn()), null for a plain one
+     * @param string|null $was the same of the column as it is
+     * @return list<string>
+     */
+    abstract protected function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default, ?string $generated, ?string $was): array;
+
+    /** The value of a generated column in the form its type is kept in: writeColumn(), of functions a generated column takes. */
+    abstract protected function generatedValue(ColumnType $type, string $sql): string;
+
+    /** GENERATED ALWAYS AS ($expression) STORED, or VIRTUAL: computed when read. */
+    abstract protected function generatedColumn(string $expression, bool $stored): string;
+
+    /** The new name in ALTER TABLE … RENAME TO. */
+    abstract protected function renameTo(string $name, ?string $schema): string;
+
+    /** CREATE INDEX of figures (docs/geometry.md); MySQL's SPATIAL takes no NULL: E15 for a nullable column. */
+    abstract protected function spatialIndex(string $name, string $table, string $column, bool $nullable, ColumnType $type): string;
+
+    /** CREATE INDEX of a tsvector column for its search (docs/search.md); E15 in MySQL. */
+    abstract protected function vectorIndex(string $name, string $table, string $column): string;
+
+    /**
+     * CREATE INDEX for full-text search on the columns, read as one document (docs/search.md), the
+     * statements to run in order; $language: 'simple' or a PostgreSQL text search configuration.
+     *
+     * @param non-empty-list<string> $columns
+     * @return non-empty-list<string>
+     */
+    abstract protected function fulltextIndex(string $name, string $table, array $columns, string $language): array;
 }
