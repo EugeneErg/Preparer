@@ -1367,9 +1367,28 @@ final class Compilation
     {
         $node = $this->find($q, $field->source)
             ?? throw new PlacementException(PlacementError::SourceNotInQuery, sprintf('Field "%s" belongs to a source that is not in the query.', $field->name));
+        // a column of a subquery by its name: inside the subquery it is what is selected so
+        $selected = $node->isQuery() ? $node->query()->getSelect()[$field->name] ?? throw new PlacementException(
+            PlacementError::SourceNotInQuery,
+            sprintf('The query selects no "%s".', $field->name),
+        ) : null;
+
+        if ($selected !== null && $node->isAncestorOrSelfOf($q)) {
+            return $this->ref($node, $selected->expression);
+        }
+
         $owner = $node->parent ?? throw new LogicException('A field of the root query.');
 
         if ($owner === $q) {
+            if ($selected !== null && $this->perRow($node)) {
+                return $this->scalar($node, $selected->expression);
+            }
+
+            // the one row of a Correlate query: joined for what is asked of it, not for its list
+            if ($selected !== null && $node->joinType === JoinType::Correlate) {
+                return $this->column($node, $this->registerColumn($node, $selected->expression));
+            }
+
             if ($node->isUnion()) {
                 return $this->refUnionField($node, $field);
             }
@@ -1652,6 +1671,8 @@ final class Compilation
         $alias = $this->onlyAsked($child) ? null : $this->userAlias($child->query(), $expression, $child);
 
         if ($alias !== null) {
+            $child->read = true;
+
             return $alias;
         }
 
@@ -2156,7 +2177,7 @@ final class Compilation
 
         // 2. from: order, attach, register keys
         foreach ($q->children as $child) {
-            if ($child->joinType === JoinType::Correlate && $child->columns === [] && !$child->groupedForParent) {
+            if ($child->joinType === JoinType::Correlate && $child->columns === [] && !$child->read && !$child->groupedForParent) {
                 $child->inline = true; // only scalar values were taken from it: no join needed
             }
         }

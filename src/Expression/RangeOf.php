@@ -59,10 +59,10 @@ final readonly class RangeOf
     /** The range an expression holds: a range column, a value of ours, a range function; null — unknown. */
     public static function of(Expression $expression): ?self
     {
-        if ($expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Union) {
-            $first = $expression->source->first($expression->name);
+        $of = $expression instanceof Field ? $expression->madeOf() : null;
 
-            return $first === null ? null : self::of($first);
+        if ($of !== null) {
+            return self::of($of);
         }
 
         return match (true) {

@@ -3057,7 +3057,7 @@ final class Builder
             ),
             // (FROM orders o …) x: without a list x.total is o.total
             $object instanceof SelectQuery && $object->getSelect() === [] && count($object->getJoins()) === 1 => $this->property($object->getJoins()[0]->source, $name, $node),
-            $object instanceof SelectQuery => ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression,
+            $object instanceof SelectQuery => isset($object->getSelect()[$name]) ? $object->column($name)->expression : throw $this->error($node, sprintf('The query selects no "%s".', $name)),
             default => throw $this->error($node, 'This object has no columns.'),
         };
     }

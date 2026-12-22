@@ -23,6 +23,9 @@ use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
 use EugeneErg\Preparer\Expression\Exists;
+use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
@@ -286,6 +289,20 @@ final class SelectQuery implements Source, Statement
         $this->select = array_merge($this->select, $values);
 
         return $this;
+    }
+
+    /**
+     * A column of this query, by its name in select(), for the query that reads it: x.total. A computed one is the
+     * column itself, not the computation again — NULL where a LEFT JOIN finds no row, also for COALESCE(…, 0) and 1.
+     */
+    public function column(string $name): AbstractType
+    {
+        $value = $this->getSelect()[$name] ?? throw new InvalidArgumentException(sprintf('The query selects no "%s".', $name));
+
+        // a plain column and an aggregate are lifted out as they are (docs/placement.md)
+        return $this->origin === null && ($value->expression instanceof Field || $value->expression instanceof Aggregate || $value->expression instanceof WindowFunction)
+            ? $value
+            : AbstractType::of(new Field($this, $name, $value->expression->sqlType()));
     }
 
     /**

@@ -52,6 +52,7 @@ $q = Sql::select("
 | `x LIKE 'a!%' ESCAPE '!'` | символ перед `%` или `_`, чтобы искать их самих; без `ESCAPE` это обратная черта | `->like('a!%', '!')` |
 | `VALUES (1, DEFAULT)`, `SET x = DEFAULT` | значение колонки по умолчанию | `Sql::default()` |
 | `SELECT … UNION [ALL] SELECT … ORDER BY x LIMIT n` | и сам по себе, и везде, где запрос; порядок и предел — всего результата, одной части — в скобках (docs/queries.md, §2) | `(new SelectQuery(limit: n))->from($union)->select($union->all())->orderBy(…)` |
+| `x.t`, где `x` — подзапрос `(SELECT COALESCE(o.total, 0) AS t …) x` | сам столбец подзапроса, а не повторное вычисление: `LEFT JOIN` без пары даёт NULL | `$x->column('t')` |
 | `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new SelectQuery(limit: n, offset: m)` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
 | `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |
