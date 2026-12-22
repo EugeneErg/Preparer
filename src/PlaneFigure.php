@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer;
 
-/** A figure on a plane of PostgreSQL's own kind (docs/geometry.md): SolidPolygon, Path, Segment. */
+/** A figure on a plane of PostgreSQL's own kind (docs/geometry.md): SolidPolygon, Path, Segment, Box. */
 interface PlaneFigure extends \Stringable
 {
     /** The same figure of the standard, in SRID 0. */

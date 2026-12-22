@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Box;
 use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -19,6 +20,7 @@ use EugeneErg\Preparer\SolidPolygon;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Type\BoxType;
 use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\PathType;
 use EugeneErg\Preparer\Type\SegmentType;
@@ -447,6 +449,50 @@ abstract class GeometryResultsTestCase extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'way' => $ways[0], 'part' => Geometry::of('LINESTRING(0 0, 1 1, 2 2)'), 'shape' => null])));
+    }
+
+    #[TestDox('boxes: any two opposite corners, every digit; = by the corners, not by the area as PostgreSQL\'s; as rectangles of the standard among others; read back')]
+    public function testBoxes(): void
+    {
+        $t = new Table('g_boxes', columns: ['id' => Column::integer()->primaryKey(), 'area' => Column::box(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new CreateIndex('g_boxes_area', $t, [$t->area], spatial: true));
+        $boxes = [Box::of([0, 0], [1, 4]), Box::of([2, 0], [0, 2]), Box::of([0.1 + 0.2, -9.80908925027372e-7], [-1e9 / 7, 2 / 3])];
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'area' => $boxes[0], 'shape' => $boxes[1]],
+            ['id' => 2, 'area' => $boxes[1], 'shape' => null],
+            ['id' => 3, 'area' => $boxes[2], 'shape' => null],
+            // a rectangle of the standard, from another corner and the other way around
+            ['id' => 4, 'area' => Geometry::of('POLYGON((9 9, 9 5, 5 5, 5 9, 9 9))'), 'shape' => null],
+        )));
+        $area = BoxType::of($t->area->expression);
+        self::assertInstanceOf(BoxType::class, $area);
+        $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
+            static fn (array $r): int => (int) $r['id'],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+        );
+
+        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['area' => $t->area, 'figure' => $area->figure(), 'shape' => $t->shape]));
+        self::assertEquals([...$boxes, Box::of([5, 5], [9, 9])], array_column($read, 'area'));
+        self::assertEquals(array_map(static fn (Box $b): Geometry => $b->geometry(), [...$boxes, Box::of([5, 5], [9, 9])]), array_column($read, 'figure'));
+        self::assertEquals($boxes[1]->geometry(), $read[0]['shape']);
+
+        self::assertSame([1], $ids($area->equals($boxes[0])), 'the second has the same area');
+        self::assertSame([1, 2], $ids($area->area()->equals(4)));
+        self::assertSame([1, 2], $ids($area->in($boxes[0], $boxes[1])));
+        self::assertSame([2], $ids($area->contains('POINT(1 1)')), 'on the edge of the first');
+        self::assertSame([1, 2], $ids($area->withinDistance('POINT(2 2)', 2)), 'the third is 2.16 away');
+
+        $table = $this->db()->schema()->table('g_boxes');
+        self::assertNotNull($table);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($table))->sql);
+        $index = $this->db()->schema()->indexes('g_boxes')[0] ?? null;
+        self::assertInstanceOf(CreateIndex::class, $index);
+        self::assertSame($this->db()->compile(new CreateIndex('g_boxes_area', $t, [$t->area], spatial: true))->sql, $this->db()->compile($index)->sql);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'area' => Geometry::of('POLYGON((0 0, 2 1, 1 3, -1 2, 0 0))'), 'shape' => null])));
     }
 
     #[TestDox('same() and nullIf() compare figures, NULL the same as NULL')]

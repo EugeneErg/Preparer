@@ -73,7 +73,7 @@ final class PostgresDialect implements Dialect
             SqlType::Set => 'bigint', // its bits in queries (docs/set.md)
             SqlType::TextVector => 'tsvector',
             SqlType::Geometry => 'geometry',
-            SqlType::SolidPolygon, SqlType::Path, SqlType::Segment => 'text', // as point
+            SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => 'text', // as point
             SqlType::Point => 'text', // its text in queries: point has no = nor GROUP BY of its own (docs/geometry.md)
             SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
@@ -222,7 +222,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
             TypeKind::TextVector => 'tsvector',
-            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment => $type->sqlType()->value, // polygon, path, lseg
+            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => $type->sqlType()->value, // polygon, path, lseg, box
             // a point of a plane: PostgreSQL's own (Т2); else PostGIS: geometry(Point, 4326); geography only as read
             TypeKind::Geometry => $type->planePoint() ? 'point' : ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
                 : '(' . ($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
@@ -384,7 +384,21 @@ final class PostgresDialect implements Dialect
         return preg_match('/^CAST\(((?:"(?:[^"]|"")+"\.)?"(?:[^"]|"")+") AS text\)$/', $sql, $m) === 1 ? $m[1] : "CAST($sql AS $type)";
     }
 
-    /** PostgreSQL's own polygon, path or lseg as a figure of the standard: of the column itself an index serves. */
+    /** A figure of a plane, its text, from its points x y,x y,…: ((x,y),(x,y)) or, of an open path and a segment, [(x,y),(x,y)]. */
+    private static function planeValue(string $points, string $kind): string
+    {
+        $round = in_array($kind, ['polygon', 'box', 'closed'], true);
+        $text = ($round ? "'(('" : "'[('") . " || replace(replace(CAST($points AS text), ',', '),('), ' ', ',') || " . ($round ? "'))'" : "')]'");
+
+        return match ($kind) {
+            'polygon' => "CAST(CAST($text AS polygon) AS text)",
+            'box' => "CAST(CAST(CAST($text AS polygon) AS box) AS text)", // around its four corners
+            'segment' => "CAST(CAST($text AS lseg) AS text)",
+            default => "CAST(CAST($text AS path) AS text)",
+        };
+    }
+
+    /** PostgreSQL's own polygon, path, lseg or box as a figure of the standard: of the column itself an index serves. */
     private static function figure(string $own, SqlType $type): string
     {
         $as = "CAST($own AS geometry)";
@@ -392,6 +406,8 @@ final class PostgresDialect implements Dialect
         return match ($type) {
             // PostGIS drops that a path is closed: its first point is made its last
             SqlType::Path => "CASE WHEN isclosed($own) THEN ST_AddPoint($as, ST_StartPoint($as)) ELSE $as END",
+            // from its lower left corner counterclockwise, as in MySQL
+            SqlType::Box => "ST_Reverse(CAST(CAST($own AS polygon) AS geometry))",
             SqlType::Segment => "ST_MakeLine(CAST(($own)[0] AS geometry), CAST(($own)[1] AS geometry))",
             default => $as,
         };
@@ -481,7 +497,7 @@ final class PostgresDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
             // geography read as the geometry of queries (docs/geometry.md)
-            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment => "CAST($sql AS text)",
+            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => "CAST($sql AS text)",
             TypeKind::Geometry => $type->planePoint() ? "CAST($sql AS text)" : ($type->geography ? "CAST($sql AS geometry)" : $sql),
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
             // an interval is a number in queries, as in MySQL: months, microseconds
@@ -525,7 +541,7 @@ final class PostgresDialect implements Dialect
 
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
-            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment => self::own($sql, $type->sqlType()->value),
+            TypeKind::SolidPolygon, TypeKind::Path, TypeKind::Segment, TypeKind::Box => self::own($sql, $type->sqlType()->value),
             TypeKind::Geometry => $type->planePoint() ? self::own($sql, 'point') : ($type->geography ? "CAST($sql AS geography)" : $sql),
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
@@ -788,13 +804,7 @@ final class PostgresDialect implements Dialect
             // a figure from its WKB, x before y (docs/geometry.md)
             Func::PointValue => "CAST(point(CAST($a AS double precision), CAST($b AS double precision)) AS text)",
             // x y,x y,… as ((x,y),(x,y),…)
-            Func::PlaneValue => sprintf(
-                "CAST(CAST('%s(' || replace(replace(CAST(%s AS text), ',', '),('), ' ', ',') || ')%s' AS %s) AS text)",
-                in_array($option, ['polygon', 'closed'], true) ? '(' : '[',
-                $a,
-                in_array($option, ['polygon', 'closed'], true) ? ')' : ']',
-                match ($option) { 'polygon' => 'polygon', 'segment' => 'lseg', default => 'path' },
-            ),
+            Func::PlaneValue => self::planeValue($a, (string) $option),
             Func::PlaneToGeometry => self::figure(self::own($a, (string) $option), SqlType::from((string) $option)),
             Func::PathIsClosed => 'isclosed(' . self::own($a, 'path') . ')',
             Func::PointToGeometry => 'CAST(' . self::own($a, 'point') . ' AS geometry)',

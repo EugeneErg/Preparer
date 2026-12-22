@@ -67,7 +67,7 @@ final readonly class GeometryType extends AbstractType
     {
         return match ($e->sqlType()) {
             SqlType::Point => new Call(Func::PointToGeometry, SqlType::Geometry, null, $e),
-            SqlType::SolidPolygon, SqlType::Path, SqlType::Segment => new Call(Func::PlaneToGeometry, SqlType::Geometry, $e->sqlType()->value, $e),
+            SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => new Call(Func::PlaneToGeometry, SqlType::Geometry, $e->sqlType()->value, $e),
             default => $e,
         };
     }

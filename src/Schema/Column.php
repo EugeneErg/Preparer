@@ -178,6 +178,17 @@ final readonly class Column
         return new self(ColumnType::segment());
     }
 
+    /**
+     * A rectangle along the axes on a plane (docs/geometry.md): PostgreSQL's box.
+     *
+     * @return self<\EugeneErg\Preparer\Type\BoxType>
+     */
+    public static function box(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\BoxType> */
+        return new self(ColumnType::box());
+    }
+
     /** @return self<\EugeneErg\Preparer\Type\InetType> a network: no bits past the mask */
     public static function cidr(): self
     {
