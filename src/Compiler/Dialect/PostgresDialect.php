@@ -816,9 +816,7 @@ final class PostgresDialect implements Dialect
             Func::GeometryValue => "ST_GeomFromWKB(decode($a, 'hex'), CAST($b AS integer))",
             // SUBSTRING … FROM gives the first group: the whole pattern is made that group
             Func::RegexSubstr => "SUBSTRING($a FROM " . ($option === 'i' ? "'(?i)(' || " : "'(' || ") . "$b || ')')",
-            Func::Cast => ($types[0] ?? null) === SqlType::DateTime && $option === SqlType::String->value
-                ? "TO_CHAR($a, 'YYYY-MM-DD HH24:MI:SS')" // Y-m-d H:i:s whatever fractions the column keeps
-                : 'CAST(' . $a . ' AS ' . $this->castType(SqlType::from((string) $option)) . ')',
+            Func::Cast => $this->cast($a, $types[0] ?? null, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
             // SUBSTRING(text, ?, ?) with untyped parameters is the regular-expression form: FROM … FOR … is not
@@ -993,6 +991,41 @@ final class PostgresDialect implements Dialect
     public function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string
     {
         return "unnest($multirange) WITH ORDINALITY AS $alias($value, $ordinality)";
+    }
+
+    /** CAST(x AS type) (docs/functions.md, Conversions); $option — as Expression\Cast writes it. */
+    private function cast(string $a, ?SqlType $from, string $option): string
+    {
+        [$name, $detail] = [...explode(':', $option), ''];
+        $to = SqlType::from($name);
+
+        if ($from === SqlType::DateTime && $to === SqlType::String) {
+            $a = "TO_CHAR($a, 'YYYY-MM-DD HH24:MI:SS')"; // Y-m-d H:i:s whatever fractions the column keeps
+
+            return $detail === '' ? $a : "CAST($a AS varchar($detail))";
+        }
+
+        // PostgreSQL casts only integers to boolean
+        if ($to === SqlType::Boolean && in_array($from, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true)) {
+            return "($a <> 0)";
+        }
+
+        $type = match (true) {
+            $detail === '' => $this->castType($to),
+            $to === SqlType::Integer => ['2' => 'smallint', '8' => 'bigint'][rtrim($detail, '!')] ?? 'integer',
+            $to === SqlType::Numeric => "numeric($detail)",
+            $to === SqlType::Float => 'real',
+            $to === SqlType::String => "varchar($detail)",
+            $detail === 'date' => 'date',
+            default => "timestamp($detail)",
+        };
+
+        // a text with an offset would lose it silently, 'Jan 2' and 'now' are PostgreSQL's own
+        if ($from === SqlType::String && $to === SqlType::DateTime) {
+            return "CASE WHEN CAST($a AS text) ~ '" . self::DATE_TEXT . "' THEN CAST(CAST($a AS text) AS $type) ELSE CAST('not a date: ' || CAST($a AS text) AS $type) END";
+        }
+
+        return "CAST($a AS $type)";
     }
 
     public function moment(string $sql): string

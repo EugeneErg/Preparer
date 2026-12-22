@@ -25,7 +25,7 @@ final class FunctionsSyntaxTest extends TestCase
                 $t = new Table('t');
 
                 return (new SelectQuery())->from($t)->where($t->getString('s')->ilike('%a%'))->select([
-                    'r' => $t->getNumeric('n')->round(1), 'm' => $t->getNumeric('id')->mod(2), 'i' => $t->getNumeric('n')->toInteger(),
+                    'r' => $t->getNumeric('n')->round(1), 'm' => $t->getNumeric('id')->mod(2), 'i' => $t->n->toInteger(),
                     'p' => $t->getString('s')->position('c'), 'sub' => $t->getString('s')->substring(2, 3), 'l' => $t->getString('s')->padLeft(5, '0'),
                 ]);
             },

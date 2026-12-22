@@ -41,6 +41,27 @@ final readonly class MixedType extends AbstractType
         return new BooleanType(new LessOrEquals($this->expression, $this->operand($value)));
     }
 
+    /** CAST(x AS integer) by the database's own rules, whatever the column is: see to(). */
+    public function toInteger(): NumericType
+    {
+        return new NumericType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::integer()));
+    }
+
+    public function toNumeric(): NumericType
+    {
+        return new NumericType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::numeric()));
+    }
+
+    public function toString(): StringType
+    {
+        return new StringType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::text()));
+    }
+
+    public function toDateTime(): DateTimeType
+    {
+        return new DateTimeType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::dateTime()));
+    }
+
     /**
      * This value (JSON or text with JSON) read as JSON, and the value at $path in it: ->json('user', 'age')->number().
      * Text that is not JSON fails in the database.

@@ -107,11 +107,11 @@ final readonly class NumericType extends AbstractType
     /** Whole: a fraction is rounded, halves away from zero. */
     public function toInteger(): self
     {
-        return new self(new Call(Func::Cast, SqlType::Integer, SqlType::Integer->value, $this->expression));
+        return new self(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::integer()));
     }
 
     public function toString(): StringType
     {
-        return new StringType(new Call(Func::Cast, SqlType::String, SqlType::String->value, $this->expression));
+        return new StringType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::text()));
     }
 }

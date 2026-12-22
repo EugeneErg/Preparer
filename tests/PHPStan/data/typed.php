@@ -21,4 +21,7 @@ function typed(): void
     $t->at->equals(1);
     $t->at->greater(1);
     $t->at->x(); // error
+    $t->name->to(Column::decimal(10, 2))->round(1);
+    $t->name->toInteger()->greater(1);
+    $t->name->to(Column::decimal(10, 2))->lower(); // error
 }
