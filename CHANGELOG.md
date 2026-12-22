@@ -13,6 +13,8 @@
 - Fixed: a joined subquery tied to the table beside it only from inside an EXISTS, an IN or a scalar subquery of its own was written without LATERAL, and both databases refused it.
 
 - **Frames of windows as the standard has them**: `RANGE BETWEEN INTERVAL '7' DAY PRECEDING AND CURRENT ROW` (`$w->range()` takes a `DateInterval`), `GROUPS` (`$w->groups(-1, 0)`), `EXCLUDE CURRENT ROW / GROUP / TIES` (`$w->rows(-1, 1, Exclude::CurrentRow)`), written in MySQL by what it has (docs/queries.md, §3).
+- **`IGNORE NULLS`** of `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE`: `$w->lastValue($x, ignoreNulls: true)`. PostgreSQL 19 has its own; before it and in MySQL the values are numbered in a query inside.
+- Fixed in MySQL: a window whose argument is an expression of GROUP BY was refused by the database.
 - Fixed in MySQL: a RANGE with a distance ordered by a column that may be NULL, a window ordered by an expression of GROUP BY, and SELECT DISTINCT of a window ordered by it were refused by the database.
 
 - **Arrays of arrays** (docs/arrays.md), the standard's `T ARRAY ARRAY`: `Column::array(Column::array(Column::integer(), max: 2))`, inner arrays of their own lengths, empty or NULL; jsonb with a CHECK in PostgreSQL, nested JSON schema in MySQL; read back from both schemas. `->at(1)->at(2)` / `a[1][2]`, `count()`, `maxCount()`, `trim()`, `concat()`, `with()` / `SET a[i] = ARRAY[…]`, `equals()` down to the leaves (NULL where a NULL decides), `Unnest`, `arrayAgg()`, `ARRAY[ARRAY[…], …]`, `T ARRAY[n] ARRAY` in strings. Not yet: CAST, has / contains / overlaps, `<` / `>`, ORDER BY (E15).

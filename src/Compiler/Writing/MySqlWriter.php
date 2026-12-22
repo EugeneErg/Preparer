@@ -707,7 +707,7 @@ final class MySqlWriter extends Writer
 
     protected function window(Plain\Windowed $v): string
     {
-        $v = MySqlFrames::simple($v);
+        $v = $this->overGroups(MySqlFrames::simple($v));
         $frame = $v->function->window->frame;
 
         if ($frame?->exclude !== null && $frame->kind === Frame::RANGE) {
@@ -723,6 +723,20 @@ final class MySqlWriter extends Writer
         $write = fn (Plain\Windowed $piece): string => parent::window($this->measured($piece));
 
         return $pieces === null ? $write($v) : MySqlFrames::joined($v, $write, $pieces, fn (Plain\Value $key): string => $this->value($key));
+    }
+
+    /** An expression the rows are grouped by is not known in the arguments of a window; its one value of a group is. */
+    private function overGroups(Plain\Windowed $v): Plain\Windowed
+    {
+        if (!$this->grouped) {
+            return $v;
+        }
+
+        $known = new Rewriting(fn (Plain\Value $a): ?Plain\Value => $a instanceof Plain\Applied && !self::has($a, static fn (Plain\Value $p): bool => $p instanceof Plain\Aggregated || $p instanceof Plain\Nested)
+            ? new Plain\Constant(new RawSql('ANY_VALUE(' . $this->value($a) . ')', $this->spelling->family(), $a->of->sqlType()))
+            : null);
+
+        return new Plain\Windowed($v->function, $known->all($v->arguments), $v->default === null ? null : $known->value($v->default), $v->partition, $v->order, $v->filter);
     }
 
     /**
@@ -1081,7 +1095,7 @@ final class MySqlWriter extends Writer
 
     protected function adapted(Plain\Select $select): Plain\Select
     {
-        $select = MySqlFrames::ranked($select, fn (): string => $this->alias());
+        $select = MySqlFrames::ranked(parent::adapted($select), fn (): string => $this->alias());
         $select = (new FullJoin(fn (): string => $this->alias()))->replace($select);
 
         return $select->grouping !== null && !$this->writesGrouping($select->grouping[0], $select->keys !== [])
