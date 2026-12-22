@@ -73,6 +73,7 @@ final class PostgresDialect implements Dialect
             SqlType::Set => 'bigint', // its bits in queries (docs/set.md)
             SqlType::TextVector => 'tsvector',
             SqlType::Geometry => 'geometry',
+            SqlType::SolidPolygon => 'text', // as point
             SqlType::Point => 'text', // its text in queries: point has no = nor GROUP BY of its own (docs/geometry.md)
             SqlType::Range, SqlType::MultiRange => throw new \LogicException('A range is built by its function (docs/ranges.md).'),
         };
@@ -221,6 +222,7 @@ final class PostgresDialect implements Dialect
             TypeKind::Inet => 'inet',
             TypeKind::Cidr => 'cidr',
             TypeKind::TextVector => 'tsvector',
+            TypeKind::SolidPolygon => 'polygon',
             // a point of a plane: PostgreSQL's own (Т2); else PostGIS: geometry(Point, 4326); geography only as read
             TypeKind::Geometry => $type->planePoint() ? 'point' : ($type->geography ? 'geography' : 'geometry') . ($type->shape === null && $type->srid === null ? ''
                 : '(' . ($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ', ' . $type->srid) . ')'),
@@ -376,16 +378,16 @@ final class PostgresDialect implements Dialect
         };
     }
 
-    /** A point of a plane, text in queries, as point: a column as it is, for its index to serve. */
-    private static function point(string $sql): string
+    /** A point of a plane or a solid polygon, text in queries, as PostgreSQL's own: a column as it is, for its index to serve. */
+    private static function own(string $sql, string $type): string
     {
-        return preg_match('/^CAST\(((?:"(?:[^"]|"")+"\.)?"(?:[^"]|"")+") AS text\)$/', $sql, $m) === 1 ? $m[1] : "CAST($sql AS point)";
+        return preg_match('/^CAST\(((?:"(?:[^"]|"")+"\.)?"(?:[^"]|"")+") AS text\)$/', $sql, $m) === 1 ? $m[1] : "CAST($sql AS $type)";
     }
 
     /** A function of points of a plane, by PostgreSQL's own point, as the standard says it (docs/ddl.md, Т2). */
     private static function pointCall(Func $fn, string $a, string $b, string $distance): string
     {
-        [$p, $q] = [self::point($a), self::point($b)];
+        [$p, $q] = [self::own($a, 'point'), self::own($b, 'point')];
         $of = static fn (string $value): string => "CASE WHEN $a IS NOT NULL THEN $value END";
 
         return match ($fn) {
@@ -402,11 +404,13 @@ final class PostgresDialect implements Dialect
         };
     }
 
-    /** On the Earth of the column's geography: what the functions there measure by (docs/geometry.md). */
-    public function spatialIndex(string $name, string $table, string $column, bool $nullable, bool $earth): string
+    /** Of what the functions use (docs/geometry.md): on the Earth the column's geography, a solid polygon's figure. */
+    public function spatialIndex(string $name, string $table, string $column, bool $nullable, ColumnType $type): string
     {
+        $as = $type->kind === TypeKind::SolidPolygon ? 'geometry' : ($type->srid === 4326 ? 'geography' : null);
+
         return 'CREATE INDEX ' . $this->quote($name) . ' ON ' . $table . ' USING gist ('
-            . ($earth ? '(CAST(' . $this->quote($column) . ' AS geography))' : $this->quote($column)) . ')';
+            . ($as !== null ? '(CAST(' . $this->quote($column) . " AS $as))" : $this->quote($column)) . ')';
     }
 
     public function vectorIndex(string $name, string $table, string $column): string
@@ -460,6 +464,7 @@ final class PostgresDialect implements Dialect
         return match ($type->kind) {
             TypeKind::Bits => "CAST($sql AS bigint)",
             // geography read as the geometry of queries (docs/geometry.md)
+            TypeKind::SolidPolygon => "CAST($sql AS text)",
             TypeKind::Geometry => $type->planePoint() ? "CAST($sql AS text)" : ($type->geography ? "CAST($sql AS geometry)" : $sql),
             TypeKind::Money => "CAST($sql AS numeric)", // money's own text depends on the server's locale
             // an interval is a number in queries, as in MySQL: months, microseconds
@@ -503,7 +508,8 @@ final class PostgresDialect implements Dialect
 
         return match ($type->kind) {
             TypeKind::Bits => sprintf('CAST(CAST(%s AS bigint) AS bit(%d))', $sql, $type->length),
-            TypeKind::Geometry => $type->planePoint() ? self::point($sql) : ($type->geography ? "CAST($sql AS geography)" : $sql),
+            TypeKind::SolidPolygon => self::own($sql, 'polygon'),
+            TypeKind::Geometry => $type->planePoint() ? self::own($sql, 'point') : ($type->geography ? "CAST($sql AS geography)" : $sql),
             TypeKind::Money => "CAST(CAST($sql AS numeric) AS money)",
             TypeKind::Months => "(CAST($sql AS integer) * INTERVAL '1 month')",
             TypeKind::Duration => "(CAST($sql AS bigint) * INTERVAL '1 microsecond')",
@@ -764,9 +770,13 @@ final class PostgresDialect implements Dialect
             Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",
             // a figure from its WKB, x before y (docs/geometry.md)
             Func::PointValue => "CAST(point(CAST($a AS double precision), CAST($b AS double precision)) AS text)",
-            Func::PointToGeometry => 'CAST(' . self::point($a) . ' AS geometry)',
-            // point has no SRID: a figure of another is refused, as MySQL's POINT SRID 0 does; no point — PostGIS refuses
-            Func::GeometryToPoint => "CAST(CASE WHEN ST_SRID($a) <> 0 THEN CAST(CAST('not in SRID 0: ' || ST_AsEWKT($a) AS integer) AS text)"
+            // x y,x y,… as ((x,y),(x,y),…)
+            Func::SolidValue => "CAST(CAST('((' || replace(replace(CAST($a AS text), ',', '),('), ' ', ',') || '))' AS polygon) AS text)",
+            Func::SolidToGeometry => 'CAST(' . self::own($a, 'polygon') . ' AS geometry)',
+            Func::PointToGeometry => 'CAST(' . self::own($a, 'point') . ' AS geometry)',
+            // point has no SRID and no POINT EMPTY (PostGIS would make it NULL): refused, as MySQL's POINT SRID 0
+            // does; what is no point PostGIS refuses
+            Func::GeometryToPoint => "CAST(CASE WHEN ST_SRID($a) <> 0 OR ST_IsEmpty($a) THEN CAST(CAST('not a point in SRID 0: ' || ST_AsEWKT($a) AS integer) AS text)"
                 . " ELSE CAST(CAST($a AS point) AS text) END AS text)",
             Func::GeometryValue => "ST_GeomFromWKB(decode($a, 'hex'), CAST($b AS integer))",
             // SUBSTRING … FROM gives the first group: the whole pattern is made that group

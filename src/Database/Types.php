@@ -64,6 +64,7 @@ final class Types
             SqlType::String, SqlType::Json => (string) $value,
             SqlType::Inet => \EugeneErg\Preparer\Inet::of((string) $value),
             SqlType::TextVector => \EugeneErg\Preparer\TextVector::of((string) $value),
+            SqlType::SolidPolygon => \EugeneErg\Preparer\SolidPolygon::fromDatabase((string) $value),
             SqlType::Geometry, SqlType::Point => \EugeneErg\Preparer\Geometry::fromDatabase((string) $value),
             SqlType::Set => $value, // its values come by its list (a ColumnType of the result)
             SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,

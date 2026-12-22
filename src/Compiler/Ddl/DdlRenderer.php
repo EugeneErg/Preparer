@@ -433,7 +433,7 @@ final class DdlRenderer
         $part = count($statement->parts) === 1 ? $statement->parts[0] : null;
         $field = $part instanceof AbstractType ? $part->expression : null;
 
-        if (!$field instanceof Field || $field->source !== $statement->table || !in_array($field->type, [SqlType::Geometry, SqlType::Point], true)) {
+        if (!$field instanceof Field || $field->source !== $statement->table || !in_array($field->type, [SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon], true)) {
             throw new LogicException('A spatial index takes one figure column of its table (docs/geometry.md).');
         }
 
@@ -443,7 +443,7 @@ final class DdlRenderer
 
         $column = $statement->table->getColumns()[$field->name] ?? null;
 
-        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable, $column?->type->srid === 4326);
+        return $this->dialect->spatialIndex($statement->name, $this->name($statement->table), $field->name, $column === null || $column->nullable, $column->type ?? \EugeneErg\Preparer\Schema\ColumnType::geometry());
     }
 
     private function createIndex(CreateIndex $statement): string

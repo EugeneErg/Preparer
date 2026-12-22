@@ -102,7 +102,7 @@ trait PostgresReading
         return is_string($index['raw'] ?? null) ? $index['raw'] : null;
     }
 
-    public function spatialColumn(array $index): ?string
+    public function spatialColumn(array $index, array $solid): ?string
     {
         $parts = json_decode((string) $index['parts'], true);
 
@@ -110,10 +110,11 @@ trait PostgresReading
             return null;
         }
 
-        // of the column, or on the Earth of its geography: (at)::geography
+        // of the column, or on the Earth of its geography: (at)::geography; of a solid polygon — of its figure,
+        // PostgreSQL's own index of polygon is for its own operators and stays as it is
         return is_string($parts[0]['column'] ?? null)
-            ? $parts[0]['column']
-            : (preg_match('/^\(*("?)((?:[^"]|"")+?)\1\)?::geography\)*$/', (string) $parts[0]['expr'], $m) === 1 ? str_replace('""', '"', $m[2]) : null);
+            ? (in_array($parts[0]['column'], $solid, true) ? null : $parts[0]['column'])
+            : (preg_match('/^\(*("?)((?:[^"]|"")+?)\1\)?::(?:geography|geometry)\)*$/', (string) $parts[0]['expr'], $m) === 1 ? str_replace('""', '"', $m[2]) : null);
     }
 
     public function fulltextColumn(array $index): ?array
@@ -288,6 +289,7 @@ trait PostgresReading
             'macaddr' => ColumnType::macaddr(),
             'macaddr8' => ColumnType::macaddr(8),
             'point' => ColumnType::geometry('Point', 0),
+            'polygon' => ColumnType::solidPolygon(),
             // PostgreSQL's own types of no kind of ours: an integer or a string, the type kept (docs/ddl.md, Т1)
             'oid' => ColumnType::integer(4, true)->native('oid'),
             '"char"' => ColumnType::string(1, true)->native('"char"'),

@@ -50,6 +50,8 @@ enum TypeKind
     case TextVector;
     /** A figure of SQL/MM Spatial (docs/geometry.md): PostGIS geometry in PostgreSQL, MySQL's own. */
     case Geometry;
+    /** One outline on a plane, no holes: PostgreSQL's polygon, a checked POLYGON in MySQL (docs/geometry.md). */
+    case SolidPolygon;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }
