@@ -94,7 +94,7 @@ abstract class ResultsTestCase extends TestCase
     public function testDeepLink(): void
     {
         self::assertSame([['Ann', '10'], ['Ann', '11'], ['Ann', '12'], ['Bob', '20']], $this->rows(Sql::select(
-            'SELECT u.name, x.id FROM users u JOIN (SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM orders z WHERE z.id = o.id AND z.user_id = u.id)) x',
+            'SELECT u.name, x.id FROM users u JOIN (FROM orders o WHERE EXISTS (FROM orders z WHERE z.id = o.id AND z.user_id = u.id)) x',
         )));
         self::assertSame([['Ann', '10'], ['Ann', '11'], ['Ann', '12'], ['Bob', '20']], $this->rows(Sql::select(
             'SELECT u.name, x.id FROM users u JOIN (SELECT o.id FROM orders o WHERE o.id IN (SELECT z.id FROM orders z WHERE z.user_id = u.id)) x',
