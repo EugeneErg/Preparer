@@ -236,6 +236,9 @@ interface Dialect extends SchemaReading
     /** INSERT … ON CONFLICT (PostgreSQL); otherwise ON DUPLICATE KEY UPDATE. */
     public function supportsOnConflict(): bool;
 
+    /** SELECT DISTINCT ON (…). */
+    public function supportsDistinctOn(): bool;
+
     /** INSERT … VALUES (…) AS alias, to name the new row (MySQL 8.0.19). */
     public function supportsRowAlias(): bool;
 

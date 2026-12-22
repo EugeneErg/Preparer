@@ -39,7 +39,7 @@ final class Walk
             }
         }
 
-        foreach ([$query->getWhere(), $query->getHaving(), $query->getGroupBy(), $query->getSelect()] as $values) {
+        foreach ([$query->getWhere(), $query->getHaving(), $query->getGroupBy(), $query->getDistinctOn(), $query->getSelect()] as $values) {
             foreach ($values as $value) {
                 $result[] = $value->expression;
             }
@@ -205,7 +205,7 @@ final class Walk
     /** Its rows are not all the matching ones: an aggregate over them is one of a query around it. */
     public static function counted(SelectQuery $query): bool
     {
-        return ($query->limit !== null || $query->offset !== 0 || $query->distinct) && !self::aggregates($query);
+        return ($query->limit !== null || $query->offset !== 0 || $query->distinct || $query->getDistinctOn() !== []) && !self::aggregates($query);
     }
 
     /** Uses an aggregate of itself, or groups: its rows collapse. */

@@ -703,6 +703,11 @@ final class MySqlDialect implements Dialect
         return false;
     }
 
+    public function supportsDistinctOn(): bool
+    {
+        return false;
+    }
+
     public function supportsRowAlias(): bool
     {
         return version_compare($this->version, '8.0.19', '>=');

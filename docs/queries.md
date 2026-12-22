@@ -195,6 +195,26 @@ Sql::select("SELECT … ORDER BY {$users}.last_login DESC NULLS LAST");
 
 То же в окнах (`$q->window()->orderBy(…, nulls: …)`), в `stringAgg` (`[$value, true, Nulls::First]`) и в индексах (`new Order(…, nulls: …)`, `CREATE INDEX … (x NULLS FIRST)`; в индексе это меняет план, не строки, и в MySQL — E15). MySQL не знает `NULLS FIRST / LAST`: где его порядок другой, компилятор пишет `x IS NULL, x`. Ключ без NULL (колонка NOT NULL, значение, `random()`, `COUNT`) остаётся как есть — индекс работает; у колонки неописанной таблицы NULL возможен, и `IS NULL` добавляется.
 
+## 9. Первая строка каждого: DISTINCT ON
+
+Самый дорогой заказ каждого пользователя, целиком:
+
+```sql
+SELECT DISTINCT ON (user_id) user_id, id, total
+FROM orders
+ORDER BY user_id, total DESC
+```
+```php
+$q = (new SelectQuery(limit: 10))->from($o)->distinctOn($o->user_id)
+    ->orderBy($o->user_id)->orderBy($o->total, desc: true)->select([…]);   // предел — уже отобранных строк
+```
+
+- В скобках — на что одна строка; `ORDER BY` начинается с того же, а дальше говорит, какая из строк первая. Иначе — ошибка.
+- Без `ORDER BY` берётся любая строка. Равные по всему порядку — тоже любая из них: добавьте ключ, `…, total DESC, id`.
+- Другой порядок результата — снаружи: `SELECT … FROM (SELECT DISTINCT ON …) x ORDER BY x.total`.
+- Запись PostgreSQL, туда и уходит как есть; в MySQL собирается через `ROW_NUMBER() OVER (PARTITION BY …) = 1`.
+- Когда рядом есть сами пользователи, то же делает `CORRELATE (FROM orders o WHERE … ORDER BY … LIMIT 1)`, и пользователь без заказов остаётся.
+
 ## Ещё не сделано
 
 - В строковом синтаксисе пока нет копий, рекурсии, OVER, ON CONFLICT и FOR UPDATE — только объектами.
