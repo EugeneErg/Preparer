@@ -34,6 +34,9 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Expression\RangeOf;
 use EugeneErg\Preparer\Expression\RawSql;
+use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Query\Frame;
+use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
@@ -289,10 +292,15 @@ abstract class Writer
 
     // ---------------------------------------------------------------- a query
 
+    /** The rows of the query being written are groups. */
+    private bool $grouped = false;
+
     /** @param Plain\Union|null $union it is part number $part of */
     private function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0): string
     {
         $s = $this->adapted($s);
+        $around = $this->grouped;
+        $this->grouped = $s->grouped;
         $list = $s->bare ? array_map(fn (Plain\Value $v): string => $this->value($v), array_values($s->list)) : [];
         $positions = [];
 
@@ -301,7 +309,7 @@ abstract class Writer
 
             // written twice, its constants would be other parameters and it another expression: GROUP BY 1, ORDER BY 1;
             // MySQL also reads DISTINCT … ORDER BY by the names and numbers of the list only
-            if ($value instanceof Plain\Applied && ($s->distinct || self::hasConstant($value))) {
+            if (($value instanceof Plain\Applied || $value instanceof Plain\Windowed) && ($s->distinct || self::hasConstant($value))) {
                 $positions[(string) $value->of->identity()] ??= [count($list), (string) $name];
             }
         }
@@ -331,6 +339,8 @@ abstract class Writer
             array_map(fn (array $set): array => array_map(fn (Plain\Value $v): string => $this->value($v), $set), $s->grouping[1]),
             $keys,
         )];
+
+        $this->grouped = $around;
 
         return $this->assemble(new SelectParts(
             $s->bare && $list === [] ? ['1'] : $list,
@@ -452,7 +462,8 @@ abstract class Writer
         $of = $order->value->of;
         $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
         // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
-        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Random || $of instanceof A\Count;
+        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Random || $of instanceof A\Count
+            || $of instanceof WindowFunction && in_array($of->name, ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'COUNT'], true);
         $nullable = !$known || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
         $plain = in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
         $position = $plain ? $positions[(string) $of->identity()] ?? null : null;
@@ -712,7 +723,7 @@ abstract class Writer
         }, $value, $aggregate->distinct, $filter);
     }
 
-    private function window(Plain\Windowed $v): string
+    protected function window(Plain\Windowed $v): string
     {
         $function = $v->function;
         // the default takes the value's type in both databases
@@ -724,18 +735,13 @@ abstract class Writer
         }
 
         if ($v->order !== []) {
-            $over[] = 'ORDER BY ' . implode(', ', $this->orders($v->order));
+            $over[] = 'ORDER BY ' . implode(', ', $this->windowOrder($v));
         }
 
         if ($function->window->frame !== null) {
-            [$kind, $start, $end] = $function->window->frame;
-            $bound = static fn (?int $offset, string $unbounded): string => match (true) {
-                $offset === null => $unbounded,
-                $offset === 0 => 'CURRENT ROW',
-                $offset < 0 => -$offset . ' PRECEDING',
-                default => $offset . ' FOLLOWING',
-            };
-            $over[] = $kind . ' BETWEEN ' . $bound($start, 'UNBOUNDED PRECEDING') . ' AND ' . $bound($end, 'UNBOUNDED FOLLOWING');
+            $frame = $function->window->frame;
+            $over[] = $frame->kind . ' BETWEEN ' . $this->bound($frame->start, 'UNBOUNDED PRECEDING') . ' AND ' . $this->bound($frame->end, 'UNBOUNDED FOLLOWING')
+                . ($frame->exclude === null ? '' : ' EXCLUDE ' . $frame->exclude->value);
         }
 
         return match (true) {
@@ -746,6 +752,21 @@ abstract class Writer
             $function->name === 'COUNT' && $arguments === [] => 'COUNT(*)',
             default => $function->name . '(' . implode(', ', $arguments) . ')',
         } . ' OVER (' . implode(' ', $over) . ')';
+    }
+
+    private function bound(int|float|Span|null $bound, string $edge): string
+    {
+        return match (true) {
+            $bound === null => $edge,
+            Frame::side($bound) === 0 => 'CURRENT ROW',
+            default => ($bound instanceof Span ? $this->span($bound) : var_export(abs($bound), true)) . (Frame::side($bound) < 0 ? ' PRECEDING' : ' FOLLOWING'),
+        };
+    }
+
+    /** @return list<string> */
+    protected function windowOrder(Plain\Windowed $v): array
+    {
+        return array_map(fn (Plain\Order $o): string => $this->orderItem($this->key($o, grouped: $this->grouped)), $v->order);
     }
 
     // ---------------------------------------------------------------- functions
@@ -1139,6 +1160,9 @@ abstract class Writer
 
     /** @param int $number 1-based, in text order */
     abstract protected function placeholder(int $number): string;
+
+    /** How far a frame's bound is from the row: an interval, without its sign. */
+    abstract protected function span(Span $span): string;
 
     abstract protected function castType(SqlType $type): string;
 

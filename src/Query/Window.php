@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use DateInterval;
+use EugeneErg\Preparer\Enum\Exclude;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
@@ -29,13 +31,12 @@ final readonly class Window
     /**
      * @param list<Expression> $partition
      * @param list<Order> $order
-     * @param array{string, int|null, int|null}|null $frame [ROWS|RANGE, start, end]
      */
     public function __construct(
         public SelectQuery $context,
         public array $partition = [],
         public array $order = [],
-        public ?array $frame = null,
+        public ?Frame $frame = null,
     ) {
     }
 
@@ -57,21 +58,52 @@ final readonly class Window
     /**
      * ROWS BETWEEN …: rows relative to the current one. Negative — before it, 0 — the row itself,
      * positive — after it; null start — from the first row, null end — to the last.
-     * rows(-2, 0): the two rows before and the current one; rows(null, 0): from the start up to here.
+     * rows(-2, 0): the two rows before and the current one; rows(null, 0): from the start up to here;
+     * rows(-1, 1, Exclude::CurrentRow): its neighbours without it.
      */
-    public function rows(?int $start, ?int $end): self
+    public function rows(?int $start, ?int $end, ?Exclude $exclude = null): self
     {
-        return $this->frame('ROWS', $start, $end);
+        return $this->framed(new Frame(Frame::ROWS, $start, $end, $exclude));
     }
 
-    /** RANGE BETWEEN …: like rows(), but by the value of the single ORDER BY, not by row count. */
-    public function range(?int $start, ?int $end): self
+    /** GROUPS BETWEEN …: like rows(), but a step is all the rows equal by the order: groups(-1, 0) — the previous value and this one. */
+    public function groups(?int $start, ?int $end, ?Exclude $exclude = null): self
     {
-        if ($this->order === [] || count($this->order) > 1 && ($start !== null && $start !== 0 || $end !== null && $end !== 0)) {
+        if ($this->order === []) {
+            throw new InvalidArgumentException('GROUPS are of rows equal by the order: it needs orderBy().');
+        }
+
+        return $this->framed(new Frame(Frame::GROUPS, $start, $end, $exclude));
+    }
+
+    /**
+     * RANGE BETWEEN …: like rows(), but by the value of the single ORDER BY, not by row count; of dates — by an interval:
+     * range(DateInterval::createFromDateString('-7 days'), 0) — the last seven days up to this moment.
+     */
+    public function range(int|float|DateInterval|null $start, int|float|DateInterval|null $end, ?Exclude $exclude = null): self
+    {
+        $bound = static fn (int|float|DateInterval|null $b): int|float|Span|null => $b instanceof DateInterval ? Span::of($b) : $b;
+        $frame = new Frame(Frame::RANGE, $bound($start), $bound($end), $exclude);
+
+        if ($this->order === [] || count($this->order) > 1 && $frame->measured()) {
             throw new InvalidArgumentException('RANGE with an offset needs exactly one orderBy() value.');
         }
 
-        return $this->frame('RANGE', $start, $end);
+        $type = $this->order[0]->value->sqlType();
+
+        foreach ([$frame->start, $frame->end] as $of) {
+            if ($of === null || Frame::side($of) === 0) {
+                continue;
+            }
+
+            if ($of instanceof Span ? in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true) : $type === SqlType::DateTime) {
+                throw new InvalidArgumentException($of instanceof Span
+                    ? 'RANGE is measured by the value of the order, and it is a number: its bounds are numbers too.'
+                    : "RANGE is measured by the value of the order, and it is a date: its bounds are intervals, INTERVAL '7' DAY.");
+            }
+        }
+
+        return $this->framed($frame);
     }
 
     /** 1, 2, 3… in window order; rows with equal order get different numbers. */
@@ -221,16 +253,12 @@ final readonly class Window
         )) . '; ' . implode(', ', array_map(
             static fn (Order $o): string => $o->identity(),
             $this->order,
-        )) . '; ' . ($this->frame === null ? '' : implode(' ', array_map(static fn ($p): string => var_export($p, true), $this->frame))) . ')';
+        )) . '; ' . ($this->frame?->identity() ?? '') . ')';
     }
 
-    private function frame(string $kind, ?int $start, ?int $end): self
+    private function framed(Frame $frame): self
     {
-        if ($start !== null && $end !== null && $start > $end) {
-            throw new InvalidArgumentException(sprintf('The frame starts (%d) after it ends (%d).', $start, $end));
-        }
-
-        return new self($this->context, $this->partition, $this->order, [$kind, $start, $end]);
+        return new self($this->context, $this->partition, $this->order, $frame);
     }
 
     /**

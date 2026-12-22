@@ -21,7 +21,7 @@ final class Reading
         $parts = match (true) {
             $in instanceof Applied => $in->arguments,
             $in instanceof Aggregated => [$in->value, $in->filter, ...$in->order],
-            $in instanceof Windowed => [...$in->arguments, $in->default, ...$in->partition, ...$in->order],
+            $in instanceof Windowed => [...$in->arguments, $in->default, $in->filter, ...$in->partition, ...$in->order],
             $in instanceof ZeroIfNull, $in instanceof Typed, $in instanceof InSets, $in instanceof Order => [$in->value],
             $in instanceof Nested => [$in->value, $in->select],
             $in instanceof Join => [...$in->on, ...match (true) {

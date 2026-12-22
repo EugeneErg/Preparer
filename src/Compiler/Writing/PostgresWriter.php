@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Query\Frame;
+use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresArrays;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresColumns;
@@ -424,6 +427,27 @@ final class PostgresWriter extends Writer
     protected function longConcatHint(): string
     {
         return '';
+    }
+
+    /** A distance with a fraction is not of whole numbers there: they are measured as decimals. */
+    protected function windowOrder(Plain\Windowed $v): array
+    {
+        $frame = $v->function->window->frame;
+        $only = $v->order[0] ?? null;
+
+        return $only !== null && in_array($only->value->of->sqlType(), [SqlType::Integer, SqlType::Unknown], true) && $frame?->kind === Frame::RANGE && (is_float($frame->start) || is_float($frame->end))
+            ? [$this->orderItem($this->key($only)->readAs('CAST(' . $this->value($only->value) . ' AS numeric)'))]
+            : parent::windowOrder($v);
+    }
+
+    /** Hours, not days: a day is 24 hours here, and in a time zone theirs may be 23. */
+    protected function span(Span $span): string
+    {
+        [$amount, $unit] = $span->time();
+        [$amount, $unit] = $unit === 'DAY' ? [$amount * 24, 'HOUR'] : [$amount, $unit];
+        $parts = [...($span->months === 0 ? [] : [abs($span->months) . ' months']), ...($amount === 0 ? [] : [$amount . ' ' . strtolower($unit) . 's'])];
+
+        return "INTERVAL '" . implode(' ', $parts) . "'";
     }
 
     protected function orderItem(SortKey $key): string

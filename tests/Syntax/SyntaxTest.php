@@ -507,6 +507,32 @@ final class SyntaxTest extends TestCase
         new \EugeneErg\Preparer\Query\SelectQuery(ties: true);
     }
 
+    #[TestDox('Frames: by intervals, GROUPS, EXCLUDE; native in PostgreSQL, a query inside and pieces in MySQL')]
+    public function testFrames(): void
+    {
+        $this->assertSql(
+            'SELECT SUM("t1"."total") OVER (ORDER BY "t1"."at" RANGE BETWEEN INTERVAL \'168 hours\' PRECEDING AND CURRENT ROW) AS "s" FROM "orders" AS "t1"',
+            Sql::select("SELECT SUM(total) OVER (ORDER BY at RANGE INTERVAL '7' DAY PRECEDING) s FROM orders"),
+        );
+        $this->assertSql(
+            'SELECT COUNT(*) OVER (ORDER BY "t1"."total" GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) AS "s" FROM "orders" AS "t1"',
+            Sql::select('SELECT COUNT(*) OVER (ORDER BY total GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE TIES) s FROM orders'),
+        );
+        $mysql = static fn (\EugeneErg\Preparer\Query\Statement $q): string => (new \EugeneErg\Preparer\Compiler\MySqlCompiler())->compile($q)->sql;
+        self::assertSame(
+            'SELECT SUM(`t2`.`w2`) OVER (ORDER BY CAST(`t2`.`w1` AS SIGNED) RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) AS `s` FROM (SELECT DENSE_RANK() OVER (ORDER BY `t1`.`user_id` IS NULL, `t1`.`user_id`) AS `w1`, `t1`.`total` AS `w2` FROM `orders` AS `t1`) AS `t2`',
+            $mysql(Sql::select('SELECT SUM(total) OVER (ORDER BY user_id GROUPS 1 PRECEDING) s FROM orders')),
+        );
+        self::assertSame(
+            'SELECT SUM(`t1`.`total`) OVER (ORDER BY `t1`.`at` RANGE BETWEEN INTERVAL 1 MONTH PRECEDING AND CURRENT ROW) AS `s` FROM `orders` AS `t1`',
+            $mysql(Sql::select("SELECT SUM(total) OVER (ORDER BY at RANGE INTERVAL '1' MONTH PRECEDING) s FROM orders")),
+        );
+        $this->assertSyntaxError('by time — RANGE', "SELECT COUNT(*) OVER (ORDER BY id ROWS INTERVAL '1' DAY PRECEDING) s FROM orders");
+        $this->assertSyntaxError('is not negative', "SELECT COUNT(*) OVER (ORDER BY at RANGE INTERVAL '-1' DAY PRECEDING) s FROM orders");
+        $this->assertSyntaxError('it is a date', "SELECT COUNT(*) OVER (ORDER BY DATE '2026-01-01' RANGE 1 PRECEDING) s FROM orders");
+        $this->assertSyntaxError('GROUPS are of rows equal by the order', 'SELECT COUNT(*) OVER (GROUPS 1 PRECEDING) s FROM orders');
+    }
+
     #[TestDox('WINDOW w AS (…): written where it is used; a window stands on the ones before it and adds what they have not')]
     public function testNamedWindows(): void
     {
