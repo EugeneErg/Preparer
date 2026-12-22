@@ -447,6 +447,21 @@ final class SyntaxTest extends TestCase
         new \EugeneErg\Preparer\Query\SelectQuery(ties: true);
     }
 
+    #[TestDox('WINDOW w AS (…): written where it is used; a window stands on the ones before it and adds what they have not')]
+    public function testNamedWindows(): void
+    {
+        $this->assertSql(
+            'SELECT RANK() OVER (PARTITION BY "t1"."user_id" ORDER BY "t1"."total") AS "r", COUNT(*) OVER (PARTITION BY "t1"."user_id") AS "n" FROM "orders" AS "t1"',
+            Sql::select('SELECT RANK() OVER (w ORDER BY total) r, COUNT(*) OVER w n FROM orders WINDOW w AS (PARTITION BY user_id)'),
+        );
+        $this->assertSyntaxError('No window is named "w"', 'SELECT RANK() OVER w r FROM orders');
+        $this->assertSyntaxError('No window is named "v"', 'SELECT RANK() OVER w r FROM orders WINDOW w AS (v ORDER BY id), v AS (PARTITION BY user_id)');
+        $this->assertSyntaxError('Two windows are named "W"', 'SELECT id FROM orders WINDOW w AS (ORDER BY id), W AS (ORDER BY total)');
+        $this->assertSyntaxError('PARTITION BY is of w itself', 'SELECT RANK() OVER (w PARTITION BY id) r FROM orders WINDOW w AS (ORDER BY id)');
+        $this->assertSyntaxError('w has an ORDER BY of its own', 'SELECT RANK() OVER (w ORDER BY id) r FROM orders WINDOW w AS (ORDER BY id)');
+        $this->assertSyntaxError('w has a frame', 'SELECT SUM(id) OVER (w) r FROM orders WINDOW w AS (ORDER BY id ROWS 1 PRECEDING)');
+    }
+
     #[TestDox('USING: the name alone is the one column of both sides; two on the left are ambiguous')]
     public function testUsing(): void
     {

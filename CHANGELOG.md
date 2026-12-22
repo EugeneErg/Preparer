@@ -29,6 +29,8 @@
 
 - **`FETCH FIRST n ROWS WITH TIES`** of the standard, `new SelectQuery(limit: 3, ties: true)`: the first rows and all that are equal to the last of them by the order. RANK() in MySQL and before PostgreSQL 13 (docs/queries.md, §10).
 
+- **Named windows** in the string syntax: `RANK() OVER w … WINDOW w AS (PARTITION BY …), v AS (w ORDER BY …)`, `OVER (w ORDER BY … ROWS …)`, by the rules of the standard. `window` as a name takes quotes now, as in the databases.
+
 - **NULLs sort the same in both databases**: greater than any value, as in PostgreSQL — last ascending, first descending (MySQL put them first); `NULLS FIRST / LAST` of the standard in `ORDER BY`, windows, `LISTAGG`, indexes, and `orderBy(…, nulls: Nulls::First)` in objects. MySQL gets `x IS NULL, x` where its own order differs; a key without NULLs (a NOT NULL column) is left as it is: docs/queries.md §8.
 
 - Fixed: `connectionLimit(0)` meant no connections in PostgreSQL and no limit in MySQL. A limit is now at least 1 or null (none); 0 and negative numbers are refused — no connections at all is `canLogin(false)`. In the string syntax a limit is taken off by `ALTER USER … CONNECTION LIMIT NULL`, as null in objects (PostgreSQL's -1 is refused with a hint); a new user has none unless given one, so `CREATE USER … CONNECTION LIMIT NULL` is refused.

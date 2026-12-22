@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Window;
 use EugeneErg\Preparer\Source\Source;
 
 /**
@@ -32,6 +33,9 @@ final class Scope
 
     /** @var array<string, CommonColumn> of USING, by its name */
     public array $common = [];
+
+    /** @var array<string, Window> of WINDOW w AS (…), by its name */
+    public array $windows = [];
 
     /** A part that may name columns of the select list is being read. */
     public bool $reading = false;

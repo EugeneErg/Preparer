@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral|window';
 
     private static ?Grammar $statement = null;
 
@@ -436,9 +436,11 @@ final class SqlGrammar
                     Peg::seq(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), Peg::optional(Peg::token('withRollup', Peg::seq(self::kw('with'), self::kw('rollup'))))),
                 ))),
                 Peg::optional(Peg::node('having', self::kw('having'), Peg::ref('expr'))),
+                Peg::optional(Peg::node('windows', self::kw('window'), Peg::ref('namedWindow'), Peg::many(self::sym(','), Peg::ref('namedWindow')))),
                 Peg::ref('ordering'),
                 Peg::optional(Peg::ref('lock')),
             ),
+            'namedWindow' => Peg::node('namedWindow', Peg::ref('name'), self::kw('as'), Peg::ref('windowSpec')),
             // [ORDER BY …] [LIMIT n [OFFSET m] | OFFSET n ROWS FETCH FIRST n ROWS ONLY]: the latter of the standard
             'ordering' => Peg::seq(
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
@@ -870,7 +872,16 @@ final class SqlGrammar
                 Peg::optional(Peg::choice(Peg::token('star', self::sym('*')), Peg::seq(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))))),
                 self::sym(')'),
                 self::kw('over'),
+                Peg::choice(Peg::ref('windowSpec'), Peg::node('windowName', Peg::ref('name'))),
+            ),
+            // (w PARTITION BY … ORDER BY … frame): of a named window, or of its own
+            'windowSpec' => Peg::node(
+                'windowSpec',
                 self::sym('('),
+                Peg::optional(self::ws(Peg::token('base', Peg::choice(
+                    Peg::pattern('(?!(?:partition|rows|range|' . self::KEYWORDS . ')\b)[A-Za-z_]\w*', 'i'),
+                    Peg::pattern('"(?:[^"]|"")+"|`(?:[^`]|``)+`'),
+                )))),
                 Peg::optional(Peg::node('partition', self::kw('partition'), self::kw('by'), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')))),
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
                 Peg::optional(Peg::ref('frame')),

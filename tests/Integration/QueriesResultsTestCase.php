@@ -81,6 +81,27 @@ abstract class QueriesResultsTestCase extends TestCase
         ]);
     }
 
+    #[TestDox('WINDOW w AS (…): one window named for several functions, and others standing on it')]
+    public function testNamedWindows(): void
+    {
+        $s = self::staff();
+        self::assertEquals(
+            [
+                ['name' => 'Boss', 'place' => 1, 'team' => 90, 'running' => 50],
+                ['name' => 'Dev', 'place' => 2, 'team' => 90, 'running' => 80],
+                ['name' => 'Jr', 'place' => 3, 'team' => 90, 'running' => 90],
+                ['name' => 'Ops', 'place' => 1, 'team' => 50, 'running' => 30],
+                ['name' => 'QA', 'place' => 2, 'team' => 50, 'running' => 50],
+            ],
+            $this->db()->fetchAll(Sql::select(<<<SQL
+                SELECT name, RANK() OVER dear place, SUM(salary) OVER mates team, SUM(salary) OVER (dear ROWS UNBOUNDED PRECEDING) running
+                FROM {$s}
+                WINDOW mates AS (PARTITION BY team), dear AS (mates ORDER BY salary DESC)
+                ORDER BY id
+                SQL)),
+        );
+    }
+
     #[TestDox('WITH TIES: the first rows and all equal to the last of them')]
     public function testWithTies(): void
     {

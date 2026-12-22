@@ -69,6 +69,7 @@ $q = Sql::select("
 | `WITH x AS (…) … FROM x AS a JOIN x AS b` | имя, прочитанное дважды, — те же строки: первое чтение — сам запрос, следующие — `reuse()`; одна запись WITH (так же базы вычисляют WITH со ссылкой из двух мест); прочитанное один раз — обычный подзапрос. `b.col` — колонка этого чтения. Можно перед `INSERT/UPDATE/DELETE` и внутри подзапросов | `$q`, `$q->reuse()` |
 | `WITH RECURSIVE t (a, b) AS (якорь UNION [ALL] шаг)` | рекурсия; колонки по списку, по позиции | `Recursive::of()` |
 | `f(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS/RANGE …])` | окно над строками запроса, в котором стоит; `row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, first_value, last_value, nth_value, count, sum, avg, min, max`; рамка `BETWEEN … AND …` или одна граница (`ROWS 2 PRECEDING`) | `$q->window()` |
+| `f(…) OVER w … WINDOW w AS (PARTITION BY …), v AS (w ORDER BY …)` | окно с именем: описано один раз, после `HAVING` и до `ORDER BY`. `OVER (w ORDER BY … ROWS …)` добавляет к нему порядок или рамку, которых у него нет; `PARTITION BY` — только у него самого. Окно может стоять на объявленном раньше | `$w = $q->window()->…` — просто переменная |
 | `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |
