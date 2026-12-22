@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Writing;
 
 use Closure;
-use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\JsonNumbers;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlArrays;
@@ -17,6 +16,7 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlMultiRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlPercentile;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
+use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
 use EugeneErg\Preparer\Compiler\Dialect\WholeMonths;
 use EugeneErg\Preparer\Compiler\Plain;
@@ -35,8 +35,10 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\View;
 
 /**
  * MySQL 8.0. LATERAL needs 8.0.14, VALUES ROW(…) 8.0.19; below that VALUES becomes UNION ALL.
@@ -45,6 +47,8 @@ use EugeneErg\Preparer\Source\Table;
  */
 final class MySqlWriter extends Writer
 {
+    private const COPY = '__before';
+
     /**
      * @param array{int, int} $searchWords the shortest and the longest word the server's full-text indexes keep
      *        (innodb_ft_min_token_size, innodb_ft_max_token_size; docs/search.md)
@@ -198,6 +202,121 @@ final class MySqlWriter extends Writer
         }
 
         return '"' . implode(' ', $words) . '"';
+    }
+
+    /** The table being changed: a subquery of the statement may not read it here. */
+    private ?Table $changed = null;
+
+    /** @var array<string, true> aliases it is read under all the same */
+    private array $own = [];
+
+    /** @var array<string, array<string, true>> alias => the columns read of it, all quoted */
+    private array $columnsRead = [];
+
+    /** Its columns read each other: no order of assignments is right. */
+    private bool $crossed = false;
+
+    /**
+     * MySQL refuses to change a table that a subquery reads (error 1093), and assigns columns one by one. As the standard
+     * has it, everything is read as it was before the statement: the rows and their new values are found first, then
+     * changed.
+     */
+    protected function change(Plain\Modify $modify, Plain\Statement $statement): string
+    {
+        $this->changed = $modify->target;
+        $sql = parent::change($modify, $statement);
+
+        if ($this->own === [] && !$this->crossed) {
+            return $sql;
+        }
+
+        $key = $this->rowKey($modify->target);
+
+        return $key === null ? $this->copied($modify, $statement) : $this->foundFirst($modify, $statement, $key);
+    }
+
+    /**
+     * The rows by their key, with their new values, in a table of its own — LIMIT keeps it so — joined to the one changed.
+     *
+     * @param list<string> $key
+     */
+    private function foundFirst(Plain\Modify $modify, Plain\Statement $statement, array $key): string
+    {
+        $this->changed = null;
+        $alias = $this->place($modify->place);
+        $table = $this->table($modify->target) . ' AS ' . $alias;
+        $rows = $this->spelling->quote('__rows');
+        $list = $on = $set = [];
+
+        foreach ($key as $i => $column) {
+            $list[] = $alias . '.' . $column . ' AS ' . $this->spelling->quote('__k' . $i);
+            $on[] = $alias . '.' . $column . ' = ' . $rows . '.' . $this->spelling->quote('__k' . $i);
+        }
+
+        foreach ($modify->set ?? [] as $column => $value) {
+            $new = $this->value($value);
+
+            // a constant, DEFAULT: nothing to be found
+            if (!$value instanceof Plain\Constant) {
+                $name = $this->spelling->quote('__v' . count($set));
+                $list[] = $new . ' AS ' . $name;
+                $new = $rows . '.' . $name;
+            }
+
+            $set[] = $alias . '.' . $this->spelling->quote((string) $column) . ' = ' . $new;
+        }
+
+        $found = 'SELECT ' . implode(', ', $list) . ' FROM ' . $table . $this->firstRows(
+            $modify->target,
+            $table,
+            $this->allOf($modify->where),
+            array_map(fn (Plain\Order $o): SortKey => $this->key($o), $modify->orderBy),
+            $modify->limit ?? PHP_INT_MAX,
+        );
+        $join = $table . ' INNER JOIN (' . $found . ') AS ' . $rows . ' ON ' . implode(' AND ', $on);
+
+        return $this->with($statement) . $this->hinted($modify->set === null ? 'DELETE ' . $alias . ' FROM ' . $join : 'UPDATE ' . $join . ' SET ' . implode(', ', $set));
+    }
+
+    /**
+     * No key is known to find the rows by: what the subqueries read is a copy of the table. It is made before the first
+     * row is changed because the first condition counts it: left to its first reader, it could be made after some rows are
+     * gone.
+     */
+    private function copied(Plain\Modify $modify, Plain\Statement $statement): string
+    {
+        $copy = $this->spelling->quote(self::COPY);
+        $sql = parent::change(new Plain\Modify(
+            $modify->target,
+            $modify->place,
+            $modify->set,
+            [new Plain\Constant(new RawSql("(SELECT COUNT(*) FROM $copy) >= 0", $this->spelling->family())), ...$modify->where],
+            $modify->returning,
+            $modify->orderBy,
+            $modify->limit,
+        ), $statement);
+        $columns = array_keys(array_merge([], ...array_values(array_intersect_key($this->columnsRead, $this->own))));
+        $copy .= ' AS (SELECT ' . ($columns === [] ? '1 AS `x`' : implode(', ', $columns)) . ' FROM ' . $this->table($modify->target) . $this->limitOffset(PHP_INT_MAX, 0) . ')';
+
+        return (string) preg_replace('/^(?:WITH (RECURSIVE )?)?/', 'WITH $1' . addcslashes($copy, '\\$') . (str_starts_with($sql, 'WITH ') ? ', ' : ' '), $sql, 1);
+    }
+
+    protected function read(Table|View $table, string $alias): string
+    {
+        if ($this->changed === null || !$table instanceof Table || $table->getName() !== $this->changed->getName() || $table->getSchema() !== $this->changed->getSchema()) {
+            return parent::read($table, $alias);
+        }
+
+        $this->own[$alias] = true;
+
+        return $this->spelling->quote(self::COPY);
+    }
+
+    protected function columnOf(?string $alias, string $name): string
+    {
+        $this->columnsRead[(string) $alias][$name] = true;
+
+        return parent::columnOf($alias, $name);
     }
 
     protected function placeholder(int $number): string
@@ -945,9 +1064,16 @@ final class MySqlWriter extends Writer
                 break;
             }
 
+            // of an UPDATE of a table with a key the new values are found first
+            if ($next === null && $this->changed !== null && $this->rowKey($this->changed) !== null) {
+                $this->crossed = true;
+
+                return $set;
+            }
+
             if ($next === null) {
                 throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
-                    'MySQL assigns columns one by one, and %s read each other: there is no order in which each reads the old values.',
+                    'MySQL assigns columns one by one, and %s read each other: there is no order in which each reads the old values. Of a table whose key is described the values are found first.',
                     implode(', ', array_diff($columns, array_keys($ordered))),
                 ));
             }
