@@ -11,7 +11,8 @@ use EugeneErg\Preparer\Schema\ColumnType;
 
 /**
  * What the first step gives and the second writes: a statement where nothing of ours is left. Its values are not
- * Expressions of the user any more, so one that was not unwound cannot get here (docs/placement.md).
+ * Expressions of the user any more, so one that was not unwound cannot get here (docs/placement.md). A value alone is an
+ * expression of a CHECK, a DEFAULT, an index.
  *
  * @internal
  */
@@ -23,7 +24,7 @@ final readonly class Statement
      * @param array<string, SqlType|ArrayOf|RangeOf|ColumnType> $columns what it returns
      */
     public function __construct(
-        public Select|Insert|Modify $body,
+        public Select|Insert|Modify|Value $body,
         public array $with,
         public bool $recursive,
         public int $aliases,

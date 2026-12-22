@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Compiler\Dialect\Writing;
+namespace EugeneErg\Preparer\Compiler\Writing;
 
 use EugeneErg\Preparer\Enum\Nulls;
 

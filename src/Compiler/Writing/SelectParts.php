@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Compiler\Dialect\Writing;
+namespace EugeneErg\Preparer\Compiler\Writing;
 
 use Closure;
 
 /**
- * A SELECT, its parts rendered: what a SelectWriter puts together.
+ * A SELECT, its parts rendered: what a Writer puts together.
  *
  * @internal
  */

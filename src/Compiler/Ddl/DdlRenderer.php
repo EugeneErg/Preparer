@@ -7,7 +7,6 @@ namespace EugeneErg\Preparer\Compiler\Ddl;
 use EugeneErg\Preparer\Compiler\Dialect\DdlFeature;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
-use EugeneErg\Preparer\Compiler\Writing\Writer;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\RawDdl;
@@ -628,11 +627,11 @@ final class DdlRenderer
 
     private function select(\EugeneErg\Preparer\Query\SelectQuery $query): string
     {
-        return (new Writer($this->dialect, inline: true))->text((new Unwind())->statement($query));
+        return $this->dialect->writer(inline: true)->write((new Unwind())->statement($query))->sql;
     }
 
     private function expression(\EugeneErg\Preparer\Expression\Expression $expression, Table $table): string
     {
-        return (new Writer($this->dialect, inline: true))->expression((new Unwind())->expression($expression, $table));
+        return $this->dialect->writer(inline: true)->write((new Unwind())->expression($expression, $table))->sql;
     }
 }

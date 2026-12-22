@@ -4,80 +4,20 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
-use EugeneErg\Preparer\Enum\DatePart;
-use EugeneErg\Preparer\Enum\Func;
-use EugeneErg\Preparer\Enum\JoinType;
-use EugeneErg\Preparer\Enum\LockMode;
-use EugeneErg\Preparer\Enum\LockWait;
-use EugeneErg\Preparer\Enum\SetOperator;
-use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Compiler\Writing\QueryWriter;
 
 /**
- * What differs between SQL dialects. Placement (aliases, lifting, LATERAL, keys) does not depend on it;
- * a dialect only spells the result and says what it cannot do.
+ * A database: how it quotes, who writes its queries (writer()), and — until that has a writer of its own too — how it
+ * makes tables. Queries are not asked about here: what a database says otherwise is inside its QueryWriter.
  */
 interface Dialect extends SchemaReading
 {
-    /** The words of a boolean, as PostgreSQL reads them. */
-    public const TRUE_WORDS = "'t', 'tr', 'tru', 'true', 'y', 'ye', 'yes', 'on', '1'";
-
-    public const FALSE_WORDS = "'f', 'fa', 'fal', 'fals', 'false', 'n', 'no', 'of', 'off', '0'";
-
-    /** A date as the standard writes it, with a time or without: what text is made a date. */
-    public const DATE_TEXT = '^[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}([ T][0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,6})?)?)?[[:space:]]*$';
-
-    /** A number written in a JSON string, as JSON_VALUE takes it (no backslashes: MySQL's literals would eat them). */
-    public const JSON_NUMBER = '^[[:space:]]*[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$';
-
     /** 'postgres' or 'mysql': for statements whose whole shape differs (users and rights). */
     public function family(): string;
 
     public function atLeast(string $version): bool;
 
     public function quote(string $identifier): string;
-
-    /** @param int $number 1-based, in text order */
-    public function placeholder(int $number): string;
-
-    public function castType(SqlType $type): string;
-
-    public function select(): Writing\SelectWriter;
-
-    public function modify(): Writing\ModifyWriter;
-
-    /** (a, b) > (x, y) as this database reads it best: the same, or written without a row. $volatile: not to be repeated. */
-    public function rowOrder(\EugeneErg\Preparer\Expression\Function\RowOrder $order, bool $volatile): \EugeneErg\Preparer\Expression\Expression;
-
-    /** A fraction of PHP next to something; $known: next to a column of fractions. */
-    public function fraction(string $sql, int|float|string|null $value, bool $known): string;
-
-    /** COUNT(*) for null; $filter: the rows it takes (FILTER of the standard). */
-    public function aggregate(string $function, ?string $value, bool $distinct, ?string $filter): string;
-
-    /**
-     * A number given by PHP where nothing around says its type: next to such numbers only (1 + 1, 9 < 10), or a fraction
-     * next to anything (total > 5.5, GREATEST(total, 7.5)). $value: what it is, null for one bound later.
-     */
-    public function constant(string $sql, SqlType $type, int|float|string|null $value): string;
-
-    /**
-     * UNNEST(a, b, …) WITH ORDINALITY AS alias(values…, ordinality): a FROM item reading the arrays of the
-     * items before it.
-     *
-     * @param list<string> $arrays
-     * @param list<\EugeneErg\Preparer\Expression\ArrayOf> $of
-     * @param list<string> $values the value columns, quoted
-     */
-    public function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string;
-
-    /**
-     * What an array is sorted by: element by element, a NULL element greater than any value, equal up to
-     * the shorter — the shorter first (docs/arrays.md).
-     */
-    public function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
-
-    /** What a range sorts by: PostgreSQL's order of ranges (docs/ranges.md). */
-    public function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string;
 
     /**
      * The types of the database a column needs: made before it, dropped after it — PostgreSQL's enum
@@ -94,67 +34,7 @@ interface Dialect extends SchemaReading
      */
     public function retypeEnum(string $table, string $column, \EugeneErg\Preparer\Schema\ColumnType $type): array;
 
-    /**
-     * An array of enums as the positions of its elements in the list (NULL stays NULL): an array of integers,
-     * sorted as an enum sorts (docs/arrays.md).
-     *
-     * @param list<string> $values
-     */
-    public function enumPositions(string $array, array $values): string;
-
-    /** What a set sorts by: its bits as an unsigned number, as MySQL sorts a SET (docs/set.md). */
-    public function setSort(string $set): string;
-
-    /** What an address sorts by, as PostgreSQL sorts inet (MySqlInet). */
-    public function inetSort(string $inet): string;
-
-    /** RANGE_AGG of $value (ranges or multiranges, $of): a multirange; $filter where the dialect has no FILTER. */
-    public function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string;
-
-    /** UNNEST(m) WITH ORDINALITY AS $alias($value, $ordinality) of a multirange: its ranges, in order. */
-    public function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string;
-
-    /** A subquery of EXISTS or IN, as the dialect has to have it. */
-    public function semijoin(string $query): string;
-
-    /** The type an array of these elements is cast to in queries (docs/arrays.md). */
-    public function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string;
-
-    /**
-     * ARRAY[a, b, …] of these elements, written.
-     *
-     * @param list<string> $elements
-     */
-    public function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
-
-    public function divide(string $left, string $right): string;
-
-    /** Length in characters. */
-    public function length(string $value): string;
-
-    /**
-     * NULL if any part is NULL.
-     *
-     * @param list<string> $parts
-     */
-    public function concat(array $parts): string;
-
-    /** The part as an integer. */
-    public function extract(DatePart $part, string $value): string;
-
-    /** "DELETE FROM t AS a" in PostgreSQL, "DELETE a FROM t AS a" in MySQL. */
-    public function deleteFrom(string $table, string $alias): string;
-
-    /** " LIMIT …", " OFFSET …" or "" */
-    public function limitOffset(?int $limit, int $offset): string;
-
     // ---- DDL (docs/ddl.md): spelled here; what a dialect cannot do even by emulation it refuses (E15)
-
-    /**
-     * A JSON text known when the query is built, $value its SQL: cast to JSON that keeps its numbers
-     * as written, where the database would round them (MySQL: docs/functions.md, JSON numbers).
-     */
-    public function exactJson(string $value, string $text): string;
 
     /** A value written into the text: DDL takes no parameters. Strings quoted and escaped for this dialect. */
     public function literal(int|float|string|bool|null $value): string;
@@ -167,19 +47,6 @@ interface Dialect extends SchemaReading
      * byte in a smallint): written as CONSTRAINT <table>_<column>_type, and read back into the type.
      */
     public function typeCheck(\EugeneErg\Preparer\Schema\ColumnType $type, string $column): ?string;
-
-    /**
-     * The value an enum sorts by: its position in $values where the type is not sorted so already.
-     *
-     * @param list<string> $values
-     */
-    public function enumSort(string $value, array $values): string;
-
-    /** A column read where this dialect keeps it in another form: bit(n) as a number, money as numeric. */
-    public function readColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
-
-    /** A value written into such a column: a number into bit(n), a MAC address in one spelling. */
-    public function writeColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
 
     public function identityClause(): string;
 
@@ -216,60 +83,6 @@ interface Dialect extends SchemaReading
     /** The new name in ALTER TABLE … RENAME TO. */
     public function renameTo(string $name, ?string $schema): string;
 
-    /**
-     * A Values array as a derived table, without its alias.
-     *
-     * @param list<list<string>> $rows rendered cells; the first row's cells are already cast
-     * @param list<string> $columns
-     * @return array{string, string} [body, text after the alias: a column list or ""]
-     */
-    public function values(array $rows, array $columns): array;
-
-    /** Equal, NULL counting as equal to NULL. */
-    public function nullSafeEquals(string $left, string $right): string;
-
-    /** The hint after AS in WITH: computed once for sure, or left to the planner. */
-    public function withMaterialized(bool $once): string;
-
-    /** A random number from 0 to 1, new per row. */
-    public function random(): string;
-
-    /**
-     * A function of the common set, written so that it means the same in this dialect (docs/functions.md).
-     *
-     * @param list<string> $args the arguments, written
-     * @param list<SqlType> $types their types
-     */
-    public function call(Func $fn, ?string $option, array $args, array $types): string;
-
-    /**
-     * Whether the texts, read as one document whose parts no phrase crosses, have what $search asks
-     * (docs/search.md); false when all of them are NULL. $param binds a value and gives its placeholder;
-     * $columns: the texts are columns of a table (MySQL searches only those).
-     *
-     * @param non-empty-list<string> $texts
-     * @param \Closure(string): string $param
-     */
-    public function textMatch(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $columns): string;
-
-    /**
-     * How well the texts answer $search (docs/search.md), 0 for NULL: 'occurrences' — how many times the
-     * needed words and phrases are in them, between word boundaries, case aside; 'rank' — PostgreSQL's ts_rank.
-     *
-     * @param non-empty-list<string> $texts
-     * @param \Closure(string): string $param
-     * @param 'occurrences'|'rank' $measure
-     */
-    public function textScore(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string;
-
-    /**
-     * The search in PostgreSQL's tsvector $vector (docs/search.md): whether it has it, false for NULL; with
-     * $rank, its ts_rank, 0 for NULL. MySQL has no tsvector: E15.
-     *
-     * @param \Closure(string): string $param
-     */
-    public function vectorSearch(string $vector, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $rank): string;
-
     /** CREATE INDEX of figures (docs/geometry.md); MySQL's SPATIAL takes no NULL: E15 for a nullable column. */
     public function spatialIndex(string $name, string $table, string $column, bool $nullable, \EugeneErg\Preparer\Schema\ColumnType $type): string;
 
@@ -282,9 +95,6 @@ interface Dialect extends SchemaReading
      */
     public function generatedClause(\EugeneErg\Preparer\Schema\ColumnType $type): ?string;
 
-    /** Whether textMatch() finds rows the running transaction has not committed yet. */
-    public function searchSeesUncommitted(): bool;
-
     /**
      * CREATE INDEX for full-text search on the columns, read as one document (docs/search.md), the
      * statements to run in order; $language: 'simple' or a PostgreSQL text search configuration.
@@ -294,33 +104,6 @@ interface Dialect extends SchemaReading
      */
     public function fulltextIndex(string $name, string $table, array $columns, string $language): array;
 
-    /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
-    public function orderItem(Writing\SortKey $key): string;
-
-    /**
-     * The values joined by a separator, in order.
-     *
-     * @param list<string> $order
-     */
-    public function stringAgg(string $value, string $separator, array $order, ?string $filter): string;
-
-    /**
-     * ARRAY_AGG(value ORDER BY …): NULLs among the elements, NULL over no rows; $filter — only the rows
-     * where it holds, when the dialect has no FILTER.
-     *
-     * @param list<string> $order
-     */
-    public function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string;
-
-    /** BOOL_AND / BOOL_OR, or what gives the same. */
-    public function boolAggregate(bool $and): string;
-
-    /** A hint for a statement that joins strings (MySQL: no 1024-byte limit for it); '' when none is needed. */
-    public function longConcatHint(): string;
-
-    /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
-    public function moment(string $sql): string;
-
-    /** A bare value (a parameter) where a function needs its type: PostgreSQL cannot resolve EXTRACT(YEAR FROM $1). */
-    public function typedValue(string $sql, SqlType $type): string;
+    /** Who writes queries for this database; $inline: values in the text instead of parameters (DDL, views). */
+    public function writer(bool $inline = false): QueryWriter;
 }

@@ -111,7 +111,7 @@ trait PostgresReading
             return null;
         }
 
-        // of a path, a segment, a box: of the figure PostgresDialect::figure() makes of it
+        // of a path, a segment, a box: of the figure PostgresFigures::figure() makes of it
         if (preg_match('/^[\s(]*(?:CASE\s+WHEN isclosed\(|st_makeline\(+|st_reverse\(+)("?)((?:[^"]|"")+?)\1(?:\)\s+THEN st_addpoint\(|\)*\[0\]\)*::geometry|\)*::polygon\)*::geometry\)*$)/', (string) $parts[0]['expr'], $m) === 1) {
             return str_replace('""', '"', $m[2]);
         }
@@ -137,7 +137,7 @@ trait PostgresReading
     }
 
     /**
-     * The columns and the language of our document (PostgresDialect::tsVector) as PostgreSQL writes it back,
+     * The columns and the language of our document (PostgresSearch::tsVector) as PostgreSQL writes it back,
      * or null for any other expression.
      *
      * @return array{non-empty-list<string>, string}|null
