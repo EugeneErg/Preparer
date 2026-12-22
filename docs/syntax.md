@@ -38,15 +38,19 @@ $q = Sql::select("
 | `{$t}.col` | колонка источника; альяс не нужен | `$t->get…('col')` |
 | `FROM {$sub}` / `JOIN {$sub}` | подзапрос-объект как источник | `->from($sub)` |
 | `JOIN (SELECT …)` | подзапрос прямо в строке; на его поля снаружи ссылаются через их собственные таблицы — подъём наверх автоматический | вложенный `SelectQuery` |
-| `CORRELATE orders o ON o.user_id = u.id` | связанные строки: «заказы каждого `u`»; не фильтрует и не размножает. `o.count()`, `o.sum(o.total)`, `o.some(…)`, `o.every(…)`, `EXISTS o`, `x IN o.col`; `o.total` — значение, если строка одна (иначе ошибка базы) | `$o = $q->correlate($orders, …)`, `$o->count()`, `$o->exists()`, `$o->some(…)` |
+| `CORRELATE orders o ON o.user_id = u.id` | связанные строки: «заказы каждого `u`»; не фильтрует и не размножает. `o.count()`, `o.sum(o.total)`, `o.some(…)`, `o.every(…)`, `EXISTS o`, `x IN o.col`; `o.total` — значение, если строка одна (иначе ошибка базы). Без `ON` — все заказы у каждого `u`: `WHERE` отбирает уже `u`, а не заказы | `$o = $q->correlate($orders, …)`, `$o->count()`, `$o->exists()`, `$o->some(…)` |
 | `CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)` | одна строка по порядку: последний заказ каждого; связь — внутри | `$q->correlate((new SelectQuery(limit: 1))->from(…)->where(…)->orderBy(…))` |
 | `(FROM orders o WHERE …)` | подзапрос без списка: что из него нужно, видно снаружи. Список нужен там, где он что-то значит: `IN (SELECT id …)`, части `UNION`, `DISTINCT` | `(new SelectQuery())->from(…)` |
+| `(SELECT MAX(o.total) FROM orders o WHERE …)` | подзапрос как значение: один столбец, одна строка; нет строк — NULL, больше одной — ошибка базы. Там же, где любое значение: `SELECT`, `WHERE`, `SET`, `VALUES`. Для «заказов каждого» короче `CORRELATE` | `$query->value()` |
 | `EXISTS (FROM …)`; `EXISTS (SELECT 1 …)`, `EXISTS (SELECT * …)` | список в `EXISTS` ничего не значит и не читается | `->exists()` |
 | `x IN o.col`, `x NOT IN o.col` | есть ли такое значение среди связанных строк; NULL — просто не совпадение, ловушки `NOT IN` нет | `$o->some($orders->col->equals($x))` |
 | `(a, b) IN ((1, 10), (2, 5))`, `(a, b) IN (SELECT x, y …)`, `NOT IN` | несколько значений сравниваются как одно; столбцы `IN (SELECT …)` именовать не нужно | `Sql::row($a, $b)->in([1, 10], [2, 5])`, `->in($query)` |
 | `(a, b) = (x, y)`, `<>`, `<`, `<=`, `>`, `>=` | решает первая отличающаяся пара: «следующая страница» — `(o.total, o.id) > (:total, :id)`. В MySQL раскладывается, чтобы работал индекс | `Sql::row($a, $b)->greater([$total, $id])` |
 | `SELECT *`, `u.*`, `{$u}.*`, `RETURNING *` | все колонки описанной таблицы, представления, подзапроса. `*` — источники `FROM` и `JOIN`, без `CORRELATE`. Таблица не описана или два одинаковых имени — ошибка | `$q->select($users->all())` |
 | `GROUP BY size`, `HAVING n > 1`, `ORDER BY size`, `GROUP BY 1` | имя (или номер) столбца из списка `SELECT`. В `ORDER BY` имя списка главнее, как в стандарте; в остальных местах имя, которое есть и у колонки источника, — ошибка. Колонки неописанной таблицы нам неизвестны: там берётся имя списка | то же выражение в `groupBy()`, `orderBy()` |
+| `a IS [NOT] DISTINCT FROM b`, и `(a, b)` тоже | сравнение, где NULL — значение: NULL равен NULL. `<=>` — ошибка с подсказкой | `->same($b)`, `->same($b)->not()` |
+| `x LIKE 'a!%' ESCAPE '!'` | символ перед `%` или `_`, чтобы искать их самих; без `ESCAPE` это обратная черта | `->like('a!%', '!')` |
+| `VALUES (1, DEFAULT)`, `SET x = DEFAULT` | значение колонки по умолчанию | `Sql::default()` |
 | `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new SelectQuery(limit: n, offset: m)` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
 | `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |

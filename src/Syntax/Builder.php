@@ -922,6 +922,12 @@ final class Builder
             return;
         }
 
+        // CORRELATE (FROM orders o WHERE …): o.count() is of these rows
+        if ($joinType === JoinType::Correlate && $source->getOrigin() === null && count($source->getJoins()) === 1
+            && !$source->getJoins()[0]->source instanceof SelectQuery && !Walk::aggregates($source)) {
+            $scope->correlated($source->getJoins()[0]->source, $source);
+        }
+
         $add($source, $on === null ? null : $this->condition($on, $scope), $joinType);
     }
 
@@ -1037,6 +1043,8 @@ final class Builder
                 strtoupper($this->token($node, 'quantifier')->value),
             )),
             'subqueryCall' => $this->subqueryCall($node, $scope),
+            'subqueryValue' => $this->subqueryValue($node, $scope),
+            'default' => new \EugeneErg\Preparer\Expression\DefaultValue(),
             'interval' => $this->intervalValue($node, $scope)->expression,
             'array' => $this->arrayValue($node, $scope),
             'arrayQuery' => $this->arrayQuery($node, $scope),
@@ -1081,6 +1089,12 @@ final class Builder
 
         if ($node->get('isNull') !== null) {
             return $node->get('isNot') !== null ? new Not(new IsNull($left)) : new IsNull($left);
+        }
+
+        if ($node->get('isDistinct') !== null) {
+            $same = AbstractType::of($left)->same(AbstractType::of($this->expr($parts[1], $scope)))->expression;
+
+            return $node->get('isNot') !== null ? $same : new Not($same);
         }
 
         if ($node->get('isJson') !== null) {
@@ -1159,6 +1173,17 @@ final class Builder
         $left = $this->rowValues($row, $scope);
         $op = $node->get('op');
         $in = $this->first($node, 'in', false);
+
+        if ($node->get('isDistinct') !== null) {
+            $same = new AllOf(...array_map(
+                static fn (Expression $a, Expression $b): Expression => AbstractType::of($a)->same(AbstractType::of($b))->expression,
+                $left,
+                $this->rowValues($this->nodes($node)[1], $scope, count($left)),
+            ));
+
+            return $node->get('isNot') !== null ? $same : new Not($same);
+        }
+
         $pairs = fn (Node $other, string $by): array => array_map(
             fn (Expression $a, Expression $b): Expression => $this->comparison($node, $by, $a, $b),
             $left,
@@ -1299,6 +1324,10 @@ final class Builder
             $this->canonical($node, '<>');
         }
 
+        if ($op === '<=>') {
+            throw $this->error($node, 'Write a IS NOT DISTINCT FROM b (one spelling per operation: docs/syntax.md, C5).');
+        }
+
         if (str_contains($op, '~')) {
             $this->canonical($node, "x LIKE_REGEX 'pattern' [FLAG 'i'], or NOT (…)");
         }
@@ -1352,7 +1381,7 @@ final class Builder
         $operands = $this->nodes($node);
 
         return match ($node->name) {
-            'like' => new Like($left, $this->expr($operands[0], $scope)),
+            'like' => $this->like($node, $left, $scope),
             'ilike' => new Call(Func::Ilike, SqlType::Boolean, null, $left, $this->expr($operands[0], $scope)),
             'regexp' => $this->native ? new Call(Func::RegexMatch, SqlType::Boolean, 'c', $left, $this->expr($operands[0], $scope))
                 : throw $this->error($node, "Write x LIKE_REGEX 'pattern' (one spelling per operation: docs/syntax.md, C5)."),
@@ -1366,6 +1395,18 @@ final class Builder
             'between' => new Between($left, $this->expr($operands[0], $scope), $this->expr($operands[1], $scope)),
             default => $this->in($node, $left, $scope),
         };
+    }
+
+    private function like(Node $node, Expression $left, Scope $scope): Expression
+    {
+        $parts = $this->nodes($node);
+        $escape = isset($parts[1]) ? $this->expr($parts[1], $scope) : null;
+
+        if ($escape instanceof Literal && mb_strlen((string) $escape->value, 'UTF-8') !== 1) {
+            throw $this->error($node, 'ESCAPE is one character.');
+        }
+
+        return new Like($left, $this->expr($parts[0], $scope), ...($escape === null ? [] : [$escape]));
     }
 
     private function in(Node $node, Expression $left, Scope $scope): Expression
@@ -2808,6 +2849,23 @@ final class Builder
     }
 
     /** (SELECT …).every(…): the query is built in this scope, so the condition sees its names. */
+    private function subqueryValue(Node $node, Scope $scope): Expression
+    {
+        $written = $this->nodes($node)[0];
+        $this->namelessSelect = $this->first($written, 'select');
+        $query = $this->query($written, $scope);
+
+        if (!$query instanceof SelectQuery) {
+            throw $this->error($node, 'A UNION is a source, not a value: put it into FROM (…).');
+        }
+
+        try {
+            return $query->value()->expression;
+        } catch (\LogicException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+    }
+
     private function subqueryCall(Node $node, Scope $scope): Expression
     {
         $parts = $this->nodes($node);
@@ -2887,6 +2945,8 @@ final class Builder
                 $name,
                 ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression->sqlType(),
             ),
+            // (FROM orders o …) x: without a list x.total is o.total
+            $object instanceof SelectQuery && $object->getSelect() === [] && count($object->getJoins()) === 1 => $this->property($object->getJoins()[0]->source, $name, $node),
             $object instanceof SelectQuery => ($object->getSelect()[$name] ?? throw $this->error($node, sprintf('The query selects no "%s".', $name)))->expression,
             default => throw $this->error($node, 'This object has no columns.'),
         };
@@ -3016,6 +3076,10 @@ final class Builder
         $node = $this->nodes($item)[0] ?? null;
 
         while ($node !== null && !in_array($node->name, ['column', 'reference'], true)) {
+            if ($node->name === 'subqueryValue') {
+                return null;
+            }
+
             $children = $this->nodes($node);
 
             if (count($children) !== 1 || $node->children !== $children && array_filter($node->children, static fn ($c): bool => $c instanceof Token) !== []) {

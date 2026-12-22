@@ -636,6 +636,24 @@ final class Compilation
         return 'WITH ' . ($this->recursive ? 'RECURSIVE ' : '') . implode(', ', $items) . ' ';
     }
 
+    /**
+     * The subqueries of values written outside the query itself (VALUES, SET) get their nodes as those of its select list.
+     *
+     * @param array<Expression> $values
+     */
+    private static function withSubqueries(SelectQuery $query, array $values): SelectQuery
+    {
+        $select = [];
+
+        foreach (array_values($values) as $i => $value) {
+            if (Walk::subqueries($value) !== []) {
+                $select['v' . $i] = AbstractType::of($value);
+            }
+        }
+
+        return $query->select($select);
+    }
+
     /** @param list<Expression> $more what the statement reads besides its query: SET, RETURNING */
     private function tree(SelectQuery $root, array $more = []): Node
     {
@@ -677,7 +695,7 @@ final class Compilation
 
         if ($rows !== null) {
             // from Values: the rows themselves, INSERT … VALUES (…), (…)
-            $scope = $this->tree(new SelectQuery());
+            $scope = $this->tree(self::withSubqueries(new SelectQuery(), array_merge(...$rows)));
             $body = ' VALUES ' . implode(', ', array_map(
                 fn (array $row): string => '(' . implode(', ', array_map(
                     fn (string $column, Expression $value): string => $this->ref($scope, $this->into($insert->into, $column, $value)),
@@ -690,7 +708,7 @@ final class Compilation
             // INSERT INTO t (cols) SELECT …: the query's own select list, named after the columns.
             $body = ' ' . $this->renderQuery($this->tree($insert->source));
         } elseif ($insert->source === null) {
-            $scope = $this->tree(new SelectQuery());
+            $scope = $this->tree(self::withSubqueries(new SelectQuery(), array_map(static fn (AbstractType $v): Expression => $v->expression, array_values($set))));
             $values = array_map(
                 fn (string $column, $v): string => $this->ref($scope, $this->into($insert->into, $column, $v->expression)),
                 $names,
@@ -749,7 +767,10 @@ final class Compilation
         }
 
         $child = $this->child();
-        $scope = $child->tree((new SelectQuery())->from($into));
+        $scope = $child->tree(self::withSubqueries(
+            (new SelectQuery())->from($into),
+            array_map(static fn (AbstractType $v): Expression => $v->expression, $conflict->set ?? []),
+        ));
         $scope->children[0]->qualifier = $this->table($into);
         $alias = $this->dialect->quote('excluded');
 
@@ -961,6 +982,10 @@ final class Compilation
 
         if ($filter->getJoins() !== []) {
             $root->where($filter->exists());
+        }
+
+        if ($statement instanceof UpdateQuery) {
+            self::withSubqueries($root, array_map(static fn (AbstractType $v): Expression => $v->expression, $statement->getSet()));
         }
 
         $scope = $this->tree($root, array_map(
@@ -1286,6 +1311,10 @@ final class Compilation
             $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery => 'COALESCE((' . $this->renderQuery(
                 $this->find($q, $expression->query) ?? throw new LogicException('ARRAY of an unknown query.'),
             ) . '), ' . $this->dialect->arrayValue([], $expression->of) . ')',
+            $expression instanceof \EugeneErg\Preparer\Expression\ValueQuery => '(' . $this->renderQuery(
+                $this->find($q, $expression->query) ?? throw new LogicException('A value of an unknown query.'),
+            ) . ')',
+            $expression instanceof \EugeneErg\Preparer\Expression\DefaultValue => 'DEFAULT',
             $expression instanceof Exists => 'EXISTS (' . $this->dialect->semijoin($this->renderQuery(
                 $this->onItsOwn($this->find($q, $expression->query) ?? throw new LogicException('EXISTS of an unknown query.')),
                 ['1'],
@@ -2391,6 +2420,10 @@ final class Compilation
     /** A value written into $column: wrapped where the dialect keeps that type in another form. */
     private function into(Table $table, string $column, Expression $value): Expression
     {
+        if ($value instanceof \EugeneErg\Preparer\Expression\DefaultValue) {
+            return $value;
+        }
+
         $definition = $table->getColumns()[$column] ?? null;
         $type = $definition?->type;
 
@@ -2896,7 +2929,7 @@ final class Compilation
             $call instanceof Times => "$args[0] * $args[1]",
             $call instanceof Divide => $this->dialect->divide($args[0], $args[1]),
             $call instanceof In => $args[0] . ' IN (' . implode(', ', array_slice($raw, 1)) . ')',
-            $call instanceof Like => "$args[0] LIKE $args[1]",
+            $call instanceof Like => "$args[0] LIKE $args[1]" . (isset($args[2]) ? " ESCAPE $args[2]" : ''),
             $call instanceof Between => "$args[0] BETWEEN $args[1] AND $args[2]",
             $call instanceof CaseWhen => $this->renderCase($raw),
             $call instanceof Coalesce => 'COALESCE(' . implode(', ', $raw) . ')',

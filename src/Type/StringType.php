@@ -16,10 +16,14 @@ use EugeneErg\Preparer\Expression\Literal;
 
 final readonly class StringType extends AbstractType
 {
-    /** % any run, _ one character. */
-    public function like(self|string $pattern): BooleanType
+    /** % any run, _ one character; $escape before one of them makes it itself, a backslash unless said otherwise. */
+    public function like(self|string $pattern, ?string $escape = null): BooleanType
     {
-        return new BooleanType(new Like($this->expression, $this->operand($pattern)));
+        if ($escape !== null && mb_strlen($escape, 'UTF-8') !== 1) {
+            throw new \InvalidArgumentException('ESCAPE is one character.');
+        }
+
+        return new BooleanType(new Like($this->expression, $this->operand($pattern), ...($escape === null ? [] : [$this->operand($escape)])));
     }
 
     public function lower(): self

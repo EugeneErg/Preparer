@@ -104,7 +104,7 @@ final class Walk
                 [$expression->context],
                 ...array_map(self::sources(...), $expression->parts()),
             ),
-            $expression instanceof Exists, $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery => [$expression->query],
+            $expression instanceof Exists, $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery, $expression instanceof \EugeneErg\Preparer\Expression\ValueQuery => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::sources($expression->value)],
             $expression instanceof FunctionCall => array_merge(
                 [],
@@ -147,7 +147,7 @@ final class Walk
     public static function subqueries(Expression $expression): array
     {
         return match (true) {
-            $expression instanceof Exists, $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery => [$expression->query],
+            $expression instanceof Exists, $expression instanceof \EugeneErg\Preparer\Expression\ArrayQuery, $expression instanceof \EugeneErg\Preparer\Expression\ValueQuery => [$expression->query],
             $expression instanceof InQuery => [$expression->query, ...self::subqueries($expression->value)],
             $expression instanceof Aggregate => array_merge([], ...array_map(self::subqueries(...), $expression->parts())),
             $expression instanceof FunctionCall => array_merge(

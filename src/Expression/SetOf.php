@@ -23,6 +23,10 @@ final readonly class SetOf
 
     public static function of(Expression $expression): ?self
     {
+        if ($expression instanceof ValueQuery) {
+            return self::of($expression->value);
+        }
+
         $type = match (true) {
             $expression instanceof Field => $expression->columnType(),
             $expression instanceof ColumnValue => $expression->column,
