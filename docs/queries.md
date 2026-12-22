@@ -103,6 +103,16 @@ $top3 = (new SelectQuery())->from($ranked)
 - Функции: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile(n)`, `lag/lead(значение, сдвиг, по умолчанию)`, `firstValue`, `lastValue`, `nthValue(значение, n)`, `count`, `sum`, `avg`, `min`, `max`. Тип результата — тип значения, для номеров — целое.
 - `count`, `sum`, `avg`, `min`, `max` считают и часть строк: `$w->count(filter: $o->total->greater(100))`, `COUNT(*) FILTER (WHERE total > 100) OVER (…)`.
 - Рамка: `rows(начало, конец)` / `range(…)` — смещения от текущей строки: отрицательное — раньше, 0 — она сама, положительное — позже, null — до края. `rows(-2, 0)` — две предыдущие и текущая; `rows(null, null)` — вся партиция.
+
+  | | шаг рамки | |
+  |---|---|---|
+  | `rows(-1, 0)` | строка | `ROWS BETWEEN 1 PRECEDING AND CURRENT ROW` |
+  | `groups(-1, 0)` | все равные по порядку строки | `GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW` |
+  | `range(-100, 0)` | расстояние по значению | `RANGE BETWEEN 100 PRECEDING AND CURRENT ROW` |
+  | `range(DateInterval::createFromDateString('-7 days'), 0)` | время | `RANGE BETWEEN INTERVAL '7' DAY PRECEDING AND CURRENT ROW` |
+
+- Без части строк: `rows(-1, 1, Exclude::CurrentRow)` — соседи без самой строки (`EXCLUDE CURRENT ROW`), `Exclude::Group` — без неё и равных ей, `Exclude::Ties` — без равных, но с ней.
+- В PostgreSQL всё это родное. В MySQL `GROUPS` — это `RANGE` по номеру группы (`DENSE_RANK()` во вложенном запросе), `EXCLUDE` — рамка по кускам вокруг исключённого, результаты сложены. E15 там: `EXCLUDE GROUP / TIES` из `ROWS`, `EXCLUDE` из `RANGE` по дробному числу, `NTH_VALUE` с `EXCLUDE`, `RANGE` от края до расстояния по колонке, где бывает NULL, — с `EXCLUDE` или в месяцах.
 - `lastValue` без рамки видит строки только до текущей (так в SQL): для последней строки партиции задайте `rows(null, null)`.
 - Использованное в другом запросе, окно поднимается из своего как колонка (и через DISTINCT/GROUP BY по тем же правилам, что поле, E4).
 - В WHERE, ON, GROUP BY и HAVING своего же запроса окна ещё не существует — E17. Отфильтровать по нему — в запросе, который читает этот, как в примере выше.

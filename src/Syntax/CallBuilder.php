@@ -28,7 +28,11 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Database\Intervals;
+use EugeneErg\Preparer\Enum\Exclude;
+use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Window;
+use EugeneErg\Preparer\Type\MonthsType;
 use EugeneErg\Preparer\Type\BooleanType;
 
 /**
@@ -78,12 +82,13 @@ final class CallBuilder
             });
         }
 
-        return new Window(
+        $window = new Window(
             $query,
             $partition === null ? $of->partition : $this->builder->comparisons->each($this->tree->nodes($partition), $scope),
             $order === null ? $of->order : $this->orderItems($order, $scope),
-            $frame === null ? null : $this->frame($frame),
         );
+
+        return $frame === null ? $window : $this->framed($window, $frame, $scope);
     }
 
     /** @return list<Order> of an ORDER BY */
@@ -146,18 +151,30 @@ final class CallBuilder
         };
     }
 
-    /** @return array{string, int|null, int|null} */
-    private function frame(Node $node): array
+    /** ROWS | RANGE | GROUPS BETWEEN … AND … [EXCLUDE …] */
+    private function framed(Window $window, Node $node, Scope $scope): Window
     {
-        $bounds = array_map(function (Node $bound): array {
+        $unit = strtoupper($this->tree->token($node, 'unit')->value);
+        $bounds = array_map(function (Node $bound) use ($unit, $scope): array {
             $text = strtolower((string) preg_replace('/\s+/', ' ', trim($this->tree->token($bound, 'bound')->value)));
+            $interval = $this->tree->first($bound, 'interval', false);
+            $before = str_ends_with($text, 'preceding');
+
+            if ($interval !== null) {
+                return [$this->apart($interval, $before, $scope), null];
+            }
+
+            if ($unit !== Frame::RANGE && str_contains($text, '.')) {
+                throw $this->tree->error($bound, sprintf('%s are counted in whole numbers.', $unit));
+            }
+
+            $number = str_contains($text, '.') ? (float) $text : (int) $text;
 
             return match (true) {
                 $text === 'unbounded preceding' => [null, 'start'],
                 $text === 'unbounded following' => [null, 'end'],
                 $text === 'current row' => [0, null],
-                str_ends_with($text, 'preceding') => [-(int) $text, null],
-                default => [(int) $text, null],
+                default => [$before ? -$number : $number, null],
             };
         }, $this->tree->all($node, 'bound'));
         $start = $bounds[0];
@@ -167,7 +184,35 @@ final class CallBuilder
             throw $this->tree->error($node, 'A frame starts before it ends: UNBOUNDED PRECEDING first, UNBOUNDED FOLLOWING last.');
         }
 
-        return [strtoupper($this->tree->token($node, 'unit')->value), $start[0], $end[0]];
+        $exclude = $node->get('exclude');
+        $exclude = $exclude instanceof Token ? Exclude::tryFrom(strtoupper((string) preg_replace('/\s+/', ' ', $exclude->groups['what']))) : null; // NO OTHERS: none
+
+        try {
+            if ($unit === Frame::RANGE) {
+                return $window->range($start[0], $end[0], $exclude);
+            }
+
+            $whole = static fn (int|float|\DateInterval|null $b): ?int => $b === null || is_int($b) ? $b : throw new \InvalidArgumentException(sprintf('%s are counted in whole numbers; by time — RANGE.', $unit));
+
+            return $unit === Frame::ROWS ? $window->rows($whole($start[0]), $whole($end[0]), $exclude) : $window->groups($whole($start[0]), $whole($end[0]), $exclude);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
+    /** INTERVAL '7' DAY PRECEDING */
+    private function apart(Node $interval, bool $before, Scope $scope): \DateInterval
+    {
+        $value = $this->builder->intervals->intervalValue($interval, $scope);
+        $number = $value->expression instanceof Literal && is_int($value->expression->value) ? $value->expression->value : throw $this->tree->error($interval, 'A bound of a frame is a known interval, not of a column.');
+
+        if ($number < 0) {
+            throw $this->tree->error($interval, 'A bound of a frame is not negative: the side is said by PRECEDING and FOLLOWING.');
+        }
+
+        $number = $before ? -$number : $number;
+
+        return $value instanceof MonthsType ? Intervals::months($number) : Intervals::duration($number);
     }
 
     /** o.count(), o.sum(o.total), o.some(…): of the rows attached by CORRELATE, or of a subquery named so. */

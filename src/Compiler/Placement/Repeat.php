@@ -82,7 +82,7 @@ final class Repeat
         if ($expression instanceof WindowFunction) {
             $window = $expression->window;
             $byOrder = in_array($expression->name, ['ROW_NUMBER', 'NTILE', 'LAG', 'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'], true)
-                || ($window->frame[0] ?? null) === 'ROWS';
+                || $window->frame?->kind === \EugeneErg\Preparer\Query\Frame::ROWS;
 
             if ($byOrder && !self::fullOrder($window->context, [...$window->partition, ...array_map(static fn (Order $o): Expression => $o->value, $window->order)])) {
                 return true;

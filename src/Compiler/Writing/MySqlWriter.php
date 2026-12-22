@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Field;
 use Closure;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\JsonNumbers;
@@ -14,7 +15,10 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlInet;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlJson;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlMultiRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlJsonBuild;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlFrames;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlPercentile;
+use EugeneErg\Preparer\Query\Frame;
+use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
@@ -690,6 +694,79 @@ final class MySqlWriter extends Writer
         return '/*+ SET_VAR(group_concat_max_len = 4294967295) */';
     }
 
+    protected function span(Span $span): string
+    {
+        if ($span->months !== 0 && $span->microseconds !== 0) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'A RANGE measured in months and days at once.');
+        }
+
+        [$amount, $unit] = $span->months === 0 ? $span->time() : [abs($span->months), 'MONTH'];
+
+        return "INTERVAL $amount $unit";
+    }
+
+    protected function window(Plain\Windowed $v): string
+    {
+        $v = MySqlFrames::simple($v);
+        $frame = $v->function->window->frame;
+
+        if ($frame?->exclude !== null && $frame->kind === Frame::RANGE) {
+            $key = $this->key($v->order[0]);
+
+            // a row without the value would take all the others, which are not at a distance from it
+            if ($key->nullable && ($key->nulls === Nulls::Last ? $frame->start : $frame->end) === null) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, 'EXCLUDE from a RANGE between an edge and a distance, ordered by a value that may be NULL: describe the column as NOT NULL, or give both bounds.');
+            }
+        }
+
+        $pieces = MySqlFrames::pieces($v);
+        $write = fn (Plain\Windowed $piece): string => parent::window($this->measured($piece));
+
+        return $pieces === null ? $write($v) : MySqlFrames::joined($v, $write, $pieces, fn (Plain\Value $key): string => $this->value($key));
+    }
+
+    /**
+     * A frame measured by the value has one key, so no x IS NULL before it. Where the NULLs go the other way and an
+     * edge of the frame depends on it, the key is turned over: -x DESC is x with NULLs last.
+     */
+    private function measured(Plain\Windowed $v): Plain\Windowed
+    {
+        $frame = $v->function->window->frame;
+
+        if ($frame === null || $frame->kind !== Frame::RANGE || !$frame->measured()) {
+            return $v;
+        }
+
+        $key = $this->key($v->order[0]);
+        $of = $v->order[0]->value->of;
+        $signed = $of instanceof Field && $of->columnType()?->unsigned === false;
+        $sql = $of->sqlType() === SqlType::Integer && !$signed ? "CAST($key->sql AS SIGNED)" : $key->sql; // an unsigned number is not measured below 0
+        $turned = $key->nullable && $key->nulls !== ($key->descending ? Nulls::Last : Nulls::First) && ($frame->start === null || $frame->end === null);
+
+        if ($turned && ($frame->start instanceof Span || $frame->end instanceof Span)) {
+            $time = static fn (int|float|Span|null $b): int|float|null => !$b instanceof Span ? $b : ($b->months === 0 ? $b->microseconds : throw new PlacementException(
+                PlacementError::FeatureNotSupported,
+                'A RANGE from the edge to a number of months, ordered by a date that may be NULL: describe the column as NOT NULL, leave its NULLs out, or measure in days.',
+            ));
+            $frame = new Frame($frame->kind, $time($frame->start), $time($frame->end));
+            $sql = "TIMESTAMPDIFF(MICROSECOND, $sql, TIMESTAMP'1970-01-01 00:00:00')";
+        } elseif ($turned) {
+            $sql = "-($sql)";
+        }
+
+        $v = MySqlFrames::framed($v, $frame);
+        $order = new Plain\Order(new Plain\Constant(new RawSql($sql, $this->spelling->family())), $turned ? !$key->descending : $key->descending);
+
+        return new Plain\Windowed($v->function, $v->arguments, $v->default, $v->partition, [$order], $v->filter);
+    }
+
+    protected function windowOrder(Plain\Windowed $v): array
+    {
+        $only = $v->order[0]->value ?? null;
+
+        return $only instanceof Plain\Constant && $only->of instanceof RawSql ? [$only->of->sql . ($v->order[0]->descending ? ' DESC' : '')] : parent::windowOrder($v);
+    }
+
     protected function orderItem(SortKey $key): string
     {
         // MySQL's own: NULL less than any value; no NULLS FIRST / LAST, so x IS NULL goes first where it differs
@@ -1004,6 +1081,7 @@ final class MySqlWriter extends Writer
 
     protected function adapted(Plain\Select $select): Plain\Select
     {
+        $select = MySqlFrames::ranked($select, fn (): string => $this->alias());
         $select = (new FullJoin(fn (): string => $this->alias()))->replace($select);
 
         return $select->grouping !== null && !$this->writesGrouping($select->grouping[0], $select->keys !== [])

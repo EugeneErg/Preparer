@@ -832,19 +832,7 @@ final class SqlGrammar
                 // INTERVAL n unit (MySQL) or INTERVAL 'n unit' (PostgreSQL): only next to + or -
                 // DATE '2026-01-02', TIMESTAMP '2026-01-02 10:20:30[.5][+02:00]' of the standard
                 self::ws(Peg::node('moment', Peg::token('text', Peg::pattern("(?<kind>date|timestamp)\\s*'(?<value>[^']*)'", 'i')))),
-                Peg::node(
-                    'interval',
-                    self::kw('interval'),
-                    Peg::choice(
-                        self::ws(Peg::token('text', Peg::pattern("'\\s*(?<amount>-?\\d+)\\s+(?<unit>second|minute|hour|day|week|month|quarter|year)s?\\s*'", 'i'))),
-                        // INTERVAL '1-2' YEAR TO MONTH, INTERVAL '3 04:05:06' DAY TO SECOND of the standard
-                        Peg::seq(
-                            Peg::ref('unary'),
-                            self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week|month|quarter|year)s?\\b', 'i'))),
-                            Peg::optional(self::kw('to'), self::ws(Peg::token('toUnit', Peg::pattern('(?:month|hour|minute|second)\\b', 'i')))),
-                        ),
-                    ),
-                ),
+                Peg::ref('interval'),
                 // x = ANY (query), x > ALL (query)
                 Peg::node(
                     'quantified',
@@ -899,7 +887,7 @@ final class SqlGrammar
                 Peg::ref('rowsCall'),
                 Peg::ref('column'),
             ),
-            // name(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS|RANGE …]): over the rows of the query it is in
+            // name(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS|RANGE|GROUPS …]): over the rows of the query it is in
             'window' => Peg::node(
                 'window',
                 self::ws(Peg::token('function', Peg::pattern(
@@ -918,7 +906,7 @@ final class SqlGrammar
                 'windowSpec',
                 self::sym('('),
                 Peg::optional(self::ws(Peg::token('base', Peg::choice(
-                    Peg::pattern('(?!(?:partition|rows|range|' . self::KEYWORDS . ')\b)[A-Za-z_]\w*', 'i'),
+                    Peg::pattern('(?!(?:partition|rows|range|groups|' . self::KEYWORDS . ')\b)[A-Za-z_]\w*', 'i'),
                     Peg::pattern('"(?:[^"]|"")+"|`(?:[^`]|``)+`'),
                 )))),
                 Peg::optional(Peg::node('partition', self::kw('partition'), self::kw('by'), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')))),
@@ -928,13 +916,28 @@ final class SqlGrammar
             ),
             'frame' => Peg::node(
                 'frame',
-                self::ws(Peg::token('unit', Peg::pattern('(?:rows|range)\b', 'i'))),
+                self::ws(Peg::token('unit', Peg::pattern('(?:rows|range|groups)\b', 'i'))),
                 Peg::choice(Peg::seq(self::kw('between'), Peg::ref('bound'), self::kw('and'), Peg::ref('bound')), Peg::ref('bound')),
+                Peg::optional(self::ws(Peg::token('exclude', Peg::pattern('exclude\s+(?<what>current\s+row|group|ties|no\s+others)\b', 'i')))),
             ),
-            'bound' => Peg::node('bound', self::ws(Peg::token('bound', Peg::pattern(
-                '(?:unbounded\s+(?:preceding|following)|current\s+row|\d+\s+(?:preceding|following))\b',
-                'i',
-            )))),
+            'interval' => Peg::node(
+                'interval',
+                self::kw('interval'),
+                Peg::choice(
+                    self::ws(Peg::token('text', Peg::pattern("'\\s*(?<amount>-?\\d+)\\s+(?<unit>second|minute|hour|day|week|month|quarter|year)s?\\s*'", 'i'))),
+                    // INTERVAL '1-2' YEAR TO MONTH, INTERVAL '3 04:05:06' DAY TO SECOND of the standard
+                    Peg::seq(
+                        Peg::ref('unary'),
+                        self::ws(Peg::token('unit', Peg::pattern('(?:second|minute|hour|day|week|month|quarter|year)s?\\b', 'i'))),
+                        Peg::optional(self::kw('to'), self::ws(Peg::token('toUnit', Peg::pattern('(?:month|hour|minute|second)\\b', 'i')))),
+                    ),
+                ),
+            ),
+            'bound' => Peg::node('bound', Peg::choice(
+                self::ws(Peg::token('bound', Peg::pattern('(?:unbounded\s+(?:preceding|following)|current\s+row|\d+(?:\.\d+)?\s+(?:preceding|following))\b', 'i'))),
+                // INTERVAL '7' DAY PRECEDING
+                Peg::seq(Peg::ref('interval'), self::ws(Peg::token('bound', Peg::pattern('(?:preceding|following)\b', 'i')))),
+            )),
             'member' => Peg::choice(
                 Peg::node('method', self::sym('.'), Peg::ref('member name'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::node('property', self::sym('.'), Peg::ref('member name')),
