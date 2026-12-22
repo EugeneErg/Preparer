@@ -258,7 +258,7 @@ final class MySqlDialect implements Dialect
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
             SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
             SqlType::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).'),
-            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
         };
     }
 
@@ -453,6 +453,7 @@ final class MySqlDialect implements Dialect
             // a closed one is the only line of a MULTILINESTRING: JSON would lose the last digit of a coordinate
             TypeKind::Path => 'GEOMETRY SRID 0',
             TypeKind::Segment => 'LINESTRING SRID 0',
+            TypeKind::Box => 'POLYGON SRID 0',
             // POINT SRID 4326: the SRID kept with the type, as SHOW CREATE TABLE writes it
             TypeKind::Geometry => strtoupper($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ' SRID ' . $type->srid),
             TypeKind::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector: Sql::search() over the text columns, with a FULLTEXT index of them (docs/search.md).'),
@@ -551,6 +552,8 @@ final class MySqlDialect implements Dialect
                 => sprintf('LENGTH(%s) <= %d', $column, $type->bytes),
             $type->kind === TypeKind::Inet || $type->kind === TypeKind::Cidr => MySqlInet::check($column, $type->kind === TypeKind::Cidr),
             $type->kind === TypeKind::SolidPolygon => sprintf('ST_NumInteriorRings(%s) = 0', $column),
+            // a rectangle is the polygon of its own bounds, written in one order of corners
+            $type->kind === TypeKind::Box => sprintf('%1$s = ST_Envelope(%1$s)', $column),
             $type->kind === TypeKind::Segment => sprintf('ST_NumPoints(%s) = 2', $column),
             $type->kind === TypeKind::Path => sprintf(
                 "ST_GeometryType(%1\$s) = 'LINESTRING' OR (ST_GeometryType(%1\$s) = 'MULTILINESTRING' AND ST_NumGeometries(%1\$s) = 1 AND ST_IsClosed(%1\$s) = 1)",
@@ -814,7 +817,7 @@ final class MySqlDialect implements Dialect
             Func::PlaneToGeometry => $option === SqlType::Path->value ? "IF(ST_NumGeometries($a) = 1, ST_GeometryN($a, 1), $a)" : $a,
             Func::PathIsClosed => "(ST_GeometryType($a) = 'MULTILINESTRING')",
             Func::PlaneValue => match ($option) {
-                'polygon', 'closed' => 'ST_GeomFromText(CONCAT(' . ($option === 'polygon' ? "'POLYGON(('" : "'MULTILINESTRING(('") . ", $a, ',', SUBSTRING_INDEX($a, ',', 1), '))'))",
+                'polygon', 'box', 'closed' => 'ST_GeomFromText(CONCAT(' . ($option !== 'closed' ? "'POLYGON(('" : "'MULTILINESTRING(('") . ", $a, ',', SUBSTRING_INDEX($a, ',', 1), '))'))",
                 default => "ST_GeomFromText(CONCAT('LINESTRING(', $a, ')'))",
             },
             Func::GeometryValue => "ST_GeomFromWKB(UNHEX($a), $b, 'axis-order=long-lat')",

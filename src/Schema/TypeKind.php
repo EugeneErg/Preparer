@@ -56,6 +56,8 @@ enum TypeKind
     case Path;
     /** Two points on a plane: PostgreSQL's lseg. */
     case Segment;
+    /** A rectangle along the axes on a plane: PostgreSQL's box. */
+    case Box;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }

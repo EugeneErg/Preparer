@@ -285,6 +285,8 @@ trait MySqlReading
                 => $type->limited(bytes: (int) $m[1]),
             $type->kind === TypeKind::Geometry && $type->shape === 'Polygon' && $type->srid === 0 && stripos($check, 'st_numinteriorrings(') !== false
                 => ColumnType::solidPolygon(),
+            $type->kind === TypeKind::Geometry && $type->shape === 'Polygon' && $type->srid === 0 && stripos($check, 'st_envelope(') !== false
+                => ColumnType::box(),
             $type->kind === TypeKind::Geometry && $type->shape === 'LineString' && $type->srid === 0 && stripos($check, 'st_numpoints(') !== false
                 => ColumnType::segment(),
             $type->kind === TypeKind::Geometry && $type->shape === null && $type->srid === 0 && stripos($check, 'st_isclosed(') !== false

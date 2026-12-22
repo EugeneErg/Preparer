@@ -4,8 +4,8 @@
 `POINT`, `LINESTRING`, `POLYGON`, `MULTI…`, `GEOMETRYCOLLECTION` и функции `ST_…`. MySQL 8 его реализует;
 PostgreSQL — через расширение **PostGIS** (ставится отдельно, как `citext`: `CREATE EXTENSION postgis`).
 Точка на плоскости хранится в родном `point` PostgreSQL, без PostGIS (Т2, docs/ddl.md). `polygon` PostgreSQL
-— цельный полигон `solidPolygon()`, `path` — ломаная `path()`, `lseg` — отрезок `segment()`. Остальные типы ядра
-(`box`, `circle`, `line`) — следующие шаги.
+— цельный полигон `solidPolygon()`, `path` — ломаная `path()`, `lseg` — отрезок `segment()`, `box` —
+прямоугольник `box()`. Остальные типы ядра (`circle`, `line`) — следующие шаги.
 
 ## 1. Колонка и значение
 
@@ -28,6 +28,7 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 | `solidPolygon()`, строкой `polygon` | `polygon` | `POLYGON SRID 0` + CHECK `ST_NumInteriorRings = 0` |
 | `path()`, строкой `path` | `path` | `GEOMETRY SRID 0` + CHECK: `LINESTRING`, замкнутая — одна замкнутая линия в `MULTILINESTRING` |
 | `segment()`, строкой `lseg` | `lseg` | `LINESTRING SRID 0` + CHECK двух точек |
+| `box()`, строкой `box` | `box` | `POLYGON SRID 0` + CHECK `box = ST_Envelope(box)` |
 | `geometry()` | `geometry` | `GEOMETRY` |
 | индекс `spatial: true` | `USING gist (col)` | `SPATIAL`, колонка `NOT NULL` (иначе E15) |
 | значение туда | `ST_GeomFromWKB(…, srid)` | `ST_GeomFromWKB(…, srid, 'axis-order=long-lat')` |
@@ -103,6 +104,20 @@ $t->way->isClosed();
   молча теряет; библиотека её сохраняет.
 - MySQL: не JSON — он теряет последнюю цифру координаты (418 из 3000 случайных чисел), а `LINESTRING` точен.
 - Функции и индекс — как у цельного полигона.
+
+### Прямоугольник по осям
+
+`box()` — `box` PostgreSQL: стороны вдоль осей, задаётся двумя противоположными углами в любом порядке.
+
+```php
+$box = Box::of([0, 0], [4, 5]);      // $box->min, $box->max
+$t->area->equals($box);              // те же углы
+$t->area->area()->equals(20);        // та же площадь
+```
+
+`=` — те же углы, как «та же фигура» у остальных. У PostgreSQL `box = box` сравнивает **площади** (и `(0,0)-(1,4)` «равен»
+`(0,0)-(2,2)`): для этого `area()`. Прямоугольник стандарта вдоль осей записывается в `box`, повёрнутый — ошибка. Из
+PostgreSQL читается и `box` нулевой ширины, создать такой нельзя: фигуры-площади из него нет.
 
 ## 2. Функции
 

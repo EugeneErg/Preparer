@@ -460,6 +460,7 @@ final class DdlBuilder
             'polygon' => ColumnType::solidPolygon(),
             'path' => ColumnType::path(),
             'lseg' => ColumnType::segment(),
+            'box' => ColumnType::box(),
             // geometry(Point, 4326), PostGIS's spelling
             'geometry' => ColumnType::geometry(
                 ($shape = $node->get('shape')) instanceof Token && strcasecmp($shape->value, 'Geometry') !== 0

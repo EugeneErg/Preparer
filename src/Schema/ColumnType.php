@@ -426,6 +426,12 @@ final readonly class ColumnType
         return new self(TypeKind::Segment);
     }
 
+    /** A box (docs/geometry.md): a rectangle along the axes on a plane — PostgreSQL's box. */
+    public static function box(): self
+    {
+        return new self(TypeKind::Box);
+    }
+
     /** A point of a plane, geometry('Point', 0): PostgreSQL's own point (docs/ddl.md, Т2). */
     public function planePoint(): bool
     {
@@ -516,6 +522,7 @@ final readonly class ColumnType
             TypeKind::SolidPolygon => SqlType::SolidPolygon,
             TypeKind::Path => SqlType::Path,
             TypeKind::Segment => SqlType::Segment,
+            TypeKind::Box => SqlType::Box,
             TypeKind::Geometry => $this->planePoint() ? SqlType::Point : SqlType::Geometry,
             TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,

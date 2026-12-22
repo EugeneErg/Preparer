@@ -1614,7 +1614,7 @@ final class Builder
             SqlType::Range, SqlType::MultiRange => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
             SqlType::Set => throw $this->error($node, 'JSON has no sets (docs/set.md).'),
             SqlType::TextVector => throw $this->error($node, 'JSON has no text vectors (docs/search.md).'),
-            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment => throw $this->error($node, 'JSON has no figures: ST_GeomFromGeoJSON comes with the functions (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => throw $this->error($node, 'JSON has no figures: ST_GeomFromGeoJSON comes with the functions (docs/geometry.md).'),
             SqlType::Inet => throw $this->error($node, "JSON has no addresses: JSON_VALUE(json, '\$.ip' RETURNING text ERROR ON ERROR), then CAST(… AS inet)."),
         };
     }

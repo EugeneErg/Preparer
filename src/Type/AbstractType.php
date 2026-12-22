@@ -155,6 +155,7 @@ abstract readonly class AbstractType
             SqlType::SolidPolygon => new SolidPolygonType($expression),
             SqlType::Path => new PathType($expression),
             SqlType::Segment => new SegmentType($expression),
+            SqlType::Box => new BoxType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

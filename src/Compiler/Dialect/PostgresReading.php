@@ -110,8 +110,8 @@ trait PostgresReading
             return null;
         }
 
-        // of a path or a segment: of the figure PostgresDialect::figure() makes of it
-        if (preg_match('/^[\s(]*(?:CASE\s+WHEN isclosed\(|st_makeline\(+)("?)((?:[^"]|"")+?)\1(?:\)\s+THEN st_addpoint\(|\)*\[0\]\)*::geometry)/', (string) $parts[0]['expr'], $m) === 1) {
+        // of a path, a segment, a box: of the figure PostgresDialect::figure() makes of it
+        if (preg_match('/^[\s(]*(?:CASE\s+WHEN isclosed\(|st_makeline\(+|st_reverse\(+)("?)((?:[^"]|"")+?)\1(?:\)\s+THEN st_addpoint\(|\)*\[0\]\)*::geometry|\)*::polygon\)*::geometry\)*$)/', (string) $parts[0]['expr'], $m) === 1) {
             return str_replace('""', '"', $m[2]);
         }
 
@@ -297,6 +297,7 @@ trait PostgresReading
             'polygon' => ColumnType::solidPolygon(),
             'path' => ColumnType::path(),
             'lseg' => ColumnType::segment(),
+            'box' => ColumnType::box(),
             // PostgreSQL's own types of no kind of ours: an integer or a string, the type kept (docs/ddl.md, Т1)
             'oid' => ColumnType::integer(4, true)->native('oid'),
             '"char"' => ColumnType::string(1, true)->native('"char"'),

@@ -149,4 +149,20 @@ final class GeometryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         \EugeneErg\Preparer\Path::open([[0, 0]]);
     }
+
+    #[TestDox('A box: two opposite corners in any order; PostgreSQL\'s text, one of no width read too; box in the string')]
+    public function testBoxes(): void
+    {
+        $box = \EugeneErg\Preparer\Box::of([4, 0], [0, 5]);
+        self::assertSame('(4,5),(0,0)', (string) $box);
+        self::assertEquals($box, \EugeneErg\Preparer\Box::fromDatabase('(4,5),(0,0)'));
+        self::assertSame('POLYGON((0 0, 4 0, 4 5, 0 5, 0 0))', $box->geometry()->wkt());
+        self::assertSame([0.0, 0.0], \EugeneErg\Preparer\Box::fromDatabase('(0,5),(0,0)')->min);
+        $create = Sql::statement('CREATE TABLE v (a box NULL)');
+        self::assertSame('CREATE TABLE "v" ("a" box)', (new PostgresCompiler())->compile($create)->sql);
+        self::assertStringContainsString('CHECK (`a` = ST_Envelope(`a`))', (new MySqlCompiler())->compile($create)->sql);
+
+        $this->expectException(\InvalidArgumentException::class);
+        \EugeneErg\Preparer\Box::of([0, 0], [0, 5]);
+    }
 }

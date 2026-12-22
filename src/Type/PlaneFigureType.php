@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Box;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Function\Call;
@@ -16,7 +17,7 @@ use EugeneErg\Preparer\Segment;
 use EugeneErg\Preparer\SolidPolygon;
 
 /**
- * A figure on a plane of PostgreSQL's own kind (docs/geometry.md): a solid polygon, a path, a segment. = is the
+ * A figure on a plane of PostgreSQL's own kind (docs/geometry.md): a solid polygon, a path, a segment, a box. = is the
  * same points in the same order. It measures and meets others as the figure of the standard it is, figure():
  * in PostgreSQL by PostGIS.
  */
@@ -29,6 +30,7 @@ abstract readonly class PlaneFigureType extends AbstractType
             $value instanceof SolidPolygon => [SqlType::SolidPolygon, 'polygon'],
             $value instanceof Path => [SqlType::Path, $value->closed ? 'closed' : 'open'],
             $value instanceof Segment => [SqlType::Segment, 'segment'],
+            $value instanceof Box => [SqlType::Box, 'box'],
             default => throw new \InvalidArgumentException(sprintf('No type for %s.', $value::class)),
         };
         $call = new Call(Func::PlaneValue, $type, $option, new Literal($value->text(), SqlType::String));
@@ -36,6 +38,7 @@ abstract readonly class PlaneFigureType extends AbstractType
         return match ($type) {
             SqlType::SolidPolygon => new SolidPolygonType($call),
             SqlType::Path => new PathType($call),
+            SqlType::Box => new BoxType($call),
             default => new SegmentType($call),
         };
     }
@@ -47,6 +50,7 @@ abstract readonly class PlaneFigureType extends AbstractType
             SqlType::SolidPolygon => SolidPolygon::ofGeometry($value),
             SqlType::Path => Path::ofGeometry($value),
             SqlType::Segment => Segment::ofGeometry($value),
+            SqlType::Box => Box::ofGeometry($value),
             default => throw new \LogicException('Not a figure of a plane: ' . $type->value),
         });
     }

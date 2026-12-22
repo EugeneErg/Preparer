@@ -37,6 +37,8 @@ enum SqlType: string
     case Path = 'path';
     /** Two points and what is between: PostgreSQL's lseg. */
     case Segment = 'lseg';
+    /** A rectangle along the axes: PostgreSQL's box. */
+    case Box = 'box';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 
@@ -55,12 +57,12 @@ enum SqlType: string
     /** A figure of any kind (docs/geometry.md). */
     public function isFigure(): bool
     {
-        return in_array($this, [self::Geometry, self::Point, self::SolidPolygon, self::Path, self::Segment], true);
+        return in_array($this, [self::Geometry, self::Point, self::SolidPolygon, self::Path, self::Segment, self::Box], true);
     }
 
     /** A figure of a plane of PostgreSQL's own kind, a type of its own beside the standard's. */
     public function isPlaneFigure(): bool
     {
-        return in_array($this, [self::SolidPolygon, self::Path, self::Segment], true);
+        return in_array($this, [self::SolidPolygon, self::Path, self::Segment, self::Box], true);
     }
 }
