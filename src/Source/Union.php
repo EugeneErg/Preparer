@@ -6,7 +6,10 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Query\SelectQuery;
 use InvalidArgumentException;
@@ -69,6 +72,66 @@ final class Union implements Source
     public function getColumns(): array
     {
         return array_map('strval', array_keys($this->parts[0]->getSelect()));
+    }
+
+    /**
+     * Every column, for select(): SELECT * — $q->select($union->all()).
+     *
+     * @return array<string, AbstractType>
+     */
+    public function all(): array
+    {
+        $all = [];
+
+        foreach ($this->parts as $part) {
+            foreach ($part->getSelect() as $name => $value) {
+                $all[(string) $name] ??= AbstractType::of(new Field($this, (string) $name, $this->typeOf((string) $name)));
+            }
+        }
+
+        return $all;
+    }
+
+    /** What a column is where the parts agree on it; whole and fractional numbers together are numbers. */
+    private function typeOf(string $name): SqlType
+    {
+        $found = null;
+
+        foreach ($this->parts as $part) {
+            $value = $part->getSelect()[$name]->expression ?? null;
+
+            if ($value === null || $value instanceof Literal && $value->value === null) {
+                continue;
+            }
+
+            $type = $value->sqlType();
+            $found = match (true) {
+                $found === null, $found === $type => $type,
+                $found === SqlType::Unknown, $type === SqlType::Unknown => SqlType::Unknown,
+                in_array(SqlType::Float, [$found, $type], true) && self::isNumber($found) && self::isNumber($type) => SqlType::Float,
+                self::isNumber($found) && self::isNumber($type) => SqlType::Numeric,
+                default => SqlType::Unknown,
+            };
+        }
+
+        return $found ?? SqlType::Unknown;
+    }
+
+    private static function isNumber(SqlType $type): bool
+    {
+        return in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true);
+    }
+
+    /** @internal the first part's value of a column: what an array, a range or a set there holds */
+    public function first(string $name): ?Expression
+    {
+        foreach ($this->parts as $part) {
+            if (isset($part->getSelect()[$name])) {
+                return $part->getSelect()[$name]->expression;
+            }
+        }
+
+        return null;
     }
 
     /** @param int $number 1-based */

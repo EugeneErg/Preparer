@@ -23,6 +23,12 @@ final readonly class SetOf
 
     public static function of(Expression $expression): ?self
     {
+        if ($expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Union) {
+            $first = $expression->source->first($expression->name);
+
+            return $first === null ? null : self::of($first);
+        }
+
         if ($expression instanceof ValueQuery) {
             return self::of($expression->value);
         }

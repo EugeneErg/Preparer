@@ -379,11 +379,12 @@ final class SqlGrammar
                 Peg::ref('account'),
             ),
 
-            // [WITH …] SELECT … [UNION|INTERSECT|EXCEPT [ALL] SELECT …]
+            // [WITH …] SELECT … [UNION|INTERSECT|EXCEPT [ALL] SELECT …] [ORDER BY …] [LIMIT …]; a part may be in brackets.
+            // After the last SELECT the order and the limit are read with it, though they are of the whole: Builder::setOf()
             'query' => Peg::node(
                 'query',
                 Peg::optional(Peg::ref('with')),
-                Peg::ref('select'),
+                Peg::ref('queryPart'),
                 Peg::many(Peg::node(
                     'union',
                     Peg::choice(
@@ -392,9 +393,11 @@ final class SqlGrammar
                         Peg::token('op', self::kw('except')),
                     ),
                     Peg::optional(Peg::token('all', self::kw('all'))),
-                    Peg::ref('select'),
+                    Peg::ref('queryPart'),
                 )),
+                Peg::node('tail', Peg::ref('ordering')),
             ),
+            'queryPart' => Peg::choice(Peg::ref('select'), Peg::node('part', self::sym('('), Peg::ref('query'), self::sym(')'))),
             // WITH [RECURSIVE] name [(columns)] AS (query), …: a name read twice is the same rows (reuse())
             'with' => Peg::node(
                 'with',
@@ -431,9 +434,13 @@ final class SqlGrammar
                     Peg::seq(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), Peg::optional(Peg::token('withRollup', Peg::seq(self::kw('with'), self::kw('rollup'))))),
                 ))),
                 Peg::optional(Peg::node('having', self::kw('having'), Peg::ref('expr'))),
+                Peg::ref('ordering'),
+                Peg::optional(Peg::ref('lock')),
+            ),
+            // [ORDER BY …] [LIMIT n [OFFSET m] | OFFSET n ROWS FETCH FIRST n ROWS ONLY]: the latter of the standard
+            'ordering' => Peg::seq(
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
                 Peg::optional(Peg::token('limitWord', self::kw('limit')), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
-                // OFFSET n ROWS FETCH FIRST n ROWS ONLY of the standard
                 Peg::optional(self::kw('offset'), self::ws(Peg::token('offset', Peg::pattern('\d+'))), Peg::optional(self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))))),
                 Peg::optional(
                     self::kw('fetch'),
@@ -442,7 +449,6 @@ final class SqlGrammar
                     self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))),
                     self::kw('only'),
                 ),
-                Peg::optional(Peg::ref('lock')),
             ),
             // FOR UPDATE | SHARE | NO KEY UPDATE | KEY SHARE [OF …] [NOWAIT | SKIP LOCKED]
             'lock' => Peg::node(
