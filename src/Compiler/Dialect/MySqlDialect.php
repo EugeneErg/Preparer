@@ -1116,9 +1116,22 @@ final class MySqlDialect implements Dialect
         return false;
     }
 
-    public function constant(string $sql, SqlType $type): string
+    public function fractionsAreText(): bool
     {
-        return $sql;
+        return true;
+    }
+
+    public function constant(string $sql, SqlType $type, int|float|string|null $value): string
+    {
+        // as many digits as it has: GREATEST(10, '7.5') is '7.5', and 0.1 * '0.2' is a float
+        if (is_int($value) || preg_match('/^-?(\d+)(?:\.(\d+))?$/', (string) $value, $digits) !== 1) {
+            return $sql;
+        }
+
+        $scale = strlen($digits[2] ?? '');
+        $precision = strlen($digits[1]) + $scale;
+
+        return $scale <= 30 && $precision <= 65 ? sprintf('CAST(%s AS DECIMAL(%d, %d))', $sql, $precision, $scale) : $sql;
     }
 
     public function typedValue(string $sql, SqlType $type): string
