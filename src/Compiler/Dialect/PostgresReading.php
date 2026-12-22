@@ -304,6 +304,8 @@ trait PostgresReading
             'polygon' => ColumnType::solidPolygon(),
             'path' => ColumnType::path(),
             'lseg' => ColumnType::segment(),
+            'circle' => ColumnType::circle(),
+            'line' => ColumnType::line(),
             'box' => ColumnType::box(),
             // PostgreSQL's own types of no kind of ours: an integer or a string, the type kept (docs/ddl.md, Т1)
             'oid' => ColumnType::integer(4, true)->native('oid'),

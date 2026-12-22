@@ -5,7 +5,7 @@
 PostgreSQL — через расширение **PostGIS** (ставится отдельно, как `citext`: `CREATE EXTENSION postgis`).
 Родные фигуры PostgreSQL — отдельные типы (Т2, docs/ddl.md), в MySQL повторены: `point` — `point()`, `polygon` —
 цельный полигон `solidPolygon()`, `path` — ломаная `path()`, `lseg` — отрезок `segment()`, `box` — прямоугольник
-`box()`. `circle` и `line` — следующие шаги.
+`box()`, `circle` — круг `circle()`, `line` — бесконечная прямая `line()`.
 
 ## 1. Колонка и значение
 
@@ -29,6 +29,8 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 | `path()`, строкой `path` | `path` | `GEOMETRY SRID 0` + CHECK: `LINESTRING`, замкнутая — одна замкнутая линия в `MULTILINESTRING` |
 | `segment()`, строкой `lseg` | `lseg` | `LINESTRING SRID 0` + CHECK двух точек |
 | `box()`, строкой `box` | `box` | `POLYGON SRID 0` + CHECK `box = ST_Envelope(box)` |
+| `circle()`, строкой `circle` | `circle` | `LINESTRING(x y, r 0)` SRID 0 + CHECK: числа точные |
+| `line()`, строкой `line` | `line` | `LINESTRING(a b, c 0)` SRID 0 + CHECK |
 | `geometry()` | `geometry` | `GEOMETRY` |
 | индекс `spatial: true` | `USING gist (col)` | `SPATIAL`, колонка `NOT NULL` (иначе E15) |
 | значение туда | `ST_GeomFromWKB(…, srid)` | `ST_GeomFromWKB(…, srid, 'axis-order=long-lat')` |
@@ -154,6 +156,40 @@ $t->area->area()->equals(20);        // та же площадь
 `=` — те же углы, как «та же фигура» у остальных. У PostgreSQL `box = box` сравнивает **площади** (и `(0,0)-(1,4)` «равен»
 `(0,0)-(2,2)`): для этого `area()`. Прямоугольник стандарта вдоль осей записывается в `box`, повёрнутый — ошибка. Из
 PostgreSQL читается и `box` нулевой ширины, создать такой нельзя: фигуры-площади из него нет.
+
+### Круг
+
+`circle()` — `circle` PostgreSQL: центр и радиус. Среди простых фигур стандарта круга нет, поэтому `figure()` — ошибка, а
+функции у него свои, без PostGIS, с точками на плоскости (`point()`, `POINT(x y)` в SRID 0) и с кругами.
+
+```php
+$c = Circle::of([0, 0], 5);                  // ->center, ->radius
+$t->zone->contains($t->at);                  // точка внутри; $t->at->within($t->zone)
+$t->zone->distance(Point::of(6, 8));         // от края, внутри — 0
+$t->zone->withinDistance($t->at, 100);       // PostgreSQL — по индексу колонки кругов
+$t->zone->center(); $t->zone->radius(); $t->zone->area();
+```
+Строкой: `ST_Contains(zone, at)`, `ST_Distance`, `ST_DWithin`, `ST_Intersects`, `ST_Area`; `center(zone)`, `radius(zone)` — имена
+PostgreSQL.
+
+- **Точка на границе — не внутри**, как у всех наших фигур; `@>` PostgreSQL считает её внутренней (и с допуском
+  0.000001) — он только для индекса, решают числа. Круг в круге может касаться края.
+- **`=`** — те же центр и радиус; у PostgreSQL `circle = circle` сравнивает площади: для этого `area()`.
+- Индекс `spatial: true` — GiST PostgreSQL; в MySQL колонка хранит числа, а не фигуру, — E15.
+
+### Прямая
+
+`line()` — `line` PostgreSQL: бесконечная прямая `ax + by + c = 0`. С двумя концами — `segment()`.
+
+```php
+Line::of(3, 4, 5); Line::through([0, 0], [1, 1]);
+$t->road->distance($t->at);                  // до точки; withinDistance(); строкой ST_Distance(road, at)
+```
+
+- **`=`** — те же `a`, `b`, `c`: `{1,2,3}` и `{2,4,6}` — одна прямая, но разные значения (PostgreSQL сравнивает прямые с
+  допуском).
+- `a` и `b` не оба ноль; нулём PostgreSQL считает всё до 0.000001 — у нас так же и в MySQL.
+- Индексов у прямых нет ни в одной базе. С другими фигурами не встречается — ошибка в PHP.
 
 ## 2. Функции
 

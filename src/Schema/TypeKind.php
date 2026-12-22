@@ -60,6 +60,10 @@ enum TypeKind
     case Segment;
     /** A rectangle along the axes on a plane: PostgreSQL's box. */
     case Box;
+    /** A centre and a radius on a plane: PostgreSQL's circle. */
+    case Circle;
+    /** An endless line on a plane: PostgreSQL's line. */
+    case Line;
     /** A type the user made (CREATE TYPE, a domain, an extension's), written by its name. */
     case Raw;
 }

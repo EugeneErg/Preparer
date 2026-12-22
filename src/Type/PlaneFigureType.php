@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Type;
 
 use EugeneErg\Preparer\Box;
+use EugeneErg\Preparer\Circle;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Geometry;
+use EugeneErg\Preparer\Line;
 use EugeneErg\Preparer\Path;
 use EugeneErg\Preparer\PlaneFigure;
 use EugeneErg\Preparer\Point;
@@ -18,7 +20,7 @@ use EugeneErg\Preparer\Segment;
 use EugeneErg\Preparer\SolidPolygon;
 
 /**
- * A figure on a plane of PostgreSQL's own kind (docs/geometry.md): a point, a solid polygon, a path, a segment, a box. = is the
+ * A figure on a plane of PostgreSQL's own kind (docs/geometry.md): a point, a solid polygon, a path, a segment, a box, a circle, a line. = is the
  * same points in the same order. It measures and meets others as the figure of the standard it is, figure():
  * in PostgreSQL by PostGIS.
  */
@@ -36,6 +38,8 @@ abstract readonly class PlaneFigureType extends AbstractType
             $value instanceof Path => [SqlType::Path, $value->closed ? 'closed' : 'open'],
             $value instanceof Segment => [SqlType::Segment, 'segment'],
             $value instanceof Box => [SqlType::Box, 'box'],
+            $value instanceof Circle => [SqlType::Circle, 'circle'],
+            $value instanceof Line => [SqlType::Line, 'line'],
             default => throw new \InvalidArgumentException(sprintf('No type for %s.', $value::class)),
         };
         $call = new Call(Func::PlaneValue, $type, $option, new Literal($value->text(), SqlType::String));
@@ -44,6 +48,8 @@ abstract readonly class PlaneFigureType extends AbstractType
             SqlType::SolidPolygon => new SolidPolygonType($call),
             SqlType::Path => new PathType($call),
             SqlType::Box => new BoxType($call),
+            SqlType::Circle => new CircleType($call),
+            SqlType::Line => new LineType($call),
             default => new SegmentType($call),
         };
     }
@@ -57,6 +63,7 @@ abstract readonly class PlaneFigureType extends AbstractType
             SqlType::Segment => Segment::ofGeometry($value),
             SqlType::Box => Box::ofGeometry($value),
             SqlType::Point => Point::ofGeometry($value),
+            SqlType::Circle, SqlType::Line => throw new \InvalidArgumentException(sprintf('No figure of the standard is a %s: not %s (docs/geometry.md).', $type->value, $value)),
             default => throw new \LogicException('Not a figure of a plane: ' . $type->value),
         });
     }

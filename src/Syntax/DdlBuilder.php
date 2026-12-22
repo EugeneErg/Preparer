@@ -460,6 +460,8 @@ final class DdlBuilder
             'polygon' => ColumnType::solidPolygon(),
             'path' => ColumnType::path(),
             'lseg' => ColumnType::segment(),
+            'circle' => ColumnType::circle(),
+            'line' => ColumnType::line(),
             'box' => ColumnType::box(),
             // geometry(Point, 4326), PostGIS's spelling
             'geometry' => self::geometry($b, $node, $sizes[0] ?? null),

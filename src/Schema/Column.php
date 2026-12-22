@@ -202,6 +202,28 @@ final readonly class Column
         return new self(ColumnType::box());
     }
 
+    /**
+     * A circle (docs/geometry.md): a centre and a radius on a plane — PostgreSQL's circle.
+     *
+     * @return self<\EugeneErg\Preparer\Type\CircleType>
+     */
+    public static function circle(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\CircleType> */
+        return new self(ColumnType::circle());
+    }
+
+    /**
+     * An endless line ax + by + c = 0 on a plane (docs/geometry.md): PostgreSQL's line. With two ends — segment().
+     *
+     * @return self<\EugeneErg\Preparer\Type\LineType>
+     */
+    public static function line(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\LineType> */
+        return new self(ColumnType::line());
+    }
+
     /** @return self<\EugeneErg\Preparer\Type\InetType> a network: no bits past the mask */
     public static function cidr(): self
     {

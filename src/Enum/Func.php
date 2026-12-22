@@ -110,6 +110,14 @@ enum Func: string
     case PlaneValue = 'plane_value';
     case PlaneToGeometry = 'plane_to_geometry';
     case PathIsClosed = 'path_is_closed';
+    // a circle and an endless line (docs/geometry.md); the option: what a circle meets, 'point' or 'circle'
+    case CircleCenter = 'circle_center';
+    case CircleRadius = 'circle_radius';
+    case CircleArea = 'circle_area';
+    case CircleContains = 'circle_contains';
+    case CircleDistance = 'circle_distance';
+    case CircleWithin = 'circle_within';
+    case LineDistance = 'line_distance';
     // figures (docs/geometry.md); the option: 'earth' (SRID 4326), 'plane', null — known when run
     case GeoDistance = 'geo_distance';
     case GeoSphereDistance = 'geo_sphere_distance';

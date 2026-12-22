@@ -1242,7 +1242,7 @@ final class Builder
             'isempty' => [1, 1], 'lower_inc' => [1, 1], 'upper_inc' => [1, 1], 'lower_inf' => [1, 1], 'upper_inf' => [1, 1],
             'to_tsvector' => [1, null], 'websearch_to_tsquery' => [1, 2], 'ts_rank' => [2, 2], 'occurrences' => [2, 2],
             'st_geomfromtext' => [1, 2], 'st_distance' => [2, 2], 'st_distancesphere' => [2, 2], 'st_area' => [1, 1], 'st_length' => [1, 1],
-            'st_contains' => [2, 2], 'st_within' => [2, 2], 'st_intersects' => [2, 2], 'st_dwithin' => [3, 3], 'st_x' => [1, 1], 'st_y' => [1, 1], 'st_srid' => [1, 1], 'st_z' => [1, 1], 'st_m' => [1, 1], 'st_3ddistance' => [2, 2],
+            'st_contains' => [2, 2], 'st_within' => [2, 2], 'st_intersects' => [2, 2], 'st_dwithin' => [3, 3], 'st_x' => [1, 1], 'st_y' => [1, 1], 'st_srid' => [1, 1], 'st_z' => [1, 1], 'st_m' => [1, 1], 'st_3ddistance' => [2, 2], 'center' => [1, 1], 'radius' => [1, 1],
         ][$name];
 
         if (count($arguments) < $arity[0] || ($arity[1] !== null && count($arguments) > $arity[1])) {
@@ -1268,6 +1268,15 @@ final class Builder
             return new \EugeneErg\Preparer\Expression\Function\TextScore($query->search, 'rank', ...$vector->arguments->toArray());
         }
 
+        // of a circle, PostgreSQL's names (docs/geometry.md)
+        if ($name === 'center' || $name === 'radius') {
+            $circle = AbstractType::of($first);
+
+            return $circle instanceof \EugeneErg\Preparer\Type\CircleType
+                ? ($name === 'center' ? $circle->center() : $circle->radius())->expression
+                : throw $this->error($node, strtoupper($name) . ' takes a circle (docs/geometry.md).');
+        }
+
         // figures, by the standard's names (docs/geometry.md); ST_DistanceSphere is PostGIS's
         if (str_starts_with($name, 'st_')) {
             if ($name === 'st_geomfromtext') {
@@ -1282,6 +1291,13 @@ final class Builder
                 ? new GeometryType($e->sqlType()->isPlaneFigure() ? GeometryType::asFigure($e) : $e)
                 : throw $this->error($node, strtoupper($name) . ' takes figures: a column of them or ST_GeomFromText(…) (docs/geometry.md).'
                     . ($e->sqlType() === SqlType::Unknown ? ' The type of this one is not known: {$table->column(\'at\', Column::point())} says it.' : ''));
+            // a circle and an endless line have functions of their own; so has a point next to them
+            $own = static fn (?Expression $e): bool => $e !== null && in_array($e->sqlType(), [SqlType::Circle, SqlType::Line], true);
+
+            if ($own($first) || $own($arguments[1] ?? null)) {
+                return $this->round($node, $name, $arguments);
+            }
+
             $a = $figure($first);
 
             return match ($name) {
@@ -1661,7 +1677,7 @@ final class Builder
             SqlType::Range, SqlType::MultiRange => throw $this->error($node, 'JSON has no ranges (docs/ranges.md).'),
             SqlType::Set => throw $this->error($node, 'JSON has no sets (docs/set.md).'),
             SqlType::TextVector => throw $this->error($node, 'JSON has no text vectors (docs/search.md).'),
-            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box => throw $this->error($node, 'JSON has no figures: ST_GeomFromGeoJSON comes with the functions (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box, SqlType::Circle, SqlType::Line => throw $this->error($node, 'JSON has no figures: ST_GeomFromGeoJSON comes with the functions (docs/geometry.md).'),
             SqlType::Inet => throw $this->error($node, "JSON has no addresses: JSON_VALUE(json, '\$.ip' RETURNING text ERROR ON ERROR), then CAST(… AS inet)."),
         };
     }
@@ -2537,6 +2553,39 @@ final class Builder
         }
 
         return $this->method($query, $this->unquote($this->token($parts[1], 'name')->value), $parts[1], $scope);
+    }
+
+    /**
+     * ST_Distance(circle, point)…: of a circle or an endless line (docs/geometry.md).
+     *
+     * @param list<Expression> $arguments
+     */
+    private function round(Node $node, string $name, array $arguments): Expression
+    {
+        $a = AbstractType::of($arguments[0]);
+        $b = isset($arguments[1]) ? AbstractType::of($arguments[1]) : null;
+        $refused = strtoupper($name) . ': a circle and an endless line meet points of a plane (docs/geometry.md).';
+
+        if ($a instanceof \EugeneErg\Preparer\Type\CircleType && $name === 'st_area') {
+            return $a->area()->expression;
+        }
+
+        if (!$a instanceof \EugeneErg\Preparer\Type\PlaneFigureType || !$b instanceof \EugeneErg\Preparer\Type\PlaneFigureType && !$b instanceof GeometryType) {
+            throw $this->error($node, $refused);
+        }
+
+        try {
+            return match ($name) {
+                'st_distance' => $a->distance($b)->expression,
+                'st_contains' => $a->contains($b)->expression,
+                'st_within' => $a->within($b)->expression,
+                'st_intersects' => $a->intersects($b)->expression,
+                'st_dwithin' => $a->withinDistance($b, new NumericType($arguments[2]))->expression,
+                default => throw $this->error($node, $refused),
+            };
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
     }
 
     private function method(SelectQuery $object, string $name, Node $member, Scope $scope): Expression

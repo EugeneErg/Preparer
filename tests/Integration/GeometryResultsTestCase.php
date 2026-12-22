@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use EugeneErg\Preparer\Box;
+use EugeneErg\Preparer\Circle;
 use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -12,6 +13,7 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Geometry;
+use EugeneErg\Preparer\Line;
 use EugeneErg\Preparer\Path;
 use EugeneErg\Preparer\Point;
 use EugeneErg\Preparer\Query\InsertQuery;
@@ -25,6 +27,7 @@ use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\BoxType;
 use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\PathType;
+use EugeneErg\Preparer\Type\PlaneFigureType;
 use EugeneErg\Preparer\Type\PointType;
 use EugeneErg\Preparer\Type\SegmentType;
 use EugeneErg\Preparer\Type\SolidPolygonType;
@@ -650,6 +653,115 @@ abstract class GeometryResultsTestCase extends TestCase
         }
 
         self::assertEquals(Column::geometry('Point', 4326, Dimension::XYZ)->type, Sql::statement('CREATE TABLE v (a geometry(PointZ, 4326) NOT NULL)')->table->getColumns()['a']->type); // @phpstan-ignore property.notFound
+    }
+
+    #[TestDox('a circle and an endless line: the numbers exact, the same measures in both databases, the edge is not inside')]
+    public function testCircleAndLine(): void
+    {
+        $t = new Table('g_round', columns: ['id' => Column::integer()->primaryKey(), 'c' => Column::circle(), 'l' => Column::line(), 'at' => Column::point(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $read = $this->db()->schema()->table('g_round');
+        self::assertNotNull($read);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($read))->sql);
+
+        $rows = [
+            ['id' => 1, 'c' => Circle::of([0, 0], 5), 'l' => Line::of(3, 4, 5), 'at' => Point::of(3, 4), 'shape' => null],
+            ['id' => 2, 'c' => Circle::of([0.1, 1 / 3], 2 / 3), 'l' => Line::of(0.1, 1 / 3, 2 / 3), 'at' => Point::of(6, 8), 'shape' => null],
+            ['id' => 3, 'c' => Circle::of([3, 0], 3), 'l' => Line::of(1, 0, 1), 'at' => Point::of(0, 1), 'shape' => null], // both ends of its line are one point
+            ['id' => 4, 'c' => Circle::of([1, 1], 0), 'l' => Line::of(0, 0.5, 1e20), 'at' => Point::of(1, 1), 'shape' => null],
+        ];
+        $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
+        self::assertEquals($rows, $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['id' => $t->id, 'c' => $t->c, 'l' => $t->l, 'at' => $t->at, 'shape' => $t->shape])));
+
+        $of = fn (\EugeneErg\Preparer\Type\AbstractType $v): array => array_map(static fn (array $r): mixed => $r['v'], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['v' => $v])));
+        $near = static function (array $expected, array $actual, string $what): void {
+            foreach ($expected as $i => $value) {
+                self::assertEqualsWithDelta($value, $actual[$i], 1e-9, "$what #$i");
+            }
+        };
+        $circle = Circle::of([0, 0], 5);
+
+        self::assertEquals([Point::of(0, 0), Point::of(0.1, 1 / 3), Point::of(3, 0), Point::of(1, 1)], $of($t->c->center()));
+        self::assertSame([5.0, 2 / 3, 3.0, 0.0], $of($t->c->radius()));
+        $near([25 * M_PI, M_PI * 4 / 9, 9 * M_PI, 0], $of($t->c->area()), 'area');
+        // (3, 4) is on the edge of the first circle: not inside
+        self::assertSame([false, false, false, false], $of($t->c->contains(Point::of(3, 4))));
+        self::assertSame([true, true, true, false], $of($t->c->contains(Point::of(0.1, 0.1))));
+        self::assertSame([false, false, true, true], $of($t->at->within($circle)));
+        self::assertSame([true, false, true, true], $of($t->at->intersects($circle)));
+        $near([0, 5, 0, 0], $of($t->at->distance($circle)), 'point to circle');
+        $near([0, 5, 0, 0], $of(PlaneFigureType::figureValue($circle)->distance($t->at)), 'circle to point');
+        self::assertSame([true, false, true, true], $of($t->at->withinDistance($circle, 4.9)));
+        self::assertSame([true, true, false, true], $of($t->c->within($circle)));
+        self::assertSame([true, false, true, false], $of($t->c->contains(Circle::of([2, 0], 2))));
+        self::assertSame([true, false, true, false], $of($t->c->intersects(Circle::of([7, 0], 2))));
+        $near([5, sqrt(9.9 ** 2 + 1 / 9) - 2 / 3, 4, sqrt(82)], $of($t->c->distance(Circle::of([10, 0], 0))), 'circles');
+        self::assertSame([true, false, false, false], $of($t->c->equals($circle)));
+        self::assertSame([true, false, true, false], $of($t->c->in($circle, Circle::of([3, 0], 3))));
+
+        $near([1, 2 / 3 / sqrt(0.01 + 1 / 9), 1, 2e20], $of($t->l->distance(Point::of(0, 0))), 'line');
+        $near([6, 11, 1.8, 2.4], $of($t->at->distance(Line::of(3, 4, 5))), 'point to line');
+        self::assertSame([true, false, true, false], $of($t->l->withinDistance(Point::of(0, 0), 1.5)));
+        self::assertSame([true, false, false, false], $of($t->l->equals(Line::of(3, 4, 5))));
+        self::assertSame([false, false, false, false], $of($t->l->equals(Line::of(6, 8, 10)))); // the same line, another value
+
+        self::assertEquals(
+            [['r' => 5.0, 'x' => 0.0, 'd' => 0.0, 'n' => 1.0, 'e' => false]],
+            $this->db()->fetchAll(Sql::select("SELECT radius(c) AS r, ST_X(center(c)) AS x, ST_Distance(c, at) AS d, ST_Distance(l, ST_GeomFromText('POINT(0 0)')) AS n, ST_Contains(c, at) AS e
+                FROM {$t} WHERE ST_DWithin(at, c, 1) AND ST_Area(c) > 70")),
+        );
+
+        foreach ([
+            fn () => $t->c->contains(Geometry::of('POLYGON((0 0, 1 0, 1 1, 0 0))')), fn () => $t->c->contains($t->shape), fn () => $t->c->figure(), fn () => $t->l->contains(Point::of(1, 1)),
+            fn () => $t->l->distance($t->c), fn () => $t->shape->contains($t->c), fn () => $t->c->equals($t->l), fn () => $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($t))->set(['shape' => $t->c])),
+            static fn () => Circle::of([0, 0], -1), static fn () => Line::of(0, 0, 1), static fn () => Line::of(1e-7, 0, 1), static fn () => Line::through([1, 1], [1, 1]),
+        ] as $i => $call) {
+            try {
+                $call();
+                self::fail('refused #' . $i);
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        $index = new CreateIndex('g_round_c', $t, [$t->c], spatial: true);
+
+        if ($this->driver === 'mysql') {
+            // what is no circle and no line is refused from any hand
+            foreach (["c = ST_GeomFromText('LINESTRING(1 1, -2 0)')", "c = ST_GeomFromText('LINESTRING(1 1, 2 1)')", "l = ST_GeomFromText('LINESTRING(0 0, 2 0)')"] as $set) {
+                try {
+                    ($this->pdo ?? throw new \LogicException('No connection.'))->exec("UPDATE g_round SET $set");
+                    self::fail($set);
+                } catch (\PDOException) {
+                    self::addToAssertionCount(1);
+                }
+            }
+
+            $this->expectException(PlacementException::class);
+            $this->db()->compile($index);
+
+            return;
+        }
+
+        $this->db()->execute($index);
+        $read = $this->db()->schema()->table('g_round');
+        self::assertNotNull($read);
+        $pdo = $this->pdo ?? throw new \LogicException('No connection.');
+        $pdo->exec('SET enable_seqscan = off');
+
+        foreach ([$t->c->contains(Point::of(1, 1)), $t->c->withinDistance(Point::of(1, 1), 3), $t->c->intersects($circle), $t->c->contains($circle)] as $i => $condition) {
+            $query = $this->db()->compile((new SelectQuery())->from($t)->where($condition)->select(['id' => $t->id]));
+            $plan = $pdo->prepare('EXPLAIN ' . $query->sql);
+            $plan->execute($query->params);
+            self::assertStringContainsString('g_round_c', implode("\n", $plan->fetchAll(PDO::FETCH_COLUMN)), '#' . $i);
+        }
+
+        $pdo->exec('SET enable_seqscan = on');
+        $pdo->exec("INSERT INTO g_round (id, c, l, at) VALUES (9, '<(NaN,1),Infinity>', '{1,NaN,0}', '(0,0)')");
+        $odd = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(9))->select(['c' => $t->c]));
+        self::assertInstanceOf(Circle::class, $odd['c'] ?? null);
+        self::assertInfinite($odd['c']->radius);
     }
 
     #[TestDox('same() and nullIf() compare figures, NULL the same as NULL')]

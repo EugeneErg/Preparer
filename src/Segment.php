@@ -53,6 +53,12 @@ final readonly class Segment implements PlaneFigure
         return count($points) === 2 ? new self($points[0], $points[1]) : throw new InvalidArgumentException(sprintf('Not a segment: %s', $value));
     }
 
+    /** @return array{array{float, float}, array{float, float}} */
+    public function ends(): array
+    {
+        return [$this->from, $this->to];
+    }
+
     public function geometry(): Geometry
     {
         return Geometry::lineString([$this->from, $this->to]);
