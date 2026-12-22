@@ -275,6 +275,10 @@ final class QueryBuilder
 
         $this->builder->sources->sources($node, $scope, static fn (Source $s, ?BooleanType $on, JoinType $t) => $query->from($s, $on, $t));
 
+        if (($windows = $this->tree->first($node, 'windows', false)) !== null) {
+            $this->builder->calls->windows($windows, $query, $scope);
+        }
+
         $list = [];
 
         // * and 1 in EXISTS (SELECT * …) say nothing: there is a row, or there is none

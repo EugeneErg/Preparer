@@ -39,31 +39,65 @@ final class CallBuilder
     {
     }
 
+    /** WINDOW w AS (…), v AS (w ORDER BY …): each may stand on the ones before it, as the standard says. */
+    public function windows(Node $node, SelectQuery $query, Scope $scope): void
+    {
+        foreach ($this->tree->all($node, 'namedWindow') as $named) {
+            $name = $this->tree->unquote($this->tree->token($named, 'name')->value);
+
+            if (isset($scope->windows[strtolower($name)])) {
+                throw $this->tree->error($named, sprintf('Two windows are named "%s".', $name));
+            }
+
+            $scope->windows[strtolower($name)] = $this->over($this->tree->first($named, 'windowSpec'), $query, $scope);
+        }
+    }
+
+    private function named(Node|Token $at, string $name, Scope $scope): Window
+    {
+        return $scope->windows[strtolower($name)] ?? throw $this->tree->error($at, sprintf('No window is named "%s" here: WINDOW %1$s AS (…) stands after HAVING, before ORDER BY.', $name));
+    }
+
+    /** (PARTITION BY … ORDER BY … frame), or (w …): of w its partition and order, the rest said here. */
+    private function over(Node $node, SelectQuery $query, Scope $scope): Window
+    {
+        $base = $node->get('base');
+        $of = $base instanceof Token ? $this->named($base, $this->tree->unquote($base->value), $scope) : new Window($query);
+        $partition = $this->tree->first($node, 'partition', false);
+        $order = $this->tree->first($node, 'order', false);
+        $frame = $this->tree->first($node, 'frame', false);
+
+        if ($base instanceof Token && ($partition !== null || $order !== null && $of->order !== [] || $of->frame !== null)) {
+            throw $this->tree->error($base, match (true) {
+                $of->frame !== null => sprintf('%s has a frame, so nothing is added to it: OVER %1$s, without brackets.', $base->value),
+                $partition !== null => sprintf('PARTITION BY is of %s itself: here only an ORDER BY it has not, and a frame.', $base->value),
+                default => sprintf('%s has an ORDER BY of its own.', $base->value),
+            });
+        }
+
+        return new Window(
+            $query,
+            $partition === null ? $of->partition : $this->builder->comparisons->each($this->tree->nodes($partition), $scope),
+            $order === null ? $of->order : array_map(function (Node $item) use ($scope): Order {
+                $direction = $item->get('direction');
+
+                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
+            }, $this->tree->all($order, 'orderItem')),
+            $frame === null ? null : $this->frame($frame),
+        );
+    }
+
     /** name(…) OVER (…): a window of the query being written (docs/queries.md, §3). */
     public function window(Node $node, Scope $scope): Expression
     {
         $query = $scope->query ?? throw $this->tree->error($node, 'A window function needs a query to run over.');
         $name = strtoupper($this->tree->token($node, 'function')->value);
         $parts = $this->tree->nodes($node);
-        $arguments = [];
-        $partition = [];
-        $order = [];
-        $frame = null;
-
-        foreach ($parts as $part) {
-            match ($part->name) {
-                'partition' => $partition = $this->builder->comparisons->each($this->tree->nodes($part), $scope),
-                'order' => $order = array_map(function (Node $item) use ($scope): Order {
-                    $direction = $item->get('direction');
-
-                    return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
-                }, $this->tree->all($part, 'orderItem')),
-                'frame' => $frame = $this->frame($part),
-                default => $arguments[] = $part,
-            };
-        }
-
-        $window = new Window($query, $partition, $order, $frame);
+        $over = $parts[count($parts) - 1];
+        $arguments = array_slice($parts, 0, -1);
+        $window = $over->name === 'windowSpec'
+            ? $this->over($over, $query, $scope)
+            : $this->named($over, $this->tree->unquote($this->tree->token($over, 'name')->value), $scope);
         $values = $this->builder->comparisons->each($arguments, $scope);
         $integer = function (int $i, int $default) use ($arguments, $values, $name): int {
             if (!isset($values[$i])) {
