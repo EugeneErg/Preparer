@@ -208,6 +208,7 @@ final class QueryBuilder
             $node->get('distinct') !== null && $this->tree->first($node, 'distinctOn', false) === null,
             !$unordered && ($limit = $node->get('limit')) instanceof Token ? (int) $limit->value : null,
             !$unordered && ($offset = $node->get('offset')) instanceof Token ? (int) $offset->value : 0,
+            !$unordered && $node->get('ties') !== null,
         );
     }
 
@@ -234,6 +235,10 @@ final class QueryBuilder
     /** OFFSET n ROWS FETCH FIRST n ROWS ONLY of the standard, or LIMIT n [OFFSET n], which everybody writes: the one exception to C5. */
     private function paging(Node $node): void
     {
+        if (($ties = $node->get('ties')) instanceof Token && $this->tree->first($node, 'order', false) === null) {
+            throw $this->tree->error($ties, 'WITH TIES takes the rows equal to the last one by ORDER BY: write it.');
+        }
+
         $word = $node->get('limitWord');
         $limits = $this->tree->tokens($node, 'limit');
 
@@ -251,7 +256,7 @@ final class QueryBuilder
 
         if (($offset instanceof Token && count($rows) < ($first instanceof Token ? 2 : 1))
             || $rows !== [] && in_array('row', $rows, true) && !($first instanceof Token && end($rows) === 'row' && ($limits[0]->value ?? '') === '1' && !in_array('row', array_slice($rows, 0, -1), true))
-            || ($first instanceof Token && strtolower($first->value) === 'next')) {
+            || ($first instanceof Token && strtolower($first->value) === 'next') || $node->get('bracket') !== null) {
             $this->tree->canonical($offset ?? $first, 'OFFSET n ROWS FETCH FIRST n ROWS ONLY');
         }
     }

@@ -435,6 +435,18 @@ final class SyntaxTest extends TestCase
         Sql::select("SELECT v.a FROM (VALUES (1), ('x')) v (a)");
     }
 
+    #[TestDox('FETCH FIRST n ROWS WITH TIES: native in PostgreSQL from 13, of an order only')]
+    public function testWithTies(): void
+    {
+        $this->assertSql(
+            'SELECT "t1"."id" AS "id" FROM "orders" AS "t1" ORDER BY "t1"."total" DESC OFFSET 1 ROWS FETCH FIRST 3 ROWS WITH TIES',
+            Sql::select('SELECT id FROM orders o ORDER BY o.total DESC OFFSET 1 ROWS FETCH FIRST 3 ROWS WITH TIES'),
+        );
+        $this->assertSyntaxError('WITH TIES takes the rows equal to the last one by ORDER BY', 'SELECT id FROM orders FETCH FIRST 3 ROWS WITH TIES');
+        $this->expectException(\InvalidArgumentException::class);
+        new \EugeneErg\Preparer\Query\SelectQuery(ties: true);
+    }
+
     #[TestDox('USING: the name alone is the one column of both sides; two on the left are ambiguous')]
     public function testUsing(): void
     {

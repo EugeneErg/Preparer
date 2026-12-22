@@ -27,6 +27,8 @@
 - **`(VALUES (1, 'a'), (2, 'b')) AS v (id, name)`** as a source in the string syntax.
 - Fixed: a column of `Values` was typed by its first cell. After a NULL the numbers were text in PostgreSQL (10 sorted before 9), 1.5 after 2 failed there, and so did a number past 4 bytes. Now it is typed by all its cells; cells of different types are refused, and arrays are read back as lists. Text of `Values` can be compared with a column in MySQL ("Illegal mix of collations" before).
 
+- **`FETCH FIRST n ROWS WITH TIES`** of the standard, `new SelectQuery(limit: 3, ties: true)`: the first rows and all that are equal to the last of them by the order. RANK() in MySQL and before PostgreSQL 13 (docs/queries.md, §10).
+
 - **NULLs sort the same in both databases**: greater than any value, as in PostgreSQL — last ascending, first descending (MySQL put them first); `NULLS FIRST / LAST` of the standard in `ORDER BY`, windows, `LISTAGG`, indexes, and `orderBy(…, nulls: Nulls::First)` in objects. MySQL gets `x IS NULL, x` where its own order differs; a key without NULLs (a NOT NULL column) is left as it is: docs/queries.md §8.
 
 - Fixed: `connectionLimit(0)` meant no connections in PostgreSQL and no limit in MySQL. A limit is now at least 1 or null (none); 0 and negative numbers are refused — no connections at all is `canLogin(false)`. In the string syntax a limit is taken off by `ALTER USER … CONNECTION LIMIT NULL`, as null in objects (PostgreSQL's -1 is refused with a hint); a new user has none unless given one, so `CREATE USER … CONNECTION LIMIT NULL` is refused.

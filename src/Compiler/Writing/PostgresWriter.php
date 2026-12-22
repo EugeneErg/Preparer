@@ -557,9 +557,11 @@ final class PostgresWriter extends Writer
 
     protected function assemble(SelectParts $parts): string
     {
-        return $parts->distinctOn === []
-            ? parent::assemble($parts)
-            : $this->selected($parts, 'DISTINCT ON (' . implode(', ', $parts->distinctOn) . ') ');
+        return match (true) {
+            $parts->ties && !$this->spelling->atLeast('13') => $this->tied($parts),
+            $parts->distinctOn !== [] => $this->selected($parts, 'DISTINCT ON (' . implode(', ', $parts->distinctOn) . ') '),
+            default => parent::assemble($parts),
+        };
     }
 
     protected function excludedRow(bool $values): string

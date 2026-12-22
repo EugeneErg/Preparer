@@ -95,7 +95,22 @@ final class SelectQuery implements Source, Statement
         public readonly bool $distinct = false,
         public readonly ?int $limit = null,
         public readonly int $offset = 0,
+        /** With the last of $limit rows come all that are equal to it by orderBy(): FETCH FIRST n ROWS WITH TIES. */
+        public readonly bool $ties = false,
     ) {
+        if ($ties && $limit === null) {
+            throw new InvalidArgumentException('ties is of a limit: new SelectQuery(limit: 3, ties: true).');
+        }
+    }
+
+    /**
+     * It gives one row at most.
+     *
+     * @internal
+     */
+    public function isOne(): bool
+    {
+        return $this->limit === 1 && !$this->ties;
     }
 
     /**
@@ -638,7 +653,7 @@ final class SelectQuery implements Source, Statement
             throw new LogicException('copy() and reuse() are taken from the query itself, not from its copy.');
         }
 
-        $occurrence = new self($this->distinct, $this->limit, $this->offset);
+        $occurrence = new self($this->distinct, $this->limit, $this->offset, $this->ties);
         $occurrence->origin = $this;
         $occurrence->role = $role;
 
@@ -647,7 +662,7 @@ final class SelectQuery implements Source, Statement
 
     private static function handleOf(self $query): self
     {
-        $handle = new self($query->distinct, $query->limit, $query->offset);
+        $handle = new self($query->distinct, $query->limit, $query->offset, $query->ties);
         $handle->origin = $query;
         $handle->role = self::HANDLE;
 

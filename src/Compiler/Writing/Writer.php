@@ -297,6 +297,7 @@ abstract class Writer
             $distinctOn,
             $first,
             fn (): string => $this->alias(),
+            $s->ties,
         ));
     }
 
@@ -819,8 +820,79 @@ abstract class Writer
             . ($parts->groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $parts->groupBy))
             . ($parts->having === '' ? '' : ' HAVING ' . $parts->having)
             . $this->orderBy($parts->orderBy)
-            . $this->limitOffset($parts->limit, $parts->offset)
+            . ($parts->ties ? ($parts->offset === 0 ? '' : ' OFFSET ' . $parts->offset . ' ROWS') . ' FETCH FIRST ' . $parts->limit . ' ROWS WITH TIES' : $this->limitOffset($parts->limit, $parts->offset))
             . $parts->lock;
+    }
+
+    /**
+     * WITH TIES where the database has none: the rows are ranked, and those that begin within the number are read. The
+     * order of the result goes along as columns.
+     */
+    protected function tied(SelectParts $parts): string
+    {
+        if ($parts->lock !== '') {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'FOR UPDATE of rows WITH TIES: they are counted here, not only read.');
+        }
+
+        if ($parts->limit === 0) {
+            return $this->assemble($parts->with(limit: 0));
+        }
+
+        $around = $this->spelling->quote($this->alias());
+        [$list, $columns] = $this->named($parts->list);
+        // counted after DISTINCT, and where a value cannot be written twice, by the columns of the rows, not beside them
+        $after = $parts->distinct || $parts->distinctOn !== [] || $parts->groupBy !== []
+            || array_filter($parts->orderBy, static fn (SortKey $k): bool => $k->position !== null) !== [];
+        $order = [];
+
+        foreach ($parts->orderBy as $i => $key) {
+            $column = $key->position === null ? $this->spelling->quote('__t' . ($i + 1)) : $columns[$key->position - 1];
+            $order[] = $key->readAs($around . '.' . $column);
+
+            if ($key->position === null) {
+                $list[] = $key->sql . ' AS ' . $column;
+            }
+        }
+
+        $counted = $after ? $order : array_map(static fn (SortKey $k): SortKey => $k->written(), $parts->orderBy);
+        $counts = ['RANK() OVER (' . ltrim($this->orderBy($counted)) . ') AS ' . $this->spelling->quote('__r')];
+        $where = $around . '.' . $this->spelling->quote('__r') . ' <= ' . ($parts->offset + (int) $parts->limit);
+
+        if ($parts->offset > 0) {
+            $counts[] = 'ROW_NUMBER() OVER (' . ltrim($this->orderBy($counted)) . ') AS ' . $this->spelling->quote('__s');
+            $where .= ' AND ' . $around . '.' . $this->spelling->quote('__s') . ' > ' . $parts->offset;
+        }
+
+        $rows = $this->assemble($parts->with(
+            list: $after ? $list : [...$list, ...$counts],
+            orderBy: $parts->distinctOn === [] ? [] : $parts->orderBy, // it says which row of each is the first
+        ));
+
+        return 'SELECT ' . ($columns === [] ? '1' : implode(', ', array_map(static fn (string $c): string => $around . '.' . $c . ' AS ' . $c, $columns)))
+            . ' FROM (' . ($after ? 'SELECT ' . $around . '.*, ' . implode(', ', $counts) . ' FROM (' . $rows . ') AS ' . $around : $rows) . ') AS ' . $around
+            . ' WHERE ' . $where . $this->orderBy($order);
+    }
+
+    /**
+     * The same list with a name for each value: those of EXISTS and of a scalar subquery have none.
+     *
+     * @param list<string> $list
+     * @return array{list<string>, list<string>} [the list, its quoted names]
+     */
+    protected function named(array $list): array
+    {
+        $names = [];
+
+        foreach ($list as $i => $item) {
+            if (preg_match('/ AS (`(?:[^`]|``)+`|"(?:[^"]|"")+")$/D', $item, $name) !== 1) {
+                $name = [1 => $this->spelling->quote('v' . $i)];
+                $list[$i] = $item . ' AS ' . $name[1];
+            }
+
+            $names[] = $name[1];
+        }
+
+        return [$list, $names];
     }
 
     /** @param list<SortKey> $keys */

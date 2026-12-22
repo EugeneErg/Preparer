@@ -23,6 +23,7 @@ final readonly class SelectParts
      * @param list<SortKey> $distinctOn one row of each of these values, the first by $first
      * @param list<SortKey> $first the order inside each
      * @param Closure(): string $alias a new table alias, unquoted
+     * @param bool $ties with the last of $limit rows, all that are equal to it by $orderBy
      */
     public function __construct(
         public array $list,
@@ -38,6 +39,32 @@ final readonly class SelectParts
         public array $distinctOn,
         public array $first,
         public Closure $alias,
+        public bool $ties = false,
     ) {
+    }
+
+    /**
+     * The same rows with another list and order, not counted off.
+     *
+     * @param list<string>|null $list
+     * @param list<SortKey>|null $orderBy
+     */
+    public function with(?array $list = null, ?array $orderBy = null, ?int $limit = null): self
+    {
+        return new self(
+            $list ?? $this->list,
+            $this->from,
+            $this->where,
+            $this->groupBy,
+            $this->having,
+            $orderBy ?? $this->orderBy,
+            $limit,
+            0,
+            '',
+            $this->distinct,
+            $this->distinctOn,
+            $this->first,
+            $this->alias,
+        );
     }
 }
