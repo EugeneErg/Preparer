@@ -6,7 +6,6 @@ namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Access\AccessStatement;
 use EugeneErg\Preparer\Compiler\Access\AccessRenderer;
-use EugeneErg\Preparer\Compiler\Ddl\DdlRenderer;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
 use EugeneErg\Preparer\Ddl\DdlStatement;
@@ -37,7 +36,7 @@ final class Compilation
         }
 
         if ($statement instanceof DdlStatement) {
-            $statements = (new DdlRenderer($dialect))->render($statement);
+            $statements = $dialect->ddl()->write($statement);
 
             return new CompiledQuery(implode(";\n", $statements), [], [], count($statements) > 1 ? $statements : []);
         }

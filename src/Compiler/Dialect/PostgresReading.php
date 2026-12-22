@@ -396,7 +396,7 @@ trait PostgresReading
             foreach ([[1, false], [1, true], [2, true], [3, false], [3, true], [4, true], [8, true]] as [$bytes, $unsigned]) {
                 $candidate = ColumnType::integer($bytes, $unsigned);
 
-                if (array_map('strval', $candidate->range()) === $numbers && $this->columnType($candidate) === $this->columnType($type)) {
+                if (array_map('strval', $candidate->range()) === $numbers && PostgresColumns::columnType($candidate) === PostgresColumns::columnType($type)) {
                     return $candidate;
                 }
             }
