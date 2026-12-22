@@ -124,6 +124,7 @@ final class Walk
         return [
             ...$function->arguments,
             ...($function->default === null ? [] : [$function->default]),
+            ...($function->filter === null ? [] : [$function->filter]),
             ...$function->window->partition,
             ...array_map(static fn ($o): Expression => $o->value, $function->window->order),
         ];

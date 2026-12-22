@@ -24,7 +24,7 @@ final readonly class Rewriting
         return ($this->replace)($v) ?? match (true) {
             $v instanceof Plain\Applied => new Plain\Applied($v->call, $this->all($v->arguments)),
             $v instanceof Plain\Aggregated => new Plain\Aggregated($v->aggregate, $this->maybe($v->value), $this->maybe($v->filter), $this->orders($v->order)),
-            $v instanceof Plain\Windowed => new Plain\Windowed($v->function, $this->all($v->arguments), $this->maybe($v->default), $this->all($v->partition), $this->orders($v->order)),
+            $v instanceof Plain\Windowed => new Plain\Windowed($v->function, $this->all($v->arguments), $this->maybe($v->default), $this->all($v->partition), $this->orders($v->order), $this->maybe($v->filter)),
             $v instanceof Plain\ZeroIfNull => new Plain\ZeroIfNull($this->value($v->value)),
             $v instanceof Plain\Typed => new Plain\Typed($this->value($v->value)),
             $v instanceof Plain\Nested => new Plain\Nested($v->of, $this->select($v->select), $this->maybe($v->value)),

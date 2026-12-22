@@ -736,7 +736,14 @@ abstract class Writer
             $over[] = $kind . ' BETWEEN ' . $bound($start, 'UNBOUNDED PRECEDING') . ' AND ' . $bound($end, 'UNBOUNDED FOLLOWING');
         }
 
-        return ($function->name === 'COUNT' && $arguments === [] ? 'COUNT(*)' : $function->name . '(' . implode(', ', $arguments) . ')') . ' OVER (' . implode(' ', $over) . ')';
+        return match (true) {
+            // PostgreSQL takes no aggregate in a FILTER, though the window is over the groups
+            $v->filter !== null && self::has($v->filter, static fn (Plain\Value $p): bool => $p instanceof Plain\Aggregated)
+                => $function->name . '(CASE WHEN ' . $this->value($v->filter) . ' THEN ' . ($arguments[0] ?? '1') . ' END)',
+            $v->filter !== null => $this->aggregate($function->name, $arguments[0] ?? null, false, $this->value($v->filter)),
+            $function->name === 'COUNT' && $arguments === [] => 'COUNT(*)',
+            default => $function->name . '(' . implode(', ', $arguments) . ')',
+        } . ' OVER (' . implode(' ', $over) . ')';
     }
 
     // ---------------------------------------------------------------- functions

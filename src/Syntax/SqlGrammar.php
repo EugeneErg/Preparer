@@ -895,6 +895,7 @@ final class SqlGrammar
                 self::sym('('),
                 Peg::optional(Peg::choice(Peg::token('star', self::sym('*')), Peg::seq(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))))),
                 self::sym(')'),
+                Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
                 self::kw('over'),
                 Peg::choice(Peg::ref('windowSpec'), Peg::node('windowName', Peg::ref('name'))),
             ),

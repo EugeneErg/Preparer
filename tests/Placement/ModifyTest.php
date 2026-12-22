@@ -140,16 +140,16 @@ final class ModifyTest extends PlacementTestCase
         );
     }
 
-    #[TestDox('E11. LEFT JOIN in UPDATE / DELETE')]
-    public function testLeftJoinInUpdate(): void
+    #[TestDox('E11. RIGHT JOIN in UPDATE / DELETE; LEFT JOIN is taken')]
+    public function testRightJoinInUpdate(): void
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
         $update = (new UpdateQuery($users))
-            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Left)
+            ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Right)
             ->set(['name' => 'x']);
 
-        $this->expectExceptionObject(new PlacementException(PlacementError::JoinTypeNotSupported, 'LEFT JOIN in UPDATE/DELETE.'));
+        $this->expectExceptionObject(new PlacementException(PlacementError::JoinTypeNotSupported, 'RIGHT JOIN in UPDATE/DELETE.'));
         (new \EugeneErg\Preparer\Compiler\PostgresCompiler())->compile($update);
     }
 

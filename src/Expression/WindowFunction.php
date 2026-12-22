@@ -25,6 +25,8 @@ final readonly class WindowFunction implements Expression
         public array $numbers = [],
         /** LAG / LEAD: the value where there is no such row. */
         public ?Expression $default = null,
+        /** COUNT, SUM, AVG, MIN, MAX: only of the rows of the frame where it holds. */
+        public ?Expression $filter = null,
     ) {
     }
 
@@ -39,6 +41,6 @@ final readonly class WindowFunction implements Expression
             . implode(', ', array_map(static fn (Expression $e): string => (string) $e->identity(), $this->arguments))
             . ($this->numbers === [] ? '' : '; ' . implode(', ', $this->numbers))
             . ($this->default === null ? '' : '; ' . $this->default->identity())
-            . ') over ' . $this->window->identity();
+            . ')' . ($this->filter === null ? '' : ' filter ' . $this->filter->identity()) . ' over ' . $this->window->identity();
     }
 }

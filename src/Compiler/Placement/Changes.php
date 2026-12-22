@@ -11,13 +11,21 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\Equals;
+use EugeneErg\Preparer\Expression\Function\Greater;
+use EugeneErg\Preparer\Expression\Function\GreaterOrEquals;
+use EugeneErg\Preparer\Expression\Function\IsNull;
+use EugeneErg\Preparer\Expression\Function\Less;
+use EugeneErg\Preparer\Expression\Function\LessOrEquals;
+use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\OnConflict;
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
@@ -140,6 +148,7 @@ final class Changes
         $filter = new SelectQuery();
         /** @var array<int, SelectQuery> $owners source id => the query its conditions go to */
         $owners = [];
+        $dropped = [];
 
         foreach ($statement->getJoins() as $join) {
             $on = $join->on === null ? null : new BooleanType($join->on);
@@ -149,12 +158,23 @@ final class Changes
             if ($join->type === JoinType::Inner && $isValue) {
                 $owner = (new SelectQuery())->from($join->source, $on);
                 $root->from($owner, joinType: JoinType::Correlate)->where($owner->exists());
-            } elseif ($join->type === JoinType::Correlate) {
+            } elseif ($join->type === JoinType::Correlate || $join->type === JoinType::Left && $isValue) {
+                // of LEFT JOIN too: its value, NULL where there is no row
                 $owner = $root;
                 $root->from($join->source, $on, JoinType::Correlate);
-            } elseif ($join->type === JoinType::Inner) {
+            } elseif ($join->type === JoinType::Left && $on !== null && self::unmatched($statement, $join->source, $on)) {
+                $root->where((new SelectQuery())->from($join->source, $on)->exists()->not());
+                $dropped[] = $join->source;
+                continue;
+            } elseif (in_array($join->type, [JoinType::Inner, JoinType::Left], true)) {
                 $owner = $filter;
-                $filter->from($join->source, $on);
+
+                // a row to join to: the target is outside
+                if ($join->type === JoinType::Left && $filter->getJoins() === []) {
+                    $filter->from(new Values(['one' => 1]));
+                }
+
+                $filter->from($join->source, $on, $join->type);
             } else {
                 throw new PlacementException(PlacementError::JoinTypeNotSupported, sprintf('%s JOIN in UPDATE/DELETE.', strtoupper($join->type->value)));
             }
@@ -165,7 +185,13 @@ final class Changes
         }
 
         // A condition goes where its sources are: the filter wins, then a value source, then the target.
-        foreach ($statement->getWhere() as $condition) {
+        $where = array_map(static fn (Expression $e): BooleanType => new BooleanType($e), array_merge([], ...array_map(static fn (BooleanType $w): array => Walk::conjuncts($w->expression), $statement->getWhere())));
+
+        foreach ($dropped === [] ? $statement->getWhere() : $where as $condition) {
+            if (array_filter(Walk::sources($condition->expression), static fn (Source $s): bool => in_array($s, $dropped, true)) !== []) {
+                continue; // u.id IS NULL: said by NOT EXISTS
+            }
+
             $targets = array_map(
                 static fn (Source $s): ?SelectQuery => $owners[spl_object_id($s)] ?? null,
                 Walk::sources($condition->expression),
@@ -200,6 +226,55 @@ final class Changes
             $orderBy,
             $statement->limit,
         );
+    }
+
+    /**
+     * LEFT JOIN u ON u.id = t.user_id … WHERE u.id IS NULL: all that is asked of u is that there is none — NOT EXISTS, which
+     * the databases find by a join of their own.
+     */
+    private static function unmatched(ModifyingQuery $statement, Source $source, BooleanType $on): bool
+    {
+        // columns that are not NULL in a row that is found: compared in ON, or never NULL
+        $keys = $source instanceof Table ? array_filter($source->getColumns(), static fn (Column $c): bool => !$c->nullable || $c->primaryKey) : [];
+
+        foreach (Walk::conjuncts($on->expression) as $condition) {
+            $compared = $condition instanceof Equals || $condition instanceof NotEquals || $condition instanceof Less || $condition instanceof LessOrEquals
+                || $condition instanceof Greater || $condition instanceof GreaterOrEquals;
+
+            foreach ($compared ? $condition->arguments->toArray() : [] as $side) {
+                if ($side instanceof Field && $side->source === $source) {
+                    $keys[$side->name] = true;
+                }
+            }
+        }
+
+        $reads = static fn (Expression $e): bool => Walk::columnsOf($e, $source) !== [];
+
+        // another join stands on it, or it on another
+        foreach ($statement->getJoins() as $join) {
+            if ($join->source !== $source && ($join->on !== null && $reads($join->on) || array_filter(Walk::subtreeExpressions($join->source), $reads) !== [])
+                || $join->source !== $source && array_intersect(array_map(static fn (Source $s): int => spl_object_id($s), Walk::sources($on->expression)), array_map(static fn (Source $s): int => spl_object_id($s), Walk::subtreeSources($join->source))) !== []) {
+                return false;
+            }
+        }
+
+        $asked = false;
+
+        foreach (array_merge([], ...array_map(static fn (BooleanType $w): array => Walk::conjuncts($w->expression), $statement->getWhere())) as $condition) {
+            if (!$reads($condition)) {
+                continue;
+            }
+
+            $of = $condition instanceof IsNull ? $condition->arguments->toArray()[0] : null;
+
+            if (!$of instanceof Field || !isset($keys[$of->name])) {
+                return false;
+            }
+
+            $asked = true;
+        }
+
+        return $asked;
     }
 
     /**

@@ -101,6 +101,7 @@ $top3 = (new SelectQuery())->from($ranked)
 ```
 
 - Функции: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile(n)`, `lag/lead(значение, сдвиг, по умолчанию)`, `firstValue`, `lastValue`, `nthValue(значение, n)`, `count`, `sum`, `avg`, `min`, `max`. Тип результата — тип значения, для номеров — целое.
+- `count`, `sum`, `avg`, `min`, `max` считают и часть строк: `$w->count(filter: $o->total->greater(100))`, `COUNT(*) FILTER (WHERE total > 100) OVER (…)`.
 - Рамка: `rows(начало, конец)` / `range(…)` — смещения от текущей строки: отрицательное — раньше, 0 — она сама, положительное — позже, null — до края. `rows(-2, 0)` — две предыдущие и текущая; `rows(null, null)` — вся партиция.
 - `lastValue` без рамки видит строки только до текущей (так в SQL): для последней строки партиции задайте `rows(null, null)`.
 - Использованное в другом запросе, окно поднимается из своего как колонка (и через DISTINCT/GROUP BY по тем же правилам, что поле, E4).

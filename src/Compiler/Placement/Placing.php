@@ -228,6 +228,7 @@ final class Placing
                 $function->default === null ? null : $this->at($q, $function->default),
                 $this->all($q, $window->partition),
                 $this->orders($q, $window->order),
+                $function->filter === null ? null : $this->at($q, $function->filter),
             );
         }
 
