@@ -156,6 +156,28 @@ final readonly class Column
         return new self(ColumnType::solidPolygon());
     }
 
+    /**
+     * Points on a plane joined one after another, open or closed (docs/geometry.md): PostgreSQL's path.
+     *
+     * @return self<\EugeneErg\Preparer\Type\PathType>
+     */
+    public static function path(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\PathType> */
+        return new self(ColumnType::path());
+    }
+
+    /**
+     * Two points on a plane and what is between them (docs/geometry.md): PostgreSQL's lseg.
+     *
+     * @return self<\EugeneErg\Preparer\Type\SegmentType>
+     */
+    public static function segment(): self
+    {
+        /** @var self<\EugeneErg\Preparer\Type\SegmentType> */
+        return new self(ColumnType::segment());
+    }
+
     /** @return self<\EugeneErg\Preparer\Type\InetType> a network: no bits past the mask */
     public static function cidr(): self
     {

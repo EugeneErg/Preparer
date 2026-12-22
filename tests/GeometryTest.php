@@ -129,4 +129,24 @@ final class GeometryTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         \EugeneErg\Preparer\SolidPolygon::of([[0, 0], [4, 0], [0, 0]]);
     }
+
+    #[TestDox('path and lseg in the string; a path back at its start is not a closed one; PostgreSQL\'s texts of both')]
+    public function testPathsAndSegments(): void
+    {
+        $corner = [[0, 0], [4, 0], [4, 3]];
+        $open = \EugeneErg\Preparer\Path::open($corner);
+        $closed = \EugeneErg\Preparer\Path::closed($corner);
+        self::assertSame(['[(0,0),(4,0),(4,3)]', '((0,0),(4,0),(4,3))'], [(string) $open, (string) $closed]);
+        self::assertEquals([$open, $closed], [\EugeneErg\Preparer\Path::fromDatabase((string) $open), \EugeneErg\Preparer\Path::fromDatabase((string) $closed)]);
+        self::assertSame('LINESTRING(0 0, 4 0, 4 3, 0 0)', $closed->geometry()->wkt());
+        self::assertFalse(\EugeneErg\Preparer\Path::ofGeometry($closed->geometry())->closed);
+        self::assertSame('[(0,0),(3,4)]', (string) \EugeneErg\Preparer\Segment::of([0, 0], [3, 4]));
+
+        $create = Sql::statement('CREATE TABLE v (a path NULL, b lseg NULL)');
+        self::assertSame('CREATE TABLE "v" ("a" path, "b" lseg)', (new PostgresCompiler())->compile($create)->sql);
+        self::assertStringContainsString('`b` LINESTRING SRID 0', (new MySqlCompiler())->compile($create)->sql);
+
+        $this->expectException(\InvalidArgumentException::class);
+        \EugeneErg\Preparer\Path::open([[0, 0]]);
+    }
 }

@@ -33,6 +33,10 @@ enum SqlType: string
     case Point = 'point';
     /** One outline without holes: PostgreSQL's polygon (docs/geometry.md). */
     case SolidPolygon = 'polygon';
+    /** Points joined one after another, open or closed: PostgreSQL's path. */
+    case Path = 'path';
+    /** Two points and what is between: PostgreSQL's lseg. */
+    case Segment = 'lseg';
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 
@@ -46,5 +50,17 @@ enum SqlType: string
             is_bool($value) => self::Boolean,
             default => self::String,
         };
+    }
+
+    /** A figure of any kind (docs/geometry.md). */
+    public function isFigure(): bool
+    {
+        return in_array($this, [self::Geometry, self::Point, self::SolidPolygon, self::Path, self::Segment], true);
+    }
+
+    /** A figure of a plane of PostgreSQL's own kind, a type of its own beside the standard's. */
+    public function isPlaneFigure(): bool
+    {
+        return in_array($this, [self::SolidPolygon, self::Path, self::Segment], true);
     }
 }

@@ -458,6 +458,8 @@ final class DdlBuilder
             'point' => ColumnType::geometry('Point', 0),
             // PostgreSQL's: one outline, no holes; the standard's — geometry(Polygon, 0)
             'polygon' => ColumnType::solidPolygon(),
+            'path' => ColumnType::path(),
+            'lseg' => ColumnType::segment(),
             // geometry(Point, 4326), PostGIS's spelling
             'geometry' => ColumnType::geometry(
                 ($shape = $node->get('shape')) instanceof Token && strcasecmp($shape->value, 'Geometry') !== 0

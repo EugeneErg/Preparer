@@ -106,9 +106,10 @@ enum Func: string
     case PointValue = 'point_value';
     case PointToGeometry = 'point_to_geometry';
     case GeometryToPoint = 'geometry_to_point';
-    /** A solid polygon from its vertices as text, x y,x y; that polygon as a figure. */
-    case SolidValue = 'solid_value';
-    case SolidToGeometry = 'solid_to_geometry';
+    /** A figure of a plane (the option: polygon, open, closed, segment) from its points, x y,x y; it (its type) as a figure. */
+    case PlaneValue = 'plane_value';
+    case PlaneToGeometry = 'plane_to_geometry';
+    case PathIsClosed = 'path_is_closed';
     // figures (docs/geometry.md); the option: 'earth' (SRID 4326), 'plane', null — known when run
     case GeoDistance = 'geo_distance';
     case GeoSphereDistance = 'geo_sphere_distance';

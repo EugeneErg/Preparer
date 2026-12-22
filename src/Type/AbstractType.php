@@ -119,15 +119,15 @@ abstract readonly class AbstractType
      * A Range is a range (docs/ranges.md); one of no ends to tell its type (empty, or two missing ends) gets it
      * from the column it goes into.
      *
-     * @param int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\SolidPolygon|list<mixed>|null $value
+     * @param int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null $value
      */
-    public static function ofValue(int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\SolidPolygon|array|null $value, bool $strict = false): self
+    public static function ofValue(int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|array|null $value, bool $strict = false): self
     {
         return match (true) {
             $value instanceof \EugeneErg\Preparer\MultiRange => MultiRangeType::value($value),
             $value instanceof \EugeneErg\Preparer\Inet => InetType::value($value),
             $value instanceof \EugeneErg\Preparer\Geometry => GeometryType::value($value),
-            $value instanceof \EugeneErg\Preparer\SolidPolygon => SolidPolygonType::value($value),
+            $value instanceof \EugeneErg\Preparer\PlaneFigure => PlaneFigureType::figureValue($value),
             is_array($value) => new ArrayType(\EugeneErg\Preparer\Expression\Function\ArrayValue::ofList($value, null, $strict)),
             $value instanceof \EugeneErg\Preparer\Range => RangeType::value($value, $value->lower === null && $value->upper === null ? \EugeneErg\Preparer\Schema\ColumnType::bigInt() : null),
             default => self::of(new Literal($value)),
@@ -153,6 +153,8 @@ abstract readonly class AbstractType
             SqlType::TextVector => new TextVectorType($expression),
             SqlType::Geometry, SqlType::Point => new GeometryType($expression),
             SqlType::SolidPolygon => new SolidPolygonType($expression),
+            SqlType::Path => new PathType($expression),
+            SqlType::Segment => new SegmentType($expression),
             SqlType::Unknown => new MixedType($expression),
         };
     }

@@ -4,7 +4,8 @@
 `POINT`, `LINESTRING`, `POLYGON`, `MULTI…`, `GEOMETRYCOLLECTION` и функции `ST_…`. MySQL 8 его реализует;
 PostgreSQL — через расширение **PostGIS** (ставится отдельно, как `citext`: `CREATE EXTENSION postgis`).
 Точка на плоскости хранится в родном `point` PostgreSQL, без PostGIS (Т2, docs/ddl.md). `polygon` PostgreSQL
-— цельный полигон `solidPolygon()`. Остальные типы ядра (`box`, `circle`, `path`, `lseg`, `line`) — следующие шаги.
+— цельный полигон `solidPolygon()`, `path` — ломаная `path()`, `lseg` — отрезок `segment()`. Остальные типы ядра
+(`box`, `circle`, `line`) — следующие шаги.
 
 ## 1. Колонка и значение
 
@@ -25,6 +26,8 @@ CREATE TABLE places (at geometry(Point, 4326) NOT NULL, shape geometry NULL)
 | `geometry('Point', 4326)` | `geometry(Point, 4326)` + CHECK границ Земли | `POINT SRID 4326` |
 | `geometry('Point', 0)`, строкой `point` | `point` — без PostGIS | `POINT SRID 0` |
 | `solidPolygon()`, строкой `polygon` | `polygon` | `POLYGON SRID 0` + CHECK `ST_NumInteriorRings = 0` |
+| `path()`, строкой `path` | `path` | `GEOMETRY SRID 0` + CHECK: `LINESTRING`, замкнутая — одна замкнутая линия в `MULTILINESTRING` |
+| `segment()`, строкой `lseg` | `lseg` | `LINESTRING SRID 0` + CHECK двух точек |
 | `geometry()` | `geometry` | `GEOMETRY` |
 | индекс `spatial: true` | `USING gist (col)` | `SPATIAL`, колонка `NOT NULL` (иначе E15) |
 | значение туда | `ST_GeomFromWKB(…, srid)` | `ST_GeomFromWKB(…, srid, 'axis-order=long-lat')` |
@@ -80,6 +83,26 @@ $t->zone->figure();                             // он же полигоном 
 - Строкой: `polygon` — цельный, как в PostgreSQL; стандартный — `geometry(Polygon, 0)`. Колонка MySQL `POLYGON` из
   существующей базы — полигон стандарта, цельный узнаётся по CHECK.
 - Из PostgreSQL читается и контур из одной-двух вершин; создать можно от трёх.
+
+### Ломаная и отрезок
+
+`path()` шире линии стандарта — она бывает замкнутой; `segment()` уже — ровно две точки. Поэтому это отдельные типы
+(Т2), а линия стандарта — `geometry('LineString', 0)`.
+
+```php
+Path::open([[0, 0], [4, 0], [4, 3]])      // [(0,0),(4,0),(4,3)], длина 7
+Path::closed([[0, 0], [4, 0], [4, 3]])    // ((0,0),(4,0),(4,3)), длина 12: последняя точка соединена с первой
+Segment::of([0, 0], [3, 4])
+$t->way->isClosed();
+```
+
+- Замкнутая ломаная — линия, а не площадь внутри неё: площадь — у `solidPolygon()`. Открытая, которая вернулась в
+  начало, остаётся открытой: это разные значения.
+- `=` — те же точки в том же порядке (и та же замкнутость). У PostgreSQL `path = path` сравнивает **число точек**.
+- `figure()` замкнутой — линия, первая точка которой повторена в конце. PostGIS при переводе `path` замкнутость
+  молча теряет; библиотека её сохраняет.
+- MySQL: не JSON — он теряет последнюю цифру координаты (418 из 3000 случайных чисел), а `LINESTRING` точен.
+- Функции и индекс — как у цельного полигона.
 
 ## 2. Функции
 

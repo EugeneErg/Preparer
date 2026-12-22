@@ -110,6 +110,11 @@ trait PostgresReading
             return null;
         }
 
+        // of a path or a segment: of the figure PostgresDialect::figure() makes of it
+        if (preg_match('/^[\s(]*(?:CASE\s+WHEN isclosed\(|st_makeline\(+)("?)((?:[^"]|"")+?)\1(?:\)\s+THEN st_addpoint\(|\)*\[0\]\)*::geometry)/', (string) $parts[0]['expr'], $m) === 1) {
+            return str_replace('""', '"', $m[2]);
+        }
+
         // of the column, or on the Earth of its geography: (at)::geography; of a solid polygon — of its figure,
         // PostgreSQL's own index of polygon is for its own operators and stays as it is
         return is_string($parts[0]['column'] ?? null)
@@ -290,6 +295,8 @@ trait PostgresReading
             'macaddr8' => ColumnType::macaddr(8),
             'point' => ColumnType::geometry('Point', 0),
             'polygon' => ColumnType::solidPolygon(),
+            'path' => ColumnType::path(),
+            'lseg' => ColumnType::segment(),
             // PostgreSQL's own types of no kind of ours: an integer or a string, the type kept (docs/ddl.md, Т1)
             'oid' => ColumnType::integer(4, true)->native('oid'),
             '"char"' => ColumnType::string(1, true)->native('"char"'),

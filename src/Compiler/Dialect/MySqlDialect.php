@@ -258,7 +258,7 @@ final class MySqlDialect implements Dialect
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
             SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
             SqlType::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).'),
-            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
         };
     }
 
@@ -450,6 +450,9 @@ final class MySqlDialect implements Dialect
             TypeKind::Raw => (string) $type->raw,
             // the words of a text with their places: in MySQL its FULLTEXT index, no value (docs/search.md)
             TypeKind::SolidPolygon => 'POLYGON SRID 0', // its holes refused by a CHECK
+            // a closed one is the only line of a MULTILINESTRING: JSON would lose the last digit of a coordinate
+            TypeKind::Path => 'GEOMETRY SRID 0',
+            TypeKind::Segment => 'LINESTRING SRID 0',
             // POINT SRID 4326: the SRID kept with the type, as SHOW CREATE TABLE writes it
             TypeKind::Geometry => strtoupper($type->shape ?? 'Geometry') . ($type->srid === null ? '' : ' SRID ' . $type->srid),
             TypeKind::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector: Sql::search() over the text columns, with a FULLTEXT index of them (docs/search.md).'),
@@ -548,6 +551,11 @@ final class MySqlDialect implements Dialect
                 => sprintf('LENGTH(%s) <= %d', $column, $type->bytes),
             $type->kind === TypeKind::Inet || $type->kind === TypeKind::Cidr => MySqlInet::check($column, $type->kind === TypeKind::Cidr),
             $type->kind === TypeKind::SolidPolygon => sprintf('ST_NumInteriorRings(%s) = 0', $column),
+            $type->kind === TypeKind::Segment => sprintf('ST_NumPoints(%s) = 2', $column),
+            $type->kind === TypeKind::Path => sprintf(
+                "ST_GeometryType(%1\$s) = 'LINESTRING' OR (ST_GeometryType(%1\$s) = 'MULTILINESTRING' AND ST_NumGeometries(%1\$s) = 1 AND ST_IsClosed(%1\$s) = 1)",
+                $column,
+            ),
             $type->kind === TypeKind::Macaddr => sprintf("REGEXP_LIKE(%s, '^([0-9a-f]{2}:){%d}[0-9a-f]{2}$', 'c')", $column, $type->bytes === 8 ? 7 : 5),
             $type->kind === TypeKind::Json && $type->verbatim => sprintf('JSON_VALID(%s)', $column),
             // the standard's bounds: 9999 years of months; 99999999 days of microseconds
@@ -718,6 +726,13 @@ final class MySqlDialect implements Dialect
 
         // figures (docs/geometry.md): MySQL measures by the SRID itself — metres on the Earth
         if (str_starts_with($fn->value, 'geo_')) {
+            // a path of a column as it is stored: a closed one measures the same there, and its index serves
+            [$a, $b] = array_map(static fn (string $x): string => (string) preg_replace(
+                '/^IF\(ST_NumGeometries\(((?:`(?:[^`]|``)+`\.)?`(?:[^`]|``)+`)\) = 1, ST_GeometryN\(\1, 1\), \1\)$/',
+                '$1',
+                $x,
+            ), [$a, $b]);
+
             return match ($fn) {
                 Func::GeoDistance => "ST_Distance($a, $b)",
                 // the radius PostGIS takes for its sphere; MySQL's own default differs by 20 m
@@ -794,8 +809,14 @@ final class MySqlDialect implements Dialect
             // a figure from its WKB: x before y, longitude before latitude on the Earth (docs/geometry.md)
             // a point of a plane is a figure like the others here
             Func::PointValue => "POINT(CAST($a AS DOUBLE), CAST($b AS DOUBLE))",
-            Func::PointToGeometry, Func::GeometryToPoint, Func::SolidToGeometry => $a,
-            Func::SolidValue => "ST_GeomFromText(CONCAT('POLYGON((', $a, ',', SUBSTRING_INDEX($a, ',', 1), '))'))",
+            Func::PointToGeometry, Func::GeometryToPoint => $a,
+            // a closed path as its line, the first point also the last
+            Func::PlaneToGeometry => $option === SqlType::Path->value ? "IF(ST_NumGeometries($a) = 1, ST_GeometryN($a, 1), $a)" : $a,
+            Func::PathIsClosed => "(ST_GeometryType($a) = 'MULTILINESTRING')",
+            Func::PlaneValue => match ($option) {
+                'polygon', 'closed' => 'ST_GeomFromText(CONCAT(' . ($option === 'polygon' ? "'POLYGON(('" : "'MULTILINESTRING(('") . ", $a, ',', SUBSTRING_INDEX($a, ',', 1), '))'))",
+                default => "ST_GeomFromText(CONCAT('LINESTRING(', $a, ')'))",
+            },
             Func::GeometryValue => "ST_GeomFromWKB(UNHEX($a), $b, 'axis-order=long-lat')",
             Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
             // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value
