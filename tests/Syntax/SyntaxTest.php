@@ -416,6 +416,25 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('needs a name', "SELECT {$u}.id + 1 FROM {$u}");
     }
 
+    #[TestDox('(VALUES …) AS v (a, b): the columns are named, the rows are of one width, a column is of one type')]
+    public function testRowsInFrom(): void
+    {
+        $this->assertSql(
+            'SELECT "t1"."name" AS "name" FROM "users" AS "t1"
+             INNER JOIN (VALUES (CAST($1 AS bigint), CAST($2 AS text)), ($3, $4)) AS "t2" ("id", "kind") ON "t1"."id" = "t2"."id"',
+            Sql::select("SELECT u.name FROM users u JOIN (VALUES (1, 'a'), (2, 'b')) AS v (id, kind) USING (id)"),
+            [1, 'a', 2, 'b'],
+        );
+        $this->assertSyntaxError('Name the columns of the rows', 'SELECT v.a FROM (VALUES (1), (2)) v');
+        $this->assertSyntaxError('2 values for 1 columns', 'SELECT v.a FROM (VALUES (1), (2, 3)) v (a)');
+        $this->assertSyntaxError('Two columns of the rows have one name', 'SELECT v.a FROM (VALUES (1, 2)) v (a, A)');
+        $this->assertSyntaxError('The rows have no column "z"', 'SELECT v.z FROM (VALUES (1)) v (a)');
+
+        $this->expectException(\EugeneErg\Preparer\Exception\PlacementException::class);
+        $this->expectExceptionMessage('of different types, integer and string');
+        Sql::select("SELECT v.a FROM (VALUES (1), ('x')) v (a)");
+    }
+
     #[TestDox('USING: the name alone is the one column of both sides; two on the left are ambiguous')]
     public function testUsing(): void
     {
@@ -453,25 +472,6 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('No source here has a column "total"', "SELECT total FROM {$u} u JOIN {$o} o USING (id)");
         $this->assertSyntaxError('nothing on the left has a column "user_id"', "SELECT name FROM {$u} u JOIN {$o} o USING (user_id)");
         $this->assertSyntaxError('the joined source has no column "name"', "SELECT name FROM {$u} u JOIN {$o} o USING (name)");
-    }
-
-    #[TestDox('(VALUES …) AS v (a, b): the columns are named, the rows are of one width, a column is of one type')]
-    public function testRowsInFrom(): void
-    {
-        $this->assertSql(
-            'SELECT "t1"."name" AS "name" FROM "users" AS "t1"
-             INNER JOIN (VALUES (CAST($1 AS bigint), CAST($2 AS text)), ($3, $4)) AS "t2" ("id", "kind") ON "t1"."id" = "t2"."id"',
-            Sql::select("SELECT u.name FROM users u JOIN (VALUES (1, 'a'), (2, 'b')) AS v (id, kind) USING (id)"),
-            [1, 'a', 2, 'b'],
-        );
-        $this->assertSyntaxError('Name the columns of the rows', 'SELECT v.a FROM (VALUES (1), (2)) v');
-        $this->assertSyntaxError('2 values for 1 columns', 'SELECT v.a FROM (VALUES (1), (2, 3)) v (a)');
-        $this->assertSyntaxError('Two columns of the rows have one name', 'SELECT v.a FROM (VALUES (1, 2)) v (a, A)');
-        $this->assertSyntaxError('The rows have no column "z"', 'SELECT v.z FROM (VALUES (1)) v (a)');
-
-        $this->expectException(\EugeneErg\Preparer\Exception\PlacementException::class);
-        $this->expectExceptionMessage('of different types, integer and string');
-        Sql::select("SELECT v.a FROM (VALUES (1), ('x')) v (a)");
     }
 
     /** @param list<int|float|string|bool|null> $params */
