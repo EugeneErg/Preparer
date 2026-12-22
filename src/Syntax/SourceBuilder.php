@@ -50,6 +50,10 @@ final class SourceBuilder
     /** @param callable(Source, ?BooleanType, JoinType): mixed $add */
     public function join(Node $node, Scope $scope, callable $add): void
     {
+        if (($natural = $node->get('natural')) instanceof Token) {
+            throw $this->tree->error($natural, 'NATURAL JOIN joins by whatever names the tables share today: write JOIN x USING (id).');
+        }
+
         $type = $node->get('type');
         $joinType = match ($type instanceof Token ? strtolower($type->value) : 'inner') {
             'inner', 'cross' => JoinType::Inner,
@@ -122,6 +126,10 @@ final class SourceBuilder
 
     private function source(Node $node, Scope $scope): Source
     {
+        if (($lateral = $node->get('lateral')) instanceof Token) {
+            throw $this->tree->error($lateral, 'LATERAL is not needed: JOIN (FROM … WHERE …) x reads the tables before it as it is.');
+        }
+
         $first = $node->children[0];
         $alias = $this->tree->aliasOf($node);
 
