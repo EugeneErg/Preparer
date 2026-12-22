@@ -72,6 +72,7 @@ $q = Sql::select("
 | `f(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS/RANGE …])` | окно над строками запроса, в котором стоит; `row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, first_value, last_value, nth_value, count, sum, avg, min, max`; рамка `BETWEEN … AND …` или одна граница (`ROWS 2 PRECEDING`) | `$q->window()` |
 | `f(…) OVER w … WINDOW w AS (PARTITION BY …), v AS (w ORDER BY …)` | окно с именем: описано один раз, после `HAVING` и до `ORDER BY`. `OVER (w ORDER BY … ROWS …)` добавляет к нему порядок или рамку, которых у него нет; `PARTITION BY` — только у него самого. Окно может стоять на объявленном раньше | `$w = $q->window()->…` — просто переменная |
 | `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
+| `DELETE FROM t … ORDER BY x LIMIT n`, `UPDATE t SET … ORDER BY x LIMIT n` | изменить порцию: первые `n` строк по порядку (docs/queries.md, §11) | `(new DeleteQuery($t, limit: n))->orderBy($t->x)` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |
 | `to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -собака')` | полнотекстовый поиск (docs/search.md); конфигурация обязательна: `'simple'` или язык PostgreSQL (`'russian'`) | `$t->body->search('…'[, 'russian'])` |

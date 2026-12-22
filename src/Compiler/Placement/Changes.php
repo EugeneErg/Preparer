@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\OnConflict;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
@@ -127,7 +128,8 @@ final class Changes
     public function modify(ModifyingQuery $statement): Plain\Modify
     {
         $set = $statement instanceof UpdateQuery ? $statement->getSet() : null;
-        $read = [...self::expressions($set ?? []), ...self::expressions($statement->getReturning())];
+        $order = array_map(static fn (Order $o): Expression => $o->value, $statement->getOrderBy());
+        $read = [...self::expressions($set ?? []), ...self::expressions($statement->getReturning()), ...$order];
         $used = [];
 
         foreach (array_merge([], ...array_map(static fn (Expression $e): array => Walk::sources($e), $read)) as $source) {
@@ -176,7 +178,7 @@ final class Changes
             $root->where($filter->exists());
         }
 
-        $scope = $this->unwinding->tree->tree(self::withSubqueries($root, self::expressions($set ?? [])), $read);
+        $scope = $this->unwinding->tree->tree(self::withSubqueries($root, [...self::expressions($set ?? []), ...$order]), $read);
 
         foreach ($scope->children as $child) {
             if ($child->joinType === JoinType::Correlate) {
@@ -187,7 +189,17 @@ final class Changes
         $set = $set === null ? null : $this->assignments($scope, $statement->target, $set);
         $returning = array_map(fn (AbstractType $v): Plain\Value => $this->unwinding->values->at($scope, $v->expression), $statement->getReturning());
 
-        return new Plain\Modify($statement->target, $scope->children[0]->place, $set, $this->unwinding->queries->build($scope, static fn (): array => [], true)->where, $returning);
+        $orderBy = $this->unwinding->values->orders($scope, $statement->getOrderBy());
+
+        return new Plain\Modify(
+            $statement->target,
+            $scope->children[0]->place,
+            $set,
+            $this->unwinding->queries->build($scope, static fn (): array => [], true)->where,
+            $returning,
+            $orderBy,
+            $statement->limit,
+        );
     }
 
     /**

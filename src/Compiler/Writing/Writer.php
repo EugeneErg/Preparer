@@ -158,14 +158,30 @@ abstract class Writer
         $alias = $this->place($modify->place);
 
         if ($modify->set === null) {
-            $head = $this->deleteFrom($table, $alias);
+            $head = $this->deleteFrom($table, $alias, $modify->limit !== null);
         } else {
             $set = $this->assigned($this->assignments($modify->set, $modify->place));
             $head = 'UPDATE ' . $table . ' AS ' . $alias . ' SET '
                 . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set));
         }
 
-        return $head . ($modify->where === [] ? '' : ' WHERE ' . $this->allOf($modify->where)) . $this->returning($modify->returning);
+        $where = $this->allOf($modify->where);
+        $rows = $modify->limit === null
+            ? ($where === '' ? '' : ' WHERE ' . $where)
+            : $this->firstRows($modify->target, $table . ' AS ' . $alias, $where, array_map(fn (Plain\Order $o): SortKey => $this->key($o), $modify->orderBy), $modify->limit);
+
+        return $head . $rows . $this->returning($modify->returning);
+    }
+
+    /**
+     * The rows of UPDATE and DELETE, $limit of them: WHERE … ORDER BY … LIMIT n.
+     *
+     * @param string $from the table under its alias
+     * @param list<SortKey> $order
+     */
+    protected function firstRows(Table $table, string $from, string $where, array $order, int $limit): string
+    {
+        return ($where === '' ? '' : ' WHERE ' . $where) . $this->orderBy($order) . $this->limitOffset($limit, 0);
     }
 
     /**
@@ -1092,8 +1108,8 @@ abstract class Writer
     /** The part as an integer. */
     abstract protected function extract(DatePart $part, string $value): string;
 
-    /** "DELETE FROM t AS a" in PostgreSQL, "DELETE a FROM t AS a" in MySQL. */
-    abstract protected function deleteFrom(string $table, string $alias): string;
+    /** "DELETE FROM t AS a" in PostgreSQL, "DELETE a FROM t AS a" in MySQL; $limited: with ORDER BY and LIMIT. */
+    abstract protected function deleteFrom(string $table, string $alias, bool $limited): string;
 
     /** " LIMIT …", " OFFSET …" or "" */
     abstract protected function limitOffset(?int $limit, int $offset): string;
