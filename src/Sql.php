@@ -85,6 +85,12 @@ final class Sql
         return new \EugeneErg\Preparer\Type\Row($first, ...array_values($others));
     }
 
+    /** DEFAULT: the column's own value, in set() of INSERT and UPDATE and in Values. */
+    public static function default(): AbstractType
+    {
+        return AbstractType::of(new \EugeneErg\Preparer\Expression\DefaultValue());
+    }
+
     /**
      * A PHP value as JSON: Sql::json(['a' => 1]), Sql::json('a') is the string "a", Sql::json(null) is JSON null.
      *

@@ -51,6 +51,16 @@ final readonly class Row
         return new BooleanType(new AnyOf(...$this->pairs($other, static fn (AbstractType $a, $b): BooleanType => $a->notEquals($b))));
     }
 
+    /**
+     * Equal, with NULL as a value: never unknown.
+     *
+     * @param Side $other
+     */
+    public function same(self|array $other): BooleanType
+    {
+        return new BooleanType(new AllOf(...$this->pairs($other, static fn (AbstractType $a, $b): BooleanType => $a->same($b))));
+    }
+
     /** @param Side $other */
     public function less(self|array $other): BooleanType
     {

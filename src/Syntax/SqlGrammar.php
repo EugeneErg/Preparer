@@ -526,7 +526,9 @@ final class SqlGrammar
                 Peg::optional(Peg::ref('conflict')),
                 Peg::optional(Peg::ref('returning')),
             ),
-            'valuesRow' => Peg::node('row', self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
+            'valuesRow' => Peg::node('row', self::sym('('), Peg::ref('written'), Peg::many(self::sym(','), Peg::ref('written')), self::sym(')')),
+            // a value put into a column
+            'written' => Peg::choice(Peg::node('default', self::kw('default')), Peg::ref('expr')),
             // ON CONFLICT [(key)] DO NOTHING | ON CONFLICT (key) DO UPDATE SET … [WHERE …]; the new row is excluded.col
             'conflict' => Peg::node(
                 'conflict',
@@ -570,7 +572,7 @@ final class SqlGrammar
             ),
             'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
             // SET a[i] = x: one element of an array (the standard's; past the end the array grows)
-            'assign' => Peg::node('assign', Peg::ref('column'), Peg::optional(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))), self::sym('='), Peg::ref('expr')),
+            'assign' => Peg::node('assign', Peg::ref('column'), Peg::optional(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))), self::sym('='), Peg::ref('written')),
             'returning' => Peg::node('returning', self::kw('returning'), Peg::ref('items')),
 
             // Expressions, loosest first
@@ -581,8 +583,9 @@ final class SqlGrammar
                 'compare',
                 Peg::ref('access'),
                 Peg::optional(Peg::choice(
-                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('@@|@>|<@|&&|<<=|>>=|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
+                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('<=>|@@|@>|<@|&&|<<=|>>=|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
+                    Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isDistinct', self::kw('distinct')), self::kw('from'), Peg::ref('access')),
                     // IS JSON [VALUE | OBJECT | ARRAY | SCALAR] of the standard
                     Peg::seq(
                         self::kw('is'),
@@ -600,7 +603,7 @@ final class SqlGrammar
                                 // x IN o.user_id: some row of the correlated o has it
                                 Peg::node('inRows', Peg::ref('column')),
                             )),
-                            Peg::node('like', self::kw('like'), Peg::ref('sum')),
+                            Peg::node('like', self::kw('like'), Peg::ref('sum'), Peg::optional(self::kw('escape'), Peg::ref('string'))),
                             Peg::node('ilike', self::kw('ilike'), Peg::ref('sum')),
                             Peg::node('regexp', self::ws(Peg::pattern('(?:regexp|rlike)\b', 'i')), Peg::ref('sum')),
                             Peg::node('likeRegex', self::kw('like_regex'), Peg::ref('sum'), Peg::optional(Peg::node('flag', self::kw('flag'), Peg::ref('sum')))),
@@ -819,6 +822,8 @@ final class SqlGrammar
                 Peg::node('constant', self::ws(Peg::token('constant', Peg::pattern('(?:true|false|null)\b', 'i')))),
                 // (SELECT …).every(condition), (SELECT …).some(…): a query written in place, then its method
                 Peg::node('subqueryCall', self::sym('('), Peg::ref('query'), self::sym(')'), Peg::some(Peg::ref('member'))),
+                // (SELECT MAX(x) …): its one value
+                Peg::node('subqueryValue', self::sym('('), Peg::ref('query'), self::sym(')')),
                 // (a, b): compared as one; ROW(a, b) is how PostgreSQL writes it back
                 Peg::node('row', Peg::optional(self::ws(Peg::token('rowWord', Peg::pattern('row(?=\s*\()', 'i')))), self::sym('('), Peg::ref('expr'), Peg::some(self::sym(','), Peg::ref('expr')), self::sym(')')),
                 Peg::node('paren', self::sym('('), Peg::ref('expr'), self::sym(')')),

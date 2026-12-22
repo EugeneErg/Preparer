@@ -24,7 +24,7 @@ final class PostgresModifyTest extends ModifyResultsTestCase
             CREATE SCHEMA IF NOT EXISTS preparer_dml;
             SET search_path TO preparer_dml;
             DROP TABLE IF EXISTS dml_users, dml_orders, dml_archive;
-            CREATE TABLE dml_users (id integer, name text, orders_count integer);
+            CREATE TABLE dml_users (id integer, name text, orders_count integer DEFAULT 7);
             CREATE TABLE dml_orders (id integer, user_id integer, total numeric, status text, user_name text);
             CREATE TABLE dml_archive (id integer, total numeric);
             SQL);

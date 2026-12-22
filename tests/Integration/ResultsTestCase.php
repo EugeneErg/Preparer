@@ -357,6 +357,41 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['1', 'Ann']], $this->rows((new SelectQuery(limit: 1))->from($users)->orderBy($users->id)->select($users->all())));
     }
 
+    #[TestDox('(SELECT …) as a value, CORRELATE (FROM …) asked by the name inside, IS DISTINCT FROM, LIKE … ESCAPE')]
+    public function testValuesOfQueries(): void
+    {
+        foreach ([
+            'SELECT u.name, (SELECT MAX(o.total) FROM orders o WHERE o.user_id = u.id) AS m FROM users u' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
+            // no row is NULL, whatever is selected; COUNT has its row always
+            'SELECT u.name, (SELECT COALESCE(o.total, 0) FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC LIMIT 1) AS last, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS n FROM users u'
+                => [['Ann', '9', '3'], ['Bob', '4', '1'], ['Cid', null, '0']],
+            'SELECT o.id FROM orders o WHERE o.total > (SELECT AVG(total) FROM orders)' => [['11'], ['12']],
+            'SELECT u.name, COUNT(*) AS n, (SELECT COUNT(*) FROM users) AS of FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.name' => [['Ann', '3', '3'], ['Bob', '1', '3']],
+            'SELECT u.name, o.max(o.total) AS m FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id)' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
+            'SELECT u.name, x.max(x.total) AS m FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id) x WHERE EXISTS x' => [['Ann', '9'], ['Bob', '4']],
+            // without ON: all orders of each, and the users who are in one of them
+            'SELECT u.name, o.max(o.total) AS m FROM users u CORRELATE orders o WHERE u.id IN o.user_id' => [['Ann', '9'], ['Bob', '9']],
+            // one row there is: its column is one value, in WHERE of the users too
+            'SELECT u.name, x.max(x.total) AS m FROM users u CORRELATE (FROM orders o WHERE o.id = 20) x WHERE x.user_id = u.id' => [['Bob', '4']],
+            'SELECT u.name FROM users u LEFT JOIN orders o ON o.user_id = u.id WHERE o.total IS DISTINCT FROM 4 AND (o.id = 12 OR o.id IS NULL)' => [['Ann'], ['Cid']],
+            'SELECT u.name FROM users u LEFT JOIN orders o ON o.user_id = u.id WHERE o.total IS NOT DISTINCT FROM NULL' => [['Cid']],
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.total) IS NOT DISTINCT FROM (1, 7)' => [['11']],
+            "SELECT u.name FROM users u WHERE CONCAT(u.name, '%') LIKE 'A__!%' ESCAPE '!'" => [['Ann']],
+            "SELECT u.name FROM users u WHERE u.name LIKE 'A__!%' ESCAPE '!'" => [],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $most = (new SelectQuery())->from($orders)->where($orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $most->select(['m' => $most->max($orders->getNumeric('total'))]);
+        self::assertSame([['Ann', '9'], ['Bob', '4'], ['Cid', null]], $this->rows(
+            (new SelectQuery())->from($users)->select(['name' => $users->getString('name'), 'm' => $most->value()]),
+        ));
+        self::assertSame([], $this->rows((new SelectQuery())->from($users)->where($users->getString('name')->like('A__!%', '!'))->select(['name' => $users->getString('name')])));
+    }
+
     #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]
     public function testCorrelateRows(): void
     {
@@ -535,6 +570,7 @@ abstract class ResultsTestCase extends TestCase
         } catch (QueryException $e) {
             self::assertSame('21000', $e->sqlState());
             self::assertStringContainsString('SQL: SELECT', $e->getMessage());
+            self::assertStringContainsString('is written in its ON', $e->getMessage());
         }
     }
 

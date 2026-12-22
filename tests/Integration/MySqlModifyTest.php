@@ -22,7 +22,7 @@ final class MySqlModifyTest extends ModifyResultsTestCase
     {
         $pdo->exec(<<<'SQL'
             DROP TABLE IF EXISTS dml_users, dml_orders, dml_archive;
-            CREATE TABLE dml_users (id integer, name text, orders_count integer);
+            CREATE TABLE dml_users (id integer, name text, orders_count integer DEFAULT 7);
             CREATE TABLE dml_orders (id integer, user_id integer, total decimal(10, 0), status text, user_name text);
             CREATE TABLE dml_archive (id integer, total decimal(10, 0));
             SQL);

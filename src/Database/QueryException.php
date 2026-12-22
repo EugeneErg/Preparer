@@ -13,7 +13,12 @@ final class QueryException extends RuntimeException
 {
     public function __construct(public readonly CompiledQuery $query, PDOException $previous)
     {
-        parent::__construct($previous->getMessage() . "\nSQL: " . $query->printable(), 0, $previous);
+        $hint = ($previous->errorInfo[0] ?? null) === '21000'
+            ? "\nSeveral rows are read as one value. Which rows of a source attached by CORRELATE are of each row is written in its ON;"
+                . ' one value of them is o.max(o.x), o.count()…, one row — ORDER BY … LIMIT 1 in CORRELATE (FROM …), whether x is among them — x IN o.x.'
+            : '';
+
+        parent::__construct($previous->getMessage() . $hint . "\nSQL: " . $query->printable(), 0, $previous);
     }
 
     /** SQLSTATE, e.g. 21000 for "more than one row returned by a subquery". */

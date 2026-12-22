@@ -288,6 +288,15 @@ final class SelectQuery implements Source, Statement
         return $this;
     }
 
+    /**
+     * (SELECT x …): this query as a value — the one column it selects, of its one row; NULL when there is no row,
+     * the database's error when there are more. The rows of each row are asked shorter: correlate().
+     */
+    public function value(): AbstractType
+    {
+        return AbstractType::of(new \EugeneErg\Preparer\Expression\ValueQuery($this));
+    }
+
     /** EXISTS (this query): use it in where() of another query instead of putting this one into from(). */
     public function exists(): BooleanType
     {

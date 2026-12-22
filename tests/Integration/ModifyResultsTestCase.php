@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -47,6 +48,24 @@ abstract class ModifyResultsTestCase extends TestCase
             INSERT INTO dml_orders (id, user_id, total, status) VALUES
                 (10, 1, 5, 'paid'), (11, 1, 7, 'new'), (12, 1, 9, 'paid'), (20, 2, 4, 'new');
             SQL);
+    }
+
+    #[TestDox('DEFAULT and (SELECT …) as values written: VALUES of one row and of several, SET')]
+    public function testDefaultAndSubqueries(): void
+    {
+        foreach ([
+            'INSERT INTO dml_users (id, name, orders_count) VALUES (4, (SELECT MAX(u.name) FROM dml_users u WHERE u.id < 3), DEFAULT)',
+            "INSERT INTO dml_users (id, name, orders_count) VALUES (5, 'Eve', DEFAULT), (6, 'Fox', (SELECT COUNT(*) FROM dml_orders))",
+            'UPDATE dml_users SET orders_count = (SELECT COUNT(*) FROM dml_orders o WHERE o.user_id = dml_users.id) WHERE id < 3',
+        ] as $sql) {
+            $this->execute(Sql::statement($sql));
+        }
+
+        self::assertSame([['1', 'Ann', '3'], ['2', 'Bob', '1'], ['3', 'Cid', '0'], ['4', 'Bob', '7'], ['5', 'Eve', '7'], ['6', 'Fox', '4']], $this->table('SELECT id, name, orders_count FROM dml_users'));
+
+        $users = new Table('dml_users');
+        $this->execute((new UpdateQuery($users))->set(['orders_count' => Sql::default()])->where($users->getInteger('id')->equals(6)));
+        self::assertSame([['7']], $this->table('SELECT orders_count FROM dml_users WHERE id = 6'));
     }
 
     #[TestDox('D1. INSERT … SELECT copies the paid orders')]
