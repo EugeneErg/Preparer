@@ -66,6 +66,12 @@ final class Node
     /** For a compiler-made copy: the node it copies. */
     public ?Node $originalOf = null;
 
+    /** Of a Correlate query whose rows are counted off (limit, distinct): the query around it that takes its aggregates. */
+    public ?self $tally = null;
+
+    /** Of a Correlate query: the condition it was attached with, which is one of its own rows (WHERE), not of a JOIN. */
+    public ?Expression $within = null;
+
     /** @var array<int, Node> for a copy: source id => node of the copy's own subtree */
     public array $copyNodes = [];
 

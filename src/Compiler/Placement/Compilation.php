@@ -116,6 +116,9 @@ final class Compilation
     /** @var array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> result columns: alias => type */
     private array $columns = [];
 
+    /** @var array<int, true> ids of the queries whose aggregates the statement takes */
+    private array $aggregated = [];
+
     /** @var array<string, Node> "query id:context id" => copy made for an aggregate */
     private array $copies = [];
 
@@ -625,8 +628,15 @@ final class Compilation
         return 'WITH ' . ($this->recursive ? 'RECURSIVE ' : '') . implode(', ', $items) . ' ';
     }
 
-    private function tree(SelectQuery $root): Node
+    /** @param list<Expression> $more what the statement reads besides its query: SET, RETURNING */
+    private function tree(SelectQuery $root, array $more = []): Node
     {
+        foreach ([...Walk::subtreeExpressions($root), ...$more] as $expression) {
+            foreach (Walk::contexts($expression) as $context) {
+                $this->aggregated[spl_object_id($context)] = true;
+            }
+        }
+
         $rootNode = new Node($root, null, null);
         $this->nodes[spl_object_id($root)] = $rootNode;
 
@@ -945,7 +955,10 @@ final class Compilation
             $root->where($filter->exists());
         }
 
-        $scope = $this->tree($root);
+        $scope = $this->tree($root, array_map(
+            static fn (AbstractType $v): Expression => $v->expression,
+            [...array_values($statement instanceof UpdateQuery ? $statement->getSet() : []), ...array_values($statement->getReturning())],
+        ));
 
         foreach ($scope->children as $child) {
             if ($child->joinType === JoinType::Correlate) {
@@ -1024,7 +1037,22 @@ final class Compilation
                 $wrapper = (new SelectQuery())->from($join->source, $join->on === null ? null : new BooleanType($join->on));
                 $child = $this->register(new Node($wrapper, $node, $this->nextAlias(), JoinType::Correlate), $scope);
             } else {
-                $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $join->on), $scope);
+                $within = $join->type === JoinType::Correlate && $join->on !== null
+                    ? $this->within($join->source, $join->on) : null;
+
+                if ($join->type === JoinType::Correlate && isset($this->aggregated[spl_object_id($join->source)]) && Walk::counted($join->source)) {
+                    // COUNT of the last three orders: over a query of them, not in it, where it would count them all
+                    $child = $this->register(new Node((new SelectQuery())->from($join->source), $node, $this->nextAlias(), JoinType::Correlate, $within === null ? $join->on : null), $scope);
+                    $node->children[] = $child;
+                    $this->buildChildren($child, $child->occurrence ? $child : $scope);
+                    $child->children[0]->within = $within;
+                    $child->children[0]->tally = $child;
+
+                    continue;
+                }
+
+                $child = $this->register(new Node($join->source, $node, $this->nextAlias(), $join->type, $within === null ? $join->on : null), $scope);
+                $child->within = $within;
             }
 
             $node->children[] = $child;
@@ -1046,6 +1074,37 @@ final class Compilation
                 $this->buildChildren($child, $child->occurrence ? $child : $scope);
             }
         }
+    }
+
+    /**
+     * The condition of ->from($sub, $on, JoinType::Correlate): which rows of $sub are of this row of the parent, so
+     * it goes inside $sub, as its WHERE does (C8). Null — it stays outside: of one row ($sub's limit: 1) it asks
+     * whether that very row fits.
+     */
+    private function within(SelectQuery $query, Expression $on): ?Expression
+    {
+        if ($query->limit === 1 && $query->offset === 0) {
+            return null;
+        }
+
+        $refused = match (true) {
+            $query->limit !== null || $query->offset !== 0 => 'the rows are counted off (limit, offset) before it',
+            Walk::countsOf($on, $query), Walk::windowsOf($on, $query) => 'it asks for an aggregate or a window of the subquery',
+            Walk::subqueries($on) !== [] => 'it has a subquery of its own',
+            $query->getGroupBy() !== [] || $query->getGrouping() !== null => array_filter(
+                Walk::sources($on),
+                static fn (Source $s): bool => in_array($s, Walk::subtreeSources($query), true) && array_diff(
+                    Walk::columnsOf($on, $s),
+                    ...array_map(static fn (AbstractType $g): array => $g->expression instanceof Field ? Walk::columnsOf($g->expression, $s) : [], $query->getGroupBy()),
+                ) !== [],
+            ) !== [] ? 'the subquery is not grouped by what it compares' : null,
+            default => null,
+        };
+
+        return $refused === null ? $on : throw new PlacementException(
+            PlacementError::LiftThroughDistinctOrGroup,
+            sprintf('The condition of a correlated subquery stands outside it, and %s: put it into the where() of the subquery.', $refused),
+        );
     }
 
     /**
@@ -1331,6 +1390,7 @@ final class Compilation
     {
         $context = $this->find($q, $aggregate->context)
             ?? throw new PlacementException(PlacementError::SourceNotInQuery, 'An aggregate of a query that is not in the tree.');
+        $context = $context->tally ?? $context;
 
         if ($context === $q || $context === $q->originalOf) {
             return $this->renderAggregate($q, $aggregate);
@@ -1409,7 +1469,7 @@ final class Compilation
         }
 
         // More than one row is not guessed around: the database fails with "more than one row".
-        $ownAggregate = $value instanceof Aggregate && $value->context === $child->source;
+        $ownAggregate = $value instanceof Aggregate && ($value->context === $child->source || ($child->children[0] ?? null)?->tally === $child && $value->context === $child->children[0]->source);
 
         return '(' . $this->renderQuery($child, [$ownAggregate ? $this->renderAggregate($child, $value) : $this->ref($child, $value)]) . ')';
     }
@@ -1505,7 +1565,7 @@ final class Compilation
         }
 
         // A grouped copy for an aggregate has no select list of its own to reuse.
-        $alias = $child->originalOf !== null && $child->groupedForParent ? null : $this->userAlias($child->query(), $expression, $child);
+        $alias = $this->onlyAsked($child) ? null : $this->userAlias($child->query(), $expression, $child);
 
         if ($alias !== null) {
             return $alias;
@@ -1523,6 +1583,12 @@ final class Compilation
         }
 
         return $child->columns[$identity][0];
+    }
+
+    /** A query grouped for its parent, whose own select list and order are of single rows: it gives only what is asked of it. */
+    private function onlyAsked(Node $q): bool
+    {
+        return $q->groupedForParent && ($q->originalOf !== null || !Walk::aggregates($q->query()));
     }
 
     /**
@@ -1636,6 +1702,10 @@ final class Compilation
                 );
             }
 
+            if (Walk::counted($context->query())) {
+                throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, 'An aggregate over a subquery with limit, offset or distinct that is joined and multiplies the rows: attach it as Correlate, or aggregate (new SelectQuery())->from($sub).');
+            }
+
             // The ON it was joined with becomes its keys: the copy is grouped by them, one row per match.
             $copy = new Node($context->source, $q, $this->nextAlias(), $context->joinType, null, true);
             $copy->originalOf = $context;
@@ -1672,6 +1742,7 @@ final class Compilation
             $clone->inline = $child->inline;
             $clone->filter = $child->filter;
             $clone->occurrence = $child->occurrence;
+            $clone->within = $child->within;
             $clones[spl_object_id($child)] = $clone;
             $scope->copyNodes[spl_object_id($child->source)] = $clone;
             $to->children[] = $clone;
@@ -1733,7 +1804,7 @@ final class Compilation
         foreach ($fromChildren as $child) {
             $deps[spl_object_id($child)] = [];
 
-            foreach (Walk::subtreeExpressions($child->source) as $expression) {
+            foreach ([...Walk::subtreeExpressions($child->source), ...$this->withins($child)] as $expression) {
                 foreach (Walk::sources($expression) as $source) {
                     $node = $this->find($child, $source);
 
@@ -1776,6 +1847,12 @@ final class Compilation
         return $ordered;
     }
 
+    /** @return list<Expression> the conditions Correlate queries were attached with, of it and below it */
+    private function withins(Node $node): array
+    {
+        return array_merge($node->within === null ? [] : [$node->within], ...array_map($this->withins(...), $node->children));
+    }
+
     /**
      * Conditions of a query that may tie it to the outside: the first source's ON and WHERE.
      *
@@ -1813,7 +1890,7 @@ final class Compilation
         };
         $looksOut = fn (Expression $e): bool => array_filter(Walk::sources($e), $outside) !== [];
 
-        $conditions = $this->conditions($query);
+        $conditions = [...$this->conditions($query), ...($child->within === null ? [] : Walk::conjuncts($child->within))];
         $correlated = array_values(array_filter($conditions, $looksOut));
 
         // Everything else in the subtree: its own expressions except the conditions, and all below it.
@@ -1827,6 +1904,9 @@ final class Compilation
         );
         foreach ($query->getJoins() as $join) {
             array_push($other, ...Walk::subtreeExpressions($join->source));
+        }
+        foreach ($child->children as $inner) {
+            array_push($other, ...$this->withins($inner));
         }
 
         if ($correlated === [] && array_filter($other, $looksOut) === []) {
@@ -1934,8 +2014,8 @@ final class Compilation
 
         if ($override !== null) {
             $select = $override;
-        } elseif ($q->originalOf !== null && $q->groupedForParent) {
-            $select = []; // a grouped copy for an aggregate gives only what is asked of it
+        } elseif ($this->onlyAsked($q)) {
+            $select = [];
         } elseif ($q->isUnionPart()) {
             $select = $this->unionPartColumns($q);
         } else {
@@ -1989,6 +2069,8 @@ final class Compilation
             array_push($conditions, ...Walk::conjuncts($condition->expression));
         }
 
+        array_push($conditions, ...($q->within === null ? [] : Walk::conjuncts($q->within)));
+
         $notHere = [...$conditions, ...array_map(static fn ($v): Expression => $v->expression, [...$query->getGroupBy(), ...$query->getHaving()])];
 
         foreach ($notHere as $expression) {
@@ -2041,7 +2123,8 @@ final class Compilation
             $having[] = $this->ref($q, $condition->expression);
         }
 
-        $orderBy = array_map(
+        // grouped by its keys, its rows have no order of their own
+        $orderBy = $this->onlyAsked($q) ? [] : array_map(
             fn (Order $o): string => $this->orderItem($q, $o),
             $query->getOrderBy(),
         );

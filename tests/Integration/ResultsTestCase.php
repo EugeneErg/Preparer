@@ -224,6 +224,81 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['Ann', '5', '0'], ['Ann', '7', '0'], ['Ann', '9', '2'], ['Bob', '4', '1']], $this->rows($q));
     }
 
+    #[TestDox('C18a. The link of a Correlate query is the same in its where() and in from(), for every shape of it')]
+    public function testCorrelateLink(): void
+    {
+        // Ann: 5, 7, 9; Bob: 4; Cid: none. What the subquery is like => [count, sum, the same with a condition on total besides]
+        $shapes = [
+            'all' => [[], [['3', '21'], ['1', '4'], ['0', null]], [['2', '16'], ['0', null], ['0', null]]],
+            'last one' => [['limit' => 1], [['1', '9'], ['1', '4'], ['0', null]], [['1', '9'], ['0', null], ['0', null]]],
+            'last two' => [['limit' => 2], [['2', '16'], ['1', '4'], ['0', null]], [['2', '16'], ['0', null], ['0', null]]],
+            'past the last' => [['offset' => 1], [['2', '12'], ['0', null], ['0', null]], [['1', '7'], ['0', null], ['0', null]]],
+        ];
+
+        foreach ($shapes as $name => [$options, $all, $some]) {
+            foreach ([[false, $all], [true, $some]] as [$more, $expected]) {
+                foreach ($options === [] ? ['where', 'from'] : ['where'] as $place) {
+                    $users = new Table('users');
+                    $orders = new Table('orders');
+                    $link = $orders->getInteger('user_id')->equals($users->getInteger('id'));
+                    $link = $more ? $link->and($orders->getNumeric('total')->greater(5)) : $link;
+                    // its own select list and order are of its rows: they do not get into the way of the aggregates
+                    $sub = (new SelectQuery(...$options))->from($orders)->orderBy($orders->getInteger('id'), true)->select(['id' => $orders->getInteger('id')]);
+                    $sub = $place === 'where' ? $sub->where($link) : $sub;
+                    $q = (new SelectQuery())->from($users)->from($sub, $place === 'from' ? $link : null, JoinType::Correlate)->orderBy($users->getInteger('id'))
+                        ->select(['id' => $users->getInteger('id'), 'count' => $sub->count(), 'sum' => $sub->sum($orders->getNumeric('total'))]);
+                    self::assertSame(array_map(static fn (int $i, array $row): array => [(string) ($i + 1), ...$row], array_keys($expected), $expected), $this->rows($q), "$name, link in $place" . ($more ? ', more' : ''));
+                }
+            }
+        }
+    }
+
+    #[TestDox('C18b. DISTINCT, GROUP BY and a value of a Correlate query linked in from()')]
+    public function testCorrelateLinkOutside(): void
+    {
+        foreach ([
+            'distinct' => [
+                static fn (Table $o) => (new SelectQuery(distinct: true))->from($o)->select(['user_id' => $o->getInteger('user_id')]),
+                static fn (SelectQuery $s, Table $o) => ['n' => $s->count(), 'v' => $o->getInteger('user_id')], [['1', '1'], ['1', '2'], ['0', null]],
+            ],
+            'grouped' => [
+                static fn (Table $o) => (new SelectQuery())->from($o)->groupBy($o->getInteger('user_id')),
+                static fn (SelectQuery $s, Table $o) => ['n' => $s->count(), 'm' => $s->max($o->getNumeric('total'))], [['3', '9'], ['1', '4'], ['0', null]],
+            ],
+            'a value' => [
+                static fn (Table $o) => (new SelectQuery())->from($o)->where($o->getNumeric('total')->less(6)),
+                static fn (SelectQuery $s, Table $o) => ['v' => $o->getNumeric('total')], [['5'], ['4'], [null]],
+            ],
+        ] as $name => [$make, $select, $expected]) {
+            $users = new Table('users');
+            $orders = new Table('orders');
+            $sub = $make($orders);
+            $q = (new SelectQuery())->from($users)->from($sub, $orders->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Correlate)
+                ->orderBy($users->getInteger('id'))->select(['id' => $users->getInteger('id'), ...$select($sub, $orders)]);
+            self::assertSame(array_map(static fn (int $i, array $row): array => [(string) ($i + 1), ...$row], array_keys($expected), $expected), $this->rows($q), $name);
+        }
+
+        $refused = [
+            'counted off' => [new SelectQuery(limit: 2), JoinType::Correlate],
+            'not grouped by' => [(new SelectQuery()), JoinType::Correlate],
+            'multiplies the rows' => [new SelectQuery(distinct: true), JoinType::Inner],
+        ];
+
+        foreach ($refused as $message => [$sub, $type]) {
+            $users = new Table('users');
+            $orders = new Table('orders');
+            $sub->from($orders)->select(['user_id' => $orders->getInteger('user_id')]);
+            $sub = $message === 'not grouped by' ? $sub->groupBy($orders->getString('status')) : $sub;
+
+            try {
+                $this->rows((new SelectQuery())->from($users)->from($sub, $orders->getInteger('user_id')->equals($users->getInteger('id')), $type)->select(['n' => $sub->count()]));
+                self::fail($message);
+            } catch (\EugeneErg\Preparer\Exception\PlacementException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
+
     #[TestDox('C19. The boss of each employee through a Correlate table; NULL without one')]
     public function testC19(): void
     {
