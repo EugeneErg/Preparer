@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
+use EugeneErg\Preparer\Source\Series;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\UnionPart;
@@ -103,6 +104,7 @@ final class NameBuilder
         return match (true) {
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
             $object instanceof Unnest => ($object->column($name) ?? throw $this->tree->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
+            $object instanceof Series => (strcasecmp($name, $object->name) === 0 ? $object->value() : throw $this->tree->error($node, sprintf('The series has one column, "%s".', $object->name)))->expression,
             $object instanceof Union => ($object->all()[$name] ?? throw $this->tree->error($node, sprintf('The union selects no "%s".', $name)))->expression,
             $object instanceof Values => in_array($name, $object->columns, true)
                 ? new Field($object, $name, $object->typical($name)?->sqlType() ?? SqlType::Unknown)
@@ -209,6 +211,7 @@ final class NameBuilder
             $source instanceof Values => $source->columns,
             $source instanceof Union => array_keys($source->all()),
             $source instanceof Unnest => $source->names,
+            $source instanceof Series => [$source->name],
             default => [],
         };
 

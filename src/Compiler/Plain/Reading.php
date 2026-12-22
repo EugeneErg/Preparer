@@ -27,6 +27,7 @@ final class Reading
             $in instanceof Join => [...$in->on, ...match (true) {
                 $in->source instanceof Select, $in->source instanceof Union => [$in->source],
                 $in->source instanceof Unnest => $in->source->arrays,
+                $in->source instanceof Series => [$in->source->from, $in->source->to],
                 default => [],
             }],
             $in instanceof Union => $in->parts,

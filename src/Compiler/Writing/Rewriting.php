@@ -102,6 +102,7 @@ final readonly class Rewriting
             $source instanceof Plain\Select => $this->select($source),
             $source instanceof Plain\Union => new Plain\Union($source->operator, $source->distinct, array_map(fn (Plain\Select $p): Plain\Select => $this->select($p), $source->parts), $source->columns, $source->numbered),
             $source instanceof Plain\Unnest => new Plain\Unnest($source->of, $this->all($source->arrays)),
+            $source instanceof Plain\Series => new Plain\Series($source->of, $this->value($source->from), $this->value($source->to)),
             default => $source,
         };
     }

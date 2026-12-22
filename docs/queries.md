@@ -272,6 +272,28 @@ while ($db->execute($q) > 0) {
 - В MySQL — как есть. В PostgreSQL строки сначала находятся и блокируются: `WHERE (id) IN (WITH … SELECT id … LIMIT n FOR UPDATE …)`. Две таких порции одновременно берут разные строки, вторая ждёт первую. Нужно право `UPDATE`, и для `DELETE` тоже.
 - У описанной таблицы строка находится по ключу, у неописанной — по её месту (`ctid`). По месту строку, которую в этот миг изменил другой, можно пропустить: порция выйдет меньше, следующая её возьмёт.
 
+## 12. Ряд чисел или дат: GENERATE_SERIES
+
+Заказы по дням, и дни без заказов тоже:
+
+```sql
+SELECT d.day, COUNT(o.id) n
+FROM GENERATE_SERIES(DATE '2026-01-01', DATE '2026-01-31', INTERVAL '1' DAY) AS d (day)
+LEFT JOIN orders o ON o.day = d.day
+GROUP BY d.day
+```
+```php
+$day = Series::dates($from, $to, new DateInterval('P1D'));
+$q->from($day)->from($o, $o->day->equals($day->value()), JoinType::Left)
+    ->groupBy($day->value())->select(['day' => $day->value(), 'n' => $q->count($o->id)]);
+```
+
+- Числа: `GENERATE_SERIES(1, 10)`, `GENERATE_SERIES(10, 0, -2)`, `Series::numbers(10, 0, -2)`. Оба конца входят; если до второго не дойти или один из них NULL — строк нет.
+- Без имени в скобках колонка зовётся как сам ряд: `SELECT g FROM GENERATE_SERIES(1, 3) g`.
+- Концы могут быть из таблиц перед ним: `orders o JOIN GENERATE_SERIES(1, o.quantity) g` — свой ряд для каждой строки.
+- Месяцы считаются от первой даты, и день, которого в месяце нет, — ошибка, как в `plus()`: ряд от 31 января по месяцу дойдёт только до него. PostgreSQL сам пошёл бы 31.01, 28.02, 28.03.
+- В стандарте такого нет, запись — PostgreSQL. В MySQL ряд строится через `JSON_TABLE`, без предела рекурсии; длиннее, чем вмещает `max_allowed_packet` (по умолчанию 32 млн строк), — ошибка.
+
 ## Ещё не сделано
 
 - В строковом синтаксисе пока нет копий, рекурсии, OVER, ON CONFLICT и FOR UPDATE — только объектами.

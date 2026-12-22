@@ -33,9 +33,9 @@ final class Walk
                 $result[] = $join->on;
             }
 
-            // the arrays UNNEST reads belong to the query that joins it
-            if ($join->source instanceof \EugeneErg\Preparer\Source\Unnest) {
-                array_push($result, ...$join->source->arrays);
+            // the values UNNEST and a series read belong to the query that joins it
+            if ($join->source instanceof \EugeneErg\Preparer\Source\ReadsBeside) {
+                array_push($result, ...$join->source->reads());
             }
         }
 

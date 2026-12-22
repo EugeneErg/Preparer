@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Source\Source;
-use EugeneErg\Preparer\Source\Unnest;
+use EugeneErg\Preparer\Source\ReadsBeside;
 
 /**
  * Whether a source joined without ON says itself which rows it is joined to: a subquery whose conditions read the
@@ -62,10 +62,10 @@ final class Link
     /** @return list<Source> what its expressions read */
     private static function read(Source $source): array
     {
-        $expressions = $source instanceof Unnest ? $source->arrays : Walk::subtreeExpressions($source);
+        $expressions = $source instanceof ReadsBeside ? $source->reads() : Walk::subtreeExpressions($source);
 
         foreach ($expressions as $expression) {
-            foreach ($source instanceof Unnest ? Walk::subqueries($expression) : [] as $query) {
+            foreach ($source instanceof ReadsBeside ? Walk::subqueries($expression) : [] as $query) {
                 array_push($expressions, ...Walk::subtreeExpressions($query));
             }
         }

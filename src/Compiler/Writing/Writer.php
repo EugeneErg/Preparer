@@ -31,6 +31,7 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function as F;
 use EugeneErg\Preparer\Expression\Function\Operator;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Moment;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Expression\RangeOf;
 use EugeneErg\Preparer\Expression\RawSql;
@@ -391,6 +392,16 @@ abstract class Writer
             );
 
             return $rows . ' AS ' . $alias . $columns;
+        }
+
+        if ($source instanceof Plain\Series) {
+            foreach ([$source->from, $source->to] as $end) {
+                if ($source->of->step instanceof Span && Moment::of($end->of)) {
+                    throw new PlacementException(PlacementError::FeatureNotSupported, 'A series of moments: its days are of some zone. Take them there: $t->at->to(Column::timestamp()).');
+                }
+            }
+
+            return $this->series($source, $this->value($source->from), $this->value($source->to), $alias, $this->spelling->quote($source->of->name));
         }
 
         if ($source instanceof Plain\Unnest) {
@@ -1160,6 +1171,8 @@ abstract class Writer
 
     /** @param int $number 1-based, in text order */
     abstract protected function placeholder(int $number): string;
+
+    abstract protected function series(Plain\Series $series, string $from, string $to, string $alias, string $name): string;
 
     /** How far a frame's bound is from the row: an interval, without its sign. */
     abstract protected function span(Span $span): string;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Dialect\PostgresSeries;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Span;
@@ -443,6 +444,16 @@ final class PostgresWriter extends Writer
         return $only !== null && in_array($only->value->of->sqlType(), [SqlType::Integer, SqlType::Unknown], true) && $frame?->kind === Frame::RANGE && (is_float($frame->start) || is_float($frame->end))
             ? [$this->orderItem($this->key($only)->readAs('CAST(' . $this->value($only->value) . ' AS numeric)'))]
             : parent::windowOrder($v);
+    }
+
+    protected function series(Plain\Series $series, string $from, string $to, string $alias, string $name): string
+    {
+        // a parameter says no type, and there are several such functions
+        $whole = static fn (string $sql, Plain\Value $v): string => $v->of->sqlType() === SqlType::Integer && !$v instanceof Plain\Constant ? $sql : "CAST($sql AS bigint)";
+
+        return $series->of->step instanceof Span
+            ? PostgresSeries::of($from, $to, $series->of->step, $series->ofDays(), $alias, $name, $this->span(...))
+            : PostgresSeries::of($whole($from, $series->from), $whole($to, $series->to), $series->of->step, false, $alias, $name, $this->span(...));
     }
 
     /** Hours, not days: a day is 24 hours here, and in a time zone theirs may be 23. */
