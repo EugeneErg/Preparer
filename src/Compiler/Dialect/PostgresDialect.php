@@ -1139,7 +1139,12 @@ final class PostgresDialect implements Dialect
         return true;
     }
 
-    public function constant(string $sql, SqlType $type): string
+    public function fractionsAreText(): bool
+    {
+        return false;
+    }
+
+    public function constant(string $sql, SqlType $type, int|float|string|null $value): string
     {
         // bigint: 3000000000 is a constant too
         return 'CAST(' . $sql . ' AS ' . ($type === SqlType::Integer ? 'bigint' : 'numeric') . ')';

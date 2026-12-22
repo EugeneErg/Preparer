@@ -2835,6 +2835,27 @@ final class Compilation
         ));
     }
 
+    /** A number of PHP that is not a whole one (or does not fit one), or a parameter said to be such. */
+    private static function isFraction(Expression $value): bool
+    {
+        return in_array($value->sqlType(), [SqlType::Integer, SqlType::Numeric, SqlType::Float], true) && match (true) {
+            $value instanceof Param => $value->sqlType() !== SqlType::Integer,
+            $value instanceof Literal => $value->value !== null && !is_int($value->value) && preg_match('/^-?\d{1,18}$/', (string) $value->value) !== 1,
+            default => false,
+        };
+    }
+
+    private static function valueOf(Expression $value): int|float|string|null
+    {
+        return $value instanceof Literal && !is_bool($value->value) ? $value->value : null;
+    }
+
+    /** A column known to hold fractions: a number next to it is read as its type already. */
+    private static function isFractionColumn(Expression $value): bool
+    {
+        return $value instanceof Field && in_array($value->columnType()?->sqlType(), [SqlType::Numeric, SqlType::Float], true);
+    }
+
     private function renderFunction(Node $q, FunctionCall $call): string
     {
         if ($call instanceof RowValue) {
@@ -2854,7 +2875,9 @@ final class Compilation
                 $this->checkDates($pair);
             }
 
-            [$left, $right] = array_map(fn (array $side): string => '(' . implode(', ', array_map(fn (Expression $e): string => $this->ref($q, $e), $side)) . ')', $sides);
+            [$left, $right] = array_map(fn (array $side): string => '(' . implode(', ', array_map(fn (Expression $e): string => self::isFraction($e)
+                ? $this->dialect->constant($this->ref($q, $e), SqlType::Numeric, self::valueOf($e))
+                : $this->ref($q, $e), $side)) . ')', $sides);
 
             return $left . ' ' . $call->operator() . ' ' . $right;
         }
@@ -2939,7 +2962,14 @@ final class Compilation
         $constant = static fn (Expression $a): bool => ($a instanceof Literal && $a->value !== null || $a instanceof Param) && in_array($a->sqlType(), $numbers, true);
 
         if (($call instanceof Operator || $call instanceof Call && in_array($call->fn, [Func::Greatest, Func::Least], true)) && $call->arguments->all($constant)) {
-            $raw = array_map(fn (string $sql, Expression $a): string => $this->dialect->constant($sql, $a->sqlType()), $raw, $call->arguments->toArray());
+            $raw = array_map(fn (string $sql, Expression $a): string => $this->dialect->constant($sql, $a->sqlType(), self::valueOf($a)), $raw, $call->arguments->toArray());
+        } elseif (
+            // total > 5.5, total * 1.5: next to a whole number PostgreSQL would read the parameter as a whole one too
+            ($call instanceof Operator || $call instanceof Coalesce || $call instanceof CaseWhen
+                || $call instanceof Call && in_array($call->fn, [Func::Greatest, Func::Least, Func::Nullif, Func::Same], true))
+            && ($this->dialect->fractionsAreText() || !$call->arguments->any(self::isFractionColumn(...)))
+        ) {
+            $raw = array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->dialect->constant($sql, SqlType::Numeric, self::valueOf($a)) : $sql, $raw, $call->arguments->toArray());
         }
 
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
