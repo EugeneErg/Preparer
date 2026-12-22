@@ -69,6 +69,8 @@ final class SourceBuilder
             default => null,
         };
 
+        $this->conditioned($node, $condition !== null, $joinType, $source, $before, $scope);
+
         if (($word = $node->get('correlateJoin')) instanceof Token) {
             $this->tree->canonical($word, 'CORRELATE x ON …');
         }
@@ -89,6 +91,31 @@ final class SourceBuilder
         }
 
         $add($source, $condition, $joinType);
+    }
+
+    /**
+     * As the standard has it, every join says its condition, and only CROSS JOIN and a comma are each row with each. Ours:
+     * a subquery that reads the tables beside it has said the condition itself.
+     *
+     * @param list<Source> $before
+     */
+    private function conditioned(Node $node, bool $given, JoinType $type, Source $source, array $before, Scope $scope): void
+    {
+        $word = $node->get('type');
+        $cross = $word instanceof Token && in_array(strtolower($word->value), ['cross', ','], true);
+
+        // a view read back is written as its database writes it: MySQL's JOIN without ON is its CROSS JOIN
+        if ($this->tree->native || $type === JoinType::Correlate) {
+            return;
+        }
+
+        if ($cross && $given) {
+            throw $this->tree->error($node, 'CROSS JOIN is each row with each: with a condition write JOIN … ON.');
+        }
+
+        if (!$cross && !$given && !Link::between($source, $before, $scope->parent)) {
+            throw $this->tree->error($node, 'JOIN without a condition: write ON or USING, or CROSS JOIN for each row with each.');
+        }
     }
 
     /**

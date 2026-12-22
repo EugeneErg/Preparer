@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Changed:** in the string syntax a `JOIN` says its condition, as the standard has it: without `ON` or `USING` it is an error, not each row with each — that is `CROSS JOIN` or a comma, which take no condition. A subquery that reads the tables beside it needs none (docs/syntax.md, §3).
 - **`JOIN … USING (a, b)` in the string syntax**, as the standard has it: the name alone is then the one column of both sides (COALESCE of both in a FULL JOIN), `SELECT *` gives it once. A column without its source is allowed wherever it can only be of one of the described tables; otherwise it is ambiguous, an error (docs/syntax.md, §3а).
 
 - **Changed:** `Grant::$to` and `Revoke::$from` are `Grantees`, an immutable typed list of eugeneerg/collections that is never empty: a GRANT or REVOKE to no one fails when it is made, not when it is compiled. The constructors take a list as before, or `Grantees` (docs/access.md, §2).

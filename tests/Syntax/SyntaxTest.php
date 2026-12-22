@@ -455,6 +455,34 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('the joined source has no column "name"', "SELECT name FROM {$u} u JOIN {$o} o USING (name)");
     }
 
+    #[TestDox('A JOIN says its condition: ON, USING, or a subquery that reads the tables beside it')]
+    public function testJoinCondition(): void
+    {
+        foreach (['JOIN', 'LEFT JOIN', 'FULL JOIN'] as $join) {
+            $this->assertSyntaxError('JOIN without a condition', "SELECT u.name FROM users u {$join} orders o");
+        }
+
+        $this->assertSyntaxError('JOIN without a condition', 'SELECT u.name, x.t FROM users u JOIN (SELECT MAX(o.total) t FROM orders o) x');
+        // tied to the query around, not to the table beside it
+        $this->assertSyntaxError('JOIN without a condition', 'SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM orders o JOIN (SELECT z.id FROM orders z WHERE z.user_id = u.id) y)');
+        $this->assertSyntaxError('with a condition write JOIN … ON', 'SELECT u.name FROM users u CROSS JOIN orders o ON o.user_id = u.id');
+
+        $cross = 'SELECT "t1"."name" AS "name" FROM "users" AS "t1" CROSS JOIN "orders" AS "t2"';
+        $this->assertSql($cross, Sql::select('SELECT u.name FROM users u CROSS JOIN orders o'));
+        $this->assertSql($cross, Sql::select('SELECT u.name FROM users u, orders o'));
+
+        $users = new Table('users');
+        $orders = new Table('orders');
+        $linked = Sql::select("SELECT {$orders}.total FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+        $joined = Sql::select("SELECT {$users}.name, {$orders}.total FROM {$users} JOIN {$linked}");
+        self::assertStringContainsString('INNER JOIN', (new PostgresCompiler())->compile($joined)->sql);
+        // the same condition when the subquery goes first
+        $first = Sql::select("SELECT {$users}.name, {$orders}.total FROM {$linked} JOIN {$users}");
+        self::assertCount(2, $first->getJoins());
+        $tagged = new Table('users', columns: ['tags' => Column::array(Column::text())]);
+        self::assertCount(2, Sql::select("SELECT t.v FROM {$tagged} u JOIN UNNEST(u.tags) AS t (v)")->getJoins());
+    }
+
     /** @param list<int|float|string|bool|null> $params */
     private function assertSql(string $expected, Statement $statement, array $params = []): void
     {
