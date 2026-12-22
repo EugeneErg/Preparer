@@ -413,7 +413,8 @@ final class Builder
     private function select(Node $node, ?Scope $outer, ?array &$items = null, bool $unordered = false): SelectQuery
     {
         $this->paging($node);
-        $query = $this->empty($node, $unordered);
+        $on = $this->first($node, 'distinctOn', false);
+        $query = $on === null ? $this->empty($node, $unordered) : new SelectQuery();
         $scope = new Scope($query, $outer);
         $exists = $node === $this->existsSelect;
 
@@ -475,6 +476,20 @@ final class Builder
 
         if (($lock = $this->first($node, 'lock', false)) !== null) {
             $this->lock($lock, $query, $scope);
+        }
+
+        if ($on !== null) {
+            $by = array_map(fn (Node $e): AbstractType => AbstractType::of($this->byName($e, $scope, true)), $this->nodes($on));
+            $of = $this->empty($node, $unordered);
+
+            try {
+                $result = $query->distinctOn($by !== [] ? $by : throw $this->error($on, 'DISTINCT ON names what one row is of.'), $of->limit, $of->offset);
+                $query->unordered();
+
+                return $result;
+            } catch (\InvalidArgumentException $e) {
+                throw $this->error($on, $e->getMessage());
+            }
         }
 
         return $query;

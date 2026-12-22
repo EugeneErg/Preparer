@@ -422,6 +422,8 @@ final class SqlGrammar
                     Peg::seq(
                         Peg::token('selectWord', self::kw('select')),
                         Peg::optional(Peg::token('distinct', self::kw('distinct'))),
+                        // DISTINCT ON (a) of PostgreSQL: the first row of each a, by ORDER BY
+                        Peg::optional(Peg::node('distinctOn', self::kw('on'), self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')'))),
                         Peg::optional(Peg::ref('items')),
                         Peg::optional(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
                     ),

@@ -420,6 +420,32 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['20']], $this->rows((new SelectQuery(limit: 1))->from($union)->select($union->all())->orderBy($union->getInteger('id'), desc: true)));
     }
 
+    #[TestDox('DISTINCT ON (a) … ORDER BY a, b: the first row of each a, whole; the same in both databases')]
+    public function testDistinctOn(): void
+    {
+        foreach ([
+            // the dearest order of each user, then the last one
+            'SELECT DISTINCT ON (user_id) user_id, id, total FROM orders ORDER BY user_id, total DESC' => [['1', '12', '9'], ['2', '20', '4']],
+            'SELECT DISTINCT ON (user_id) id FROM orders ORDER BY user_id, id' => [['10'], ['20']],
+            'SELECT DISTINCT ON (o.user_id) u.name, o.id FROM orders o JOIN users u ON u.id = o.user_id WHERE o.total < 9 ORDER BY o.user_id DESC, o.total DESC LIMIT 1 OFFSET 1' => [['Ann', '11']],
+            'SELECT x.id FROM (SELECT DISTINCT ON (user_id) id, total FROM orders ORDER BY user_id, total DESC) x ORDER BY x.total DESC LIMIT 1' => [['12']],
+            'SELECT COUNT(*) AS n, SUM(x.total) AS s FROM (SELECT DISTINCT ON (user_id) total FROM orders ORDER BY user_id, total DESC) x' => [['2', '13']],
+            'SELECT DISTINCT ON (user_id) user_id FROM orders' => [['1'], ['2']],
+            'SELECT DISTINCT ON (big) o.total > 6 AS big, o.id FROM orders o WHERE o.user_id = 1 AND o.total > 6 ORDER BY big, o.id DESC' => [['1', '12']],
+            '(SELECT DISTINCT ON (user_id) id FROM orders ORDER BY user_id, id DESC) UNION ALL SELECT id FROM users WHERE id = 3' => [['3'], ['12'], ['20']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+
+        $orders = new Table('orders');
+        [$id, $user, $total] = [$orders->getInteger('id'), $orders->getInteger('user_id'), $orders->getNumeric('total')];
+        $dearest = (new SelectQuery())->from($orders)->orderBy($user)->orderBy($total, desc: true)->select(['id' => $id])->distinctOn([$user]);
+        self::assertSame([['12'], ['20']], $this->rows($dearest));
+
+        $this->expectExceptionMessage('ORDER BY begins with what DISTINCT ON names');
+        (new SelectQuery())->from($orders)->orderBy($total)->select(['id' => $id])->distinctOn([$user]);
+    }
+
     #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]
     public function testCorrelateRows(): void
     {
