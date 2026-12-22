@@ -6,7 +6,11 @@ namespace EugeneErg\Preparer\Type;
 
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\Equals;
+use EugeneErg\Preparer\Expression\Function\In;
+use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Geometry;
 
@@ -24,15 +28,83 @@ final readonly class GeometryType extends AbstractType
         return new self(new Call(Func::GeometryValue, SqlType::Geometry, null, new Literal($value->wkb(), SqlType::String), new Literal($value->srid, SqlType::Integer)));
     }
 
+    /**
+     * Two figures as one type (docs/ddl.md, Т2): two points of a plane as PostgreSQL's own points, no PostGIS
+     * needed; such a point with any other figure — both as figures of the standard.
+     *
+     * @return array{Expression, Expression}
+     */
+    public static function unify(Expression $a, Expression $b): array
+    {
+        if ($a->sqlType() !== SqlType::Point && $b->sqlType() !== SqlType::Point) {
+            return [$a, $b];
+        }
+
+        [$p, $q] = [self::asPoint($a), self::asPoint($b)];
+
+        return $p !== null && $q !== null ? [$p, $q] : [self::asFigure($a), self::asFigure($b)];
+    }
+
+    /** The expression as a point of a plane where it is known to be one: such a column, a value POINT(x y). */
+    public static function asPoint(Expression $e): ?Expression
+    {
+        if ($e->sqlType() === SqlType::Point) {
+            return $e;
+        }
+
+        $value = self::literal($e);
+
+        return $value !== null && $value->type === 'Point' && $value->srid === 0 && $value->coordinates !== []
+            ? new Call(Func::PointValue, SqlType::Point, null, ...array_map(
+                static fn (mixed $n): Literal => new Literal(Geometry::text(is_numeric($n) ? (float) $n : 0.0), SqlType::String),
+                $value->coordinates,
+            ))
+            : null;
+    }
+
+    /** A point of a plane as a figure of the standard: what other figures meet. */
+    public static function asFigure(Expression $e): Expression
+    {
+        return $e->sqlType() === SqlType::Point ? new Call(Func::PointToGeometry, SqlType::Geometry, null, $e) : $e;
+    }
+
+    /** What goes into a column of figures: a point of a plane into one of those, any figure into the others. */
+    public static function into(bool $point, Expression $e): Expression
+    {
+        if (!$point) {
+            return self::asFigure($e);
+        }
+
+        if ($e->sqlType() !== SqlType::Geometry) {
+            return $e;
+        }
+
+        $value = self::literal($e);
+
+        return self::asPoint($e) ?? ($value === null
+            ? new Call(Func::GeometryToPoint, SqlType::Point, null, $e)
+            : throw new \InvalidArgumentException(sprintf('A column of points of a plane (SRID 0) takes POINT(x y), not %s (docs/geometry.md).', $value)));
+    }
+
+    /** The PHP figure an expression is, null for one of the database. */
+    private static function literal(Expression $e): ?Geometry
+    {
+        [$wkb, $srid] = $e instanceof Call && $e->fn === Func::GeometryValue ? $e->arguments->toArray() + [null, null] : [null, null];
+
+        return $wkb instanceof Literal && is_string($wkb->value) && $srid instanceof Literal && is_int($srid->value)
+            ? Geometry::fromDatabase($srid->value === 0 ? $wkb->value : pack('V', $srid->value) . hex2bin($wkb->value))
+            : null;
+    }
+
     /** The same figure: point for point, in the same order and SRID. A string is WKT. */
     public function equals(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface $value): BooleanType
     {
-        return parent::equals($this->figure($value));
+        return new BooleanType(new Equals(...self::unify($this->expression, $this->figure($value)->expression)));
     }
 
     public function notEquals(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface $value): BooleanType
     {
-        return parent::notEquals($this->figure($value));
+        return new BooleanType(new NotEquals(...self::unify($this->expression, $this->figure($value)->expression)));
     }
 
     /** The distance: on the Earth (SRID 4326) in metres along the ellipsoid, on a plane in its units. */
@@ -124,6 +196,10 @@ final readonly class GeometryType extends AbstractType
     {
         $e = $this->expression;
 
+        if ($e->sqlType() === SqlType::Point) {
+            return 0;
+        }
+
         if ($e instanceof \EugeneErg\Preparer\Expression\Field && $e->source instanceof \EugeneErg\Preparer\Source\Table) {
             return ($e->source->getColumns()[$e->name] ?? null)?->type->srid;
         }
@@ -137,6 +213,27 @@ final readonly class GeometryType extends AbstractType
         return null;
     }
 
+    /** One of these figures, as equals() compares. */
+    public function in(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\EugeneErg\Preparer\Query\SelectQuery ...$values): BooleanType
+    {
+        $values = array_values($values);
+
+        if ($values === [] || $values[0] instanceof \EugeneErg\Preparer\Query\SelectQuery) {
+            return parent::in(...array_filter($values, static fn (mixed $v): bool => $v instanceof \EugeneErg\Preparer\Query\SelectQuery));
+        }
+
+        $figures = array_map(fn (mixed $v): Expression => $v instanceof \EugeneErg\Preparer\Query\SelectQuery
+            ? throw new \InvalidArgumentException('IN takes either one query or values.')
+            : $this->figure($v)->expression, $values);
+        $points = array_map(self::asPoint(...), $figures);
+        $plane = $this->expression->sqlType() === SqlType::Point && !in_array(null, $points, true);
+
+        return new BooleanType(new In(
+            $plane ? $this->expression : self::asFigure($this->expression),
+            ...($plane ? array_filter($points, static fn (?Expression $p): bool => $p !== null) : array_map(self::asFigure(...), $figures)),
+        ));
+    }
+
     private function measure(Func $fn, SqlType $type, self|Geometry|string|null $other = null): NumericType
     {
         $other = $other === null ? null : $this->figure($other);
@@ -147,7 +244,8 @@ final readonly class GeometryType extends AbstractType
         }
 
         $where = $srids === [] ? null : ($srids[0] === 4326 ? 'earth' : 'plane');
-        $args = $other === null ? [$this->expression] : [$this->expression, $other->expression];
+        $args = $other === null ? [$this->expression] : self::unify($this->expression, $other->expression);
+        $where = $args[0]->sqlType() === SqlType::Point ? 'points' : $where;
 
         return new NumericType(new Call($fn, $type, $where, ...$args));
     }

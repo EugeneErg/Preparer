@@ -2255,6 +2255,11 @@ final class Compilation
             $value = new Call(Func::Cast, SqlType::Json, SqlType::Json->value, $value);
         }
 
+        // a figure into a column of points of a plane, or such a point into another: converted (docs/ddl.md, Т2)
+        if ($type !== null && $type->kind === TypeKind::Geometry) {
+            $value = \EugeneErg\Preparer\Type\GeometryType::into($type->planePoint(), $value);
+        }
+
         // a matrix into an array of arrays of the standard, or such an array into a matrix: converted
         $from = \EugeneErg\Preparer\Expression\ArrayOf::of($value);
 
@@ -2297,7 +2302,7 @@ final class Compilation
             $value->sqlType() === SqlType::Inet => $this->dialect->inetSort($this->ref($q, $value)),
             $value->sqlType() === SqlType::Set => $this->dialect->setSort($this->ref($q, $value)),
             // PostGIS orders figures by their boxes, MySQL by their bytes: no order of ours (docs/geometry.md)
-            $value->sqlType() === SqlType::Geometry => throw new PlacementException(PlacementError::FeatureNotSupported, 'Figures have no order: sort by a measure of them, ST_X or ST_Area (docs/geometry.md).'),
+            in_array($value->sqlType(), [SqlType::Geometry, SqlType::Point], true) => throw new PlacementException(PlacementError::FeatureNotSupported, 'Figures have no order: sort by a measure of them, ST_X or ST_Area (docs/geometry.md).'),
             default => $this->ref($q, $value),
         };
     }

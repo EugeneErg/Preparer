@@ -433,7 +433,7 @@ final class DdlRenderer
         $part = count($statement->parts) === 1 ? $statement->parts[0] : null;
         $field = $part instanceof AbstractType ? $part->expression : null;
 
-        if (!$field instanceof Field || $field->source !== $statement->table || $field->type !== SqlType::Geometry) {
+        if (!$field instanceof Field || $field->source !== $statement->table || !in_array($field->type, [SqlType::Geometry, SqlType::Point], true)) {
             throw new LogicException('A spatial index takes one figure column of its table (docs/geometry.md).');
         }
 

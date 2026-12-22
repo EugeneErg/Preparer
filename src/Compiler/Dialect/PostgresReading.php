@@ -287,6 +287,7 @@ trait PostgresReading
             'money' => ColumnType::money(),
             'macaddr' => ColumnType::macaddr(),
             'macaddr8' => ColumnType::macaddr(8),
+            'point' => ColumnType::geometry('Point', 0),
             // PostgreSQL's own types of no kind of ours: an integer or a string, the type kept (docs/ddl.md, Т1)
             'oid' => ColumnType::integer(4, true)->native('oid'),
             '"char"' => ColumnType::string(1, true)->native('"char"'),

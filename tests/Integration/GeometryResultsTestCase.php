@@ -15,6 +15,8 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Type\GeometryType;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -23,6 +25,8 @@ use PHPUnit\Framework\TestCase;
 abstract class GeometryResultsTestCase extends TestCase
 {
     private ?Connection $db = null;
+
+    private ?PDO $pdo = null;
 
     private string $driver = '';
 
@@ -41,6 +45,7 @@ abstract class GeometryResultsTestCase extends TestCase
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         static::prepare($pdo);
         $this->driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $this->pdo = $pdo;
         $this->db = new Connection($pdo);
     }
 
@@ -177,6 +182,143 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertSame($ids, array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll(
             \EugeneErg\Preparer\Sql::select("SELECT id FROM {$t} WHERE ST_DWithin(at, ST_GeomFromText('POINT(37 55.95)', 4326), 20000) ORDER BY id"),
         )));
+    }
+
+    #[TestDox('a point of a plane is PostgreSQL\'s own point, brought to the standard (Т2): exact =, groups, functions, the index — and no PostGIS')]
+    public function testPlanePoint(): void
+    {
+        if ($this->driver === 'pgsql') {
+            // PostGIS out of sight: nothing below may need it
+            ($this->pdo ?? throw new \LogicException('No connection.'))->exec('SET search_path TO preparer_geometry');
+        }
+
+        $t = new Table('g_points', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0), 'was' => Column::geometry('Point', 0)->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new CreateIndex('g_points_at', $t, [$t->at], spatial: true));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'at' => Geometry::point(1, 2), 'was' => null],
+            ['id' => 2, 'at' => Geometry::point(1.0000001, 2), 'was' => Geometry::point(0.1 + 0.2, -1e-7)],
+            ['id' => 3, 'at' => Geometry::point(4, 6), 'was' => Geometry::point(4, 6)],
+            ['id' => 4, 'at' => Geometry::point(1, 2), 'was' => null],
+        )));
+        $at = GeometryType::of($t->at->expression);
+        $was = GeometryType::of($t->was->expression);
+        self::assertInstanceOf(GeometryType::class, $at);
+        self::assertInstanceOf(GeometryType::class, $was);
+        $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
+            static fn (array $r): int => (int) $r['id'],
+            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+        );
+
+        $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['at' => $t->at, 'was' => $t->was]));
+        self::assertEquals([Geometry::point(1.0000001, 2), Geometry::point(0.1 + 0.2, -1e-7)], array_values($rows[1]), 'every digit');
+        self::assertNull($rows[0]['was']);
+
+        self::assertSame([1, 4], $ids($at->equals(Geometry::point(1, 2))), 'no tolerance, as PostgreSQL\'s own ~= has');
+        self::assertSame([2, 3], $ids($at->notEquals('POINT(1 2)')));
+        self::assertSame([3], $ids($at->equals($was)));
+        self::assertSame([1, 3, 4], $ids($at->in('POINT(1 2)', Geometry::point(4, 6))));
+        self::assertSame([1, 4], $ids($at->contains('POINT(1 2)')));
+        self::assertSame([1, 2, 4], $ids($at->withinDistance('POINT(1 2)', 4.9)));
+        self::assertSame([1, 2, 3, 4], $ids($at->withinDistance('POINT(1 2)', 5)));
+        self::assertSame([1, 4], $ids($at->withinDistance('POINT(1 2)', 0)), 'exact, not by the circle\'s tolerance');
+        self::assertCount(3, $this->db()->fetchAll((new SelectQuery())->from($t)->groupBy($t->at)->select(['at' => $t->at])));
+
+        $row = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+            'd' => $at->distance('POINT(4 6)'), 'x' => $at->x(), 'y' => $at->y(), 'srid' => $at->srid(), 'area' => $at->area(), 'none' => $was->srid(), 'far' => $was->distance($at),
+        ]));
+        self::assertNotNull($row);
+        self::assertSame([5.0, 1.0, 2.0, 0, 0.0, null, null], [(float) $row['d'], (float) $row['x'], (float) $row['y'], (int) $row['srid'], (float) $row['area'], $row['none'], $row['far']]);
+
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET was = at WHERE at = ST_GeomFromText('POINT(1 2)')"));
+        self::assertSame([1, 3, 4], $ids($at->equals($was)));
+
+        $read = $this->db()->schema()->table('g_points');
+        self::assertNotNull($read);
+        self::assertSame($this->db()->compile(new CreateTable($t))->sql, $this->db()->compile(new CreateTable($read))->sql);
+        $index = $this->db()->schema()->indexes('g_points')[0] ?? null;
+        self::assertInstanceOf(CreateIndex::class, $index);
+        self::assertTrue($index->spatial);
+    }
+
+    #[TestDox('a point of a plane with figures of the standard: compared, measured and written as figures; another SRID or shape is refused')]
+    public function testPlanePointAmongFigures(): void
+    {
+        $t = new Table('g_mixed', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::geometry('Point', 0)->nullable(), 'shape' => Column::geometry()->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(
+            ['id' => 1, 'at' => Geometry::point(1, 1), 'shape' => Geometry::of('POLYGON((0 0, 4 0, 4 4, 0 4, 0 0))')],
+            ['id' => 2, 'at' => Geometry::point(4, 1), 'shape' => Geometry::of('POLYGON((0 0, 4 0, 4 4, 0 4, 0 0))')],
+            ['id' => 3, 'at' => Geometry::point(7, 8), 'shape' => Geometry::point(7, 8)],
+            ['id' => 4, 'at' => null, 'shape' => Geometry::point(5, 5, 3857)],
+        )));
+        $at = GeometryType::of($t->at->expression);
+        $shape = GeometryType::of($t->shape->expression);
+        self::assertInstanceOf(GeometryType::class, $at);
+        self::assertInstanceOf(GeometryType::class, $shape);
+        $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->lessOrEquals(3))->orderBy($t->id)->select([
+            'in' => $shape->contains($at), 'same' => $at->equals($shape), 'far' => $at->distance($shape),
+        ]));
+        self::assertSame(
+            [[true, false, 0.0], [false, false, 0.0], [true, true, 0.0]],
+            array_map(static fn (array $r): array => [(bool) $r['in'], (bool) $r['same'], (float) $r['far']], $rows),
+        );
+
+        // a point into a column of any figure, and such a figure into a column of points
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET shape = at WHERE id = 1"));
+        $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape WHERE id = 3"));
+        self::assertEquals(
+            [Geometry::point(1, 1), Geometry::point(7, 8)],
+            array_column($this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->in(1, 3))->orderBy($t->id)->select(['shape' => $t->shape])), 'shape'),
+        );
+
+        foreach (['UPDATE %s SET at = shape WHERE id = 2', 'UPDATE %s SET at = shape WHERE id = 4'] as $i => $sql) {
+            try {
+                $i === 0
+                    ? $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape WHERE id = 2"))
+                    : $this->db()->execute(Sql::statement("UPDATE {$t} SET at = shape WHERE id = 4"));
+                self::fail($sql);
+            } catch (\PDOException | \EugeneErg\Preparer\Database\QueryException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'at' => Geometry::point(1, 1, 4326), 'shape' => null])));
+    }
+
+    #[TestDox('area() and length() of every kind of figure: 0 where it has none, NULL of NULL; a collection fails in MySQL, which does not add it up')]
+    public function testMeasures(): void
+    {
+        $t = $this->places();
+        $figures = [
+            'POINT(1 1)' => [0.0, 0.0], 'MULTIPOINT(1 1, 2 2)' => [0.0, 0.0], 'LINESTRING(0 0, 3 4)' => [0.0, 5.0], 'MULTILINESTRING((0 0, 3 4))' => [0.0, 5.0],
+            'POLYGON((0 0, 4 0, 4 3, 0 0))' => [6.0, 0.0], 'MULTIPOLYGON(((0 0, 4 0, 4 3, 0 0)))' => [6.0, 0.0],
+        ];
+        $rows = [['id' => 100, 'at' => Geometry::point(1, 1, 4326), 'shape' => null]];
+
+        foreach (array_keys($figures) as $i => $wkt) {
+            $rows[] = ['id' => $i + 1, 'at' => Geometry::point(1, 1, 4326), 'shape' => Geometry::of($wkt)];
+        }
+
+        $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
+        $shape = GeometryType::of($t->shape->expression);
+        self::assertInstanceOf(GeometryType::class, $shape);
+        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['area' => $shape->area(), 'length' => $shape->length()]));
+
+        self::assertSame(
+            [...array_values($figures), [null, null]],
+            array_map(static fn (array $r): array => array_map(static fn (mixed $v): ?float => $v === null ? null : (float) $v, [$r['area'], $r['length']]), $read),
+        );
+
+        if ($this->driver === 'mysql') {
+            $this->db()->execute(new InsertQuery($t, new Values(['id' => 200, 'at' => Geometry::point(1, 1, 4326), 'shape' => Geometry::of('GEOMETRYCOLLECTION(LINESTRING(0 0, 3 4))')])));
+            $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+            $this->expectExceptionMessage('no length of a GEOMETRYCOLLECTION');
+            $this->db()->fetchAll((new SelectQuery())->from($t)->select(['length' => $shape->length()]));
+        }
     }
 
     #[TestDox('the columns and the spatial index are read back as ours; MySQL\'s SPATIAL index of a nullable column is refused')]

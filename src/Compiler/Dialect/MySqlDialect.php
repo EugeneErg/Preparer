@@ -258,7 +258,7 @@ final class MySqlDialect implements Dialect
             SqlType::Inet => 'CHAR', // the text form of queries (MySqlInet)
             SqlType::Set => 'UNSIGNED', // its bits (docs/set.md)
             SqlType::TextVector => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL has no tsvector (docs/search.md).'),
-            SqlType::Geometry => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
+            SqlType::Geometry, SqlType::Point => throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL casts nothing to a figure: ST_GeomFromText(…) (docs/geometry.md).'),
         };
     }
 
@@ -719,11 +719,15 @@ final class MySqlDialect implements Dialect
             return match ($fn) {
                 Func::GeoDistance => "ST_Distance($a, $b)",
                 // the radius PostGIS takes for its sphere; MySQL's own default differs by 20 m
-                Func::GeoSphereDistance => $option === 'plane'
+                Func::GeoSphereDistance => in_array($option, ['plane', 'points'], true)
                     ? throw new PlacementException(PlacementError::FeatureNotSupported, 'sphereDistance() is on the Earth: SRID 4326 (docs/geometry.md).')
                     : "ST_Distance_Sphere($a, $b, 6371008.7714)",
-                Func::GeoArea => "ST_Area($a)",
-                Func::GeoLength => "ST_Length($a)",
+                // 0 for what has no area (no length), as PostGIS; MySQL alone fails (gives NULL). A collection
+                // fails in both: MySQL does not add its parts up
+                Func::GeoArea => "CASE WHEN ST_GeometryType($a) IN ('POINT', 'MULTIPOINT', 'LINESTRING', 'MULTILINESTRING') THEN 0 ELSE ST_Area($a) END",
+                Func::GeoLength => "CASE ST_GeometryType($a) WHEN 'LINESTRING' THEN ST_Length($a) WHEN 'MULTILINESTRING' THEN ST_Length($a)"
+                    . " WHEN 'GEOMCOLLECTION' THEN " . self::fail("CONCAT('MySQL has no length of a GEOMETRYCOLLECTION', LEFT(ST_GeometryType($a), 0))", 'DOUBLE')
+                    . " ELSE CHAR_LENGTH(ST_GeometryType($a)) * 0 END",
                 Func::GeoContains => "ST_Contains($a, $b)",
                 Func::GeoIntersects => "ST_Intersects($a, $b)",
                 // the SPATIAL index finds what meets a circle around the second (a polygon of 32 sides drawn
@@ -786,6 +790,9 @@ final class MySqlDialect implements Dialect
             Func::RegexMatch => "REGEXP_LIKE($a, $b, '" . ($option === 'i' ? 'i' : 'c') . "')",
             Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->literal(substr((string) $option, 1)) . ", 1, 0, '" . (str_starts_with((string) $option, 'i') ? 'i' : 'c') . "')",
             // a figure from its WKB: x before y, longitude before latitude on the Earth (docs/geometry.md)
+            // a point of a plane is a figure like the others here
+            Func::PointValue => "POINT(CAST($a AS DOUBLE), CAST($b AS DOUBLE))",
+            Func::PointToGeometry, Func::GeometryToPoint => $a,
             Func::GeometryValue => "ST_GeomFromWKB(UNHEX($a), $b, 'axis-order=long-lat')",
             Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
             // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value
