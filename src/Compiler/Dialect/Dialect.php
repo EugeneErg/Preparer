@@ -41,6 +41,9 @@ interface Dialect extends SchemaReading
 
     public function castType(SqlType $type): string;
 
+    /** (a, b) > (x, y) is read by an index on (a, b). */
+    public function ordersRows(): bool;
+
     /** A number given by PHP next to such numbers only (1 + 1, 9 < 10): PostgreSQL would take them for texts. */
     public function constant(string $sql, SqlType $type): string;
 
@@ -308,7 +311,7 @@ interface Dialect extends SchemaReading
     public function fulltextIndex(string $name, string $table, array $columns, string $language): array;
 
     /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
-    public function orderItem(string $key, bool $descending, \EugeneErg\Preparer\Enum\Nulls $nulls, bool $nullable): string;
+    public function orderItem(string $key, bool $descending, \EugeneErg\Preparer\Enum\Nulls $nulls, bool $nullable, ?string $test = null): string;
 
     /** AGG(…) FILTER (WHERE …) (PostgreSQL); otherwise a CASE inside the aggregate. */
     public function supportsAggregateFilter(): bool;

@@ -45,6 +45,8 @@ use EugeneErg\Preparer\Expression\Function\Minus;
 use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Function\Plus;
+use EugeneErg\Preparer\Expression\Function\RowOrder;
+use EugeneErg\Preparer\Expression\Function\RowValue;
 use EugeneErg\Preparer\Expression\Function\Times;
 use EugeneErg\Preparer\Expression\Function\Between;
 use EugeneErg\Preparer\Expression\Function\CaseWhen;
@@ -1492,8 +1494,12 @@ final class Compilation
     {
         $node = $this->find($q, $in->query) ?? throw new LogicException('IN of an unknown query.');
 
-        if (count($in->query->getSelect()) !== 1) {
-            throw new LogicException('IN (subquery) needs a query that selects exactly one column.');
+        $columns = $in->value instanceof RowValue ? $in->value->arguments->count() : 1;
+
+        if (count($in->query->getSelect()) !== $columns) {
+            throw new LogicException($columns === 1
+                ? 'IN (subquery) needs a query that selects exactly one column.'
+                : sprintf('A row of %d values is IN a query that selects as many columns, not %d.', $columns, count($in->query->getSelect())));
         }
 
         $value = $this->ref($q, $in->value);
@@ -2084,6 +2090,7 @@ final class Compilation
 
         // 1. select
         $select = [];
+        $positions = [];
 
         if ($override !== null) {
             $select = $override;
@@ -2098,6 +2105,12 @@ final class Compilation
                 }
 
                 $select[] = $this->ref($q, $value->expression) . ' AS ' . $this->dialect->quote((string) $alias);
+
+                // written twice, its constants would be other parameters and it another expression: GROUP BY 1, ORDER BY 1;
+                // MySQL also reads DISTINCT … ORDER BY by the names and numbers of the list only
+                if ($value->expression instanceof FunctionCall && ($query->distinct || self::hasConstant($value->expression))) {
+                    $positions[(string) $value->expression->identity()] ??= [count($select), (string) $alias];
+                }
             }
         }
 
@@ -2171,7 +2184,10 @@ final class Compilation
 
         // 4. group by
         $grouping = $query->getGrouping();
-        $groupBy = $grouping === null ? array_map(fn ($g): string => $this->ref($q, $g->expression), $query->getGroupBy()) : [];
+        $groupBy = $grouping === null ? array_map(
+            fn ($g): string => (string) ($positions[(string) $g->expression->identity()][0] ?? $this->ref($q, $g->expression)),
+            $query->getGroupBy(),
+        ) : [];
         $keys = [];
 
         if ($q->groupedForParent || ($q->joinType === JoinType::Correlate && $q->kind === PlacementKind::Decorrelated)) {
@@ -2198,7 +2214,7 @@ final class Compilation
 
         // grouped by its keys, its rows have no order of their own
         $orderBy = $this->onlyAsked($q) ? [] : array_map(
-            fn (Order $o): string => $this->orderItem($q, $o),
+            fn (Order $o): string => $this->orderItem($q, $o, $positions, $aggregates),
             $query->getOrderBy(),
         );
 
@@ -2450,7 +2466,17 @@ final class Compilation
 
     /** What a value sorts by: an enum column in its list's order in every dialect (docs/ddl.md). */
     /** A sort key with its direction and where its NULLs go, as each dialect can say it. */
-    private function orderItem(Node $q, Order $order): string
+    private static function hasConstant(Expression $expression): bool
+    {
+        return $expression instanceof Literal || $expression instanceof Param
+            || $expression instanceof FunctionCall && $expression->arguments->any(self::hasConstant(...));
+    }
+
+    /**
+     * @param array<string, array{int, string}> $positions values of the select list to be named by their number
+     * @param bool $grouped of the groups of $q, not of its rows
+     */
+    private function orderItem(Node $q, Order $order, array $positions = [], bool $grouped = false): string
     {
         $value = $order->value;
         $column = $value instanceof Field && $value->source instanceof Table ? ($value->source->getColumns()[$value->name] ?? null) : null;
@@ -2458,7 +2484,18 @@ final class Compilation
         $nullable = !($column !== null && !$column->nullable) && !($value instanceof Literal && $value->value !== null)
             && !$value instanceof Random && !$value instanceof Count;
 
-        return $this->dialect->orderItem($this->sortKey($q, $value), $order->descending, $order->nulls(), $nullable);
+        $plain = in_array($value->sqlType(), [SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
+        $position = $plain ? $positions[(string) $value->identity()] ?? null : null;
+        $test = null;
+
+        // MySQL knows a grouped expression by itself, not inside x IS NULL
+        if ($plain && $value instanceof FunctionCall && $grouped && !Walk::countsOf($value, $q->query()) && Walk::subqueries($value) === []) {
+            $test = 'ANY_VALUE(' . $this->ref($q, $value) . ')';
+        } elseif ($position !== null) {
+            $test = $q->query()->distinct ? $this->dialect->quote($position[1]) : $this->ref($q, $value);
+        }
+
+        return $this->dialect->orderItem($position === null ? $this->sortKey($q, $value) : (string) $position[0], $order->descending, $order->nulls(), $nullable, $test);
     }
 
     private function sortKey(Node $q, Expression $value): string
@@ -2731,6 +2768,28 @@ final class Compilation
 
     private function renderFunction(Node $q, FunctionCall $call): string
     {
+        if ($call instanceof RowValue) {
+            return '(' . implode(', ', array_map(fn (Expression $e): string => $this->ref($q, $e), $call->arguments->toArray())) . ')';
+        }
+
+        if ($call instanceof RowOrder) {
+            // MySQL reads no index by (a, b) > (x, y); taken apart, it does. A random value cannot be written twice.
+            if (!$this->dialect->ordersRows() && !$this->volatile($call)) {
+                return $this->ref($q, $call->apart());
+            }
+
+            $sides = [[], []];
+
+            foreach ($call->pairs() as $pair) {
+                [$sides[0][], $sides[1][]] = $pair->arguments->toArray();
+                $this->checkDates($pair);
+            }
+
+            [$left, $right] = array_map(fn (array $side): string => '(' . implode(', ', array_map(fn (Expression $e): string => $this->ref($q, $e), $side)) . ')', $sides);
+
+            return $left . ' ' . $call->operator() . ' ' . $right;
+        }
+
         $first = $call->arguments->toArray()[0] ?? null;
         $text = $first instanceof Literal && is_string($first->value) ? $first->value : null;
 

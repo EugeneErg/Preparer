@@ -933,13 +933,13 @@ final class MySqlDialect implements Dialect
         return false;
     }
 
-    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable): string
+    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable, ?string $test = null): string
     {
         // MySQL's own: NULL less than any value; no NULLS FIRST / LAST, so x IS NULL goes first where it differs
         $own = $descending ? Nulls::Last : Nulls::First;
         $plain = $key . ($descending ? ' DESC' : '');
 
-        return $nulls === $own || !$nullable ? $plain : "$key IS NULL" . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
+        return $nulls === $own || !$nullable ? $plain : ($test ?? $key) . ' IS NULL' . ($nulls === Nulls::First ? ' DESC' : '') . ', ' . $plain;
     }
 
     /** MySQL's ENUM is in the column: no type of its own. */
@@ -1109,6 +1109,11 @@ final class MySqlDialect implements Dialect
     private static function flat(): PlacementException
     {
         return new PlacementException(PlacementError::FeatureNotSupported, 'MySQL keeps x and y of a point only, no height nor measure (docs/geometry.md).');
+    }
+
+    public function ordersRows(): bool
+    {
+        return false;
     }
 
     public function constant(string $sql, SqlType $type): string

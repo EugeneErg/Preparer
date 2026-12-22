@@ -79,6 +79,12 @@ final class Sql
         ));
     }
 
+    /** (a, b): values compared as one — Sql::row($o->user_id, $o->total)->in([1, 10], [2, 5]), ->greater([$total, $id]). */
+    public static function row(AbstractType $first, AbstractType ...$others): \EugeneErg\Preparer\Type\Row
+    {
+        return new \EugeneErg\Preparer\Type\Row($first, ...array_values($others));
+    }
+
     /**
      * A PHP value as JSON: Sql::json(['a' => 1]), Sql::json('a') is the string "a", Sql::json(null) is JSON null.
      *

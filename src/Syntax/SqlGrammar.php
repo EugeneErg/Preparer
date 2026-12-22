@@ -419,7 +419,7 @@ final class SqlGrammar
                     Peg::seq(
                         Peg::token('selectWord', self::kw('select')),
                         Peg::optional(Peg::token('distinct', self::kw('distinct'))),
-                        Peg::optional(Peg::choice(self::ws(Peg::token('allColumns', Peg::pattern('\*(?=\s*(?:from\b|\)|$))', 'i'))), Peg::ref('items'))),
+                        Peg::optional(Peg::ref('items')),
                         Peg::optional(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
                     ),
                     Peg::seq(self::kw('from'), Peg::ref('source'), Peg::many(Peg::ref('join'))),
@@ -454,7 +454,11 @@ final class SqlGrammar
             ),
             'lockTarget' => Peg::choice(Peg::ref('object'), Peg::ref('name')),
             'items' => Peg::node('items', Peg::ref('item'), Peg::many(self::sym(','), Peg::ref('item'))),
-            'item' => Peg::node('item', Peg::ref('expr'), Peg::optional(Peg::ref('alias'))),
+            'item' => Peg::choice(
+                // *, u.*, {$u}.*
+                Peg::node('star', Peg::optional(Peg::choice(Peg::ref('object'), Peg::ref('name')), self::sym('.')), self::sym('*')),
+                Peg::node('item', Peg::ref('expr'), Peg::optional(Peg::ref('alias'))),
+            ),
             'alias' => Peg::seq(Peg::optional(self::kw('as')), Peg::ref('name')),
             'groupingSet' => Peg::node('set', Peg::choice(
                 Peg::seq(self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
@@ -815,6 +819,8 @@ final class SqlGrammar
                 Peg::node('constant', self::ws(Peg::token('constant', Peg::pattern('(?:true|false|null)\b', 'i')))),
                 // (SELECT …).every(condition), (SELECT …).some(…): a query written in place, then its method
                 Peg::node('subqueryCall', self::sym('('), Peg::ref('query'), self::sym(')'), Peg::some(Peg::ref('member'))),
+                // (a, b): compared as one; ROW(a, b) is how PostgreSQL writes it back
+                Peg::node('row', Peg::optional(self::ws(Peg::token('rowWord', Peg::pattern('row(?=\s*\()', 'i')))), self::sym('('), Peg::ref('expr'), Peg::some(self::sym(','), Peg::ref('expr')), self::sym(')')),
                 Peg::node('paren', self::sym('('), Peg::ref('expr'), self::sym(')')),
                 Peg::ref('rowsCall'),
                 Peg::ref('column'),

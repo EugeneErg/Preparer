@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -212,6 +213,59 @@ final class SyntaxTest extends TestCase
         foreach (['DELETE FROM orders', 'UPDATE orders SET total = 0'] as $head) {
             $sql = (new PostgresCompiler())->compile(Sql::statement($head . ' WHERE user_id = 1 AND (id = 2 OR id = 3)'))->sql;
             self::assertMatchesRegularExpression('/"user_id" = \\$\\d AND \\(\\("t1"\\."id" = \\$\\d\\) OR \\("t1"\\."id" = \\$\\d\\)\\)$/', $sql);
+        }
+    }
+
+    #[TestDox('(a, b), SELECT *, names of the list: what is not known or has two meanings is refused')]
+    public function testListErrors(): void
+    {
+        $users = new Table('users', columns: ['id' => Column::integer(), 'name' => Column::text()]);
+
+        foreach ([
+            'Two columns are named "id"' => static fn (): SelectQuery => Sql::select("SELECT * FROM {$users} a JOIN {$users} b ON a.id = b.id"),
+            'a column and a name of the select list' => static fn (): SelectQuery => Sql::select("SELECT id + 1 AS name FROM {$users} GROUP BY name"),
+        ] as $message => $build) {
+            try {
+                $build();
+                self::fail($message);
+            } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        foreach ([
+            'SELECT id FROM orders WHERE (user_id, id) > 1' => 'as many values in brackets: 2 here',
+            'SELECT id FROM orders WHERE (user_id, id) IN ((1, 2, 3))' => 'as many values in brackets: 2 here',
+            'SELECT (1, 2) AS x' => 'It is no value by itself',
+            'SELECT *' => 'there is no FROM',
+            'SELECT u.id, o.id FROM users u JOIN orders o ON o.user_id = u.id' => 'Two columns are named "id"',
+            'SELECT UPPER(name) AS name, COUNT(*) AS c FROM users GROUP BY name' => 'a column and a name of the select list',
+            'SELECT name FROM users ORDER BY 2' => 'no column number 2',
+        ] as $sql => $message) {
+            try {
+                Sql::select($sql);
+                self::fail($sql);
+            } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        $this->expectExceptionMessage('A row of 2 values is compared with one of 1.');
+        Sql::row($users->id, $users->name)->in([1]);
+    }
+
+    #[TestDox('(a, b) > (x, y): a row in PostgreSQL, whose index reads it; taken apart in MySQL, whose index does not')]
+    public function testRowOrder(): void
+    {
+        $orders = new Table('orders', columns: ['id' => Column::integer(), 'total' => Column::integer()]);
+        $object = (new SelectQuery())->from($orders)->where(Sql::row($orders->total, $orders->id)->greater([5, 7]))->select(['id' => $orders->id]);
+
+        foreach ([$object, Sql::select("SELECT {$orders}.id FROM {$orders} WHERE ({$orders}.total, {$orders}.id) > (5, 7)")] as $query) {
+            self::assertStringEndsWith('WHERE ("t1"."total", "t1"."id") > ($1, $2)', (new PostgresCompiler())->compile($query)->sql);
+            self::assertStringEndsWith(
+                'WHERE (`t1`.`total` >= ?) AND ((`t1`.`total` > ?) OR (`t1`.`id` > ?))',
+                (new \EugeneErg\Preparer\Compiler\MySqlCompiler())->compile($query)->sql,
+            );
         }
     }
 

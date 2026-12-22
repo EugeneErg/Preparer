@@ -973,7 +973,7 @@ final class PostgresDialect implements Dialect
         return true;
     }
 
-    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable): string
+    public function orderItem(string $key, bool $descending, Nulls $nulls, bool $nullable, ?string $test = null): string
     {
         // PostgreSQL's own: NULL greater than any value; NULLS … only where that is not what is asked
         $own = $descending ? Nulls::First : Nulls::Last;
@@ -1132,6 +1132,11 @@ final class PostgresDialect implements Dialect
     public function moment(string $sql): string
     {
         return "CAST($sql AS timestamptz)";
+    }
+
+    public function ordersRows(): bool
+    {
+        return true;
     }
 
     public function constant(string $sql, SqlType $type): string

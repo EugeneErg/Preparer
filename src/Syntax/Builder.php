@@ -21,6 +21,10 @@ use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Function\RowOrder;
+use EugeneErg\Preparer\Expression\Function\RowValue;
+use EugeneErg\Preparer\Query\Join;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\Window;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -104,6 +108,9 @@ final class Builder
 {
     /** The SELECT written in EXISTS (…), its list of 1 or * not read. */
     private ?Node $existsSelect = null;
+
+    /** The SELECT of IN (SELECT …): nobody reads its columns by name. */
+    private ?Node $namelessSelect = null;
 
     /** @var array<string, true> */
     private array $usedBindings = [];
@@ -250,18 +257,18 @@ final class Builder
         return $nulls instanceof Token ? Nulls::from(strtolower((string) preg_replace('/^nulls\s+/i', '', trim($nulls->value)))) : null;
     }
 
-    /** OFFSET n ROWS FETCH FIRST n ROWS ONLY: the standard's one spelling; LIMIT and a bare OFFSET are refused. */
+    /** OFFSET n ROWS FETCH FIRST n ROWS ONLY of the standard, or LIMIT n [OFFSET n], which everybody writes: the one exception to C5. */
     private function paging(Node $node): void
     {
         $word = $node->get('limitWord');
         $limits = $this->tokens($node, 'limit');
 
-        if ($word instanceof Token) {
-            $this->canonical($word, 'OFFSET n ROWS FETCH FIRST n ROWS ONLY');
+        if (count($limits) > 1) {
+            throw $this->error($node, 'LIMIT and FETCH FIRST are the same: write one of them.');
         }
 
-        if (count($limits) > 1) {
-            throw $this->error($node, 'LIMIT and FETCH FIRST are the same: write FETCH FIRST n ROWS ONLY.');
+        if ($word instanceof Token) {
+            return;
         }
 
         $offset = $node->get('offset');
@@ -290,36 +297,33 @@ final class Builder
         $scope = new Scope($query, $outer);
         $exists = $node === $this->existsSelect;
 
-        // * and 1 in EXISTS (SELECT * …) say nothing: there is a row, or there is none
-        if ($node->get('allColumns') !== null && !$exists) {
-            throw $this->error($node, 'SELECT * is not read here yet: name the columns.');
-        }
-
         $this->sources($node, $scope, static fn (Source $s, ?BooleanType $on, JoinType $t) => $query->from($s, $on, $t));
 
         $list = [];
 
-        foreach ($this->all($this->first($node, 'items', false), 'item') as $item) {
-            $value = AbstractType::of($this->expr($this->nodes($item)[0], $scope));
-
-            if (!$exists || !$value->expression instanceof Literal) {
-                $list[] = [$value, $this->nameOf($item)];
+        // * and 1 in EXISTS (SELECT * …) say nothing: there is a row, or there is none
+        foreach ($this->items($this->first($node, 'items', false), $scope, $exists, array_values(array_map(
+            static fn (Join $j): Source => $j->source,
+            array_filter($query->getJoins(), static fn (Join $j): bool => $j->type !== JoinType::Correlate),
+        ))) as $item) {
+            if (!$exists || !$item[0]->expression instanceof Literal) {
+                $list[] = $item;
             }
         }
 
         if ($items !== null) {
             $items = $list;
         } else {
-            $select = [];
+            $query->select($this->selected($list, $node));
+        }
 
-            foreach ($list as $i => [$value, $alias]) {
-                $alias ??= $value->expression instanceof Field ? $value->expression->name
-                    : ($this->writtenName($this->all($this->first($node, 'items'), 'item')[$i])
-                        ?? throw $this->error($node, 'A computed column needs a name: write … AS name.'));
-                $select[$alias] = $value;
+        // the names of the list, for GROUP BY, HAVING and ORDER BY
+        foreach ($list as [$value, $alias]) {
+            $scope->list[] = $value->expression;
+
+            if ($alias !== null) {
+                $scope->selected[strtolower($alias)] = $value->expression;
             }
-
-            $query->select($select);
         }
 
         if (($where = $this->first($node, 'where', false)) !== null) {
@@ -327,7 +331,7 @@ final class Builder
         }
 
         if (($group = $this->first($node, 'group', false)) !== null) {
-            $values = fn (Node $n): array => array_map(fn (Node $e): AbstractType => AbstractType::of($this->expr($e, $scope)), $this->nodes($n));
+            $values = fn (Node $n): array => array_map(fn (Node $e): AbstractType => AbstractType::of($this->byName($e, $scope, false)), $this->nodes($n));
             $mode = $this->nodes($group)[0];
 
             match (true) {
@@ -340,13 +344,15 @@ final class Builder
         }
 
         if (($having = $this->first($node, 'having', false)) !== null) {
+            $scope->reading = true;
             $query->having($this->condition($having, $scope));
+            $scope->reading = false;
         }
 
         foreach ($this->all($this->first($node, 'order', false), 'orderItem') as $order) {
             $direction = $order->get('direction');
             $query->orderBy(
-                AbstractType::of($this->expr($this->nodes($order)[0], $scope)),
+                AbstractType::of($this->byName($this->nodes($order)[0], $scope, true)),
                 $direction instanceof Token && strtolower($direction->value) === 'desc',
                 $this->nulls($order),
             );
@@ -357,6 +363,129 @@ final class Builder
         }
 
         return $query;
+    }
+
+    /**
+     * The columns of a list, * and u.* written out: value, its name, null for a computed one without.
+     *
+     * @param list<Source> $all what * alone is of: the sources of FROM and JOIN — the rows of CORRELATE are many to a row
+     * @return list<array{AbstractType, ?string}>
+     */
+    private function items(?Node $items, Scope $scope, bool $exists, array $all): array
+    {
+        $result = [];
+
+        foreach ($items === null ? [] : $this->nodes($items) as $item) {
+            if ($item->name !== 'star') {
+                $value = AbstractType::of($this->expr($this->nodes($item)[0], $scope));
+                $result[] = [$value, $this->nameOf($item) ?? $this->writtenName($item) ?? ($value->expression instanceof Field ? $value->expression->name : null)];
+                continue;
+            }
+
+            if ($exists) {
+                continue;
+            }
+
+            $object = $item->get('object');
+            $name = $this->nameOf($item);
+            $of = $object instanceof Token ? $this->object($object) : ($name === null ? null : $this->sourceNamed($item, $name, $scope));
+
+            if ($of !== null && !$of instanceof Source) {
+                throw $this->error($item, 'x.* takes a source.');
+            }
+
+            if ($of === null && $all === []) {
+                throw $this->error($item, 'SELECT * is of what FROM has, and there is no FROM.');
+            }
+
+            foreach ($of === null ? $all : [$of] as $source) {
+                foreach ($this->allColumns($source, $item) as $column => $value) {
+                    $result[] = [$value, (string) $column];
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return array<string, AbstractType> */
+    private function allColumns(Source $source, Node $at): array
+    {
+        try {
+            $names = match (true) {
+                $source instanceof Table, $source instanceof View => array_keys($source->all()),
+                $source instanceof SelectQuery => array_keys($source->getSelect()),
+                $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
+                $source instanceof Values => $source->columns,
+                $source instanceof Union => array_keys(array_merge(...array_map(static fn (SelectQuery $p): array => $p->getSelect(), $source->parts))),
+                $source instanceof Unnest => $source->names,
+                default => [],
+            };
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($at, $e->getMessage());
+        }
+
+        if ($names === []) {
+            throw $this->error($at, 'What * stands for is not known here: name the columns.');
+        }
+
+        $all = [];
+
+        foreach ($names as $name) {
+            $all[(string) $name] = AbstractType::of($this->property($source, (string) $name, $at));
+        }
+
+        return $all;
+    }
+
+    /**
+     * @param list<array{AbstractType, ?string}> $list
+     * @return array<string, AbstractType>
+     */
+    private function selected(array $list, Node $at): array
+    {
+        $select = [];
+
+        foreach ($list as [$value, $name]) {
+            $name ??= $at === $this->namelessSelect ? 'c' . (count($select) + 1) : throw $this->error($at, 'A computed column needs a name: write … AS name.');
+
+            if (isset($select[$name])) {
+                throw $this->error($at, sprintf('Two columns are named "%s", a row has one: write … AS another name.', $name));
+            }
+
+            $select[$name] = $value;
+        }
+
+        return $select;
+    }
+
+    /**
+     * A value of GROUP BY or ORDER BY: a name of the select list is that column of it. ORDER BY name alone is always
+     * the list's, as the standard says; elsewhere a name that is also a column of the source is not guessed.
+     */
+    private function byName(Node $node, Scope $scope, bool $order): Expression
+    {
+        $bare = $this->unwrap($node);
+        $names = $bare->name === 'column' ? $this->tokens($bare, 'name') : [];
+        $name = count($names) === 1 ? strtolower($this->unquote($names[0]->value)) : null;
+
+        if ($order && $name !== null && isset($scope->selected[$name])) {
+            return $scope->selected[$name];
+        }
+
+        // GROUP BY 1, ORDER BY 1: the first column of the list, as the standard had it and both databases read it
+        if ($bare->name === 'number') {
+            return $scope->list[(int) trim($bare->text) - 1]
+                ?? throw $this->error($node, sprintf('The select list has no column number %s.', trim($bare->text)));
+        }
+
+        $scope->reading = true;
+
+        try {
+            return $this->expr($node, $scope);
+        } finally {
+            $scope->reading = false;
+        }
     }
 
     private function lock(Node $node, SelectQuery $query, Scope $scope): void
@@ -744,16 +873,7 @@ final class Builder
             return;
         }
 
-        $values = [];
-
-        foreach ($this->all($this->first($list, 'items'), 'item') as $item) {
-            $value = AbstractType::of($this->expr($this->nodes($item)[0], $scope));
-            $name = $this->nameOf($item) ?? ($value->expression instanceof Field ? $value->expression->name
-                : throw $this->error($item, 'A computed column needs a name: write … AS name.'));
-            $values[$name] = $value;
-        }
-
-        $returning($values);
+        $returning($this->selected($this->items($this->first($list, 'items'), $scope, false, $scope->sources), $node));
     }
 
     // ------------------------------------------------------------ sources
@@ -902,6 +1022,7 @@ final class Builder
             }),
             'unary' => $this->unary($node, $parts, $scope),
             'paren' => $this->expr($parts[0], $scope),
+            'row' => throw $this->error($node, '(a, b) is compared: =, <>, <, <=, >, >=, IN. It is no value by itself.'),
             'exists' => $this->exists($node, $scope),
             'rowsCall' => $this->rowsCall($node, $scope),
             'window' => $this->window($node, $scope),
@@ -950,6 +1071,12 @@ final class Builder
     private function compare(Node $node, Scope $scope): Expression
     {
         $parts = $this->nodes($node);
+        $row = $this->unwrap($parts[0]);
+
+        if ($row->name === 'row' && count($node->children) > 1) {
+            return $this->compareRow($node, $row, $scope);
+        }
+
         $left = $this->expr($parts[0], $scope);
 
         if ($node->get('isNull') !== null) {
@@ -1007,10 +1134,73 @@ final class Builder
             };
         }
 
-        $right = $this->expr($parts[1], $scope);
+        return $this->comparison($node, $op->value, $left, $this->expr($parts[1], $scope));
+    }
 
+    /** @return list<Expression> the values of (a, b), as many as asked */
+    private function rowValues(Node $node, Scope $scope, ?int $count = null): array
+    {
+        $row = $this->unwrap($node);
+
+        if ($row->name !== 'row' || $count !== null && count($this->nodes($row)) !== $count) {
+            throw $this->error($node, sprintf('(a, b) is compared with as many values in brackets: %s here.', $count ?? 'two or more'));
+        }
+
+        if (($word = $row->get('rowWord')) instanceof Token) {
+            $this->canonical($word, '(a, b)');
+        }
+
+        return $this->each($this->nodes($row), $scope);
+    }
+
+    /** (a, b) = (x, y), (a, b) > (x, y), (a, b) IN ((x, y), …), (a, b) IN (SELECT x, y …): docs/syntax.md */
+    private function compareRow(Node $node, Node $row, Scope $scope): Expression
+    {
+        $left = $this->rowValues($row, $scope);
+        $op = $node->get('op');
+        $in = $this->first($node, 'in', false);
+        $pairs = fn (Node $other, string $by): array => array_map(
+            fn (Expression $a, Expression $b): Expression => $this->comparison($node, $by, $a, $b),
+            $left,
+            $this->rowValues($other, $scope, count($left)),
+        );
+
+        if ($in !== null) {
+            $query = $in->get('object') instanceof Token || $this->first($in, 'query', false) !== null;
+            $rows = $query ? [] : array_map(static fn (Node $other): Expression => new AllOf(...$pairs($other, '=')), $this->nodes($in));
+            $result = match (true) {
+                $query => $this->in($in, new RowValue(...$left), $scope),
+                count($rows) === 1 => $rows[0],
+                default => new AnyOf(...$rows),
+            };
+
+            return $node->get('notOp') !== null ? new Not($result) : $result;
+        }
+
+        $by = $op instanceof Token ? $op->value : '';
+
+        if ($by === '!=') {
+            $this->canonical($op, '<>');
+        }
+
+        $other = $this->nodes($node)[1] ?? $node;
+
+        try {
+            return match ($by) {
+                '=' => new AllOf(...$pairs($other, $by)),
+                '<>', '!=' => new AnyOf(...$pairs($other, $by)),
+                '<', '<=', '>', '>=' => RowOrder::of(...$pairs($other, $by)),
+                default => throw $this->error($node, '(a, b) has =, <>, <, <=, >, >= and IN.'),
+            };
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($node, $e->getMessage());
+        }
+    }
+
+    private function comparison(Node $node, string $op, Expression $left, Expression $right): Expression
+    {
         // to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…'): full-text search (docs/search.md)
-        if ($op->value === '@@') {
+        if ($op === '@@') {
             if ($left instanceof \EugeneErg\Preparer\Expression\Function\TextVector && $right instanceof \EugeneErg\Preparer\Expression\Function\TextQuery
                 && $left->language !== $right->search->language) {
                 throw $this->error($node, sprintf("@@ of text in '%s' and a search in '%s': one configuration on both sides (docs/search.md).", $left->language, $right->search->language));
@@ -1021,40 +1211,40 @@ final class Builder
                 : throw $this->error($node, "@@ is full-text search: to_tsvector('simple', text) @@ websearch_to_tsquery('simple', '…') (docs/search.md).");
         }
 
-        if (in_array($op->value, ['=', '<>'], true) && $left->sqlType()->isFigure() && $right->sqlType()->isFigure()) {
+        if (in_array($op, ['=', '<>'], true) && $left->sqlType()->isFigure() && $right->sqlType()->isFigure()) {
             GeometryType::comparable($left, $right);
         }
 
         // figures: a point of a plane meets another as such, any other as a figure of the standard (docs/geometry.md)
-        if (in_array($op->value, ['=', '<>'], true) && in_array(SqlType::Point, [$left->sqlType(), $right->sqlType()], true)) {
+        if (in_array($op, ['=', '<>'], true) && in_array(SqlType::Point, [$left->sqlType(), $right->sqlType()], true)) {
             [$left, $right] = GeometryType::unify($left, $right);
         }
 
         // a figure of a plane meets one of its type by = as such, any other figure as a figure of the standard
-        if (in_array($op->value, ['=', '<>'], true) && $left->sqlType() !== $right->sqlType()
+        if (in_array($op, ['=', '<>'], true) && $left->sqlType() !== $right->sqlType()
             && $left->sqlType()->isFigure() && $right->sqlType()->isFigure() && ($left->sqlType()->isPlaneFigure() || $right->sqlType()->isPlaneFigure())) {
             [$left, $right] = [GeometryType::asFigure($left), GeometryType::asFigure($right)];
         }
 
         // an address: << <<= >> >>= && and =, <>; text on the other side is an address (docs/inet.md)
         if ($left->sqlType() === SqlType::Inet || $right->sqlType() === SqlType::Inet) {
-            return $this->inetCompare($node, $op->value, $left, $right);
+            return $this->inetCompare($node, $op, $left, $right);
         }
 
         // a multirange: @> an element, a range or a multirange; <@, && of either; = and <> (docs/ranges.md)
         if ($left->sqlType() === SqlType::MultiRange || $right->sqlType() === SqlType::MultiRange) {
-            return $this->multirangeCompare($node, $op->value, $left, $right);
+            return $this->multirangeCompare($node, $op, $left, $right);
         }
 
         // a range: @> an element or a range, <@ a range, && a range (docs/ranges.md)
-        if ($left->sqlType() === SqlType::Range || ($op->value === '<@' && $right->sqlType() === SqlType::Range)) {
+        if ($left->sqlType() === SqlType::Range || ($op === '<@' && $right->sqlType() === SqlType::Range)) {
             $range = new RangeType($left);
 
-            if (!in_array($op->value, ['@>', '<@'], true) && $right->sqlType() !== SqlType::Range) {
-                throw $this->error($node, $op->value . ' takes ranges on both sides (docs/ranges.md).');
+            if (!in_array($op, ['@>', '<@'], true) && $right->sqlType() !== SqlType::Range) {
+                throw $this->error($node, $op . ' takes ranges on both sides (docs/ranges.md).');
             }
 
-            return match ($op->value) {
+            return match ($op) {
                 '@>' => $range->contains(AbstractType::of($right))->expression,
                 '<@' => $left->sqlType() === SqlType::Range ? $range->within(new RangeType($right))->expression : (new RangeType($right))->contains(AbstractType::of($left))->expression,
                 '&&' => $range->overlaps(new RangeType($right))->expression,
@@ -1063,38 +1253,38 @@ final class Builder
                 '-|-' => $range->adjacent(new RangeType($right))->expression,
                 '&<' => $range->endsNotAfter(new RangeType($right))->expression,
                 '&>' => $range->startsNotBefore(new RangeType($right))->expression,
-                '=', '<>', '!=' => $op->value === '=' ? $range->equals(AbstractType::of($right))->expression : new Not($range->equals(AbstractType::of($right))->expression),
-                default => throw $this->error($node, "A range has @>, <@, &&, <<, >>, -|-, &<, &>, = and <>: '" . $op->value . "' is not one (docs/ranges.md)."),
+                '=', '<>', '!=' => $op === '=' ? $range->equals(AbstractType::of($right))->expression : new Not($range->equals(AbstractType::of($right))->expression),
+                default => throw $this->error($node, "A range has @>, <@, &&, <<, >>, -|-, &<, &>, = and <>: '" . $op . "' is not one (docs/ranges.md)."),
             };
         }
 
-        if ($op->value === '<@') {
+        if ($op === '<@') {
             throw $this->error($node, '<@ is of ranges: a <@ b of arrays is b @> a.');
         }
 
-        if (in_array($op->value, ['<<', '>>', '-|-', '&<', '&>'], true)) {
-            throw $this->error($node, $op->value . ' is of ranges (docs/ranges.md); a shift of bits is not written here.');
+        if (in_array($op, ['<<', '>>', '-|-', '&<', '&>'], true)) {
+            throw $this->error($node, $op . ' is of ranges (docs/ranges.md); a shift of bits is not written here.');
         }
 
-        if (in_array($op->value, ['@>', '&&'], true)) {
+        if (in_array($op, ['@>', '&&'], true)) {
             $array = $this->array($node, $left);
             $other = $this->array($node, $right);
 
-            return ($op->value === '@>' ? $array->contains($other) : $array->overlaps($other))->expression;
+            return ($op === '@>' ? $array->contains($other) : $array->overlaps($other))->expression;
         }
 
-        if ($left->sqlType() === SqlType::Array && in_array($op->value, ['=', '<>', '!='], true)) {
+        if ($left->sqlType() === SqlType::Array && in_array($op, ['=', '<>', '!='], true)) {
             $equals = $this->array($node, $left)->equals(AbstractType::of($right));
 
-            return $op->value === '=' ? $equals->expression : new Not($equals->expression);
+            return $op === '=' ? $equals->expression : new Not($equals->expression);
         }
 
-        if ($left->sqlType() === SqlType::Array && in_array($op->value, ['<', '<=', '>', '>='], true)) {
+        if ($left->sqlType() === SqlType::Array && in_array($op, ['<', '<=', '>', '>='], true)) {
             $array = $this->array($node, $left);
             $other = $this->array($node, $right);
 
             try {
-                return (match ($op->value) {
+                return (match ($op) {
                     '<' => $array->less($other),
                     '<=' => $array->lessOrEquals($other),
                     '>' => $array->greater($other),
@@ -1105,23 +1295,23 @@ final class Builder
             }
         }
 
-        if ($op->value === '!=') {
-            $this->canonical($op, '<>');
+        if ($op === '!=') {
+            $this->canonical($node, '<>');
         }
 
-        if (str_contains($op->value, '~')) {
-            $this->canonical($op, "x LIKE_REGEX 'pattern' [FLAG 'i'], or NOT (…)");
+        if (str_contains($op, '~')) {
+            $this->canonical($node, "x LIKE_REGEX 'pattern' [FLAG 'i'], or NOT (…)");
         }
 
-        $mixed = $this->mixedComparison($op->value, $left, $right);
+        $mixed = $this->mixedComparison($op, $left, $right);
 
         if ($mixed !== null) {
             return $mixed;
         }
 
-        return match ($op->value) {
-            '~', '~*' => new Call(Func::RegexMatch, SqlType::Boolean, $op->value === '~' ? 'c' : 'i', $left, $right),
-            '!~', '!~*' => new Not(new Call(Func::RegexMatch, SqlType::Boolean, $op->value === '!~' ? 'c' : 'i', $left, $right)),
+        return match ($op) {
+            '~', '~*' => new Call(Func::RegexMatch, SqlType::Boolean, $op === '~' ? 'c' : 'i', $left, $right),
+            '!~', '!~*' => new Not(new Call(Func::RegexMatch, SqlType::Boolean, $op === '!~' ? 'c' : 'i', $left, $right)),
             '=' => new Equals($left, $right),
             '<>', '!=' => new NotEquals($left, $right),
             '<' => new Less($left, $right),
@@ -1191,6 +1381,7 @@ final class Builder
         $query = $this->first($node, 'query', false);
 
         if ($query !== null) {
+            $this->namelessSelect = $this->first($query, 'select');
             $subquery = $this->query($query, $scope);
 
             return $subquery instanceof SelectQuery
@@ -2712,6 +2903,21 @@ final class Builder
 
         if (count($names) === 2) {
             return $this->property($this->sourceNamed($node, $names[0], $scope), $names[1], $node);
+        }
+
+        $selected = $scope->reading ? $scope->selected[strtolower($names[0])] ?? null : null;
+
+        if ($selected !== null) {
+            $own = $selected instanceof Field && strtolower($selected->name) === strtolower($names[0]);
+
+            foreach ($own ? [] : $scope->sources as $source) {
+                if (($source instanceof Table && $source->getColumns() !== [] || $source instanceof View) && isset($source->{$names[0]})
+                    || array_filter($scope->selected, static fn (Expression $e): bool => in_array($names[0], Walk::columnsOf($e, $source), true)) !== []) {
+                    throw $this->error($node, sprintf('"%s" is a column and a name of the select list: write source.%1$s, or name the list\'s otherwise.', $names[0]));
+                }
+            }
+
+            return $selected;
         }
 
         $tables = array_values(array_filter(

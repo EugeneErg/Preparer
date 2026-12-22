@@ -13,6 +13,8 @@ use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Database\Connection;
 use EugeneErg\Preparer\Database\QueryException;
 use EugeneErg\Preparer\Database\RowMapper;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -317,6 +319,42 @@ abstract class ResultsTestCase extends TestCase
         $id = $users->getInteger('id');
         $q = (new SelectQuery())->from($users)->where($id->equals(2))->where($id->equals(1)->or($id->greater(1)))->select(['name' => $users->getString('name')]);
         self::assertSame([['Bob']], $this->rows($q));
+    }
+
+    #[TestDox('(a, b) IN …, (a, b) > …, SELECT *, LIMIT; GROUP BY, HAVING and ORDER BY by the names of the select list')]
+    public function testRowsAndNames(): void
+    {
+        $users = new Table('users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::text()]);
+
+        foreach ([
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.total) IN ((1, 7), (2, 4), (2, 5)) ORDER BY o.id' => [['11'], ['20']],
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.total) NOT IN ((1, 7), (2, 4)) ORDER BY o.id' => [['10'], ['12']],
+            // the greatest of each: a computed column of IN (SELECT …) needs no name
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.total) IN (SELECT user_id, MAX(total) FROM orders GROUP BY user_id) ORDER BY o.id' => [['12'], ['20']],
+            // the next page after the row (1, 11)
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.id) > (1, 11) ORDER BY o.user_id, o.id LIMIT 2' => [['12'], ['20']],
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.total, o.id) <= (1, 7, 11) ORDER BY o.id' => [['10'], ['11']],
+            'SELECT o.id FROM orders o WHERE (o.user_id, o.id) <> (1, 11) ORDER BY o.id LIMIT 2 OFFSET 1' => [['12'], ['20']],
+            'WITH t AS (SELECT user_id, SUM(total) AS s FROM orders GROUP BY user_id) SELECT * FROM t ORDER BY s' => [['1', '21'], ['2', '4']],
+            "SELECT CASE WHEN o.total > 6 THEN 'much' ELSE 'little' END AS size, COUNT(*) AS n FROM orders o GROUP BY size HAVING n > 1 ORDER BY size DESC" => [['much', '2'], ['little', '2']],
+            'SELECT UPPER(u.name) AS name, COUNT(*) AS n FROM users u GROUP BY 1 ORDER BY 1 DESC LIMIT 1' => [['CID', '1']],
+            'SELECT DISTINCT o.user_id * 2 AS k FROM orders o ORDER BY k DESC LIMIT 1' => [['4']],
+            // the name written is the column's name
+            'SELECT x.k FROM (SELECT o.user_id AS k FROM orders o WHERE o.id = 20) x' => [['2']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+
+        self::assertSame([['1', 'Ann']], $this->rows(Sql::select("SELECT * FROM {$users} ORDER BY id LIMIT 1")));
+        self::assertSame([['1', 'Ann', '3'], ['2', 'Bob', '1'], ['3', 'Cid', '0']], $this->rows(Sql::select("SELECT u.*, o.count() AS n FROM {$users} u CORRELATE orders o ON o.user_id = u.id ORDER BY n DESC, id")));
+
+        $orders = new Table('orders', columns: ['id' => Column::integer(), 'user_id' => Column::integer(), 'total' => Column::integer()]);
+        $ids = fn (BooleanType $where): array => array_column($this->rows((new SelectQuery())->from($orders)->where($where)->orderBy($orders->id)->select(['id' => $orders->id])), 0);
+        $row = Sql::row($orders->user_id, $orders->total);
+        self::assertSame(['11', '20'], $ids($row->in([1, 7], [2, 4])));
+        self::assertSame(['12', '20'], $ids($row->greater([1, 7])));
+        self::assertSame(['11'], $ids($row->equals([1, 7])));
+        self::assertSame([['1', 'Ann']], $this->rows((new SelectQuery(limit: 1))->from($users)->orderBy($users->id)->select($users->all())));
     }
 
     #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]

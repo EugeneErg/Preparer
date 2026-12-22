@@ -151,7 +151,8 @@ final class FunctionsSyntaxTest extends TestCase
             'SELECT id FROM t WHERE id < ALL (SELECT id FROM u)' => '.every(x < col)',
             "SELECT id FROM t WHERE s LIKE_REGEX 'a' FLAG 'x'" => "are 'i' (ignore case) or 'c'",
             "SELECT id FROM t WHERE s ~ 'a'" => 'Write x LIKE_REGEX',
-            'SELECT id FROM t ORDER BY id LIMIT 1' => 'Write OFFSET n ROWS FETCH FIRST n ROWS ONLY',
+            'SELECT id FROM t ORDER BY id LIMIT 1 FETCH FIRST 1 ROWS ONLY' => 'write one of them',
+            'SELECT id FROM t ORDER BY id OFFSET 1' => 'Write OFFSET n ROWS FETCH FIRST n ROWS ONLY',
             'SELECT length(s) AS x FROM t' => 'Write CHAR_LENGTH(x)',
             'SELECT s::text AS x FROM t' => 'Write CAST(x AS type)',
         ] as $sql => $message) {
