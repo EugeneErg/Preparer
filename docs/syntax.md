@@ -58,6 +58,7 @@ $q = Sql::select("
 | `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new SelectQuery(limit: n, offset: m)` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
 | `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total)`, `PERCENTILE_DISC(…)` | медиана и процентили (docs/functions.md); строк источника — `o.median(o.total)`, `o.percentile_cont(o.total, 0.9)` | `$q->median($o->total)`, `$q->percentileCont($o->total, 0.9)` |
+| `JSON_ARRAYAGG(JSON_OBJECT('id' VALUE o.id) ORDER BY o.id)`, `JSON_ARRAY(…)`, `JSON_OBJECTAGG(k VALUE x)` | JSON из значений и строк (docs/functions.md, JSON); строк источника — `o.json_arrayagg(…)` | `Sql::jsonObject()`, `$q->jsonArrayAgg()` |
 | `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |
 | `EXISTS {$sub}` / `EXISTS (SELECT …)` | как в SQL | `$sub->exists()` |
 | альясы `AS x` у источников | разрешены, но не нужны | — |

@@ -609,6 +609,7 @@ final class SqlGrammar
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
                 Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
             ),
+            'jsonItem' => Peg::node('jsonItem', Peg::ref('expr'), Peg::optional(self::kw('value'), Peg::ref('expr'))),
             // shop.users: the table's name in a query is still users
             'inSchema' => Peg::node('inSchema', Peg::ref('name'), self::sym('.'), Peg::ref('member name')),
             'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('inSchema'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
@@ -700,6 +701,17 @@ final class SqlGrammar
                     Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
                 ),
                 // JSON_VALUE(json, 'path' [RETURNING type] [NULL ON EMPTY] ERROR | NULL ON ERROR), JSON_EXISTS(json, 'path' [FALSE ON ERROR])
+                // JSON_OBJECT('id' VALUE x, …), JSON_ARRAY(x, …), JSON_ARRAYAGG(x ORDER BY …), JSON_OBJECTAGG(k VALUE x)
+                Peg::node(
+                    'jsonBuild',
+                    self::ws(Peg::token('function', Peg::pattern('json_(?:object|array)(?:agg)?(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::optional(Peg::ref('jsonItem'), Peg::many(self::sym(','), Peg::ref('jsonItem'))),
+                    Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
+                    Peg::optional(self::ws(Peg::token('onNull', Peg::pattern('(?:null|absent)\\s+on\\s+null\\b', 'i')))),
+                    self::sym(')'),
+                    Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
+                ),
                 Peg::node(
                     'jsonValue',
                     self::ws(Peg::token('function', Peg::pattern('json_value(?=\\s*\\()', 'i'))),

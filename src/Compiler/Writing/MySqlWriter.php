@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlDates;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlInet;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlJson;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlMultiRanges;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlJsonBuild;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlPercentile;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
@@ -886,6 +887,40 @@ final class MySqlWriter extends Writer
         $precision = strlen($digits[1]) + $scale;
 
         return $scale <= 30 && $precision <= 65 ? sprintf('CAST(%s AS DECIMAL(%d, %d))', $sql, $precision, $scale) : $sql;
+    }
+
+    protected function json(bool $object, array $parts): string
+    {
+        return ($object ? 'JSON_OBJECT(' : 'JSON_ARRAY(') . implode(', ', $parts) . ')';
+    }
+
+    protected function jsonParam(string $sql, SqlType $type): string
+    {
+        return $type === SqlType::Numeric ? "($sql + 0)" : parent::jsonParam($sql, $type); // a float of PHP: 1.5, not 1.500000…
+    }
+
+    protected function jsonJoined(array $parts): string
+    {
+        return count($parts) === 1 ? $parts[0] : 'JSON_MERGE_PRESERVE(' . implode(', ', $parts) . ')';
+    }
+
+    protected function inJson(string $sql, SqlType $type, ?ColumnType $column): string
+    {
+        return MySqlJsonBuild::value($sql, $type, $column);
+    }
+
+    protected function jsonArrayAgg(string $value, array $order, array $types, bool $nulls, ?string $filter): string
+    {
+        return $order === [] && $nulls && $filter === null
+            ? "JSON_ARRAYAGG($value)"
+            : MySqlJsonBuild::array($value, array_map(static fn (SortKey $k): string => $k->sql, $order), $types, $nulls, $filter, fn (array $columns): string => $this->orderBy(
+                array_map(static fn (SortKey $k, string $column): SortKey => $k->readAs($column), $order, $columns),
+            ));
+    }
+
+    protected function jsonObjectAgg(string $key, string $value, ?string $filter): string
+    {
+        return $filter === null ? "JSON_OBJECTAGG($key, $value)" : MySqlJsonBuild::object($key, $value, $filter);
     }
 
     protected function rowCell(string $sql, SqlType $type): string

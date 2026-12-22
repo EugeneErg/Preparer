@@ -58,6 +58,7 @@ final class ExpressionBuilder
             'compare' => $this->builder->comparisons->compare($node, $scope),
             'access' => $this->builder->json->access($node, $scope),
             'sum', 'product' => $this->arithmetic($node, $scope),
+            'jsonBuild' => $this->builder->json->build($node, $scope),
             'jsonValue' => $this->builder->json->jsonValue($node, $scope),
             'jsonQuery' => $this->builder->json->jsonQuery($node, $scope),
             'trimFrom' => $this->builder->functions->trimFrom($node, $scope),

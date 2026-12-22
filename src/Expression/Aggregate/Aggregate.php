@@ -29,7 +29,7 @@ abstract readonly class Aggregate implements Expression
         return array_values(array_filter([$this->value, $this->filter]));
     }
 
-    /** @return list<Order> what its rows are ordered by, where the order says something */
+    /** @return list<Order> what stands beside its value: the order of its rows, the key of a JSON object */
     public function sorted(): array
     {
         return [];

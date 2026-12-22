@@ -438,6 +438,22 @@ final class SyntaxTest extends TestCase
         );
     }
 
+    #[TestDox('JSON_OBJECT and the others: keys and values, an order and a filter only where rows are gathered')]
+    public function testJsonBuilding(): void
+    {
+        $this->assertSql(
+            'SELECT jsonb_build_object(\'id\', "t1"."id", \'a\', CAST($1 AS text)) AS "j", jsonb_agg("t1"."id" ORDER BY "t1"."total") AS "k" FROM "orders" AS "t1" GROUP BY "t1"."id"',
+            Sql::select("SELECT JSON_OBJECT('id' VALUE id, 'a' VALUE 'x') j, JSON_ARRAYAGG(id ORDER BY total NULL ON NULL) k FROM orders GROUP BY id"),
+            ['x'],
+        );
+        $this->assertSyntaxError("Write JSON_OBJECT('id' VALUE x", "SELECT JSON_OBJECT('id', id) j FROM orders");
+        $this->assertSyntaxError('The key "id" is given twice', "SELECT JSON_OBJECT('id' VALUE id, 'id' VALUE 1) j FROM orders");
+        $this->assertSyntaxError('A key of JSON_OBJECT is a text', 'SELECT JSON_OBJECT(code VALUE id) j FROM orders');
+        $this->assertSyntaxError('without keys', "SELECT JSON_ARRAY('id' VALUE id) j FROM orders");
+        $this->assertSyntaxError('are for JSON_ARRAYAGG and JSON_OBJECTAGG', 'SELECT JSON_ARRAY(id ORDER BY id) j FROM orders');
+        $this->assertSyntaxError('JSON_OBJECTAGG has no order and keeps NULLs', 'SELECT JSON_OBJECTAGG(code VALUE id ABSENT ON NULL) j FROM orders');
+    }
+
     #[TestDox('Errors: position of a syntax error, unused binding, ambiguous column, unknown name')]
     public function testErrors(): void
     {

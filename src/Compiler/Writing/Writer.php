@@ -608,10 +608,75 @@ abstract class Writer
         return array_map(fn (Plain\Order $o): string => $this->orderItem($this->key($o)), $orders);
     }
 
+    /** @param list<Plain\Value> $arguments of an object — keys and values one after another */
+    private function jsonBuilt(bool $object, bool $absent, array $arguments): string
+    {
+        $all = [];
+        $parts = [];
+
+        foreach (array_chunk($arguments, $object ? 2 : 1) as $item) {
+            $value = $this->jsonValue($item[count($item) - 1]);
+            $written = $object && $item[0]->of instanceof Literal ? [$this->spelling->literal((string) $item[0]->of->value), $value] : [$value];
+            array_push($all, ...$written);
+            $parts[] = self::neverNull($item[count($item) - 1]->of)
+                ? $this->json($object, $written)
+                : "CASE WHEN $value IS NULL THEN " . $this->json($object, []) . ' ELSE ' . $this->json($object, $written) . ' END';
+        }
+
+        return $absent && $parts !== [] ? $this->jsonJoined($parts) : $this->json($object, $all);
+    }
+
+    private static function neverNull(Expression $e): bool
+    {
+        return $e instanceof Literal && $e->value !== null || $e instanceof F\Call && in_array($e->fn, [Func::JsonObject, Func::JsonArray], true);
+    }
+
+    /** A value inside JSON: a number, a text, true or false, a date as text; JSON and an array as they are. */
+    private function jsonValue(Plain\Value $value): string
+    {
+        $type = $value->of->sqlType();
+
+        if ($type === SqlType::Interval || $type === SqlType::Range || $type === SqlType::MultiRange || $type === SqlType::Set || $type === SqlType::TextVector || $type->isFigure()) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('A %s inside JSON: the databases write it differently; make a text or numbers of it.', $type->value));
+        }
+
+        $sql = $this->value($value);
+
+        // a parameter says its type: a function of any value cannot guess it
+        if ($value->of instanceof Param || $value->of instanceof Literal && !$value->of->moment && $value->of->written === null) {
+            $sql = $value->of instanceof Literal && $value->of->value === null ? 'NULL' : $this->jsonParam($sql, $type === SqlType::Unknown ? SqlType::String : $type);
+        }
+
+        return $this->inJson($sql, $type, match (true) {
+            $value->of instanceof Field => $value->of->columnType(),
+            $value->of instanceof Literal && $value->of->written === 'date' => ColumnType::date(),
+            default => null,
+        });
+    }
+
     private function aggregated(Plain\Aggregated $v): string
     {
         $aggregate = $v->aggregate;
         $filter = $v->filter === null ? null : $this->value($v->filter);
+
+        if ($aggregate instanceof A\JsonArrayAgg && $v->value !== null) {
+            return $this->jsonArrayAgg(
+                $this->jsonValue($v->value),
+                array_map(fn (Plain\Order $o): SortKey => $this->key($o), $v->order),
+                array_map(fn (Plain\Order $o): SqlType => match (true) {
+                    $o->value->of instanceof Field && $o->value->of->columnType()?->kind === TypeKind::Enum => SqlType::Integer, // its place in the list
+                    $this->sorted($o->value) === $this->value($o->value) => $o->value->of->sqlType(),
+                    default => SqlType::Unknown,
+                }, $v->order),
+                $aggregate->nulls || self::neverNull($v->value->of),
+                $filter,
+            );
+        }
+
+        if ($aggregate instanceof A\JsonObjectAgg && $v->value !== null) {
+            return $this->jsonObjectAgg($this->value($v->order[0]->value), $this->jsonValue($v->value), $filter);
+        }
+
         $value = $v->value === null ? null : $this->value($v->value);
 
         if ($aggregate instanceof A\RangeAgg) {
@@ -700,6 +765,10 @@ abstract class Writer
         // a JSON text known now, cast to JSON: its numbers as written (docs/functions.md, JSON numbers)
         if ($c instanceof F\Call && $c->fn === Func::Cast && $c->option === SqlType::Json->value && $first instanceof Literal && is_string($first->value)) {
             return $this->exactJson($this->value($v->arguments[0]), $first->value);
+        }
+
+        if ($c instanceof F\Call && in_array($c->fn, [Func::JsonObject, Func::JsonArray], true)) {
+            return $this->jsonBuilt($c->fn === Func::JsonObject, $c->option === 'absent', $v->arguments);
         }
 
         $of = array_map(static fn (Plain\Value $a): Expression => $a->of, $v->arguments);
@@ -1265,6 +1334,38 @@ abstract class Writer
 
     /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
     abstract protected function moment(string $sql): string;
+
+    /**
+     * JSON of an object (keys and values one after another) or of an array.
+     *
+     * @param list<string> $parts
+     */
+    abstract protected function json(bool $object, array $parts): string;
+
+    /** A parameter inside JSON, of the type it says. */
+    protected function jsonParam(string $sql, SqlType $type): string
+    {
+        return $this->rowCell($sql, $type);
+    }
+
+    /**
+     * JSON objects as one, JSON arrays as one.
+     *
+     * @param non-empty-list<string> $parts
+     */
+    abstract protected function jsonJoined(array $parts): string;
+
+    /** A value as it stands inside JSON. */
+    abstract protected function inJson(string $sql, SqlType $type, ?ColumnType $column): string;
+
+    /**
+     * @param list<SortKey> $order
+     * @param list<SqlType> $types of the keys of the order; Unknown — of what the key is written as
+     * @param bool $nulls a NULL is kept, as null, or there is none
+     */
+    abstract protected function jsonArrayAgg(string $value, array $order, array $types, bool $nulls, ?string $filter): string;
+
+    abstract protected function jsonObjectAgg(string $key, string $value, ?string $filter): string;
 
     /** A cell of the first row of VALUES: it gives its column the type. */
     protected function rowCell(string $sql, SqlType $type): string

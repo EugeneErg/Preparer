@@ -12,6 +12,8 @@ use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
 use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
 use EugeneErg\Preparer\Expression\Aggregate\Count;
+use EugeneErg\Preparer\Expression\Aggregate\JsonArrayAgg;
+use EugeneErg\Preparer\Expression\Aggregate\JsonObjectAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Percentile;
@@ -79,13 +81,19 @@ final class CallBuilder
         return new Window(
             $query,
             $partition === null ? $of->partition : $this->builder->comparisons->each($this->tree->nodes($partition), $scope),
-            $order === null ? $of->order : array_map(function (Node $item) use ($scope): Order {
-                $direction = $item->get('direction');
-
-                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
-            }, $this->tree->all($order, 'orderItem')),
+            $order === null ? $of->order : $this->orderItems($order, $scope),
             $frame === null ? null : $this->frame($frame),
         );
+    }
+
+    /** @return list<Order> of an ORDER BY */
+    public function orderItems(?Node $order, Scope $scope): array
+    {
+        return array_map(function (Node $item) use ($scope): Order {
+            $direction = $item->get('direction');
+
+            return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
+        }, $this->tree->all($order, 'orderItem'));
     }
 
     /** name(…) OVER (…): a window of the query being written (docs/queries.md, §3). */
@@ -227,11 +235,7 @@ final class CallBuilder
                 throw $this->tree->error($node, "LISTAGG takes its separator as text: LISTAGG(x, ', ').");
             }
 
-            $order = array_map(function (Node $item) use ($scope): Order {
-                $direction = $item->get('direction');
-
-                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
-            }, $within === null ? [] : $this->tree->all($this->tree->first($within, 'order', false), 'orderItem'));
+            $order = $within === null ? [] : $this->orderItems($this->tree->first($within, 'order'), $scope);
 
             return new StringAgg($query, $value ?? throw $this->tree->error($node, 'LISTAGG needs a value.'), $text->value, $order, $distinct, $filter);
         }
@@ -249,11 +253,7 @@ final class CallBuilder
         }
 
         if ($function === 'array_agg') {
-            $order = array_map(function (Node $item) use ($scope): Order {
-                $direction = $item->get('direction');
-
-                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
-            }, $this->tree->all($this->tree->first($node, 'order', false), 'orderItem'));
+            $order = $this->orderItems($this->tree->first($node, 'order', false), $scope);
             $value ?? throw $this->tree->error($node, 'ARRAY_AGG needs a value.');
 
             try {
@@ -271,11 +271,7 @@ final class CallBuilder
                 throw $this->tree->error($node, 'STRING_AGG takes its separator as text: string_agg(x, \', \' ORDER BY …).');
             }
 
-            $order = array_map(function (Node $item) use ($scope): Order {
-                $direction = $item->get('direction');
-
-                return new Order($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope), $direction instanceof Token && strtolower($direction->value) === 'desc', $this->builder->queries->nulls($item));
-            }, $this->tree->all($this->tree->first($node, 'order', false), 'orderItem'));
+            $order = $this->orderItems($this->tree->first($node, 'order', false), $scope);
 
             return new StringAgg($query, $value ?? throw $this->tree->error($node, 'STRING_AGG needs a value.'), $text->value, $order, $distinct, $filter);
         }
@@ -341,6 +337,15 @@ final class CallBuilder
             $condition = new BooleanType($arguments[0]);
 
             return (strtolower($name) === 'every' ? $object->every($condition) : $object->some($condition))->expression;
+        }
+
+        // o.json_arrayagg(JSON_OBJECT('id' VALUE o.id)), o.json_objectagg(o.code, o.total)
+        if (strtolower($name) === 'json_arrayagg' && count($arguments) === 1) {
+            return new JsonArrayAgg($object, $arguments[0]);
+        }
+
+        if (strtolower($name) === 'json_objectagg' && count($arguments) === 2) {
+            return new JsonObjectAgg($object, $arguments[0], $arguments[1]);
         }
 
         // as in objects: $o->median($x), $o->percentileCont($x, 0.9)
