@@ -109,7 +109,7 @@ final class Unwind
     }
 
     /** An expression over one table, its columns bare: for CHECK, DEFAULT and indexes. */
-    public function expression(Expression $expression, ?Table $table): Plain\Value
+    public function expression(Expression $expression, ?Table $table): Plain\Statement
     {
         $scope = $this->tree($table === null ? new SelectQuery() : (new SelectQuery())->from($table));
 
@@ -117,7 +117,7 @@ final class Unwind
             $child->place = new Plain\Place();
         }
 
-        return $this->at($scope, $expression);
+        return new Plain\Statement($this->at($scope, $expression), $this->entries(), $this->recursive, $this->aliasCounter, []);
     }
 
     /** @param list<Expression> $more what the statement reads besides its query: SET, RETURNING */

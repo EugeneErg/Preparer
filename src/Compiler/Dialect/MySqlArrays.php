@@ -51,7 +51,7 @@ final class MySqlArrays
     /** Mixed intervals compared as docs/intervals.md says: NULL when it depends on the date. */
     private static function intervalLess(string $op, string $x, string $y): string
     {
-        return IntervalOrder::compare($op, $x, $y, 'DECIMAL(65, 0)', MySqlDialect::monthDays(...));
+        return IntervalOrder::compare($op, $x, $y, 'DECIMAL(65, 0)', MySqlDates::monthDays(...));
     }
 
     /** An element as read from the array, as a value: a moment back in the session's zone. */
@@ -231,7 +231,7 @@ final class MySqlArrays
         // an interval as ISO 8601 text (IntervalText); a moment, kept as seconds, as a time in UTC
         $text = match (true) {
             in_array($leaf->sqlType(), [SqlType::Months, SqlType::Duration, SqlType::Interval], true) => static fn (string $x, ArrayOf $o): string
-                => IntervalText::write($x, $o->elementType(), static fn (string $n): string => "CAST($n AS CHAR)", MySqlDialect::intervalMonths(...), MySqlDialect::intervalTime(...)),
+                => IntervalText::write($x, $o->elementType(), static fn (string $n): string => "CAST($n AS CHAR)", MySqlDates::intervalMonths(...), MySqlDates::intervalTime(...)),
             $leaf->kind === TypeKind::DateTime && $leaf->timeZone => static fn (string $x): string
                 => "DATE_FORMAT(DATE_ADD(CAST('1970-01-01' AS DATETIME(6)), INTERVAL ROUND($x * 1000000) MICROSECOND), '%Y-%m-%dT%H:%i:%s.%f+00:00')",
             default => null,

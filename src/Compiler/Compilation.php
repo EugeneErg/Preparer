@@ -9,13 +9,12 @@ use EugeneErg\Preparer\Compiler\Access\AccessRenderer;
 use EugeneErg\Preparer\Compiler\Ddl\DdlRenderer;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
-use EugeneErg\Preparer\Compiler\Writing\Writer;
 use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Query\Statement;
 
 /**
  * A query goes in two steps (docs/placement.md): Unwind makes an ordinary one of it, the same for every database, and
- * Writer writes that as the dialect does.
+ * the writer of the database makes its text.
  *
  * @internal
  */
@@ -43,6 +42,6 @@ final class Compilation
             return new CompiledQuery(implode(";\n", $statements), [], [], count($statements) > 1 ? $statements : []);
         }
 
-        return (new Writer($dialect))->statement((new Unwind())->statement($statement));
+        return $dialect->writer()->write((new Unwind())->statement($statement));
     }
 }

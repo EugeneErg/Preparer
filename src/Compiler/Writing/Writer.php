@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use Closure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Dialect\Dialect;
-use EugeneErg\Preparer\Compiler\Dialect\Writing\SelectParts;
-use EugeneErg\Preparer\Compiler\Dialect\Writing\SortKey;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Compiler\Plain\Place;
+use EugeneErg\Preparer\Compiler\Plain\Value;
+use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -41,7 +46,7 @@ use LogicException;
  *
  * @internal
  */
-final class Writer
+abstract class Writer implements QueryWriter
 {
     private const NUMBERS = [SqlType::Integer, SqlType::Numeric, SqlType::Float];
 
@@ -61,11 +66,11 @@ final class Writer
     private ?string $excluded = null;
 
     /** @param bool $inline values written into the text instead of parameters (DDL, views) */
-    public function __construct(private readonly Dialect $dialect, private readonly bool $inline = false)
+    public function __construct(protected readonly Dialect $dialect, private readonly bool $inline = false)
     {
     }
 
-    public function statement(Plain\Statement $statement): CompiledQuery
+    public function write(Plain\Statement $statement): CompiledQuery
     {
         $params = $secret = [];
         // placeholders are numbered in text order, whatever order they were created in
@@ -76,7 +81,7 @@ final class Writer
 
             $params[] = $this->params[(int) $m[1]];
 
-            return $this->dialect->placeholder(count($params));
+            return $this->placeholder(count($params));
         }, $this->text($statement));
 
         return new CompiledQuery(
@@ -87,14 +92,18 @@ final class Writer
             $secret,
             [],
             $this->dialect->literal(...),
-            $this->searches ? $this->dialect->searchSeesUncommitted() : null,
+            $this->searches ? $this->searchSeesUncommitted() : null,
         );
     }
 
-    public function text(Plain\Statement $statement): string
+    private function text(Plain\Statement $statement): string
     {
         $this->aliases = $statement->aliases;
         $body = $statement->body;
+
+        if ($body instanceof Plain\Value) {
+            return $this->value($body);
+        }
 
         if ($body instanceof Plain\Insert) {
             return $this->hinted($this->insert($body, $statement)); // WITH goes where the dialect wants it
@@ -105,16 +114,10 @@ final class Writer
         return $this->with($statement) . $this->hinted($sql);
     }
 
-    /** An expression of a CHECK, a DEFAULT, an index. */
-    public function expression(Plain\Value $value): string
-    {
-        return $this->value($value);
-    }
-
     /** The dialect's hint for the whole statement, after its first word (MySQL: SET_VAR). */
     private function hinted(string $sql): string
     {
-        $hint = $this->longConcat ? $this->dialect->longConcatHint() : '';
+        $hint = $this->longConcat ? $this->longConcatHint() : '';
 
         return $hint === '' ? $sql : (string) preg_replace('/^(\w+) /', '$1 ' . $hint . ' ', $sql, 1);
     }
@@ -123,7 +126,6 @@ final class Writer
 
     private function insert(Plain\Insert $insert, Plain\Statement $statement): string
     {
-        $writer = $this->dialect->modify();
         $rows = ' ' . (is_array($insert->rows) ? 'VALUES ' . implode(', ', array_map(
             fn (array $row): string => '(' . implode(', ', array_map(fn (Plain\Value $v): string => $this->value($v), $row)) . ')',
             $insert->rows,
@@ -133,20 +135,20 @@ final class Writer
         if ($insert->conflict !== null) {
             $conflict = $insert->conflict;
             $values = is_array($insert->rows);
-            $writer->checkConflictKey($insert->into, $conflict->columns, $insert->columns);
-            $this->excluded = $writer->excluded($values);
-            $set = $conflict->set === null ? null : $this->assigned($writer->assignments($conflict->set, $conflict->place, $conflict->where));
-            $end = $writer->onConflict(
+            $this->checkConflictKey($insert->into, $conflict->columns, $insert->columns);
+            $this->excluded = $this->excludedRow($values);
+            $set = $conflict->set === null ? null : $this->assigned($this->assignments($conflict->set, $conflict->place, $conflict->where));
+            $end = $this->onConflict(
                 $this->table($insert->into),
                 array_map(fn (string $name): string => $this->dialect->quote($name), $conflict->columns),
                 $this->dialect->quote($insert->columns[0]),
                 $set,
                 $conflict->where === null ? null : $this->value($conflict->where),
             );
-            $rows = $writer->conflicting($rows, $values);
+            $rows = $this->conflicting($rows, $values);
         }
 
-        return $writer->insert('INSERT INTO ' . $this->table($insert->into) . ' (' . $this->names($insert->columns) . ')', $this->with($statement), $rows)
+        return $this->inserted('INSERT INTO ' . $this->table($insert->into) . ' (' . $this->names($insert->columns) . ')', $this->with($statement), $rows)
             . $end . $this->returning($insert->returning);
     }
 
@@ -156,9 +158,9 @@ final class Writer
         $alias = $this->place($modify->place);
 
         if ($modify->set === null) {
-            $head = $this->dialect->deleteFrom($table, $alias);
+            $head = $this->deleteFrom($table, $alias);
         } else {
-            $set = $this->assigned($this->dialect->modify()->assignments($modify->set, $modify->place));
+            $set = $this->assigned($this->assignments($modify->set, $modify->place));
             $head = 'UPDATE ' . $table . ' AS ' . $alias . ' SET '
                 . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set));
         }
@@ -191,7 +193,7 @@ final class Writer
             $items[] = $this->value($value) . ' AS ' . $this->dialect->quote((string) $name);
         }
 
-        return $items === [] ? '' : $this->dialect->modify()->returning($items);
+        return $items === [] ? '' : $this->returningClause($items);
     }
 
     private function table(Table|View $table): string
@@ -212,12 +214,12 @@ final class Writer
 
         foreach ($query->with as $entry) {
             if ($entry->once === true) {
-                $this->dialect->select()->checkWithOnce();
+                $this->checkWithOnce();
             }
 
             $items[] = $this->dialect->quote($entry->name)
                 . ($query->recursive ? ' (' . $this->names($entry->columns) . ')' : '')
-                . ' AS' . ($entry->once === null ? '' : $this->dialect->withMaterialized($entry->once))
+                . ' AS' . ($entry->once === null ? '' : $this->withMaterialized($entry->once))
                 . ' (' . $this->select($entry->body ?? throw new LogicException('An empty entry of WITH.'))
                 . ($entry->step === null ? '' : ($entry->distinct ? ' UNION ' : ' UNION ALL ') . $this->select($entry->step)) . ')';
         }
@@ -241,7 +243,7 @@ final class Writer
     /** @param Plain\Union|null $union it is part number $part of */
     private function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0): string
     {
-        if ($s->grouping !== null && !$this->dialect->select()->writesGrouping($s->grouping[0], $s->keys !== [])) {
+        if ($s->grouping !== null && !$this->writesGrouping($s->grouping[0], $s->keys !== [])) {
             $s = (new SpreadGrouping())->spread($s);
         }
 
@@ -263,7 +265,7 @@ final class Writer
         }
 
         foreach ($union === null ? [] : $union->columns as $name => $type) {
-            $list[] = (isset($s->list[$name]) ? $this->value($s->list[$name]) : 'CAST(NULL AS ' . $this->dialect->castType($type) . ')') . ' AS ' . $this->dialect->quote((string) $name);
+            $list[] = (isset($s->list[$name]) ? $this->value($s->list[$name]) : 'CAST(NULL AS ' . $this->castType($type) . ')') . ' AS ' . $this->dialect->quote((string) $name);
         }
 
         $group = array_map(fn (Plain\Value $v): string => (string) ($positions[(string) $v->of->identity()][0] ?? $this->value($v)), $s->groupBy);
@@ -276,13 +278,13 @@ final class Writer
         $orderBy = array_map($key, $s->orderBy);
         $distinctOn = array_map(static fn (Plain\Value $v): SortKey => $key(new Plain\Order($v)), $s->distinctOn);
         $first = array_map($key, $s->first);
-        $groupBy = $s->grouping === null ? [...$group, ...$keys] : [$this->dialect->select()->grouping(
+        $groupBy = $s->grouping === null ? [...$group, ...$keys] : [$this->grouping(
             $s->grouping[0],
             array_map(fn (array $set): array => array_map(fn (Plain\Value $v): string => $this->value($v), $set), $s->grouping[1]),
             $keys,
         )];
 
-        return $this->dialect->select()->select(new SelectParts(
+        return $this->assemble(new SelectParts(
             $s->bare && $list === [] ? ['1'] : $list,
             $from,
             $where,
@@ -291,7 +293,7 @@ final class Writer
             $orderBy,
             $s->limit,
             $s->offset,
-            $s->lock === null ? '' : $this->dialect->select()->lock($s->lock[0], $s->lock[1], array_map(fn (Plain\Place $p): string => $this->place($p), $s->lock[2])),
+            $s->lock === null ? '' : $this->lock($s->lock[0], $s->lock[1], array_map(fn (Plain\Place $p): string => $this->place($p), $s->lock[2])),
             $s->distinct,
             $distinctOn,
             $first,
@@ -307,7 +309,7 @@ final class Writer
             return ' FROM ' . $source;
         }
 
-        $keyword = $join->source instanceof Plain\Numbers ? 'CROSS JOIN' : $this->dialect->select()->join($join->type, $join->lateral, $join->on !== []);
+        $keyword = $join->source instanceof Plain\Numbers ? 'CROSS JOIN' : $this->joinWord($join->type, $join->lateral, $join->on !== []);
 
         return ' ' . $keyword . ' ' . $source . ($keyword === 'CROSS JOIN' ? '' : ' ON ' . ($join->on === [] ? 'TRUE' : $this->allOf($join->on)));
     }
@@ -318,7 +320,7 @@ final class Writer
         $alias = $this->place($join->place);
 
         if ($source instanceof Plain\Rows) {
-            [$rows, $columns] = $this->dialect->values(
+            [$rows, $columns] = $this->values(
                 array_map(fn (array $row, int $i): array => array_map(fn (Plain\Value $cell): string => $i === 0 ? $this->typedCell($cell) : $this->value($cell), $row), $source->rows, array_keys($source->rows)),
                 $source->columns,
             );
@@ -331,8 +333,8 @@ final class Writer
             $names = array_map(fn (string $name): string => $this->dialect->quote($name), $source->of->names);
 
             return $source->of->ranges !== null
-                ? $this->dialect->unnestRanges($arrays[0], $alias, $names[0], $names[1])
-                : $this->dialect->unnest($arrays, $source->of->of, $alias, array_slice($names, 0, -1), $names[count($names) - 1]);
+                ? $this->unnestRanges($arrays[0], $alias, $names[0], $names[1])
+                : $this->unnest($arrays, $source->of->of, $alias, array_slice($names, 0, -1), $names[count($names) - 1]);
         }
 
         return match (true) {
@@ -359,7 +361,7 @@ final class Writer
 
         return $union->operator === SetOperator::Union
             ? implode($union->distinct ? ' UNION ' : ' UNION ALL ', $parts)
-            : $this->dialect->select()->compared($union->operator, $union->distinct, $parts, array_map(fn ($c): string => $this->dialect->quote((string) $c), array_keys($union->columns)), fn (): string => $this->alias());
+            : $this->compared($union->operator, $union->distinct, $parts, array_map(fn ($c): string => $this->dialect->quote((string) $c), array_keys($union->columns)), fn (): string => $this->alias());
     }
 
     private function typedCell(Plain\Value $cell): string
@@ -368,8 +370,8 @@ final class Writer
         $sql = $this->value($cell);
 
         return $type === SqlType::Unknown ? $sql : 'CAST(' . $sql . ' AS ' . ($type === SqlType::Array
-            ? $this->dialect->arrayType(ArrayOf::of($cell->of) ?? throw new LogicException('An array of unknown elements in Values.'))
-            : $this->dialect->castType($type)) . ')';
+            ? $this->arrayType(ArrayOf::of($cell->of) ?? throw new LogicException('An array of unknown elements in Values.'))
+            : $this->castType($type)) . ')';
     }
 
     /**
@@ -417,17 +419,17 @@ final class Writer
         $this->longConcat = $this->longConcat || $of !== null && $type?->element?->kind !== TypeKind::Enum; // a key made of every element
 
         return match (true) {
-            $type !== null && $type->kind === TypeKind::Enum => $this->dialect->enumSort($sql, $type->values),
+            $type !== null && $type->kind === TypeKind::Enum => $this->enumSort($sql, $type->values),
             // an array of enums: by the positions of its elements in the list, as an enum sorts
-            $type !== null && $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Enum => $this->dialect->arraySort(
-                $this->dialect->enumPositions($sql, $type->element->values),
+            $type !== null && $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Enum => $this->arraySort(
+                $this->enumPositions($sql, $type->element->values),
                 new ArrayOf(ColumnType::bigInt()),
             ),
             // an array: by its elements, a NULL one greater than any value (docs/arrays.md)
-            $of !== null => $this->dialect->arraySort($sql, $of),
-            ($range = RangeOf::of($value->of)) !== null => $this->dialect->rangeSort($sql, $range),
-            $value->of->sqlType() === SqlType::Inet => $this->dialect->inetSort($sql),
-            $value->of->sqlType() === SqlType::Set => $this->dialect->setSort($sql),
+            $of !== null => $this->arraySort($sql, $of),
+            ($range = RangeOf::of($value->of)) !== null => $this->rangeSort($sql, $range),
+            $value->of->sqlType() === SqlType::Inet => $this->inetSort($sql),
+            $value->of->sqlType() === SqlType::Set => $this->setSort($sql),
             // PostGIS orders figures by their boxes, MySQL by their bytes: no order of ours (docs/geometry.md)
             $value->of->sqlType()->isFigure() => throw new PlacementException(PlacementError::FeatureNotSupported, 'Figures have no order: sort by a measure of them, ST_X or ST_Area (docs/geometry.md).'),
             default => $sql,
@@ -469,24 +471,24 @@ final class Writer
     private function value(Plain\Value $v): string
     {
         return match (true) {
-            $v instanceof Plain\Constant => $this->constant($v->of),
+            $v instanceof Plain\Constant => $this->given($v->of),
             $v instanceof Plain\Column => $this->column($v),
-            $v instanceof Plain\Applied => $this->call($v),
-            $v instanceof Plain\Aggregated => $this->aggregate($v),
+            $v instanceof Plain\Applied => $this->applied($v),
+            $v instanceof Plain\Aggregated => $this->aggregated($v),
             $v instanceof Plain\Windowed => $this->window($v),
             $v instanceof Plain\Nested => $this->nested($v),
             $v instanceof Plain\ZeroIfNull => 'COALESCE(' . $this->value($v->value) . ', 0)',
-            $v instanceof Plain\Typed => 'CAST(' . $this->value($v->value) . ' AS ' . $this->dialect->castType($v->of->sqlType()) . ')',
+            $v instanceof Plain\Typed => 'CAST(' . $this->value($v->value) . ' AS ' . $this->castType($v->of->sqlType()) . ')',
             $v instanceof Plain\OfPart => sprintf('CASE WHEN %s.%s = %d THEN %s END', $this->place($v->column->place), $this->dialect->quote('k'), $v->part, $this->column($v->column)),
             $v instanceof Plain\InSets => $this->inSets($v),
             default => throw new LogicException('No writing for ' . $v::class),
         };
     }
 
-    private function constant(Expression $e): string
+    private function given(Expression $e): string
     {
         return match (true) {
-            $e instanceof Literal => $e->moment ? $this->dialect->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
+            $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
             $e instanceof Param => $this->param($e),
             $e instanceof RawSql => $e->family === $this->dialect->family()
                 ? $e->sql
@@ -505,7 +507,7 @@ final class Writer
         $sql = ($place->alias === null && $place->table === null ? '' : $this->place($place) . '.') . $this->dialect->quote($column->name);
 
         // a column kept in another form is read as what its type says (bit(n) as a number…)
-        return $column->kept === null ? $sql : $this->dialect->readColumn($column->kept, $sql);
+        return $column->kept === null ? $sql : $this->readColumn($column->kept, $sql);
     }
 
     /** CUBE, GROUPING SETS by hand: a value outside the set of this row is NULL. */
@@ -521,12 +523,12 @@ final class Writer
         if ($v->value !== null) {
             $value = $this->value($v->value);
 
-            return ($v->value->of instanceof Operator ? '(' . $value . ')' : $value) . ' IN (' . $this->dialect->semijoin($this->select($v->select)) . ')';
+            return ($v->value->of instanceof Operator ? '(' . $value . ')' : $value) . ' IN (' . $this->semijoin($this->select($v->select)) . ')';
         }
 
         return match (true) {
-            $of instanceof Exists => 'EXISTS (' . $this->dialect->semijoin($this->select($v->select)) . ')',
-            $of instanceof ArrayQuery && !$v->select->bare => 'COALESCE((' . $this->select($v->select) . '), ' . $this->dialect->arrayValue([], $of->of) . ')',
+            $of instanceof Exists => 'EXISTS (' . $this->semijoin($this->select($v->select)) . ')',
+            $of instanceof ArrayQuery && !$v->select->bare => 'COALESCE((' . $this->select($v->select) . '), ' . $this->arrayValue([], $of->of) . ')',
             default => '(' . $this->select($v->select) . ')',
         };
     }
@@ -538,17 +540,17 @@ final class Writer
      */
     private function orders(array $orders): array
     {
-        return array_map(fn (Plain\Order $o): string => $this->dialect->orderItem($this->key($o)), $orders);
+        return array_map(fn (Plain\Order $o): string => $this->orderItem($this->key($o)), $orders);
     }
 
-    private function aggregate(Plain\Aggregated $v): string
+    private function aggregated(Plain\Aggregated $v): string
     {
         $aggregate = $v->aggregate;
         $filter = $v->filter === null ? null : $this->value($v->filter);
         $value = $v->value === null ? null : $this->value($v->value);
 
         if ($aggregate instanceof A\RangeAgg) {
-            return $this->dialect->rangeAgg((string) $value, $aggregate->of, $filter);
+            return $this->rangeAgg((string) $value, $aggregate->of, $filter);
         }
 
         if ($aggregate instanceof A\ArrayAgg || $aggregate instanceof A\StringAgg) {
@@ -556,11 +558,11 @@ final class Writer
             $value = ($aggregate->distinct ? 'DISTINCT ' : '') . $value;
 
             return $aggregate instanceof A\StringAgg
-                ? $this->dialect->stringAgg($value, $this->dialect->literal($aggregate->separator), $this->orders($v->order), $filter)
-                : $this->dialect->arrayAgg($value, $this->orders($v->order), $aggregate->of, $filter);
+                ? $this->stringAgg($value, $this->dialect->literal($aggregate->separator), $this->orders($v->order), $filter)
+                : $this->arrayAgg($value, $this->orders($v->order), $aggregate->of, $filter);
         }
 
-        return $this->dialect->aggregate(match (true) {
+        return $this->aggregate(match (true) {
             $aggregate instanceof A\Count => 'COUNT',
             $aggregate instanceof A\Sum => 'SUM',
             $aggregate instanceof A\Avg => 'AVG',
@@ -568,8 +570,8 @@ final class Writer
             $aggregate instanceof A\Max => 'MAX',
             $aggregate instanceof A\StdDev => 'STDDEV_SAMP',
             $aggregate instanceof A\Variance => 'VAR_SAMP',
-            $aggregate instanceof A\BoolAnd => $this->dialect->boolAggregate(true),
-            $aggregate instanceof A\BoolOr => $this->dialect->boolAggregate(false),
+            $aggregate instanceof A\BoolAnd => $this->boolAggregate(true),
+            $aggregate instanceof A\BoolOr => $this->boolAggregate(false),
             default => throw new LogicException('No rendering for ' . $aggregate::class),
         }, $value, $aggregate->distinct, $filter);
     }
@@ -605,7 +607,7 @@ final class Writer
 
     // ---------------------------------------------------------------- functions
 
-    private function call(Plain\Applied $v): string
+    private function applied(Plain\Applied $v): string
     {
         $c = $v->call;
         $first = $v->arguments[0]->of ?? null;
@@ -615,11 +617,11 @@ final class Writer
         }
 
         if ($c instanceof F\RowOrder) {
-            return $this->rowOrder($v, $c);
+            return $this->rowsCompared($v, $c);
         }
 
         if ($c instanceof F\ColumnValue) {
-            return $this->dialect->writeColumn($c->column, $this->value($v->arguments[0]));
+            return $this->writeColumn($c->column, $this->value($v->arguments[0]));
         }
 
         if ($c instanceof F\TextMatch || $c instanceof F\TextScore) {
@@ -628,7 +630,7 @@ final class Writer
 
         // a JSON text known now, cast to JSON: its numbers as written (docs/functions.md, JSON numbers)
         if ($c instanceof F\Call && $c->fn === Func::Cast && $c->option === SqlType::Json->value && $first instanceof Literal && is_string($first->value)) {
-            return $this->dialect->exactJson($this->value($v->arguments[0]), $first->value);
+            return $this->exactJson($this->value($v->arguments[0]), $first->value);
         }
 
         $of = array_map(static fn (Plain\Value $a): Expression => $a->of, $v->arguments);
@@ -637,7 +639,7 @@ final class Writer
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
         $args = array_map(static fn (Expression $a, string $sql): string => $a instanceof Operator ? '(' . $sql . ')' : $sql, $of, $raw);
         $typed = fn (array $sql): array => array_map(
-            fn (string $sql, Expression $e): string => ($e instanceof Literal && !$e->moment) || $e instanceof Param ? $this->dialect->typedValue($sql, $e->sqlType()) : $sql,
+            fn (string $sql, Expression $e): string => ($e instanceof Literal && !$e->moment) || $e instanceof Param ? $this->typedValue($sql, $e->sqlType()) : $sql,
             $sql,
             $of,
         );
@@ -656,7 +658,7 @@ final class Writer
             $c instanceof F\Plus => "$args[0] + $args[1]",
             $c instanceof F\Minus => "$args[0] - $args[1]",
             $c instanceof F\Times => "$args[0] * $args[1]",
-            $c instanceof F\Divide => $this->dialect->divide($args[0], $args[1]),
+            $c instanceof F\Divide => $this->divide($args[0], $args[1]),
             $c instanceof F\In => $args[0] . ' IN (' . implode(', ', array_slice($raw, 1)) . ')',
             $c instanceof F\Like => "$args[0] LIKE $args[1]" . (isset($args[2]) ? " ESCAPE $args[2]" : ''),
             $c instanceof F\Between => "$args[0] BETWEEN $args[1] AND $args[2]",
@@ -667,15 +669,15 @@ final class Writer
             $c instanceof F\Coalesce => 'COALESCE(' . implode(', ', $raw) . ')',
             $c instanceof F\Lower => "LOWER($raw[0])",
             $c instanceof F\Upper => "UPPER($raw[0])",
-            $c instanceof F\Length => $this->dialect->length($raw[0]),
-            $c instanceof F\Concat => $this->dialect->concat($args),
+            $c instanceof F\Length => $this->length($raw[0]),
+            $c instanceof F\Concat => $this->concat($args),
             $c instanceof F\Now => 'NOW()',
-            $c instanceof F\Random => $this->dialect->random(),
-            $c instanceof F\Extract => $this->dialect->extract($c->part, $raw[0]),
-            $c instanceof F\ArrayValue => $this->dialect->arrayValue($raw, $c->of),
-            $c instanceof F\RangeCall => $this->dialect->call($c->fn, $c->option, $typed($raw), $types),
-            $c instanceof F\ArrayCall => $this->dialect->call($c->fn, $c->option, $raw, $types),
-            $c instanceof F\Call => $this->dialect->call($c->fn, $c->option, $typed($args), $types),
+            $c instanceof F\Random => $this->random(),
+            $c instanceof F\Extract => $this->extract($c->part, $raw[0]),
+            $c instanceof F\ArrayValue => $this->arrayValue($raw, $c->of),
+            $c instanceof F\RangeCall => $this->call($c->fn, $c->option, $typed($raw), $types),
+            $c instanceof F\ArrayCall => $this->call($c->fn, $c->option, $raw, $types),
+            $c instanceof F\Call => $this->call($c->fn, $c->option, $typed($args), $types),
             default => throw new LogicException('No rendering for ' . $c::class),
         };
     }
@@ -690,29 +692,29 @@ final class Writer
         $of = array_map(static fn (Plain\Value $a): Expression => $a->of, $arguments);
         // A column or value of JSON is read as JSON whatever it is kept as (json, text): an operation on it means JSON.
         $raw = array_map(fn (Plain\Value $a): string => $a->of->sqlType() === SqlType::Json && !$a->of instanceof F\Call
-            ? 'CAST(' . $this->value($a) . ' AS ' . $this->dialect->castType(SqlType::Json) . ')'
+            ? 'CAST(' . $this->value($a) . ' AS ' . $this->castType(SqlType::Json) . ')'
             : $this->value($a), $arguments);
         $constant = static fn (Expression $a): bool => ($a instanceof Literal && $a->value !== null || $a instanceof Param) && in_array($a->sqlType(), self::NUMBERS, true);
         $extreme = $c instanceof F\Call && in_array($c->fn, [Func::Greatest, Func::Least], true);
 
         // numbers alone, no column to tell their type: 1 + 1, 9 < 10
         if (($c instanceof Operator || $extreme) && array_filter($of, $constant) === $of) {
-            return array_map(fn (string $sql, Expression $a): string => $this->dialect->constant($sql, $a->sqlType(), self::valueOf($a)), $raw, $of);
+            return array_map(fn (string $sql, Expression $a): string => $this->constant($sql, $a->sqlType(), self::valueOf($a)), $raw, $of);
         }
 
         // total > 5.5, total * 1.5: next to a whole number PostgreSQL would read the parameter as a whole one too
         if ($c instanceof Operator || $c instanceof F\Coalesce || $c instanceof F\CaseWhen || $extreme || $c instanceof F\Call && in_array($c->fn, [Func::Nullif, Func::Same], true)) {
             $known = array_filter($of, static fn (Expression $a): bool => $a instanceof Field && in_array($a->columnType()?->sqlType(), [SqlType::Numeric, SqlType::Float], true)) !== [];
 
-            return array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->dialect->fraction($sql, self::valueOf($a), $known) : $sql, $raw, $of);
+            return array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->fraction($sql, self::valueOf($a), $known) : $sql, $raw, $of);
         }
 
         return $raw;
     }
 
-    private function rowOrder(Plain\Applied $v, F\RowOrder $c): string
+    private function rowsCompared(Plain\Applied $v, F\RowOrder $c): string
     {
-        $written = $this->dialect->rowOrder($c, Repeat::volatile($c));
+        $written = $this->rowOrder($c, Repeat::volatile($c));
 
         if ($written !== $c) {
             $known = [];
@@ -736,7 +738,7 @@ final class Writer
             }
 
             foreach ($pair->arguments as $i => $e) {
-                $sides[$i][] = self::isFraction($e->of) ? $this->dialect->fraction($this->value($e), self::valueOf($e->of), false) : $this->value($e);
+                $sides[$i][] = self::isFraction($e->of) ? $this->fraction($this->value($e), self::valueOf($e->of), false) : $this->value($e);
             }
         }
 
@@ -763,18 +765,18 @@ final class Writer
 
         // a tsvector: its words searched as they are, in the language it was made in (docs/search.md)
         if ($first->sqlType() === SqlType::TextVector) {
-            return $this->dialect->vectorSearch($this->value($v->arguments[0]), $c->search, $param, $c instanceof F\TextScore);
+            return $this->vectorSearch($this->value($v->arguments[0]), $c->search, $param, $c instanceof F\TextScore);
         }
 
         $texts = array_map(fn (Plain\Value $v): string => $this->value($v), $v->arguments);
 
         if ($c instanceof F\TextScore) {
-            return $this->dialect->textScore($texts, $c->search, $param, $c->measure);
+            return $this->textScore($texts, $c->search, $param, $c->measure);
         }
 
         $this->searches = true;
 
-        return $this->dialect->textMatch($texts, $c->search, $param, array_filter($v->arguments, static fn (Plain\Value $t): bool => !$t->of instanceof Field) === []);
+        return $this->textMatch($texts, $c->search, $param, array_filter($v->arguments, static fn (Plain\Value $t): bool => !$t->of instanceof Field) === []);
     }
 
     /** A number of PHP that is not a whole one (or does not fit one), or a parameter said to be such. */
@@ -791,4 +793,341 @@ final class Writer
     {
         return $value instanceof Literal && !is_bool($value->value) ? $value->value : null;
     }
+
+    // ---------------------------------------------------------------- words of the standard; a database overrides its own
+
+    protected function assemble(SelectParts $parts): string
+    {
+        return $this->selected($parts, $parts->distinct ? 'DISTINCT ' : '');
+    }
+
+    protected function selected(SelectParts $parts, string $distinct): string
+    {
+        return 'SELECT ' . $distinct . ($parts->list === [] ? '1' : implode(', ', $parts->list))
+            . $parts->from
+            . ($parts->where === '' ? '' : ' WHERE ' . $parts->where)
+            . ($parts->groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $parts->groupBy))
+            . ($parts->having === '' ? '' : ' HAVING ' . $parts->having)
+            . $this->orderBy($parts->orderBy)
+            . $this->limitOffset($parts->limit, $parts->offset)
+            . $parts->lock;
+    }
+
+    /** @param list<SortKey> $keys */
+    protected function orderBy(array $keys): string
+    {
+        return $keys === [] ? '' : ' ORDER BY ' . implode(', ', array_map(fn (SortKey $k): string => $this->orderItem($k), $keys));
+    }
+
+    /** INNER JOIN, LEFT JOIN LATERAL…; CROSS JOIN when there is no condition. */
+    protected function joinWord(JoinType $type, bool $lateral, bool $conditioned): string
+    {
+        if ($lateral && in_array($type, [JoinType::Right, JoinType::Full], true)) {
+            throw new PlacementException(PlacementError::LateralNotSupported, 'The subquery has to be LATERAL here.');
+        }
+
+        return match ($type) {
+            JoinType::Inner => $conditioned || $lateral ? 'INNER JOIN' : 'CROSS JOIN',
+            JoinType::Left, JoinType::Correlate => 'LEFT JOIN',
+            JoinType::Right => 'RIGHT JOIN',
+            JoinType::Full => 'FULL JOIN',
+        } . ($lateral ? ' LATERAL' : '');
+    }
+
+    /**
+     * ROLLUP, CUBE, GROUPING SETS as an item of GROUP BY, after $keys.
+     *
+     * @param list<list<string>> $sets
+     * @param list<string> $keys
+     */
+    protected function grouping(string $mode, array $sets, array $keys): string
+    {
+        $list = array_map(static fn (array $set): string => '(' . implode(', ', $set) . ')', $sets);
+
+        return implode(', ', [...$keys, $mode === 'GROUPING SETS' ? $mode . ' (' . implode(', ', $list) . ')' : $mode . ' ' . $list[0]]);
+    }
+
+    /** Whether grouping() writes it; the compiler repeats the rows for each set otherwise. */
+    protected function writesGrouping(string $mode, bool $withKeys): bool
+    {
+        return true;
+    }
+
+    /** @param list<string> $of quoted aliases */
+    protected function lock(LockMode $mode, LockWait $wait, array $of): string
+    {
+        return ' FOR ' . $mode->value
+            . ($of === [] ? '' : ' OF ' . implode(', ', $of))
+            . ($wait === LockWait::Wait ? '' : ' ' . $wait->value);
+    }
+
+    /**
+     * INTERSECT, EXCEPT of queries with the same columns.
+     *
+     * @param list<string> $queries two or more
+     * @param list<string> $columns quoted
+     * @param Closure(): string $alias a new table alias, unquoted
+     */
+    protected function compared(SetOperator $operator, bool $distinct, array $queries, array $columns, Closure $alias): string
+    {
+        return implode(' ' . $operator->value . ($distinct ? ' ' : ' ALL '), $queries);
+    }
+
+    /** A WITH entry read twice gives the same rows, though the query would not; refused where that is not known. */
+    protected function checkWithOnce(): void
+    {
+    }
+
+    /** INSERT INTO … and its rows, WITH (or "") where the dialect wants it. */
+    protected function inserted(string $into, string $with, string $rows): string
+    {
+        return $with . $into . $rows;
+    }
+
+    /**
+     * Assignments in an order where each value reads the columns as they were.
+     *
+     * @param array<string, Value> $set
+     * @return array<string, Value>
+     */
+    protected function assignments(array $set, Place $target, ?Value $where = null): array
+    {
+        return $set;
+    }
+
+    /** @param non-empty-list<string> $items */
+    protected function returningClause(array $items): string
+    {
+        return ' RETURNING ' . implode(', ', $items);
+    }
+
+    /**
+     * The database would react to a conflict on this key and no other.
+     *
+     * @param list<string> $key
+     * @param list<string> $inserted
+     */
+    protected function checkConflictKey(Table $into, array $key, array $inserted): void
+    {
+    }
+
+    /** The rows of an insert that has an ON CONFLICT. */
+    protected function conflicting(string $rows, bool $values): string
+    {
+        return $rows;
+    }
+
+    // ---------------------------------------------------------------- words each database has its own
+
+    /** @param int $number 1-based, in text order */
+    abstract protected function placeholder(int $number): string;
+
+    abstract protected function castType(SqlType $type): string;
+
+    /** (a, b) > (x, y) as this database reads it best: the same, or written without a row. $volatile: not to be repeated. */
+    abstract protected function rowOrder(\EugeneErg\Preparer\Expression\Function\RowOrder $order, bool $volatile): \EugeneErg\Preparer\Expression\Expression;
+
+    /** A fraction of PHP next to something; $known: next to a column of fractions. */
+    abstract protected function fraction(string $sql, int|float|string|null $value, bool $known): string;
+
+    /** COUNT(*) for null; $filter: the rows it takes (FILTER of the standard). */
+    abstract protected function aggregate(string $function, ?string $value, bool $distinct, ?string $filter): string;
+
+    /**
+     * A number given by PHP where nothing around says its type: next to such numbers only (1 + 1, 9 < 10), or a fraction
+     * next to anything (total > 5.5, GREATEST(total, 7.5)). $value: what it is, null for one bound later.
+     */
+    abstract protected function constant(string $sql, SqlType $type, int|float|string|null $value): string;
+
+    /**
+     * UNNEST(a, b, …) WITH ORDINALITY AS alias(values…, ordinality): a FROM item reading the arrays of the
+     * items before it.
+     *
+     * @param list<string> $arrays
+     * @param list<\EugeneErg\Preparer\Expression\ArrayOf> $of
+     * @param list<string> $values the value columns, quoted
+     */
+    abstract protected function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string;
+
+    /**
+     * What an array is sorted by: element by element, a NULL element greater than any value, equal up to
+     * the shorter — the shorter first (docs/arrays.md).
+     */
+    abstract protected function arraySort(string $array, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
+
+    /** What a range sorts by: PostgreSQL's order of ranges (docs/ranges.md). */
+    abstract protected function rangeSort(string $range, \EugeneErg\Preparer\Expression\RangeOf $of): string;
+
+    /**
+     * An array of enums as the positions of its elements in the list (NULL stays NULL): an array of integers,
+     * sorted as an enum sorts (docs/arrays.md).
+     *
+     * @param list<string> $values
+     */
+    abstract protected function enumPositions(string $array, array $values): string;
+
+    /** What a set sorts by: its bits as an unsigned number, as MySQL sorts a SET (docs/set.md). */
+    abstract protected function setSort(string $set): string;
+
+    /** What an address sorts by, as PostgreSQL sorts inet (MySqlInet). */
+    abstract protected function inetSort(string $inet): string;
+
+    /** RANGE_AGG of $value (ranges or multiranges, $of): a multirange; $filter where the dialect has no FILTER. */
+    abstract protected function rangeAgg(string $value, \EugeneErg\Preparer\Expression\RangeOf $of, ?string $filter): string;
+
+    /** UNNEST(m) WITH ORDINALITY AS $alias($value, $ordinality) of a multirange: its ranges, in order. */
+    abstract protected function unnestRanges(string $multirange, string $alias, string $value, string $ordinality): string;
+
+    /** A subquery of EXISTS or IN, as the dialect has to have it. */
+    abstract protected function semijoin(string $query): string;
+
+    /** The type an array of these elements is cast to in queries (docs/arrays.md). */
+    abstract protected function arrayType(\EugeneErg\Preparer\Expression\ArrayOf $of): string;
+
+    /**
+     * ARRAY[a, b, …] of these elements, written.
+     *
+     * @param list<string> $elements
+     */
+    abstract protected function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
+
+    abstract protected function divide(string $left, string $right): string;
+
+    /** Length in characters. */
+    abstract protected function length(string $value): string;
+
+    /**
+     * NULL if any part is NULL.
+     *
+     * @param list<string> $parts
+     */
+    abstract protected function concat(array $parts): string;
+
+    /** The part as an integer. */
+    abstract protected function extract(DatePart $part, string $value): string;
+
+    /** "DELETE FROM t AS a" in PostgreSQL, "DELETE a FROM t AS a" in MySQL. */
+    abstract protected function deleteFrom(string $table, string $alias): string;
+
+    /** " LIMIT …", " OFFSET …" or "" */
+    abstract protected function limitOffset(?int $limit, int $offset): string;
+
+    /**
+     * A JSON text known when the query is built, $value its SQL: cast to JSON that keeps its numbers
+     * as written, where the database would round them (MySQL: docs/functions.md, JSON numbers).
+     */
+    abstract protected function exactJson(string $value, string $text): string;
+
+    /**
+     * The value an enum sorts by: its position in $values where the type is not sorted so already.
+     *
+     * @param list<string> $values
+     */
+    abstract protected function enumSort(string $value, array $values): string;
+
+    /** A column read where this dialect keeps it in another form: bit(n) as a number, money as numeric. */
+    abstract protected function readColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
+
+    /** A value written into such a column: a number into bit(n), a MAC address in one spelling. */
+    abstract protected function writeColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
+
+    /**
+     * A Values array as a derived table, without its alias.
+     *
+     * @param list<list<string>> $rows rendered cells; the first row's cells are already cast
+     * @param list<string> $columns
+     * @return array{string, string} [body, text after the alias: a column list or ""]
+     */
+    abstract protected function values(array $rows, array $columns): array;
+
+    /** Equal, NULL counting as equal to NULL. */
+    abstract protected function nullSafeEquals(string $left, string $right): string;
+
+    /** The hint after AS in WITH: computed once for sure, or left to the planner. */
+    abstract protected function withMaterialized(bool $once): string;
+
+    /** A random number from 0 to 1, new per row. */
+    abstract protected function random(): string;
+
+    /**
+     * A function of the common set, written so that it means the same in this dialect (docs/functions.md).
+     *
+     * @param list<string> $args the arguments, written
+     * @param list<SqlType> $types their types
+     */
+    abstract protected function call(Func $fn, ?string $option, array $args, array $types): string;
+
+    /**
+     * Whether the texts, read as one document whose parts no phrase crosses, have what $search asks
+     * (docs/search.md); false when all of them are NULL. $param binds a value and gives its placeholder;
+     * $columns: the texts are columns of a table (MySQL searches only those).
+     *
+     * @param non-empty-list<string> $texts
+     * @param \Closure(string): string $param
+     */
+    abstract protected function textMatch(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $columns): string;
+
+    /**
+     * How well the texts answer $search (docs/search.md), 0 for NULL: 'occurrences' — how many times the
+     * needed words and phrases are in them, between word boundaries, case aside; 'rank' — PostgreSQL's ts_rank.
+     *
+     * @param non-empty-list<string> $texts
+     * @param \Closure(string): string $param
+     * @param 'occurrences'|'rank' $measure
+     */
+    abstract protected function textScore(array $texts, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, string $measure): string;
+
+    /**
+     * The search in PostgreSQL's tsvector $vector (docs/search.md): whether it has it, false for NULL; with
+     * $rank, its ts_rank, 0 for NULL. MySQL has no tsvector: E15.
+     *
+     * @param \Closure(string): string $param
+     */
+    abstract protected function vectorSearch(string $vector, \EugeneErg\Preparer\Expression\TextSearch $search, \Closure $param, bool $rank): string;
+
+    /** Whether textMatch() finds rows the running transaction has not committed yet. */
+    abstract protected function searchSeesUncommitted(): bool;
+
+    /** key [DESC] with its NULLs where asked; $nullable false: the key has none, so nothing is added for them. */
+    abstract protected function orderItem(SortKey $key): string;
+
+    /**
+     * The values joined by a separator, in order.
+     *
+     * @param list<string> $order
+     */
+    abstract protected function stringAgg(string $value, string $separator, array $order, ?string $filter): string;
+
+    /**
+     * ARRAY_AGG(value ORDER BY …): NULLs among the elements, NULL over no rows; $filter — only the rows
+     * where it holds, when the dialect has no FILTER.
+     *
+     * @param list<string> $order
+     */
+    abstract protected function arrayAgg(string $value, array $order, \EugeneErg\Preparer\Expression\ArrayOf $of, ?string $filter): string;
+
+    /** BOOL_AND / BOOL_OR, or what gives the same. */
+    abstract protected function boolAggregate(bool $and): string;
+
+    /** A hint for a statement that joins strings (MySQL: no 1024-byte limit for it); '' when none is needed. */
+    abstract protected function longConcatHint(): string;
+
+    /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
+    abstract protected function moment(string $sql): string;
+
+    /** A bare value (a parameter) where a function needs its type: PostgreSQL cannot resolve EXTRACT(YEAR FROM $1). */
+    abstract protected function typedValue(string $sql, SqlType $type): string;
+
+    /** A column of the row that was not inserted: sprintf with the quoted column. $values: the rows are VALUES (…). */
+    abstract protected function excludedRow(bool $values): string;
+
+    /**
+     * ON CONFLICT … DO NOTHING ($set null) or DO UPDATE.
+     *
+     * @param string $table quoted
+     * @param list<string> $key quoted
+     * @param string $first a quoted column of the insert
+     * @param array<string, string>|null $set quoted column => value
+     */
+    abstract protected function onConflict(string $table, array $key, string $first, ?array $set, ?string $where): string;
 }

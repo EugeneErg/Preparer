@@ -459,7 +459,7 @@ final class PostgresArrays
      */
     private static function intervalLess(string $op, string $x, string $y): string
     {
-        return IntervalOrder::compare($op, $x, $y, 'numeric', PostgresDialect::monthDays(...));
+        return IntervalOrder::compare($op, $x, $y, 'numeric', PostgresDates::monthDays(...));
     }
 
     /** An array as the JSON of toJson() (docs/arrays.md): jsonb as queries keep arrays of arrays; NULL — NULL. */
@@ -491,8 +491,8 @@ final class PostgresArrays
                 "CAST(w$level.v #>> '{}' AS numeric)",
                 $of->elementType(),
                 static fn (string $n): string => "CAST($n AS text)",
-                PostgresDialect::intervalMonths(...),
-                PostgresDialect::intervalTime(...),
+                PostgresDates::intervalMonths(...),
+                PostgresDates::intervalTime(...),
             ) . ')';
 
         return "(SELECT CASE WHEN jsonb_typeof(z$level.j) = 'array' THEN COALESCE((SELECT jsonb_agg(CASE WHEN jsonb_typeof(w$level.v) = 'null' THEN 'null'::jsonb ELSE $value END ORDER BY w$level.n)"
