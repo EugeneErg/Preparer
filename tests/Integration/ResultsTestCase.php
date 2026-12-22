@@ -90,6 +90,23 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['1'], ['2']], $this->rows(Sql::select("SELECT id FROM {$u} u JOIN {$e} e USING (id) JOIN {$e->copy()} m USING (id) GROUP BY id ORDER BY id")));
     }
 
+    #[TestDox('A joined subquery tied to the table beside it only inside EXISTS, IN or a value of its own')]
+    public function testDeepLink(): void
+    {
+        self::assertSame([['Ann', '10'], ['Ann', '11'], ['Ann', '12'], ['Bob', '20']], $this->rows(Sql::select(
+            'SELECT u.name, x.id FROM users u JOIN (FROM orders o WHERE EXISTS (FROM orders z WHERE z.id = o.id AND z.user_id = u.id)) x',
+        )));
+        self::assertSame([['Ann', '10'], ['Ann', '11'], ['Ann', '12'], ['Bob', '20']], $this->rows(Sql::select(
+            'SELECT u.name, x.id FROM users u JOIN (SELECT o.id FROM orders o WHERE o.id IN (SELECT z.id FROM orders z WHERE z.user_id = u.id)) x',
+        )));
+        self::assertSame([['Ann', '3'], ['Bob', '1'], ['Cid', '0']], $this->rows(Sql::select(
+            'SELECT u.name, x.n FROM users u JOIN (SELECT p.id, (SELECT COUNT(*) FROM orders z WHERE z.user_id = u.id) n FROM users p WHERE p.id = 1) x',
+        )));
+        self::assertSame([['Ann', '12'], ['Bob', '20'], ['Cid', null]], $this->rows(Sql::select(
+            'SELECT u.name, x.id FROM users u LEFT JOIN (SELECT o.id FROM orders o WHERE o.user_id = u.id AND NOT EXISTS (SELECT 1 FROM orders z WHERE z.user_id = u.id AND z.total > o.total)) x',
+        )));
+    }
+
     #[TestDox('C3. Users joined with their orders (decorrelated)')]
     public function testC3(): void
     {
