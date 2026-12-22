@@ -500,6 +500,24 @@ abstract class ResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('LISTAGG(DISTINCT …): each value once, in order; with FILTER')]
+    public function testListaggDistinct(): void
+    {
+        foreach ([
+            "SELECT LISTAGG(DISTINCT o.user_id, ',') WITHIN GROUP (ORDER BY o.user_id) AS x FROM orders o" => [['1,2']],
+            "SELECT LISTAGG(DISTINCT o.user_id, ',') WITHIN GROUP (ORDER BY o.user_id DESC) AS x FROM orders o" => [['2,1']],
+            "SELECT LISTAGG(DISTINCT u.name, ', ') WITHIN GROUP (ORDER BY u.name DESC) AS x FROM users u JOIN orders o ON o.user_id = u.id" => [['Bob, Ann']],
+            // numbers in the order of numbers, not of texts: 5 before 16
+            "SELECT LISTAGG(DISTINCT o.id - o.total, ',') WITHIN GROUP (ORDER BY o.id - o.total) AS x FROM orders o" => [['3,4,5,16']],
+            "SELECT LISTAGG(DISTINCT o.id, ',') WITHIN GROUP (ORDER BY o.id) FILTER (WHERE o.id < 12) AS x FROM orders o" => [['10,11']],
+            // no value: NULL, as without DISTINCT
+            "SELECT LISTAGG(DISTINCT o.id, ',') WITHIN GROUP (ORDER BY o.id) AS x FROM users u LEFT JOIN orders o ON o.user_id = u.id WHERE u.id = 3" => [[null]],
+            "SELECT LISTAGG(DISTINCT o.user_id, ',') FILTER (WHERE o.total > 4) AS x FROM orders o" => [['1']],
+        ] as $sql => $expected) {
+            self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
+        }
+    }
+
     #[TestDox('CORRELATE orders o ON …: the rows of each row — o.count(), EXISTS o, x IN o.col, o.every(…) — in a string and in objects')]
     public function testCorrelateRows(): void
     {
