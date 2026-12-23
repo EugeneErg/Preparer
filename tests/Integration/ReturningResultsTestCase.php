@@ -69,16 +69,15 @@ abstract class ReturningResultsTestCase extends TestCase
         yield 'of nothing but defaults' => ['INSERT INTO r_orders DEFAULT VALUES RETURNING id, total', [[4, null]]];
         yield 'given keys' => ["INSERT INTO r_pairs (a, b, v) VALUES (2, 'z', 3), (1, 'z', 4) RETURNING a, b, v", [[1, 'z', 4], [2, 'z', 3]]];
         yield 'from a query with a key' => ['INSERT INTO r_orders (id, total) SELECT u.id + 10, u.id FROM r_users u RETURNING id, total', [[11, 1], [12, 2]]];
-        yield 'with a value of a subquery' => ["INSERT INTO r_orders (user_id) VALUES (2) RETURNING id, (SELECT u.name FROM r_users u WHERE u.id = r_orders.user_id) AS name", [[4, 'b']]];
         yield 'update, the new values' => ['UPDATE r_orders SET user_id = 2, total = total + 1 WHERE user_id = 1 RETURNING id, total', [[1, 11], [2, 21]]];
         yield 'update by another table' => ['UPDATE r_orders o SET total = 0 FROM r_users u WHERE u.id = o.user_id RETURNING o.id, o.total, u.name', [[1, 0, 'a'], [2, 0, 'a'], [3, 0, 'b']]];
-        yield 'update by its own average' => ['UPDATE r_orders SET total = 1 WHERE total < (SELECT AVG(x.total) FROM r_orders x) RETURNING id', [[1], [3]]];
+        yield 'update by its own average' => ['UPDATE r_orders o CORRELATE r_orders x SET total = 1 WHERE o.total < x.avg(x.total) RETURNING o.id', [[1], [3]]];
         yield 'update of a portion' => ['UPDATE r_orders SET total = 0 ORDER BY total DESC LIMIT 1 RETURNING id', [[2]]];
         yield 'update of nothing' => ['UPDATE r_orders SET total = 0 WHERE id < 0 RETURNING id', []];
         yield 'update by a key of two' => ['UPDATE r_pairs SET v = v * 10 RETURNING b, v', [['x', 10], ['y', 20]]];
         yield 'delete, what was there' => ['DELETE FROM r_orders WHERE user_id = 1 RETURNING id, total', [[1, 10], [2, 20]]];
         yield 'delete by another table' => ["DELETE FROM r_orders o USING r_users u WHERE u.id = o.user_id AND u.name = 'b' RETURNING o.id, u.name", [[3, 'b']]];
-        yield 'delete, counted before' => ['DELETE FROM r_orders WHERE id = 1 RETURNING id, (SELECT COUNT(*) FROM r_orders x) AS n', [[1, 3]]];
+        yield 'delete, counted before' => ['DELETE FROM r_orders o CORRELATE r_orders x WHERE o.id = 1 RETURNING o.id, x.count() AS n', [[1, 3]]];
     }
 
     #[TestDox('An upsert returns the rows inserted and updated; DO NOTHING — only the inserted')]
@@ -124,7 +123,7 @@ abstract class ReturningResultsTestCase extends TestCase
             'it is neither given as values nor numbered' => 'INSERT INTO r_plain (v) VALUES (1) RETURNING v',
             'the numbers its rows take are not known' => 'INSERT INTO r_orders (total) SELECT u.id FROM r_users u RETURNING id',
             'it has none that is not changed here' => 'UPDATE r_orders SET id = id + 10 RETURNING id',
-            'would see the new rows' => 'UPDATE r_orders SET total = 1 RETURNING (SELECT SUM(x.total) FROM r_orders x) AS s',
+            'would see the new rows' => 'UPDATE r_orders o CORRELATE r_orders x SET total = 1 RETURNING x.sum(x.total) AS s',
             'it is kept otherwise than it is given' => 'INSERT INTO r_prices (price) VALUES (1.234) RETURNING price',
         ] as $message => $sql) {
             try {
@@ -137,7 +136,9 @@ abstract class ReturningResultsTestCase extends TestCase
 
         self::assertTrue($db->inTransaction());
         $db->commit();
-        self::assertEquals([[0, 3, 0]], $this->sorted($db->fetchAll(Sql::select('SELECT (SELECT COUNT(*) FROM r_plain) a, (SELECT COUNT(*) FROM r_orders) b, (SELECT COUNT(*) FROM r_prices) c'))));
+        self::assertSame(0, $db->fetchValue(Sql::select('SELECT COUNT(*) n FROM r_plain')));
+        self::assertSame(3, $db->fetchValue(Sql::select('SELECT COUNT(*) n FROM r_orders')));
+        self::assertSame(0, $db->fetchValue(Sql::select('SELECT COUNT(*) n FROM r_prices')));
     }
 
     private function mysql(): bool

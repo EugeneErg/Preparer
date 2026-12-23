@@ -11,7 +11,7 @@ $id = $db->fetchValue($insert);              // одна строка, одно 
 ```
 
 - `INSERT` и `UPDATE` возвращают новые значения, `DELETE` — то, что было.
-- Можно выражение и подзапрос: `RETURNING id, total * 2 AS twice`.
+- Можно выражение: `RETURNING id, total * 2 AS twice`; в `UPDATE` и `DELETE` — и значения из присоединённого: `CORRELATE users u ON … RETURNING o.id, u.name`.
 - `execute()` с `RETURNING` возвращает, как всегда, число строк.
 
 ## В MySQL
@@ -36,5 +36,5 @@ $id = $db->fetchValue($insert);              // одна строка, одно 
 - у таблицы нет ключа, или `UPDATE` меняет сам ключ;
 - `INSERT … SELECT`, где номера даёт база: они не обязаны идти подряд;
 - `INSERT … SELECT` из подзапроса, `ON CONFLICT DO UPDATE … WHERE`;
-- `UPDATE … RETURNING` с подзапросом по той же таблице: он увидел бы уже новые строки;
+- `UPDATE t CORRELATE t x … RETURNING x.sum(…)`, значение из той же таблицы: оно было бы уже по новым строкам;
 - ключ записан не таким, каким дан (`1.234` в `decimal(8, 2)`).
