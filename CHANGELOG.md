@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Indexes as an array**, with a table and with its change: `new Table('users', columns: […], indexes: ['phone' => Index::on('phone')])`, named `users_phone_idx` in the database, or as the key is with `Index::exact()`, `new AlterTable($users, […], indexes: ['age' => Index::on('age'), 'fax' => Index::drop()])`; `CREATE TABLE t (…, INDEX n (a))`, `ALTER TABLE t ADD INDEX n (a), DROP INDEX m` in strings. In MySQL it is one statement, done as a whole or not at all (docs/ddl.md).
+- **Indexes as an array**, with a table and with its change: `new Table('users', columns: […], indexes: ['phone' => Index::on('phone')])`, named `users_phone_idx` in the database, or as the key is with `->exact()`, `new AlterTable($users, […], indexes: ['age' => Index::on('age'), 'fax' => Index::drop()])`; `CREATE TABLE t (…, INDEX n (a))`, `ALTER TABLE t ADD INDEX n (a), DROP INDEX m` in strings. In MySQL it is one statement, done as a whole or not at all (docs/ddl.md).
 - A type whose CHECK goes with it is changed by one statement.
 
 - **Variables, conditions and loops in functions of the database**, one writing for both: `CREATE FUNCTION … BEGIN DECLARE … WHILE … DO … END WHILE; RETURN …; END` of the standard, `new CreateFunction($f, function (Body $b, $n) { … })`; rows one by one, `FOR o AS SELECT … DO … END FOR`; errors, `SIGNAL` (docs/routines.md). `do` needs quotes to be a name, as in PostgreSQL.

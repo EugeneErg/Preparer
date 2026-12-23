@@ -182,8 +182,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
             'bio' => Column::text(),
         ], indexes: [
             'email' => Index::on('email', static fn (Table $t) => new \EugeneErg\Preparer\Query\Order($t->getNumeric('id')->expression, true)),
-            'lower' => Index::unique(static fn (Table $t) => $t->getString('email')->lower()),
-            'ix_old' => Index::exact()->fulltext('bio'),
+            'lower' => Index::on(static fn (Table $t) => $t->getString('email')->lower())->unique(),
+            'ix_old' => Index::on('bio')->fulltext()->exact(),
         ]);
         $create = new \EugeneErg\Preparer\Ddl\CreateTable($people);
         $db->execute($create);
@@ -198,7 +198,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
             'age' => Index::on('age', 'alias'),
             'email' => Index::on('age')->change(),
             'lower' => Index::rename('mail'),
-            'ix_old' => Index::exact()->drop(),
+            'ix_old' => Index::drop()->exact(),
         ]);
         self::assertCount($my ? 1 : 7, $db->compile($alter)->statements());
         $db->execute($alter);
@@ -215,8 +215,16 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         self::assertSame(['p_years', 'people_mail_idx'], $names());
 
         // one from its old name to ours, then all of them with the table
-        $db->execute(new \EugeneErg\Preparer\Ddl\AlterTable($people, [], ['p_years' => Index::exact()->rename('years')]));
-        $described = new Table('people', indexes: ['years' => Index::on('age'), 'mail' => Index::unique('email')]);
+        foreach ([
+            ['p_years' => Index::rename('years', exact: true)->exact()],
+            ['years' => Index::rename('p_years', exact: true)->exact()],
+            ['p_years' => Index::rename('years')->exact()],
+        ] as $i => $rename) {
+            $db->execute(new \EugeneErg\Preparer\Ddl\AlterTable($people, [], $rename));
+            self::assertContains(['years', 'p_years', 'people_years_idx'][$i], $names());
+        }
+
+        $described = new Table('people', indexes: ['years' => Index::on('age'), 'mail' => Index::on('email')->unique()]);
         $db->execute(new \EugeneErg\Preparer\Ddl\RenameTable($described, 'persons'));
         $renamed = array_map(static fn ($i): string => $i instanceof \EugeneErg\Preparer\Ddl\CreateIndex ? $i->name : '?', $db->schema()->indexes('persons'));
         self::assertSame(['persons_mail_idx', 'persons_years_idx'], $renamed);

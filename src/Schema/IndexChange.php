@@ -15,4 +15,10 @@ final readonly class IndexChange
     public function __construct(public ?Index $index = null, public ?string $newName = null, public bool $exact = false, public bool $exactNew = false)
     {
     }
+
+    /** The key, the name it has now, is its name in the database. */
+    public function exact(): self
+    {
+        return new self($this->index, $this->newName, true, $this->exactNew);
+    }
 }
