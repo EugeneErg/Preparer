@@ -184,7 +184,7 @@ final class SourceBuilder
             $this->tree->withoutList($this->tree->first($first, 'query'));
             $source = $this->builder->with->columnsNamed(
                 $this->tree->first($first, 'query'),
-                array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name')),
+                $this->tree->differentNames($this->tree->tokens($columns, 'name')),
                 $scope,
             );
             $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'rowsAlias'), 'name')->value);

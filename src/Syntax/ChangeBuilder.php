@@ -21,6 +21,7 @@ use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\ArrayType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\NumericType;
 
@@ -41,7 +42,7 @@ final class ChangeBuilder
     public function insert(Node $node): InsertQuery
     {
         [$table] = $this->target($this->tree->first($node, 'target'), new Scope());
-        $columns = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name'));
+        $columns = $this->tree->differentNames($this->tree->tokens($node, 'name'));
         $default = $node->get('defaultValues');
 
         if ($default !== null && $columns !== []) {
@@ -159,18 +160,7 @@ final class ChangeBuilder
         $this->conflicting = $insert;
 
         try {
-            $set = [];
-
-            foreach ($this->tree->all($update, 'assign') as $assign) {
-                [$column, $value] = $this->tree->nodes($assign);
-                $names = $this->tree->tokens($column, 'name');
-                $set[$this->tree->unquote($names[count($names) - 1]->value)] = AbstractType::of($this->builder->expressions->expr($value, $scope));
-            }
-
-            foreach ($this->tree->all($update, 'assignRow') as $row) {
-                $set += $this->row($row, $scope);
-            }
-
+            $set = $this->assignments($update, $scope, $insert->into);
             $where = $this->tree->first($update, 'where', false);
             $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
         } finally {
@@ -297,7 +287,7 @@ final class ChangeBuilder
     /** @return array<string, AbstractType> */
     private function mergeInsert(Node $node, Table $table, Scope $scope): array
     {
-        $columns = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name'));
+        $columns = $this->tree->differentNames($this->tree->tokens($node, 'name'));
 
         if (($default = $node->get('defaultValues')) !== null) {
             return $columns === [] ? [] : throw $this->tree->error($default instanceof Token ? $default : $node, 'DEFAULT VALUES is of every column: no names before it.');
@@ -320,14 +310,25 @@ final class ChangeBuilder
     private function assignments(Node $node, Scope $scope, Table $table): array
     {
         $set = [];
+        $elements = [];
 
         foreach ($this->tree->all($node, 'assign') as $assign) {
-            [$name, $value] = $this->assignment($assign, $scope, $table);
+            $element = ($this->tree->nodes($assign)[1] ?? null)?->name === 'subscript';
+            [$name, $value] = $this->assignment($assign, $scope, $table, $set);
+
+            // a[1] = x, a[2] = y are of one array
+            if (isset($set[$name]) && !($element && isset($elements[$name]))) {
+                throw $this->tree->twice($assign, $name);
+            }
+
+            $elements += $element ? [$name => true] : [];
             $set[$name] = $value;
         }
 
         foreach ($this->tree->all($node, 'assignRow') as $row) {
-            $set += $this->row($row, $scope);
+            $values = $this->row($row, $scope);
+            $again = array_key_first(array_intersect_key($values, $set));
+            $set += $again === null ? $values : throw $this->tree->twice($row, (string) $again);
         }
 
         return $set;
@@ -380,7 +381,7 @@ final class ChangeBuilder
     private function row(Node $row, Scope $scope): array
     {
         [$columns, $value] = $this->tree->nodes($row);
-        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name'));
+        $names = $this->tree->differentNames($this->tree->tokens($columns, 'name'));
 
         if ($value->name === 'row') {
             $cells = array_map(fn (Node $e): AbstractType => AbstractType::of($this->builder->expressions->expr($e, $scope)), $this->tree->nodes($value));
@@ -396,9 +397,10 @@ final class ChangeBuilder
     /**
      * column = x, or column[i] = x: the array with that element set.
      *
+     * @param array<string, AbstractType> $set what is set before it
      * @return array{string, AbstractType}
      */
-    private function assignment(Node $assign, Scope $scope, Table $table): array
+    private function assignment(Node $assign, Scope $scope, Table $table, array $set): array
     {
         $parts = $this->tree->nodes($assign);
         $names = $this->tree->tokens($parts[0], 'name');
@@ -409,7 +411,8 @@ final class ChangeBuilder
             return [$name, $value];
         }
 
-        $array = $this->builder->arrays->array($assign, $this->builder->names->property($table, $name, $assign));
+        $before = $set[$name] ?? null;
+        $array = $before instanceof ArrayType ? $before : $this->builder->arrays->array($assign, $this->builder->names->property($table, $name, $assign));
 
         return [$name, $array->with(new NumericType($this->builder->expressions->expr($this->tree->nodes($parts[1])[0], $scope)), $value)];
     }

@@ -110,7 +110,7 @@ final class WithBuilder
         $cte = $entry->node;
         $columns = ($list = $this->tree->first($cte, 'columns', false)) === null
             ? null
-            : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($list, 'name'));
+            : $this->tree->differentNames($this->tree->tokens($list, 'name'));
 
         if (($change = $entry->change()) !== null) {
             return $this->changed($change, $columns, $key);

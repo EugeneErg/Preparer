@@ -245,6 +245,35 @@ final class Tree
         return $alias === null ? null : $this->unquote($alias->value);
     }
 
+    /**
+     * The names of columns in a list, each once: of two equal ones the database would refuse the statement, and we
+     * would keep the last.
+     *
+     * @param list<Token> $tokens
+     * @return list<string>
+     */
+    public function differentNames(array $tokens): array
+    {
+        $names = [];
+
+        foreach ($tokens as $token) {
+            $name = $this->unquote($token->value);
+
+            if (in_array($name, $names, true)) {
+                throw $this->twice($token, $name);
+            }
+
+            $names[] = $name;
+        }
+
+        return $names;
+    }
+
+    public function twice(Node|Token $at, string $name): SyntaxException
+    {
+        return $this->error($at, sprintf('The column "%s" is given twice.', $name));
+    }
+
     public function unquote(string $name): string
     {
         $first = $name[0] ?? '';

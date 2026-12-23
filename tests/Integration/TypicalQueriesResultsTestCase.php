@@ -98,6 +98,21 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         $this->pdo()->exec('DROP TABLE items');
     }
 
+    #[TestDox('Several elements of one array set in one statement, in UPDATE and in ON CONFLICT')]
+    public function testElements(): void
+    {
+        $db = $this->db();
+        $this->pdo()->exec('DROP TABLE IF EXISTS lists');
+        $t = new Table('lists', columns: ['id' => Column::integer()->primaryKey(), 'a' => Column::array(Column::integer())]);
+        $db->execute(Sql::statement("CREATE TABLE {$t}"));
+        $db->execute(Sql::statement("INSERT INTO {$t} (id, a) VALUES (1, ARRAY[1, 2, 3])"));
+        $db->execute(Sql::statement("UPDATE {$t} SET a[1] = 10, a[3] = 30"));
+        self::assertSame([['a' => [10, 2, 30]]], $db->fetchAll(Sql::select("SELECT a FROM {$t}")));
+        $db->execute(Sql::statement("INSERT INTO {$t} (id, a) VALUES (1, ARRAY[0]) ON CONFLICT (id) DO UPDATE SET a[2] = 7, a[1] = 5"));
+        self::assertSame([['a' => [5, 7, 30]]], $db->fetchAll(Sql::select("SELECT a FROM {$t}")));
+        $this->pdo()->exec('DROP TABLE lists');
+    }
+
     #[TestDox('A view WITH CHECK OPTION takes only rows it shows, and is read back so; a table made LIKE another has its keys')]
     public function testCheckOption(): void
     {
@@ -384,6 +399,23 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     /** @return iterable<string, array{string, string}> */
     public static function refused(): iterable
     {
+        foreach ([
+            'CREATE TABLE t (a integer NOT NULL, a text NULL)',
+            'CREATE TABLE t (a, a) AS SELECT id, name FROM users',
+            'CREATE VIEW v (a, a) AS SELECT id, name FROM users',
+            'INSERT INTO t (a, a) VALUES (1, 2)',
+            'INSERT INTO t (a, a) SELECT id, name FROM users',
+            'INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = 1, a = 2',
+            'UPDATE t SET a = 1, a = 2',
+            'UPDATE t SET a = 1, (b, a) = (1, 2)',
+            'MERGE INTO t USING s ON s.id = t.id WHEN MATCHED THEN UPDATE SET a = 1, a = 2',
+            'MERGE INTO t USING s ON s.id = t.id WHEN NOT MATCHED THEN INSERT (a, a) VALUES (1, 2)',
+            'WITH x (a, a) AS (FROM users) SELECT x.a FROM x',
+            'SELECT x.a FROM (SELECT id, name FROM users UNION SELECT id, name FROM users) x (a, a)',
+        ] as $twice) {
+            yield 'a column twice: ' . $twice => [$twice, 'The column "a" is given twice'];
+        }
+
         yield 'natural join' => ['SELECT u.name FROM users u NATURAL JOIN orders o', 'write JOIN x USING (id)'];
         yield 'natural join without another name' => ['SELECT orders.total FROM users NATURAL LEFT JOIN orders', 'write JOIN x USING (id)'];
         yield 'series of dates without a step' => ["SELECT g FROM GENERATE_SERIES(DATE '2026-01-01', DATE '2026-01-02') g", 'A series of dates says its step'];
