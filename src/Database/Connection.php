@@ -22,6 +22,7 @@ use LogicException;
 use PDO;
 use PDOException;
 use PDOStatement;
+use RuntimeException;
 
 /**
  * Runs statements on a PDO connection. The dialect and its version come from the connection itself.
@@ -39,6 +40,9 @@ final class Connection
 
     /** @var list<string|null> what begin() opened, innermost last: null — the transaction, else a savepoint */
     private array $levels = [];
+
+    /** What made the database roll the whole transaction back, though its work here goes on: a deadlock in MySQL. */
+    private ?\Throwable $lost = null;
 
     /** A cursor not read to its end: the connection is its until then (docs/queries.md, streaming). */
     private bool $streaming = false;
@@ -487,7 +491,13 @@ final class Connection
 
                 return $result;
             } catch (\Throwable $e) {
-                $this->rollBack();
+                try {
+                    $this->rollBack();
+                } catch (\Throwable) {
+                    $this->lost = $this->levels === [] ? null : $e;
+
+                    throw $e; // what went wrong first, not that it cannot be undone
+                }
 
                 if ($attempt >= $attempts || !self::isConflict($e)) {
                     throw $e;
@@ -503,6 +513,8 @@ final class Connection
             $isolation === null ? null : 'ISOLATION LEVEL ' . $isolation->value,
             $readOnly ? 'READ ONLY' : null,
         ]);
+
+        $this->checkNotLost();
 
         if ($this->pdo->inTransaction()) {
             if ($characteristics !== []) {
@@ -532,21 +544,38 @@ final class Connection
 
     public function commit(): void
     {
-        $savepoint = array_pop($this->levels);
+        $savepoint = $this->levels[count($this->levels) - 1] ?? null;
 
         if ($savepoint !== null) {
             $this->statement('RELEASE SAVEPOINT ' . $savepoint);
+            array_pop($this->levels);
 
             return;
         }
 
         $this->levels = [];
+
+        try {
+            $this->checkNotLost();
+        } catch (RuntimeException $e) {
+            $this->rollBack(); // over either way
+
+            throw $e;
+        }
+
         $this->pdo->commit();
     }
 
     public function rollBack(): void
     {
         $savepoint = array_pop($this->levels);
+
+        // the savepoints are gone with the transaction: nothing is left to roll back
+        if ($this->lost !== null && $savepoint !== null) {
+            $this->lost = $this->levels === [] ? null : $this->lost;
+
+            return;
+        }
 
         if ($savepoint !== null) {
             $this->statement('ROLLBACK TO SAVEPOINT ' . $savepoint);
@@ -556,6 +585,7 @@ final class Connection
         }
 
         $this->levels = [];
+        $this->lost = null;
 
         if ($this->pdo->inTransaction()) {
             $this->pdo->rollBack();
@@ -565,6 +595,18 @@ final class Connection
     public function inTransaction(): bool
     {
         return $this->pdo->inTransaction();
+    }
+
+    /** A query of a transaction that is no more would be committed by itself, without what was before it. */
+    private function checkNotLost(): void
+    {
+        if ($this->lost !== null) {
+            throw new RuntimeException(
+                'The database has rolled the whole transaction back, not the last savepoint only: nothing more can be done in it. Let the exception through to the outermost transaction(), which can run it again (attempts).',
+                0,
+                $this->lost,
+            );
+        }
     }
 
     private function statement(string $sql): void
@@ -600,6 +642,8 @@ final class Connection
 
     private function run(CompiledQuery $compiled): PDOStatement
     {
+        $this->checkNotLost();
+
         if ($this->streaming) {
             throw new LogicException('A cursor of this connection is not read to its end: finish it (or break out of its loop) first.');
         }
@@ -628,7 +672,14 @@ final class Connection
                 throw new LogicException('The statement failed: ' . implode(' ', $statement->errorInfo()));
             }
         } catch (PDOException $e) {
-            throw new QueryException($compiled, $e);
+            $failed = new QueryException($compiled, $e);
+
+            // a deadlock in MySQL; PDO still takes the transaction for open, the server says so only with its next answer
+            if ($this->levels !== [] && ($e->errorInfo[1] ?? null) === 1213 && $this->compiler instanceof MySqlCompiler) {
+                $this->lost = $failed;
+            }
+
+            throw $failed;
         }
 
         return $statement;

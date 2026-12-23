@@ -10,6 +10,7 @@
 - `x.id` of a subquery of several tables when only one has it, `x.o.id` and `x.o.count()` of its source o; windows of a query of FROM in UPDATE and DELETE: `UPDATE orders SET n = r.row_number() OVER (ORDER BY r.total) FROM (FROM orders) r WHERE r.id = orders.id`.
 - Fixed: `o.count()` of CORRELATE beside GROUP BY was refused by the databases; one name of two equal tables in two subqueries silently meant the first.
 
+- Fixed: a deadlock in MySQL inside a nested `transaction()` came out as `SAVEPOINT preparer_1 does not exist`, so the outermost was not run again whatever its `attempts`; caught on the way, it let the queries after it be kept outside any transaction. The first error is thrown, and nothing more runs in a transaction that is no more.
 - Fixed: `FROM users NATURAL JOIN orders` read NATURAL as another name of `users` and joined every row with every row. NATURAL JOIN is refused with a hint to write USING, `JOIN LATERAL (…)` with a hint that LATERAL is not needed; both words need quotes to be names, as in the databases.
 - The typical queries of an application are a test on both databases (tests/Integration/TypicalQueriesResultsTestCase.php).
 
