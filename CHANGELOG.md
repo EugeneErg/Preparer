@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A `CREATE INDEX CONCURRENTLY` that fails leaves nothing in PostgreSQL: `Connection` drops the broken index at once, or before the next try when the connection was lost (docs/ddl.md).
+
 - **Indexes as an array**, with a table and with its change: `new Table('users', columns: […], indexes: ['phone' => Index::on('phone')])`, named `users_phone_idx` in the database, or as the key is with `Index::exact()`, `new AlterTable($users, […], indexes: ['age' => Index::on('age'), 'fax' => Index::drop()])`; `CREATE TABLE t (…, INDEX n (a))`, `ALTER TABLE t ADD INDEX n (a), DROP INDEX m` in strings. In MySQL it is one statement, done as a whole or not at all (docs/ddl.md).
 - A type whose CHECK goes with it is changed by one statement.
 
