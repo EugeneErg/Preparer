@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
+use EugeneErg\Preparer\Ddl\CreateTrigger;
 use EugeneErg\Preparer\Ddl\CreateView;
 use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Ddl\DropDatabase;
@@ -20,6 +21,7 @@ use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Ddl\DropIndex;
 use EugeneErg\Preparer\Ddl\DropSchema;
 use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Ddl\DropTrigger;
 use EugeneErg\Preparer\Ddl\DropView;
 use EugeneErg\Preparer\Ddl\RawDdl;
 use EugeneErg\Preparer\Ddl\RefreshMaterializedView;
@@ -49,6 +51,7 @@ final readonly class StandardDdl
         private AlterDdl $alter,
         private IndexesDdl $indexes,
         private FunctionsDdl $functions,
+        private TriggersDdl $triggers,
     ) {
         $this->views = new ViewsDdl($text);
         $this->schemas = new SchemasDdl($text);
@@ -76,6 +79,8 @@ final readonly class StandardDdl
             $statement instanceof DropIndex => $this->indexes->drop($statement->name, $this->text->name($statement->table), $statement->table->getSchema(), $statement->ifExists),
             $statement instanceof CreateFunction => $this->functions->create($statement),
             $statement instanceof DropFunction => $this->functions->drop($statement),
+            $statement instanceof CreateTrigger => $this->triggers->create($statement),
+            $statement instanceof DropTrigger => $this->triggers->drop($statement),
             $statement instanceof CreateView => $this->views->create($statement),
             $statement instanceof DropView => $this->views->drop($statement),
             $statement instanceof RefreshMaterializedView => $this->views->refresh($statement),

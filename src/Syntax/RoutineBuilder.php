@@ -9,6 +9,7 @@ use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Routine\Body;
+use EugeneErg\Preparer\Routine\Steps;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -31,7 +32,7 @@ final class RoutineBuilder
     }
 
     /** @param list<Node> $steps */
-    public function steps(Body $body, array $steps): void
+    public function steps(Steps $body, array $steps): void
     {
         foreach ($steps as $step) {
             try {
@@ -42,7 +43,7 @@ final class RoutineBuilder
         }
     }
 
-    private function step(Body $body, Node $step): void
+    private function step(Steps $body, Node $step): void
     {
         match ($step->name) {
             'declare' => $this->declare($body, $step),
@@ -53,12 +54,12 @@ final class RoutineBuilder
             'forRows' => $this->rows($body, $step),
             'leave' => $this->leave($body, $step),
             'signal' => $this->signal($body, $step),
-            'returnValue' => $body->return($this->value($this->tree->first($step, 'value'))),
+            'returnValue' => ($body instanceof Body ? $body : throw $this->tree->error($step, 'RETURN is of a function: a trigger returns nothing.'))->return($this->value($this->tree->first($step, 'value'))),
             default => throw $this->tree->error($step, 'Unexpected ' . $step->name . '.'),
         };
     }
 
-    private function declare(Body $body, Node $step): void
+    private function declare(Steps $body, Node $step): void
     {
         $name = $this->tree->unquote($this->tree->token($step, 'name')->value);
         $value = $this->tree->first($step, 'value', false);
@@ -70,6 +71,11 @@ final class RoutineBuilder
     {
         $token = $this->tree->token($step, 'name');
         $name = $this->tree->unquote($token->value);
+        $column = $this->tree->first($step, 'ofRow', false);
+
+        if ($column !== null) {
+            return AbstractType::of($this->builder->names->ofRow($step, $name, $this->tree->unquote($this->tree->token($column, 'name')->value)));
+        }
 
         return AbstractType::of($this->builder->names->arguments[strtolower($name)]
             ?? throw $this->tree->error($token, sprintf('There is no variable "%s": DECLARE %1$s type.', $name)));
@@ -94,7 +100,7 @@ final class RoutineBuilder
     }
 
     /** IF … THEN … ELSEIF … THEN … ELSE … END IF: each next one inside the ELSE of the one before */
-    private function if(Body $body, Node $step): void
+    private function if(Steps $body, Node $step): void
     {
         $branches = $this->tree->all($step, 'branch');
         $else = $this->tree->first($step, 'else', false);
@@ -115,7 +121,7 @@ final class RoutineBuilder
     }
 
     /** @return Closure(): void */
-    private function loop(Body $body, Node $step): Closure
+    private function loop(Steps $body, Node $step): Closure
     {
         $label = $this->tree->first($step, 'label', false);
         $name = $label === null ? null : strtolower($this->tree->unquote($this->tree->token($label, 'name')->value));
@@ -128,7 +134,7 @@ final class RoutineBuilder
     }
 
     /** FOR o AS (SELECT id, total FROM …) DO … o.total … END FOR */
-    private function rows(Body $body, Node $step): void
+    private function rows(Steps $body, Node $step): void
     {
         $of = strtolower($this->tree->unquote($this->tree->token($step, 'name')->value));
         $query = $this->builder->queries->topQuery($this->tree->first($step, 'query'));
@@ -145,7 +151,7 @@ final class RoutineBuilder
         $this->builder->names->arguments = $around;
     }
 
-    private function leave(Body $body, Node $step): void
+    private function leave(Steps $body, Node $step): void
     {
         $name = strtolower($this->tree->unquote($this->tree->token($step, 'name')->value));
         $at = array_search($name, array_reverse($this->loops), true);
@@ -157,7 +163,7 @@ final class RoutineBuilder
         $step->get('next') === null ? $body->break($at + 1) : $body->continue($at + 1);
     }
 
-    private function signal(Body $body, Node $step): void
+    private function signal(Steps $body, Node $step): void
     {
         $state = $this->tree->token($step, 'state');
 

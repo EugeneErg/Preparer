@@ -23,6 +23,7 @@ use EugeneErg\Preparer\Source\UnionPart;
 use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Source\View;
+use EugeneErg\Preparer\Routine\Row;
 use EugeneErg\Preparer\Schema\SessionVariable;
 use EugeneErg\Preparer\Type\AbstractType;
 
@@ -41,6 +42,9 @@ final class NameBuilder
 
     /** @var array<string, Expression> the parameters and variables of a function by their names in lower case, 'o.total' of the row of a loop */
     public array $arguments = [];
+
+    /** @var array<string, Row> NEW and OLD of a trigger, in lower case */
+    public array $rows = [];
 
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
@@ -85,6 +89,16 @@ final class NameBuilder
         return count($sources) === 1 ? $sources[0] : throw $this->tree->error($node, $sources === []
             ? sprintf('No source named "%s".', $name)
             : sprintf('"%s" names a source in several subqueries: write x.%1$s.column of the subquery x, or give them other names.', $name));
+    }
+
+    /** NEW.total */
+    public function ofRow(Node $node, string $row, string $column): Expression
+    {
+        try {
+            return ($this->rows[strtolower($row)] ?? throw $this->tree->error($node, sprintf('There is no row "%s" here.', $row)))->__get($column)->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     /** {$object} followed by .column or .method(…) */
@@ -234,6 +248,10 @@ final class NameBuilder
         // a column of the row of a loop: o.total of FOR o AS …
         if (count($names) === 2 && isset($this->arguments[strtolower($names[0] . '.' . $names[1])]) && $scope->find($names[0]) === []) {
             return $this->arguments[strtolower($names[0] . '.' . $names[1])];
+        }
+
+        if (count($names) === 2 && isset($this->rows[strtolower($names[0])]) && $scope->find($names[0]) === []) {
+            return $this->ofRow($node, $names[0], $names[1]);
         }
 
         if (count($names) === 2) {

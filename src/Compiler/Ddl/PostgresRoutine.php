@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Routine\RowsLoop;
+use EugeneErg\Preparer\Routine\Step;
 
 /**
  * PL/pgSQL.
@@ -16,9 +17,26 @@ final class PostgresRoutine extends RoutineWriter
 {
     public function body(array $variables, array $steps): string
     {
+        return $this->text($variables, $this->steps($steps));
+    }
+
+    /**
+     * Of a trigger: its function gives the row back.
+     *
+     * @param list<Argument> $variables
+     * @param list<Step> $steps
+     */
+    public function trigger(array $variables, array $steps, string $return): string
+    {
+        return $this->text($variables, $this->steps($steps) . ' ' . $return);
+    }
+
+    /** @param list<Argument> $variables */
+    private function text(array $variables, string $steps): string
+    {
         $declared = implode(' ', array_map($this->declared(...), $variables));
         // columns say their table here, so a bare name is a variable, as in MySQL
-        $body = "\n#variable_conflict use_variable\n" . ($declared === '' ? '' : 'DECLARE ' . $declared . ' ') . 'BEGIN ' . $this->steps($steps) . ' END ';
+        $body = "\n#variable_conflict use_variable\n" . ($declared === '' ? '' : 'DECLARE ' . $declared . ' ') . 'BEGIN ' . $steps . ' END ';
 
         for ($tag = '$body$', $i = 1; str_contains($body, $tag); ++$i) {
             $tag = '$body' . $i . '$';

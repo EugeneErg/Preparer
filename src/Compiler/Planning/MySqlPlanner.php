@@ -15,7 +15,9 @@ use EugeneErg\Preparer\Compiler\MySqlReturning;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Ddl\DdlStatement;
+use EugeneErg\Preparer\Ddl\CreateTrigger;
 use EugeneErg\Preparer\Ddl\DropFunction;
+use EugeneErg\Preparer\Ddl\DropTrigger;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -86,9 +88,12 @@ final class MySqlPlanner extends StandardPlanner
 
             $this->known = [];
 
-            return $statement instanceof CreateFunction && $statement->orReplace
-                ? yield from $this->replaced($statement)
-                : yield from parent::steps($statement, $compiled, $bind, $inTransaction);
+            return match (true) {
+                $statement instanceof CreateFunction && $statement->orReplace => yield from $this->replaced($statement),
+                $statement instanceof CreateTrigger => yield from ($statement->orReplace ? (new MySqlTriggers($this->mysql))->replaced($statement) : (new MySqlTriggers($this->mysql))->created($statement)),
+                $statement instanceof DropTrigger => yield from (new MySqlTriggers($this->mysql))->dropped($statement),
+                default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
+            };
         }
 
         return match (true) {
@@ -123,8 +128,8 @@ final class MySqlPlanner extends StandardPlanner
             return true;
         }
 
-        // a mistake is found before the old one is dropped
-        if ($statement instanceof CreateFunction && $statement->orReplace) {
+        // a mistake is found before the old one is dropped; of several triggers all are made or none
+        if ($statement instanceof CreateFunction && $statement->orReplace || $statement instanceof CreateTrigger || $statement instanceof DropTrigger) {
             return true;
         }
 

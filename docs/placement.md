@@ -367,7 +367,7 @@ JOIN employees b ON b.id = e.boss_id
 | | общее, словами стандарта | своё |
 |---|---|---|
 | запросы | `Writing\Writer` | `PostgresWriter`, `MySqlWriter` |
-| DDL | `Ddl\StandardDdl` раздаёт операторы: `TablesDdl`, `AlterDdl`, `ColumnsDdl`, `ConstraintsDdl`, `IndexesDdl`, `FunctionsDdl`, `ViewsDdl`, `SchemasDdl` | свои у большинства из них, `PostgresColumnsDdl`, `MySqlColumnsDdl`…; кто из чего собран — `PostgresDdl`, `MySqlDdl` |
+| DDL | `Ddl\StandardDdl` раздаёт операторы: `TablesDdl`, `AlterDdl`, `ColumnsDdl`, `ConstraintsDdl`, `IndexesDdl`, `FunctionsDdl`, `TriggersDdl`, `ViewsDdl`, `SchemasDdl` | свои у большинства из них, `PostgresColumnsDdl`, `MySqlColumnsDdl`…; кто из чего собран — `PostgresDdl`, `MySqlDdl` |
 | права | `Access\StandardAccess` | `PostgresAccess`, `MySqlAccess` |
 | порядок запросов | `Planning\StandardPlanner` | `PostgresPlanner`, `MySqlPlanner` |
 

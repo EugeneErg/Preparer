@@ -6,6 +6,10 @@ namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
+use EugeneErg\Preparer\Compiler\Plain\Merge;
+use EugeneErg\Preparer\Compiler\Plain\Reading;
+use EugeneErg\Preparer\Compiler\Plain\SetVariable;
+use EugeneErg\Preparer\Compiler\Plain\With;
 use EugeneErg\Preparer\Compiler\Writing\Writer;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -71,6 +75,18 @@ final readonly class DdlText
     public function select(SelectQuery|InsertQuery|ModifyingQuery $query): string
     {
         return ($this->queries)()->write((new Unwind())->statement($query))->sql;
+    }
+
+    /** @return list<Table> the tables it reads; the one it changes is not among them */
+    public function tables(Expression|SelectQuery|InsertQuery|ModifyingQuery $of): array
+    {
+        $statement = $of instanceof Expression ? (new Unwind())->expression($of) : (new Unwind())->statement($of);
+        $body = $statement->body;
+
+        return [
+            ...($body instanceof Merge || $body instanceof SetVariable ? [] : Reading::ofBody($body)),
+            ...array_merge([], ...array_map(static fn (With $w): array => [...Reading::tables($w->body), ...Reading::tables($w->step)], $statement->with)),
+        ];
     }
 
     public function expression(Expression $expression, ?Table $table = null): string

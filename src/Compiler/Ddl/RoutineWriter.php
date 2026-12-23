@@ -55,7 +55,7 @@ abstract class RoutineWriter
     protected function steps(array $steps): string
     {
         return implode(' ', array_map(fn (Step $step): string => match (true) {
-            $step instanceof Assign => $this->assign($this->name($step->variable), ($this->expression)($step->value)),
+            $step instanceof Assign => $this->assign(implode('.', array_map($this->spelling->quote(...), $step->variable->path)), ($this->expression)($step->value)),
             $step instanceof Branch => 'IF ' . ($this->expression)($step->condition) . ' THEN ' . $this->some($step->then)
                 . ($step->else === [] ? '' : ' ELSE ' . $this->steps($step->else)) . ' END IF;',
             $step instanceof WhileLoop => $this->while($this->spelling->quote($step->label), ($this->expression)($step->condition), $this->some($step->steps)),

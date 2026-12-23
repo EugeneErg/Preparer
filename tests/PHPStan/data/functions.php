@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use EugeneErg\Preparer\Ddl\CreateTrigger;
+use EugeneErg\Preparer\Enum\Change;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Schema\SessionVariable;
+use EugeneErg\Preparer\Source\Table;
 
 /** Lines PHPStan must report end with an error marker comment. */
 function functions(): void
@@ -17,6 +20,10 @@ function functions(): void
 
     $discount(5, 'a')->greater(100);
     $discount(5, 'a')->lower(); // error
+
+    $orders = new Table('orders', columns: ['id' => Column::integer(), 'note' => Column::text()]);
+    new CreateTrigger('t', $orders, fn ($new, $old, $b) => $b->set($new->note, $old->note->lower()), before: [Change::Update], when: fn ($new) => $new->id->greater(5));
+    new CreateTrigger('t', $orders, fn ($new, $old, $b) => $b->set($new->nope, 1), before: [Change::Update]); // error
 
     $user = new SessionVariable('app.user_id', Column::integer());
     $user()->greater(1);
