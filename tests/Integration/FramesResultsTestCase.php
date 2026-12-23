@@ -139,7 +139,7 @@ abstract class FramesResultsTestCase extends TestCase
 
         // equal by the order: the last of them all, whichever row it is
         self::assertEquals([[1, 10], [2, 10], [3, 7], [7, 30]], array_map('array_values', $this->db()->fetchAll(Sql::select(
-            'SELECT x.id, x.n FROM (SELECT id, LAST_VALUE(v) IGNORE NULLS OVER (ORDER BY k, v) n FROM f) x WHERE x.id IN (1, 2, 3, 7) ORDER BY x.id',
+            'SELECT x.id, x.last_value(x.v) IGNORE NULLS OVER (ORDER BY x.k, x.v) n FROM (FROM f) x WHERE x.id IN (1, 2, 3, 7) ORDER BY x.id',
         ))));
         // of groups, by an expression they are grouped by
         self::assertEquals([[1, null], [2, 1], [4, 2]], array_map('array_values', $this->db()->fetchAll(Sql::select(
@@ -164,7 +164,7 @@ abstract class FramesResultsTestCase extends TestCase
         ))));
 
         self::assertEquals([[3, 3], [8, 2]], array_map('array_values', $this->db()->fetchAll(Sql::select(
-            'SELECT x.id, x.n FROM (SELECT id, COUNT(*) OVER (ORDER BY k RANGE BETWEEN 1.5 PRECEDING AND 0.5 FOLLOWING) n FROM f) x WHERE x.id IN (3, 8) ORDER BY x.id',
+            'SELECT x.id, x.count(*) OVER (ORDER BY x.k RANGE BETWEEN 1.5 PRECEDING AND 0.5 FOLLOWING) n FROM (FROM f) x WHERE x.id IN (3, 8) ORDER BY x.id',
         ))));
         self::assertEquals([[1, 12], [2, 27], [4, 24]], array_map('array_values', $this->db()->fetchAll(Sql::select(
             'SELECT k, SUM(SUM(id)) OVER (ORDER BY k GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING) + 6 s FROM f WHERE k < 5 GROUP BY k ORDER BY k',

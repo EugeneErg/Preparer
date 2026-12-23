@@ -99,7 +99,7 @@ $books->some($t->price->equals($b->price))  // costs as much as some book
 ```
 
 ```sql
-WHERE (SELECT FROM books b WHERE b.category = 'book').every(t.price < b.price)
+WHERE (FROM books b WHERE b.category = 'book').every(t.price < b.price)
   AND {$books}.some(t.price = price)
 ```
 
@@ -111,8 +111,9 @@ in it) fails `every()` and is no match for `some()`. Over no rows `every()` is T
 SQL's `x < ALL (…)` / `= ANY (…)` are not offered: with a NULL among the values they give unknown, and the
 row disappears without a word. The string syntax names them and points here.
 
-`IN` and `NOT IN` stay as in SQL. Mind `x NOT IN (SELECT …)` when the query can give NULL: then it is
-never true. Columns are NOT NULL by default, which is where this trap usually ends.
+`x IN (1, 2)` stays as in SQL; `x NOT IN o.col` asks the rows attached by CORRELATE, where a NULL is no match.
+The object `->in($query)->not()` is SQL's own: never true when the query gives a NULL. Columns are NOT NULL by
+default, which is where this trap usually ends.
 
 ## Dates
 
@@ -196,7 +197,7 @@ For now the elements are integers, decimals, floats, booleans and strings.
 | Object | String | Note |
 |---|---|---|
 | `Sql::array(1, 2)`, `[1, 2]` as a value | `ARRAY[1, 2]` | |
-| `$query->array()` | `ARRAY(SELECT x FROM … ORDER BY …)` | an empty array when there are no rows |
+| `$query->array()` | — (`o.array_agg(o.x)` is NULL when there are no rows) | an empty array when there are no rows |
 | `->at($i)` | `a[i]` | from 1; outside 1…count() fails |
 | `->count()`, `->maxCount()` | `CARDINALITY(a)`, `ARRAY_MAX_CARDINALITY(a)` | maxCount: the type's limit, NULL without one |
 | `->trim($n)` | `TRIM_ARRAY(a, n)` | without the last n |

@@ -181,6 +181,7 @@ final class SourceBuilder
             $source = new SelectQuery();
             $this->sources($first, new Scope($source, $scope), static fn (Source $s, ?BooleanType $on, JoinType $type) => $source->from($s, $on, $type));
         } elseif ($first instanceof Node && $first->name === 'subquery' && ($columns = $this->tree->first($first, 'columns', false)) !== null) {
+            $this->tree->withoutList($this->tree->first($first, 'query'));
             $source = $this->builder->with->columnsNamed(
                 $this->tree->first($first, 'query'),
                 array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name')),
@@ -191,6 +192,7 @@ final class SourceBuilder
             $source = $this->tree->tableInSchema($first);
             $alias ??= $source->getName();
         } elseif ($first instanceof Node) {
+            $this->tree->withoutList($this->tree->first($first, 'query'));
             $source = $this->builder->queries->query($this->tree->first($first, 'query'), $scope);
         } elseif ($first->name === 'object') {
             $source = $this->tree->object($first);

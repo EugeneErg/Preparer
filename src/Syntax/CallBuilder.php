@@ -106,8 +106,23 @@ final class CallBuilder
     /** name(…) OVER (…): a window of the query being written (docs/queries.md, §3). */
     public function window(Node $node, Scope $scope): Expression
     {
-        $query = $scope->query ?? throw $this->tree->error($node, 'A window function needs a query to run over.');
         $name = strtoupper($this->tree->token($node, 'function')->value);
+        $query = $scope->query;
+
+        // x.row_number() OVER (…): over the rows of a query x of FROM
+        if (($of = $this->tree->first($node, 'rowsOf', false)) !== null) {
+            $rows = $this->tree->unquote($this->tree->token($of, 'name')->value);
+            $query = $this->builder->names->sourceNamed($node, $rows, $scope);
+
+            if (!$query instanceof SelectQuery) {
+                throw $this->tree->error($node, sprintf('"%s" is a table of this query, its windows are over the rows of the query: %s(…) OVER (…). x.row_number() is of a query x of FROM: (FROM orders o WHERE …) x.', $rows, $name));
+            }
+        }
+
+        if ($query === null) {
+            throw $this->tree->error($node, 'Over whose rows? Write x.row_number() OVER (…) of a query x: UPDATE t … FROM (FROM t) x WHERE x.id = t.id.');
+        }
+
         $parts = array_values(array_filter($this->tree->nodes($node), static fn (Node $n): bool => $n->name !== 'rowsOf'));
         $over = $parts[count($parts) - 1];
         $filter = $this->tree->first($node, 'filter', false);
@@ -129,12 +144,8 @@ final class CallBuilder
             ? $this->over($over, $query, $scope)
             : $this->named($over, $this->tree->unquote($this->tree->token($over, 'name')->value), $scope);
 
-        if (($of = $this->tree->first($node, 'rowsOf', false)) !== null) {
-            $rows = $this->tree->unquote($this->tree->token($of, 'name')->value);
-            $source = $this->builder->names->sourceNamed($node, $rows, $scope);
-            $window = $source instanceof SelectQuery
-                ? new Window($source, $window->partition, $window->order, $window->frame)
-                : throw $this->tree->error($node, sprintf('"%s" is a table of this query, its windows are over the rows of the query: %s(…) OVER (…). x.row_number() is of a query x of FROM: (FROM orders o WHERE …) x.', $rows, $name));
+        if ($of !== null) {
+            $window = new Window($query, $window->partition, $window->order, $window->frame); // of WINDOW w AS (…), too
         }
 
         $values = $this->builder->comparisons->each($arguments, $scope);
@@ -238,7 +249,10 @@ final class CallBuilder
     {
         $name = $this->tree->unquote($this->tree->tokens($node, 'name')[0]->value);
         $member = $this->tree->nodes($node)[0];
-        $rows = $scope->rowsOf($this->builder->names->sourceNamed($node, $name, $scope)) ?? throw $this->tree->error($node, sprintf(
+        $inner = $this->tree->tokens($node, 'name')[1] ?? null;
+        $rows = ($inner === null
+            ? $scope->rowsOf($this->builder->names->sourceNamed($node, $name, $scope))
+            : $this->builder->names->sourceInside($node, $name, $name = $this->tree->unquote($inner->value), $scope)[1]) ?? throw $this->tree->error($node, sprintf(
             '"%s" is joined, its rows are those of this query: COUNT(*), SUM(…). The rows of each row are attached by CORRELATE %1$s ON ….',
             $name,
         ));
@@ -342,11 +356,7 @@ final class CallBuilder
             $order = $this->orderItems($this->tree->first($node, 'order', false), $scope);
             $value ?? throw $this->tree->error($node, 'ARRAY_AGG needs a value.');
 
-            try {
-                return new ArrayAgg($query, $value, ArrayOf::ofElement($value), $order, $distinct, $filter);
-            } catch (\InvalidArgumentException $e) {
-                throw $this->tree->error($node, $e->getMessage());
-            }
+            return $this->arrayAgg($node, $query, $value, $order, $distinct, $filter);
         }
 
         if (in_array($function, ['string_agg', 'group_concat'], true)) {
@@ -367,6 +377,16 @@ final class CallBuilder
         }
 
         return $this->aggregate($function, $query, $value, $distinct, $node, $filter);
+    }
+
+    /** @param list<Order> $order */
+    private function arrayAgg(Node $node, SelectQuery $query, Expression $value, array $order, bool $distinct, ?Expression $filter): ArrayAgg
+    {
+        try {
+            return new ArrayAgg($query, $value, ArrayOf::ofElement($value), $order, $distinct, $filter);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     private function percentile(Node $node, SelectQuery $query, Order $order, ?Expression $fraction, bool $continuous, ?Expression $filter = null): Percentile
@@ -409,7 +429,44 @@ final class CallBuilder
 
     public function method(SelectQuery $object, string $name, Node $member, Scope $scope): Expression
     {
-        $arguments = $this->builder->comparisons->each($this->tree->nodes($member), $scope);
+        $arguments = $this->builder->comparisons->each(array_values(array_filter(
+            $this->tree->nodes($member),
+            static fn (Node $n): bool => !in_array($n->name, ['order', 'withinGroup', 'filter'], true),
+        )), $scope);
+        $distinct = $member->get('distinct') !== null;
+        $order = $this->tree->first($member, 'order', false);
+        $within = $this->tree->first($member, 'withinGroup', false);
+        $filter = $this->tree->first($member, 'filter', false);
+        $filter = $filter === null ? null : $this->builder->expressions->expr($this->tree->nodes($filter)[0], $scope);
+        $lower = strtolower($name);
+
+        if ($distinct && !in_array($lower, ['count', 'sum', 'avg', 'array_agg', 'listagg'], true)
+            || $order !== null && !in_array($lower, ['array_agg', 'json_arrayagg'], true)
+            || $within !== null && $lower !== 'listagg'
+            || $filter !== null && in_array($lower, ['exists', 'every', 'some'], true)) {
+            throw $this->tree->error($member, sprintf('%s takes no %s.', $lower, match (true) {
+                $within !== null => 'WITHIN GROUP: that is o.listagg(o.x, \', \') WITHIN GROUP (ORDER BY …)',
+                $order !== null => 'ORDER BY: that is for array_agg and json_arrayagg',
+                $distinct => 'DISTINCT',
+                default => 'FILTER: its condition is in the brackets',
+            }));
+        }
+
+        if ($lower === 'array_agg' && count($arguments) === 1) {
+            return $this->arrayAgg($member, $object, $arguments[0], $this->orderItems($order, $scope), $distinct, $filter);
+        }
+
+        if ($lower === 'listagg' && in_array(count($arguments), [1, 2], true)) {
+            $text = $arguments[1] ?? new Literal('');
+
+            return $text instanceof Literal && is_string($text->value)
+                ? new StringAgg($object, $arguments[0], $text->value, $within === null ? [] : $this->orderItems($this->tree->first($within, 'order'), $scope), $distinct, $filter)
+                : throw $this->tree->error($member, "listagg takes its separator as text: o.listagg(o.x, ', ').");
+        }
+
+        if (in_array($lower, ['string_agg', 'group_concat'], true)) {
+            $this->tree->canonical($member, "o.listagg(o.x, ', ') WITHIN GROUP (ORDER BY …)");
+        }
 
         if (strtolower($name) === 'exists') {
             return new Exists($object);
@@ -427,11 +484,11 @@ final class CallBuilder
 
         // o.json_arrayagg(JSON_OBJECT('id' VALUE o.id)), o.json_objectagg(o.code, o.total)
         if (strtolower($name) === 'json_arrayagg' && count($arguments) === 1) {
-            return new JsonArrayAgg($object, $arguments[0]);
+            return new JsonArrayAgg($object, $arguments[0], $this->orderItems($order, $scope), filter: $filter);
         }
 
         if (strtolower($name) === 'json_objectagg' && count($arguments) === 2) {
-            return new JsonObjectAgg($object, $arguments[0], $arguments[1]);
+            return new JsonObjectAgg($object, $arguments[0], $arguments[1], $filter);
         }
 
         // as in objects: $o->median($x), $o->percentileCont($x, 0.9)
@@ -442,17 +499,17 @@ final class CallBuilder
                 throw $this->tree->error($member, $median ? 'median takes one value: o.median(o.total).' : sprintf('%s takes the value and the fraction: o.%1$s(o.total, 0.9).', strtolower($name)));
             }
 
-            return $this->percentile($member, $object, new Order($arguments[0]), $arguments[1] ?? new Literal(0.5), strtolower($name) !== 'percentile_disc');
+            return $this->percentile($member, $object, new Order($arguments[0]), $arguments[1] ?? new Literal(0.5), strtolower($name) !== 'percentile_disc', $filter);
         }
 
         if (strtolower($name) === 'mode' && count($arguments) === 1) {
-            return new Mode($object, new Order($arguments[0]));
+            return new Mode($object, new Order($arguments[0]), $filter);
         }
 
         if (in_array(strtolower($name), ['corr', 'covar_pop', 'covar_samp'], true) && count($arguments) === 2) {
-            return new Covariance($object, strtoupper($name), $arguments[0], $arguments[1]);
+            return new Covariance($object, strtoupper($name), $arguments[0], $arguments[1], $filter);
         }
 
-        return $this->aggregate(strtolower($name), $object, $arguments[0] ?? null, false, $member);
+        return $this->aggregate(strtolower($name), $object, $arguments[0] ?? null, $distinct, $member, $filter);
     }
 }

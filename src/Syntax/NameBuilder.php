@@ -33,9 +33,43 @@ final class NameBuilder
     /** @var \WeakMap<Union, true> unions without lists: each column is taken when it is asked for */
     private \WeakMap $asked;
 
+    /** @var \WeakMap<SelectQuery, Scope> the names inside a query written in a string */
+    private \WeakMap $inside;
+
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
         $this->asked = new \WeakMap();
+        $this->inside = new \WeakMap();
+    }
+
+    public function written(SelectQuery $query, Scope $scope): void
+    {
+        $this->inside[$query] = $scope;
+    }
+
+    private function namesOf(SelectQuery $query): ?Scope
+    {
+        return $this->inside[$query] ?? $this->inside[$query->getOrigin() ?? $query] ?? null;
+    }
+
+    /**
+     * o of x.o.id: a source inside the query x, as this reading of it has it, and the rows o.count() is of there.
+     *
+     * @return array{Source, ?SelectQuery}
+     */
+    public function sourceInside(Node $node, string $name, string $inner, Scope $scope): array
+    {
+        $query = $this->sourceNamed($node, $name, $scope);
+        $names = $query instanceof SelectQuery ? $this->namesOf($query) : null;
+        $source = $names?->own($inner);
+
+        if (!$query instanceof SelectQuery || $names === null || $source === null) {
+            throw $this->tree->error($node, sprintf('"%s" has no source "%s" inside: x.o.id is of (FROM orders o …) x.', $name, $inner));
+        }
+
+        $rows = $names->rowsOf($source);
+
+        return [$query->of($source), $rows === null ? null : $query->of($rows)];
     }
 
     public function sourceNamed(Node $node, string $name, Scope $scope): Source
@@ -44,7 +78,7 @@ final class NameBuilder
 
         return count($sources) === 1 ? $sources[0] : throw $this->tree->error($node, $sources === []
             ? sprintf('No source named "%s".', $name)
-            : sprintf('"%s" names a source in several subqueries: use the objects or other aliases.', $name));
+            : sprintf('"%s" names a source in several subqueries: write x.%1$s.column of the subquery x, or give them other names.', $name));
     }
 
     /** {$object} followed by .column or .method(…) */
@@ -78,10 +112,11 @@ final class NameBuilder
         return $this->builder->calls->method($object, $name, $member, $scope);
     }
 
-    /** (SELECT …).every(…): the query is built in this scope, so the condition sees its names. */
+    /** (SELECT …) as a value, of a view read back: the query is built in this scope, so the condition sees its names. */
     public function subqueryValue(Node $node, Scope $scope): Expression
     {
         $written = $this->tree->nodes($node)[0];
+        $this->tree->onlyInFrom($node, 'CORRELATE orders o ON …, then its value: o.total, o.max(o.total), o.count().');
         $this->builder->queries->namelessSelect = $this->tree->nodes($written)[0];
         $query = $this->builder->queries->asQuery($this->builder->queries->query($written, $scope));
 
@@ -95,10 +130,11 @@ final class NameBuilder
     public function subqueryCall(Node $node, Scope $scope): Expression
     {
         $parts = $this->tree->nodes($node);
+        $this->tree->withoutList($parts[0]);
         $query = $this->builder->queries->query($parts[0], $scope);
 
         if (!$query instanceof SelectQuery || count($parts) !== 2 || $parts[1]->name !== 'method') {
-            throw $this->tree->error($node, 'Write one method of a query: (SELECT …).every(condition).');
+            throw $this->tree->error($node, 'Write one method of a query: (FROM …).every(condition).');
         }
 
         return $this->builder->calls->method($query, $this->tree->unquote($this->tree->token($parts[1], 'name')->value), $parts[1], $scope);
@@ -119,6 +155,7 @@ final class NameBuilder
             // (FROM orders o …) x read twice: the column of its source, as this reading has it
             $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() && $object->getSelect() === [] && count($object->getJoins()) === 1
                 => $this->property($object->of($object->getJoins()[0]->source), $name, $node),
+            $object instanceof SelectQuery && !$object->isHandle() && $object->getSelect() === [] && count($object->getJoins()) > 1 => $this->ofSeveral($object, $name, $node),
             // A second reading of a query (WITH read twice): its own column, not the first reading's sources.
             $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() => new Field(
                 $object,
@@ -130,6 +167,21 @@ final class NameBuilder
             $object instanceof SelectQuery => isset($object->getSelect()[$name]) ? $object->column($name)->expression : throw $this->tree->error($node, sprintf('The query selects no "%s".', $name)),
             default => throw $this->tree->error($node, 'This object has no columns.'),
         };
+    }
+
+    /** (FROM orders o JOIN users u ON …) x: x.total of the one that has it, as total alone would be inside. */
+    private function ofSeveral(SelectQuery $query, string $name, Node|Token $node): Expression
+    {
+        $names = $this->namesOf($query);
+        $found = $names === null ? null : $this->among($node, $name, $names->sources, $names->common, 'x.o');
+
+        if ($found instanceof Field && $query->getOrigin() !== null) {
+            return $this->property($query->of($found->source), $found->name, $node);
+        }
+
+        return $found !== null && $query->getOrigin() === null
+            ? $found
+            : throw $this->tree->error($node, sprintf('The query has no list and no column "%s" for sure: write x.o.%1$s, o being its source inside.', $name));
     }
 
     /** (FROM users UNION ALL FROM archive) x: without lists x.id is the id of each part. */
@@ -162,6 +214,10 @@ final class NameBuilder
 
         if (count($names) === 2 && $this->builder->changes->conflicting !== null && strtolower($names[0]) === 'excluded') {
             return $this->builder->changes->conflicting->excluded(AbstractType::of($this->property($this->builder->changes->conflicting->into, $names[1], $node)))->expression;
+        }
+
+        if (count($names) === 3) {
+            return $this->property($this->sourceInside($node, $names[0], $names[1], $scope)[0], $names[2], $node);
         }
 
         if (count($names) === 2) {
@@ -204,7 +260,7 @@ final class NameBuilder
      * @param list<Source> $sources
      * @param array<string, CommonColumn> $common
      */
-    public function among(Node|Token $at, string $name, array $sources, array $common): ?Expression
+    public function among(Node|Token $at, string $name, array $sources, array $common, string $source = 'source'): ?Expression
     {
         $one = $common[strtolower($name)] ?? null;
         $rest = $one === null ? $sources : array_values(array_filter($sources, static fn (Source $s): bool => !in_array($s, $one->of, true)));
@@ -213,8 +269,9 @@ final class NameBuilder
 
         return match (true) {
             count($has) + count($may) + ($one === null ? 0 : 1) > 1 => throw $this->tree->error($at, sprintf(
-                $may === [] ? 'Column "%s" is ambiguous here: write source.%1$s.' : 'Column "%s" is ambiguous here, not every table is described: write source.%1$s.',
+                $may === [] ? 'Column "%s" is ambiguous here: write %2$s.%1$s.' : 'Column "%s" is ambiguous here, not every table is described: write %2$s.%1$s.',
                 $name,
+                $source,
             )),
             $one !== null => $one->value,
             $has !== [], $may !== [] => $this->property($has[0] ?? $may[0], $name, $at),

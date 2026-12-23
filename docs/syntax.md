@@ -33,19 +33,34 @@ $q = Sql::select("
 
 ## 3. Что добавлено к SQL
 
+**`SELECT` — только у всего запроса.** Вложенные запросы стоят там, где источники: в `FROM`, `JOIN`, `CORRELATE` и `WITH`, — и списка у них нет: `(FROM orders o WHERE …) x`. Вложенный `SELECT` — ошибка с подсказкой, что написать:
+
+| Вместо | Пишется |
+|---|---|
+| `(… MAX(total) …)` как значение | `CORRELATE orders o ON o.user_id = u.id`, потом `o.max(o.total)` |
+| `id IN (… user_id …)` | `CORRELATE orders o`, потом `u.id IN o.user_id` |
+| `EXISTS (… 1 …)` | `EXISTS (FROM orders o WHERE …)` или `EXISTS o` |
+| `total > ALL (…)`, `= ANY (…)` | `o.every(u.total > o.total)`, `o.some(…)` |
+| массив из запроса | `o.array_agg(o.id ORDER BY o.id)`; нет строк — NULL, а не пустой массив (пустой — `$query->array()`) |
+| список и вычисления внутри | вычисление снаружи: `x.total * 2`, `x.sum(x.total)` |
+| `DISTINCT user_id` внутри | `(FROM orders o GROUP BY o.user_id) x`, потом `x.user_id` |
+| `DISTINCT ON`, окно внутри и условие снаружи | `(FROM orders o) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.id) = 1` |
+| строка значений | `(VALUES (1, 2)) x (a, b)` |
+| среднее по итогам групп | `CORRELATE (FROM (FROM orders GROUP BY user_id) z) x`, потом `x.avg(z.sum(z.total))` |
+
+Со списком остаются части `UNION`, `INTERSECT`, `EXCEPT` и рекурсивного `WITH` (их столбцы сходятся по местам) и главный запрос `INSERT … SELECT`, `CREATE VIEW … AS`, `CREATE TABLE … AS`. Представления и CHECK, прочитанные из базы, разбираются как написаны: их текст пишет она.
+
 | Синтаксис | Значит | Как в объектах |
 |---|---|---|
 | `{$t}.col` | колонка источника; альяс не нужен | `$t->get…('col')` |
 | `FROM {$sub}` / `JOIN {$sub}` | подзапрос-объект как источник | `->from($sub)` |
-| `JOIN (SELECT …)` | подзапрос прямо в строке; на его поля снаружи ссылаются через их собственные таблицы — подъём наверх автоматический | вложенный `SelectQuery` |
+| `JOIN (FROM orders o WHERE …) x` | подзапрос прямо в строке, без списка: что из него нужно, видно снаружи — `x.total`, `x.total * 2`, `x.count()` | вложенный `SelectQuery` |
+| `x.id`, `x.o.id`, `x.o.count()` | колонка подзапроса `x`. Если внутри несколько таблиц и колонка может быть не одной из них, — с именем источника внутри: `(FROM orders o JOIN users u ON …) x`, `x.o.id` | `$orders->id`; в повторном чтении — `$x->of($orders)->id` |
 | `CORRELATE orders o ON o.user_id = u.id` | связанные строки: «заказы каждого `u`»; не фильтрует и не размножает. `o.count()`, `o.sum(o.total)`, `o.some(…)`, `o.every(…)`, `EXISTS o`, `x IN o.col`; `o.total` — значение, если строка одна (иначе ошибка базы). Без `ON` — все заказы у каждого `u`: `WHERE` отбирает уже `u`, а не заказы | `$o = $q->correlate($orders, …)`, `$o->count()`, `$o->exists()`, `$o->some(…)` |
 | `CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)` | одна строка по порядку: последний заказ каждого; связь — внутри | `$q->correlate((new SelectQuery(limit: 1))->from(…)->where(…)->orderBy(…))` |
-| `(FROM orders o WHERE …)` | подзапрос без списка: что из него нужно, видно снаружи. Список нужен там, где он что-то значит: `IN (SELECT id …)`, части `UNION`, `DISTINCT` | `(new SelectQuery())->from(…)` |
-| `(SELECT MAX(o.total) FROM orders o WHERE …)` | подзапрос как значение: один столбец, одна строка; нет строк — NULL, больше одной — ошибка базы. Там же, где любое значение: `SELECT`, `WHERE`, `SET`, `VALUES`. Для «заказов каждого» короче `CORRELATE` | `$query->value()` |
-| `x.t`, где `x` — подзапрос `(SELECT COALESCE(o.total, 0) AS t …) x` | сам столбец подзапроса, а не повторное вычисление: `LEFT JOIN` без пары даёт NULL | `$x->column('t')` |
-| `EXISTS (FROM …)`; `EXISTS (SELECT 1 …)`, `EXISTS (SELECT * …)` | список в `EXISTS` ничего не значит и не читается | `->exists()` |
+| `EXISTS (FROM orders o WHERE …)`, `EXISTS o`, `EXISTS {$sub}` | есть ли строки | `->exists()` |
 | `x IN o.col`, `x NOT IN o.col` | есть ли такое значение среди связанных строк; NULL — просто не совпадение, ловушки `NOT IN` нет | `$o->some($orders->col->equals($x))` |
-| `(a, b) IN ((1, 10), (2, 5))`, `(a, b) IN (SELECT x, y …)`, `NOT IN` | несколько значений сравниваются как одно; столбцы `IN (SELECT …)` именовать не нужно | `Sql::row($a, $b)->in([1, 10], [2, 5])`, `->in($query)` |
+| `(a, b) IN ((1, 10), (2, 5))`, `NOT IN` | несколько значений сравниваются как одно. Среди строк таблицы — `EXISTS (FROM orders o WHERE (o.x, o.y) = (a, b))` | `Sql::row($a, $b)->in([1, 10], [2, 5])`, `->in($query)` |
 | `(a, b) = (x, y)`, `<>`, `<`, `<=`, `>`, `>=` | решает первая отличающаяся пара: «следующая страница» — `(o.total, o.id) > (:total, :id)`. В MySQL раскладывается, чтобы работал индекс | `Sql::row($a, $b)->greater([$total, $id])` |
 | `INSERT / UPDATE / DELETE … RETURNING id, total * 2 AS twice` | строки, которые изменились (docs/returning.md) | `->returning(['id' => $t->id])` |
 | `SELECT *`, `u.*`, `{$u}.*`, `RETURNING *` | все колонки описанной таблицы, представления, подзапроса. `*` — источники `FROM` и `JOIN`, без `CORRELATE`. Таблица не описана или два одинаковых имени — ошибка | `$q->select($users->all())` |
@@ -53,7 +68,7 @@ $q = Sql::select("
 | `a IS [NOT] DISTINCT FROM b`, и `(a, b)` тоже | сравнение, где NULL — значение: NULL равен NULL. `<=>` — ошибка с подсказкой | `->same($b)`, `->same($b)->not()` |
 | `x LIKE 'a!%' ESCAPE '!'` | символ перед `%` или `_`, чтобы искать их самих; без `ESCAPE` это обратная черта | `->like('a!%', '!')` |
 | `VALUES (1, DEFAULT)`, `SET x = DEFAULT` | значение колонки по умолчанию | `Sql::default()` |
-| `SELECT … UNION [ALL] SELECT … ORDER BY x LIMIT n` | и сам по себе, и везде, где запрос; порядок и предел — всего результата, одной части — в скобках (docs/queries.md, §2) | `(new SelectQuery(limit: n))->from($union)->select($union->all())->orderBy(…)` |
+| `SELECT … UNION [ALL] SELECT … ORDER BY x LIMIT n` | и сам по себе, и в `FROM`, `JOIN`, `WITH`; порядок и предел — всего результата, одной части — в скобках (docs/queries.md, §2) | `(new SelectQuery(limit: n))->from($union)->select($union->all())->orderBy(…)` |
 | `SELECT DISTINCT ON (user_id) … ORDER BY user_id, total DESC` | первая строка каждого `user_id`, целиком: в скобках — на что одна строка, в `ORDER BY` дальше — какая из них первая (docs/queries.md, §9) | `$q->distinctOn($o->user_id)` |
 | `ORDER BY total DESC FETCH FIRST 3 ROWS WITH TIES` | первые три и все, кто равен третьей по `ORDER BY` (docs/queries.md, §10) | `new SelectQuery(limit: 3, ties: true)` |
 | `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new SelectQuery(limit: n, offset: m)` |
@@ -63,8 +78,8 @@ $q = Sql::select("
 | `GROUP BY a, ROLLUP (b)`, `ROLLUP ((a, b), c)` | итоги внутри каждого `a`; список — один шаг (docs/functions.md) | `$q->groupBy($a)->groupByRollup($b)` |
 | `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total)`, `PERCENTILE_DISC(…)` | медиана и процентили (docs/functions.md); строк источника — `o.median(o.total)`, `o.percentile_cont(o.total, 0.9)` | `$q->median($o->total)`, `$q->percentileCont($o->total, 0.9)` |
 | `JSON_ARRAYAGG(JSON_OBJECT('id' VALUE o.id) ORDER BY o.id)`, `JSON_ARRAY(…)`, `JSON_OBJECTAGG(k VALUE x)` | JSON из значений и строк (docs/functions.md, JSON); строк источника — `o.json_arrayagg(…)` | `Sql::jsonObject()`, `$q->jsonArrayAgg()` |
+| `o.count(DISTINCT o.city)`, `o.sum(o.total) FILTER (WHERE …)`, `o.array_agg(o.id ORDER BY o.id)`, `o.listagg(o.name, ', ') WITHIN GROUP (ORDER BY o.id)` | то же, что у `COUNT`, `SUM`, `ARRAY_AGG`, `LISTAGG`, но по строкам источника `o` | `$o->count($x, distinct: true)`, `$o->arrayAgg($x, [$id])`, `$o->stringAgg(…)` |
 | `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |
-| `EXISTS {$sub}` / `EXISTS (SELECT …)` | как в SQL | `$sub->exists()` |
 | альясы `AS x` у источников | разрешены, но не нужны | — |
 | `users u`, `u.name` | обычные имена таблиц и альясы, как в SQL; альяс, объявленный во вложенном подзапросе, виден и снаружи (значение поднимется само); одно имя в двух подзапросах — ошибка | `new Table('users')` |
 | `FROM shop.users u`, `UPDATE shop.users …` | таблица в схеме (в MySQL — в базе); без псевдонима в запросе она `users`. Имя из `WITH` пишется без схемы | `new Table('users', 'shop')` |
@@ -88,7 +103,7 @@ $q = Sql::select("
 | `x BETWEEN SYMMETRIC b AND a` | границы в любом порядке | `between(a, b)` или `between(b, a)` |
 | `(a, b) OVERLAPS (c, d)` | два периода пересекаются; вместо конца можно `INTERVAL`; конец в период не входит | `Sql::overlaps(a, b, c, d)` |
 | `GENERATE_SERIES(1, 10) AS g (i)`, `GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d (day)` | ряд чисел или дат (docs/queries.md, §12) | `Series::numbers(1, 10)`, `Series::dates($a, $b, $step)` |
-| `(SELECT …) x (a, b)` | имена колонок подзапроса по местам, вычисленным — тоже | — |
+| `(SELECT id, name FROM users UNION SELECT …) x (a, b)`, `WITH x (a, b) AS (…)` | имена колонок объединения по местам, вычисленным — тоже | — |
 | `u LEFT JOIN (orders o JOIN items i ON …) ON …` | сначала соединить то, что в скобках; `o` и `i` видны снаружи | подзапрос без списка |
 | `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `new InsertQuery($t)` |
 | `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $update->correlate($orders, …)`, `->set(['a' => $o->sum($orders->total)])` |
@@ -150,8 +165,8 @@ JOIN refunds r USING (id)       -- слева общий id: он один
 ### C8 — два агрегата без размножения
 
 ```php
-$ordersQ   = Sql::select("SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
-$paymentsQ = Sql::select("SELECT FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
+$ordersQ   = Sql::select("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+$paymentsQ = Sql::select("FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
 
 $q = Sql::select("
     SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
@@ -163,7 +178,7 @@ $q = Sql::select("
 
 Даёт тот же SQL, что C8 в `tests/Placement/CasesTest.php`: `LEFT JOIN (… GROUP BY …)` и `COALESCE(…, 0)`, 3 и 2, а не 6 и 6.
 
-Пустой `SELECT FROM …` у подзапроса — допустимо: что из него выбрать, библиотека решит сама по тому, что используется снаружи.
+`FROM …` без `SELECT` — запрос без списка: что из него выбрать, библиотека решит сама по тому, что используется снаружи.
 
 ### C5 — соседняя ветка
 
@@ -171,8 +186,8 @@ $q = Sql::select("
 $q = Sql::select("
     SELECT {$users}.name, {$oi}.product_id AS product
     FROM {$users}
-    JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
-    JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC FETCH FIRST 1 ROWS ONLY)
+    JOIN (FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
+    JOIN (FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC FETCH FIRST 1 ROWS ONLY)
 ");
 ```
 

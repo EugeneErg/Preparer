@@ -57,6 +57,7 @@ final class ArrayBuilder
     /** ARRAY(SELECT x … ORDER BY …): its rows' values in its order; an empty array when there are none. */
     public function arrayQuery(Node $node, Scope $scope): Expression
     {
+        $this->tree->onlyInFrom($node, 'CORRELATE orders o ON …, then o.array_agg(o.total ORDER BY o.id): NULL, not an empty array, when there are no rows.');
         $query = $this->builder->queries->query($this->tree->nodes($node)[0], $scope);
 
         if (!$query instanceof SelectQuery || count($query->getSelect()) !== 1) {

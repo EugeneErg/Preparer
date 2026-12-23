@@ -91,7 +91,7 @@ MySQL, разбирая текст, делает дробное число doubl
 | Стандарт | Объекты | Правило |
 |---|---|---|
 | `ARRAY[a, b]` | `Sql::array($a, $b)`, PHP `[…]` | |
-| `ARRAY(SELECT x … ORDER BY y)` | `$query->array()` | порядок — по ORDER BY подзапроса; нет строк — пустой массив |
+| — | `$query->array()` | порядок — по ORDER BY подзапроса; нет строк — пустой массив. В строках — `o.array_agg(o.x)`: нет строк — NULL |
 | `a[i]` | `->at($i)` | с 1; `i < 1` или `i > CARDINALITY` — **ошибка** (стандарт, 2202E); `a` или `i` NULL — NULL |
 | `CARDINALITY(a)` | `->count()` | NULL у NULL |
 | `ARRAY_MAX_CARDINALITY(a)` | `->maxCount()` | n из типа; без предела — NULL |

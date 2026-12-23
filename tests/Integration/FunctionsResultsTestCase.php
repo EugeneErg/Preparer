@@ -306,8 +306,8 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['id' => 3.0, 'below_b' => false, 'below_a_n' => false, 'none' => true, 'any_a' => false, 'same_n' => true],
         ], $this->rows($q));
 
-        $rows = $this->rows(Sql::select("SELECT id FROM f_rows WHERE (SELECT FROM f_rows AS x WHERE x.g = 'b').every(id < x.id)
-            AND (SELECT FROM f_rows AS y WHERE y.s ILIKE '%C%').some(id = y.id) ORDER BY id"));
+        $rows = $this->rows(Sql::select("SELECT id FROM f_rows WHERE (FROM f_rows AS x WHERE x.g = 'b').every(id < x.id)
+            AND (FROM f_rows AS y WHERE y.s ILIKE '%C%').some(id = y.id) ORDER BY id"));
         self::assertSame([['id' => 2.0]], $rows);
     }
 

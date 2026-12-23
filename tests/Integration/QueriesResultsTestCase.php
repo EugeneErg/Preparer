@@ -127,9 +127,9 @@ abstract class QueriesResultsTestCase extends TestCase
             // FETCH FIRST 1 ROWS WITH TIES is not one row: counted, joined, read twice
             self::assertSame(
                 [['team' => 'a', 'n' => 1], ['team' => 'b', 'n' => 1]],
-                $db->fetchAll(Sql::select("SELECT t.team, x.count() n FROM (SELECT DISTINCT team FROM {$s}) t CORRELATE (FROM {$s->copy()} x WHERE x.team = t.team ORDER BY x.salary DESC FETCH FIRST 1 ROWS WITH TIES) x ORDER BY t.team")),
+                $db->fetchAll(Sql::select("SELECT t.team, x.count() n FROM (FROM {$s} GROUP BY team) t CORRELATE (FROM {$s->copy()} x WHERE x.team = t.team ORDER BY x.salary DESC FETCH FIRST 1 ROWS WITH TIES) x ORDER BY t.team")),
             );
-            self::assertSame(['Dev', 'Ops'], $names(Sql::select("SELECT a.name FROM (SELECT DISTINCT salary FROM {$s} WHERE salary = 30) t JOIN (FROM {$s->copy()} a WHERE a.salary = t.salary ORDER BY a.salary FETCH FIRST 1 ROWS WITH TIES) a")));
+            self::assertSame(['Dev', 'Ops'], $names(Sql::select("SELECT a.name FROM (FROM {$s} WHERE salary = 30 GROUP BY salary) t JOIN (FROM {$s->copy()} a WHERE a.salary = t.salary ORDER BY a.salary FETCH FIRST 1 ROWS WITH TIES) a")));
         }
     }
 
@@ -145,7 +145,7 @@ abstract class QueriesResultsTestCase extends TestCase
         );
         self::assertSame(
             [['name' => 'Boss'], ['name' => 'QA']],
-            $all(Sql::select("SELECT s.name FROM {$staff} s WHERE s.name IN (SELECT n FROM (VALUES ('QA'), ('Boss')) v (n)) ORDER BY s.name")),
+            $all(Sql::select("SELECT s.name FROM {$staff} s CORRELATE (VALUES ('QA'), ('Boss')) v (n) WHERE s.name IN v.n ORDER BY s.name")),
         );
         // NULL first says nothing: 9 before 10, not '10' before '9'
         self::assertSame([['b' => 10], ['b' => 11], ['b' => null]], $all(Sql::select('SELECT a + 1 b FROM (VALUES (NULL), (10), (9)) v (a) ORDER BY a')));

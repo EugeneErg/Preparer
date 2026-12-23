@@ -977,12 +977,33 @@ final class SqlGrammar
                 Peg::seq(Peg::ref('interval'), self::ws(Peg::token('bound', Peg::pattern('(?:preceding|following)\b', 'i')))),
             )),
             'member' => Peg::choice(
-                Peg::node('method', self::sym('.'), Peg::ref('member name'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
+                Peg::ref('method'),
                 Peg::node('property', self::sym('.'), Peg::ref('member name')),
             ),
             // o.count(), o.sum(o.total), o.some(…): of the rows of a correlated source
-            'rowsCall' => Peg::node('rowsCall', Peg::ref('name'), Peg::node('method', self::sym('.'), Peg::ref('member name'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')'))),
-            'column' => Peg::node('column', Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'))),
+            // o.count(); x.o.count(): of the rows attached to o inside x
+            'rowsCall' => Peg::choice(
+                Peg::node('rowsCall', Peg::ref('name'), self::sym('.'), Peg::ref('member name'), Peg::ref('method')),
+                Peg::node('rowsCall', Peg::ref('name'), Peg::ref('method')),
+            ),
+            // o.count(DISTINCT o.x), o.array_agg(o.x ORDER BY o.id), o.listagg(o.x, ', ') WITHIN GROUP (ORDER BY o.id), … FILTER (WHERE …)
+            'method' => Peg::node(
+                'method',
+                self::sym('.'),
+                Peg::ref('member name'),
+                self::sym('('),
+                Peg::optional(
+                    Peg::optional(Peg::token('distinct', self::kw('distinct'))),
+                    Peg::ref('expr'),
+                    Peg::many(self::sym(','), Peg::ref('expr')),
+                    Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
+                ),
+                self::sym(')'),
+                Peg::optional(Peg::node('withinGroup', self::kw('within'), self::kw('group'), self::sym('('), Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem'))), self::sym(')'))),
+                Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
+            ),
+            // id, o.id; x.o.id: of o inside the query x
+            'column' => Peg::node('column', Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'), Peg::optional(self::sym('.'), Peg::ref('member name')))),
             // after a dot any word is a name: {$t}.order, {$q}.count()
             'member name' => self::ws(Peg::token('name', Peg::pattern('[A-Za-z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`'))),
             'object' => self::ws(Peg::token('object', Peg::expected('an object', Peg::pattern(Registry::PATTERN)))),

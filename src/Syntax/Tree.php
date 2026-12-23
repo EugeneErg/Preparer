@@ -46,6 +46,52 @@ final class Tree
         }
     }
 
+    /**
+     * A query in the place of a value, or in EXISTS with a list: queries stand in FROM and JOIN only, and
+     * SELECT is of the whole (docs/syntax.md, §3). What a database wrote is read as it is.
+     */
+    public function onlyInFrom(Node $at, string $write): void
+    {
+        if (!$this->native) {
+            throw $this->error($at, 'A query stands in FROM and JOIN only. Write ' . $write);
+        }
+    }
+
+    /** A query of FROM, JOIN, WITH: its list only where columns are put side by side — the parts of a set operation. */
+    public function withoutList(Node $query): void
+    {
+        if ($this->native || ($select = $this->alone($query)) === null || $select->get('selectWord') === null) {
+            return;
+        }
+
+        throw $this->error($select, 'A query inside another needs no SELECT: ' . match (true) {
+            $select->get('distinctOn') !== null => 'number its rows outside, FROM (FROM orders o) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.id) = 1.',
+            $select->get('distinct') !== null => 'its different values are (FROM orders o GROUP BY o.user_id) x, then x.user_id.',
+            $this->first($select, 'source', false) === null => 'a row of values is (VALUES (1, 2)) x (a, b).',
+            default => 'write (FROM orders o WHERE …) x, and what is taken of it outside: x.total, x.total * 2, x.count().',
+        });
+    }
+
+    /** The one SELECT or FROM a query is, in whatever brackets; null for a set operation. */
+    private function alone(Node $query): ?Node
+    {
+        if ($this->all($query, 'union') !== []) {
+            return null;
+        }
+
+        foreach ($this->nodes($query) as $part) {
+            if ($part->name === 'select') {
+                return $part;
+            }
+
+            if ($part->name === 'part') {
+                return $this->alone($this->first($part, 'query'));
+            }
+        }
+
+        return null;
+    }
+
     /** 'i' ignores case, 'c' (or nothing) does not — the same in both databases. */
     public function caseFlag(Node $node, ?Expression $flags): string
     {

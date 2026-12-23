@@ -248,6 +248,7 @@ final class QueryBuilder
         $all = $source instanceof Union ? $source->all() : $source->getSelect();
         $query->select($all);
         $scope = new Scope($query, $outer);
+        $this->builder->names->written($query, $scope);
         $scope->add($source, null);
 
         foreach ($all as $name => $value) {
@@ -329,6 +330,7 @@ final class QueryBuilder
         $this->paging($node);
         $query = $this->empty($node, $unordered);
         $scope = new Scope($query, $outer);
+        $this->builder->names->written($query, $scope);
         $exists = $node === $this->existsSelect;
 
         $this->builder->sources->sources($node, $scope, static fn (Source $s, ?BooleanType $on, JoinType $t) => $query->from($s, $on, $t));

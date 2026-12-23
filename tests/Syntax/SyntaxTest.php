@@ -61,7 +61,7 @@ final class SyntaxTest extends TestCase
         $string = Sql::select("
             SELECT {$u}.name, {$o}.total
             FROM {$u}
-            JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id)
+            JOIN (FROM {$o} WHERE {$o}.user_id = {$u}.id)
         ");
         $this->assertSql(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "total" FROM "users" AS "t1"
@@ -77,7 +77,7 @@ final class SyntaxTest extends TestCase
             Sql::select("
                 SELECT {$u}.name, {$o}.id AS last
                 FROM {$u}
-                JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC FETCH FIRST 1 ROWS ONLY)
+                JOIN (FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC FETCH FIRST 1 ROWS ONLY)
             "),
         );
     }
@@ -89,8 +89,8 @@ final class SyntaxTest extends TestCase
         $string = Sql::select("
             SELECT {$u}.name, {$oi}.product_id AS product
             FROM {$u}
-            JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$o}.id)
-            JOIN (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC FETCH FIRST 1 ROWS ONLY)
+            JOIN (FROM {$oi} WHERE {$oi}.order_id = {$o}.id)
+            JOIN (FROM {$o} WHERE {$o}.user_id = {$u}.id ORDER BY {$o}.created_at DESC FETCH FIRST 1 ROWS ONLY)
         ");
 
         $this->assertSql(
@@ -197,7 +197,7 @@ final class SyntaxTest extends TestCase
         $this->assertSql(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "total" FROM "users" AS "t1"
              INNER JOIN (SELECT "t3"."total" AS "c1", "t3"."user_id" AS "c2" FROM "orders" AS "t3") AS "t2" ON "t2"."c2" = "t1"."id"',
-            Sql::select('SELECT u.name, o.total FROM users u JOIN (SELECT FROM orders o WHERE o.user_id = u.id) x'),
+            Sql::select('SELECT u.name, o.total FROM users u JOIN (FROM orders o WHERE o.user_id = u.id) x'),
         );
 
         $this->assertSql(
@@ -318,7 +318,7 @@ final class SyntaxTest extends TestCase
         [$u, $o] = [$this->users, $this->orders];
         $this->assertSql(
             'SELECT "t1"."name" AS "name" FROM "users" AS "t1" WHERE EXISTS (SELECT 1 FROM "orders" AS "t3" WHERE "t3"."user_id" = "t1"."id")',
-            Sql::select("SELECT {$u}.name FROM {$u} WHERE EXISTS (SELECT FROM {$o} WHERE {$o}.user_id = {$u}.id)"),
+            Sql::select("SELECT {$u}.name FROM {$u} WHERE EXISTS (FROM {$o} WHERE {$o}.user_id = {$u}.id)"),
         );
     }
 
@@ -331,7 +331,7 @@ final class SyntaxTest extends TestCase
         $this->assertSql(
             'INSERT INTO "dml_archive" ("id", "total") SELECT "t1"."c1" AS "id", "t1"."c2" AS "total"
              FROM (SELECT "t2"."id" AS "c1", "t2"."total" AS "c2" FROM "dml_orders" AS "t2" WHERE "t2"."status" = $1) AS "t1"',
-            Sql::insert("INSERT INTO {$archive} (id, total) SELECT {$o}.id, {$o}.total FROM (SELECT FROM {$o} WHERE {$o}.status = 'paid')"),
+            Sql::insert("INSERT INTO {$archive} (id, total) SELECT {$o}.id, {$o}.total FROM (FROM {$o} WHERE {$o}.status = 'paid')"),
             ['paid'],
         );
         $this->assertSql(
@@ -430,7 +430,7 @@ final class SyntaxTest extends TestCase
         $this->assertSql('INSERT INTO "shop"."users" ("id") VALUES ($1)', Sql::insert('INSERT INTO shop.users (id) VALUES (1)'), [1]);
         $this->assertSql('DELETE FROM "shop"."users" AS "t1" WHERE "t1"."id" = $1', Sql::delete('DELETE FROM shop.users WHERE id = 1'), [1]);
         // a name of WITH is without a schema
-        self::assertStringContainsString('"shop"."t"', (new PostgresCompiler())->compile(Sql::select('WITH t AS (SELECT 1 a) SELECT x.a, t.a b FROM shop.t x CROSS JOIN t'))->sql);
+        self::assertStringContainsString('"shop"."t"', (new PostgresCompiler())->compile(Sql::select('WITH t AS (FROM b) SELECT x.a, t.a b FROM shop.t x CROSS JOIN t'))->sql);
         $this->assertSql(
             'SELECT "t1"."id" AS "id" FROM "orders" AS "t1" WHERE "t1"."day" = CAST($1 AS date) AND "t1"."at" > CAST($2 AS timestamp) AND "t1"."at" < CAST($3 AS timestamptz)',
             Sql::select("SELECT id FROM orders WHERE day = DATE '2026-01-02' AND at > TIMESTAMP '2026-01-02 10:00:00' AND at < TIMESTAMP '2026-01-03 10:00:00+02:00'"),
@@ -461,7 +461,7 @@ final class SyntaxTest extends TestCase
         self::assertSame('INSERT INTO `logs` () VALUES ()', (new \EugeneErg\Preparer\Compiler\MySqlCompiler())->compile(Sql::insert('INSERT INTO logs DEFAULT VALUES'))->sql);
         $this->assertSql('SELECT "t1"."id" AS "id" FROM "orders" AS "t1" WHERE NOT ("t1"."paid" IS TRUE)', Sql::select('SELECT id FROM orders WHERE paid IS NOT TRUE'));
         $this->assertSyntaxError('no names before it', 'INSERT INTO logs (id) DEFAULT VALUES');
-        $this->assertSyntaxError('2 column names for 1 columns', 'SELECT x.a FROM (SELECT id FROM users) x (a, b)');
+        $this->assertSyntaxError('2 column names for 1 columns', 'SELECT x.a FROM (SELECT id FROM users UNION SELECT id FROM orders) x (a, b)');
         $this->assertSyntaxError('OVERLAPS is of periods of time', 'SELECT (1, 2) OVERLAPS (3, 4) r');
     }
 
@@ -623,9 +623,9 @@ final class SyntaxTest extends TestCase
             $this->assertSyntaxError('JOIN without a condition', "SELECT u.name FROM users u {$join} orders o");
         }
 
-        $this->assertSyntaxError('JOIN without a condition', 'SELECT u.name, x.t FROM users u JOIN (SELECT MAX(o.total) t FROM orders o) x');
+        $this->assertSyntaxError('JOIN without a condition', 'SELECT u.name, x.total FROM users u JOIN (FROM orders o LIMIT 1) x');
         // tied to the query around, not to the table beside it
-        $this->assertSyntaxError('JOIN without a condition', 'SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM orders o JOIN (SELECT z.id FROM orders z WHERE z.user_id = u.id) y)');
+        $this->assertSyntaxError('JOIN without a condition', 'SELECT u.name FROM users u WHERE EXISTS (FROM orders o JOIN (FROM orders z WHERE z.user_id = u.id) y)');
         $this->assertSyntaxError('with a condition write JOIN … ON', 'SELECT u.name FROM users u CROSS JOIN orders o ON o.user_id = u.id');
 
         $cross = 'SELECT "t1"."name" AS "name" FROM "users" AS "t1" CROSS JOIN "orders" AS "t2"';

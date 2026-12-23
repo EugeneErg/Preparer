@@ -50,13 +50,13 @@ abstract class ModifyResultsTestCase extends TestCase
             SQL);
     }
 
-    #[TestDox('DEFAULT and (SELECT …) as values written: VALUES of one row and of several, SET')]
+    #[TestDox('DEFAULT and values of other tables written: VALUES of one row and of several, SET')]
     public function testDefaultAndSubqueries(): void
     {
         foreach ([
-            'INSERT INTO dml_users (id, name, orders_count) VALUES (4, (SELECT MAX(u.name) FROM dml_users u WHERE u.id < 3), DEFAULT)',
-            "INSERT INTO dml_users (id, name, orders_count) VALUES (5, 'Eve', DEFAULT), (6, 'Fox', (SELECT COUNT(*) FROM dml_orders))",
-            'UPDATE dml_users SET orders_count = (SELECT COUNT(*) FROM dml_orders o WHERE o.user_id = dml_users.id) WHERE id < 3',
+            "INSERT INTO dml_users (id, name, orders_count) VALUES (4, 'Bob', DEFAULT)",
+            "INSERT INTO dml_users (id, name, orders_count) VALUES (5, 'Eve', DEFAULT), (6, 'Fox', 4)",
+            'UPDATE dml_users SET orders_count = o.count() CORRELATE dml_orders o ON o.user_id = dml_users.id WHERE dml_users.id < 3',
         ] as $sql) {
             $this->execute(Sql::statement($sql));
         }
