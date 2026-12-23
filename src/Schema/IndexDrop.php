@@ -11,4 +11,10 @@ final readonly class IndexDrop
     public function __construct(public bool $exact = false)
     {
     }
+
+    /** The key is its name in the database. */
+    public function exact(): self
+    {
+        return new self(true);
+    }
 }

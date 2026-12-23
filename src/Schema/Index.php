@@ -17,10 +17,11 @@ use InvalidArgumentException;
  * as one schema of PostgreSQL has no two indexes of one name (docs/ddl.md):
  *
  *     new Table('users', columns: […], indexes: [
- *         'phone' => Index::on('phone', 'created'),                   // users_phone_idx
- *         'email' => Index::unique(fn (Table $t) => $t->email->lower()),
- *         'ix_old' => Index::exact()->on('bio'),                      // ix_old
+ *         'phone' => Index::on('phone', 'created'),                             // users_phone_idx
+ *         'email' => Index::on(fn (Table $t) => $t->email->lower())->unique(),
  *         'last' => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
+ *         'bio' => Index::on('bio')->fulltext(),
+ *         'ix_old' => Index::on('fax')->exact(),                                // ix_old
  *     ])
  *
  * In AlterTable besides: ->change() — another under the same name, Index::rename('…'), Index::drop().
@@ -28,37 +29,45 @@ use InvalidArgumentException;
  */
 final readonly class Index
 {
-    /** @param Closure(string, Table): CreateIndex $make */
-    private function __construct(private Closure $make, public bool $exact = false)
-    {
+    /**
+     * @param list<string|Closure> $parts
+     * @param (Closure(Table): BooleanType)|null $where
+     * @param (Closure(string, Table): CreateIndex)|null $made by the string syntax
+     */
+    private function __construct(
+        private array $parts,
+        private bool $unique = false,
+        private bool|string $fulltext = false,
+        private bool $spatial = false,
+        private ?Closure $where = null,
+        private ?Closure $made = null,
+        /** The key is the name in the database. */
+        public bool $exact = false,
+    ) {
     }
 
     /** Of columns, by their names, or of expressions: fn (Table $t) => $t->email->lower(). */
-    public static function on(string|Closure ...$parts): self
+    public static function on(string|Closure $part, string|Closure ...$more): self
     {
-        return new self(static fn (string $name, Table $table): CreateIndex => new CreateIndex($name, $table, self::parts($parts, $table)));
+        return new self([$part, ...array_values($more)]);
     }
 
     /** No two rows of the same values. */
-    public static function unique(string|Closure ...$parts): self
+    public function unique(): self
     {
-        return new self(static fn (string $name, Table $table): CreateIndex => new CreateIndex($name, $table, self::parts($parts, $table), unique: true));
+        return $this->with(unique: true);
     }
 
-    /**
-     * For search in the texts of these columns as in one (docs/search.md); of a language: PostgreSQL's.
-     *
-     * @param string|list<string> $columns
-     */
-    public static function fulltext(string|array $columns, string $language = 'simple'): self
+    /** For search in the texts of its columns as in one (docs/search.md); of a language: PostgreSQL's. */
+    public function fulltext(string $language = 'simple'): self
     {
-        return new self(static fn (string $name, Table $table): CreateIndex => new CreateIndex($name, $table, self::parts((array) $columns, $table), fulltext: $language === 'simple' ?: $language));
+        return $this->with(fulltext: $language === 'simple' ?: $language);
     }
 
-    /** For figures (docs/geometry.md). */
-    public static function spatial(string $column): self
+    /** For figures, of one column (docs/geometry.md). */
+    public function spatial(): self
     {
-        return new self(static fn (string $name, Table $table): CreateIndex => new CreateIndex($name, $table, self::parts([$column], $table), spatial: true));
+        return $this->with(spatial: true);
     }
 
     /**
@@ -68,13 +77,13 @@ final readonly class Index
      */
     public function where(Closure $condition): self
     {
-        $make = $this->make;
+        return $this->with(where: $condition);
+    }
 
-        return new self(static function (string $name, Table $table) use ($make, $condition): CreateIndex {
-            $index = $make($name, $table);
-
-            return new CreateIndex($index->name, $index->table, $index->parts, $index->unique, $index->ifNotExists, $condition($table), $index->fulltext, $index->spatial);
-        }, $this->exact);
+    /** The key is its name in the database, letter for letter: for an index named otherwise than ours. */
+    public function exact(): self
+    {
+        return $this->with(exact: true);
     }
 
     /** In AlterTable: the index of that name is dropped, this one made. */
@@ -83,66 +92,74 @@ final readonly class Index
         return new IndexChange($this, exact: $this->exact);
     }
 
-    public static function rename(string $name): IndexChange
+    /**
+     * In AlterTable: the index gets that key, 'tel' => Index::rename('phone') makes users_tel_idx users_phone_idx.
+     *
+     * @param bool $exact $name is the new name in the database as it is; of the old one it is ->exact()
+     */
+    public static function rename(string $name, bool $exact = false): IndexChange
     {
-        return new IndexChange(newName: $name);
+        return new IndexChange(newName: $name, exactNew: $exact);
     }
 
+    /** In AlterTable: the index goes. */
     public static function drop(): IndexDrop
     {
         return new IndexDrop();
     }
 
-    /** The key is the name in the database: for an index named otherwise than ours. */
-    public static function exact(): ExactIndex
-    {
-        return new ExactIndex();
-    }
-
-    /** @internal */
-    public function exactly(): self
-    {
-        return new self($this->make, true);
-    }
-
-    /**
-     * @internal the name in the database
-     */
+    /** @internal the name in the database */
     public static function nameOf(string $table, string $key, bool $exact): string
     {
         $name = $exact ? $key : $table . '_' . $key . '_idx';
 
         // PostgreSQL would cut it and say nothing, and two that are cut may be one
-        return strlen($name) <= 63 ? $name : throw new InvalidArgumentException(sprintf('The name of the index "%s" is longer than 63 bytes: give it a shorter key, or a name of its own, Index::exact().', $name));
+        return strlen($name) <= 63 ? $name : throw new InvalidArgumentException(sprintf('The name of the index "%s" is longer than 63 bytes: give it a shorter key, or a name of its own, ->exact().', $name));
     }
 
     /**
-     * @internal the string syntax has its own
+     * @internal the string syntax has its own; there a name is as written
      * @param Closure(string, Table): CreateIndex $make
      */
     public static function made(Closure $make): self
     {
-        return new self($make, true); // SQL: a name is as written
+        return new self([], made: $make, exact: true);
     }
 
     /** @internal */
     public function of(string $name, Table $table): CreateIndex
     {
-        return ($this->make)($name, $table);
-    }
+        if ($this->made !== null) {
+            return ($this->made)($name, $table);
+        }
 
-    /**
-     * @param array<string|Closure> $parts
-     * @return non-empty-list<AbstractType|Order>
-     */
-    private static function parts(array $parts, Table $table): array
-    {
-        $values = array_map(static function (string|Closure $part) use ($table): AbstractType|Order {
+        $parts = array_map(static function (string|Closure $part) use ($table): AbstractType|Order {
             $value = is_string($part) ? $table->__get($part) : $part($table);
 
             return $value instanceof AbstractType || $value instanceof Order ? $value : throw new InvalidArgumentException('A part of an index is a column or a value of columns: fn (Table $t) => $t->email->lower().');
-        }, array_values($parts));
+        }, $this->parts);
 
-        return $values !== [] ? $values : throw new InvalidArgumentException('An index is of something: Index::on(\'email\').');
+        return new CreateIndex(
+            $name,
+            $table,
+            $parts !== [] ? $parts : throw new InvalidArgumentException('An index is of something: Index::on(\'email\').'),
+            $this->unique,
+            where: $this->where === null ? null : ($this->where)($table),
+            fulltext: $this->fulltext,
+            spatial: $this->spatial,
+        );
+    }
+
+    private function with(?bool $unique = null, bool|string|null $fulltext = null, ?bool $spatial = null, ?Closure $where = null, ?bool $exact = null): self
+    {
+        return new self(
+            $this->parts,
+            $unique ?? $this->unique,
+            $fulltext ?? $this->fulltext,
+            $spatial ?? $this->spatial,
+            $where ?? $this->where,
+            $this->made,
+            $exact ?? $this->exact,
+        );
     }
 }

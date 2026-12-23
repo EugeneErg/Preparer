@@ -257,11 +257,11 @@ new AlterTable($users, [
 ```php
 $users = new Table('users', columns: […], indexes: [
     'phone'  => Index::on('phone', 'created'),                          // users_phone_idx
-    'email'  => Index::unique(fn (Table $t) => $t->email->lower()),     // по выражению — функцией
+    'email'  => Index::on(fn (Table $t) => $t->email->lower())->unique(), // по выражению — функцией
     'last'   => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
-    'bio'    => Index::fulltext('bio'),                                 // docs/search.md; spatial('at') — docs/geometry.md
+    'bio'    => Index::on('bio')->fulltext(),                           // docs/search.md; ->spatial() — docs/geometry.md
     'live'   => Index::on('email')->where(fn (Table $t) => $t->active), // PostgreSQL
-    'ix_old' => Index::exact()->on('fax'),                              // имя как есть: ix_old
+    'ix_old' => Index::on('fax')->exact(),                              // имя как есть: ix_old
 ]);
 
 new AlterTable($users, [], indexes: [
@@ -269,14 +269,15 @@ new AlterTable($users, [], indexes: [
     'phone'  => Index::on('age')->change(),     // другой под тем же именем
     'email'  => Index::rename('mail'),          // users_mail_idx
     'last'   => Index::drop(),
-    'ix_old' => Index::exact()->rename('fax'),  // из своего имени в наше: users_fax_idx
+    'ix_old' => Index::rename('fax')->exact(),  // из своего имени в наше: users_fax_idx
 ]);
 ```
 
 **Почему имя дописывается.** В PostgreSQL имя индекса одно на всю схему, вместе с таблицами: `phone` на `users` и на `orders` сразу быть не
 может, а в MySQL может. С таблицей в имени это работает везде одинаково.
 
-- `Index::exact()` — ключ и есть имя в базе: для индексов, которые уже есть и названы иначе.
+- `->exact()` — ключ и есть имя в базе: для индексов, которые уже есть и названы иначе. Подходит всем: `Index::on(…)`, `Index::rename(…)`,
+  `Index::drop()`. Новое имя как есть — `Index::rename('fax', exact: true)`.
 - `RenameTable` переименовывает индексы, описанные в таблице, вместе с ней; остальные сохраняют прежние имена.
 - Имя длиннее 63 байт — ошибка: PostgreSQL молча обрезал бы его.
 

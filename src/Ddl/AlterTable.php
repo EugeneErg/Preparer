@@ -24,9 +24,9 @@ use EugeneErg\Preparer\Type\AbstractType;
  *         'note' => Column::text()->after('email'),         // the place: MySQL's
  *     ], indexes: [
  *         'phone' => Index::on('phone'),                   // new: users_phone_idx
- *         'total' => Index::unique('total')->change(),     // another under the same name
+ *         'total' => Index::on('total')->unique()->change(), // another under the same name
  *         'name' => Index::rename('full_name'),
- *         'ix_old' => Index::exact()->drop(),
+ *         'ix_old' => Index::drop()->exact(),
  *     ]);
  *
  * Indexes read the columns as they are after the change, by their new names.
