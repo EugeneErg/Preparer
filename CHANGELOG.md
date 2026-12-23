@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The rows of a query changed**: `$old->update($orders, ['archived' => true])`, `$old->delete($orders)` — the ones that `$old->select([…])` shows (docs/queries.md, §0).
+
 - **Changed: a query has no list of its own.** `SelectQuery` is rows, a source as a table is; `select([…])` changes nothing in it and returns the query to run, a `Selection`. Two different lists may be taken of one query, and a list cannot get into `from()` (docs/queries.md, §0). Write `$db->fetchAll($q->select([…]))`; `orderBy()`, `lock()` and the rest go before `select()`; `value()` and `array()` are of a `Selection`; `Union`, `Recursive`, `View`, `in()`, `CreateTableAs`, `InsertQuery` take one.
 - **`Sql::query("FROM …")`** — rows from a string, for other queries to read; `Sql::select()` needs its list.
 - One query may give several parts of a `Union`, without `copy()`.
@@ -217,7 +219,7 @@
 
 ## 0.1.0 — 2026-12-18
 
-First release of the rewrite. The previous code is kept in the tag `legacy-2023`.
+First release of the rewrite.
 
 - Object API: tables, Values arrays, unions and queries share one source interface; fields and functions are typed objects.
 - Placement: aliases, lifting values out of subqueries, correlation (decorrelated to JOIN … ON where possible, LATERAL otherwise), sibling branches in dependency order, aggregates by the query they are called on, Correlate sources (one value per row, checked by the database), unions with NULL fill and part keys. Ambiguities are refused with coded errors (E1–E14) instead of guessed: docs/placement.md.

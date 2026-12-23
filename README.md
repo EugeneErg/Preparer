@@ -35,7 +35,6 @@ Values come back by their column type, the same on every database: integer → `
 - Users, roles, rights; secrets in printed queries: [docs/access.md](docs/access.md)
 - Plan: [docs/roadmap.md](docs/roadmap.md)
 - Executable specification: `tests/Placement`
-- Previous code: tag `legacy-2023`
 
 ```bash
 composer install

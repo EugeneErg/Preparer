@@ -408,6 +408,30 @@ final class SelectQuery implements Source
     }
 
     /**
+     * To change the rows of $table that are in this query, each once — the very ones select() shows:
+     *
+     *     $old = (new SelectQuery())->from($orders)->where($orders->created_at->less($date));
+     *     $db->fetchAll($old->select(['id' => $orders->id]));
+     *     $db->execute($old->update($orders, ['archived' => true]));
+     *
+     * Made of what the query is now: later changes of it are not in it. Its limit and order are those of the change.
+     *
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
+     */
+    #[\NoDiscard('update() changes nothing by itself: it returns the statement to run.')]
+    public function update(Table $table, array $values): UpdateQuery
+    {
+        return RowsOfTable::into(new UpdateQuery($table, $this->limit), $this, $table)->set($values);
+    }
+
+    /** To delete the rows of $table that are in this query, as update() changes them. */
+    #[\NoDiscard('delete() deletes nothing by itself: it returns the statement to run.')]
+    public function delete(Table $table): DeleteQuery
+    {
+        return RowsOfTable::into(new DeleteQuery($table, $this->limit), $this, $table);
+    }
+
+    /**
      * These rows with a list, as one object: what a Selection is made of, and a subquery of SQL that a database wrote.
      *
      * @internal
