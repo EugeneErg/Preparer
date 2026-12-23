@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Plain;
 
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
+
 /**
  * An entry of WITH, read by its name.
  *
@@ -12,6 +15,11 @@ namespace EugeneErg\Preparer\Compiler\Plain;
 final class With
 {
     public ?Select $body = null;
+
+    /** Instead of the body: a change whose returned rows are read. */
+    public Insert|Modify|null $change = null;
+
+    public InsertQuery|ModifyingQuery|null $written = null;
 
     /** Of a recursive one. */
     public ?Select $step = null;

@@ -412,7 +412,8 @@ final class SqlGrammar
                 Peg::optional(Peg::node('columns', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')'))),
                 self::kw('as'),
                 self::sym('('),
-                Peg::ref('query'),
+                // d AS (DELETE … RETURNING …): the rows changed
+                Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('query')),
                 self::sym(')'),
             ),
             'select' => Peg::node(

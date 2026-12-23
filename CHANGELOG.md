@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Rows of a change read by another statement**: `WITH d AS (DELETE FROM orders … RETURNING id, total) INSERT INTO archive (id, total) SELECT d.id, d.total FROM d`, `$delete->returning([…])->rows()`. INSERT, UPDATE and DELETE, several of them; in MySQL by `Connection`, in one transaction (docs/returning.md).
+
 - **Changed: SELECT is of the whole query only.** In the string syntax queries stand inside others in FROM, JOIN, CORRELATE and WITH, without a list: `(FROM orders o WHERE …) x`, then `x.total`, `x.count()`. A nested SELECT, a query as a value, in IN or in ARRAY(…) is an error that says what to write (docs/syntax.md, §3). Lists stay in the parts of UNION, INTERSECT, EXCEPT and a recursive WITH; what a database wrote is read as before.
 - A name of the select list is read in WHERE and by the columns after it: `SELECT total * 2 AS d, d + 1 AS e FROM orders WHERE d > 10`. A column of that name comes first, as in SQL, so the tables have to be described.
 - `o.array_agg(o.id ORDER BY o.id)`, `o.listagg(o.name, ', ') WITHIN GROUP (ORDER BY o.id)`, `o.count(DISTINCT o.x)`, `o.sum(o.total) FILTER (WHERE …)`: aggregates of a source take what those of the query do.

@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Equals;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
@@ -192,6 +193,7 @@ final class Queries
                 $this->unwinding->values->at($node->parent ?? throw new LogicException('A series at the root.'), $source->from),
                 $this->unwinding->values->at($node->parent, $source->to),
             ),
+            $source instanceof Changed => $this->unwinding->entries->changed($source),
             $source instanceof Recursive => $this->unwinding->entries->recursive($source),
             $source instanceof Values => new Plain\Rows(array_map(fn (array $row): array => array_map(fn (mixed $cell): Plain\Value => $this->cell($cell), array_values($row)), $source->rows), $source->columns, array_map(fn (string $column): ?Expression => $source->typical($column), $source->columns)),
             $source instanceof Union => $this->union($node, $source),

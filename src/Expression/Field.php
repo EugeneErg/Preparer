@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Expression;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
@@ -44,6 +45,7 @@ final readonly class Field implements Expression
         return match (true) {
             $this->source instanceof Union => $this->source->first($this->name),
             $this->source instanceof SelectQuery => ($this->source->getSelect()[$this->name] ?? null)?->expression,
+            $this->source instanceof Changed => ($this->source->change->getReturning()[$this->name] ?? null)?->expression,
             $this->source instanceof Values => $this->source->typical($this->name),
             default => null,
         };

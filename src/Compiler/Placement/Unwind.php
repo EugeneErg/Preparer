@@ -20,9 +20,14 @@ use LogicException;
  */
 final class Unwind
 {
+    /** @param \WeakMap<InsertQuery|ModifyingQuery, Plain\Select>|null $made changes made already: what reads their rows */
+    public function __construct(private readonly ?\WeakMap $made = null)
+    {
+    }
+
     public function statement(Statement $statement): Plain\Statement
     {
-        $unwinding = self::begin();
+        $unwinding = $this->begin();
         $body = match (true) {
             $statement instanceof SelectQuery => $unwinding->queries->build($unwinding->tree->tree($statement)),
             $statement instanceof InsertQuery => $unwinding->changes->insert($statement),
@@ -36,7 +41,7 @@ final class Unwind
     /** An expression over one table, its columns bare: for CHECK, DEFAULT and indexes. */
     public function expression(Expression $expression, ?Table $table): Plain\Statement
     {
-        $unwinding = self::begin();
+        $unwinding = $this->begin();
         $scope = $unwinding->tree->tree($table === null ? new SelectQuery() : (new SelectQuery())->from($table));
 
         foreach ($scope->children as $child) {
@@ -46,10 +51,10 @@ final class Unwind
         return new Plain\Statement($unwinding->values->at($scope, $expression), $unwinding->entries->entries(), $unwinding->entries->isRecursive(), $unwinding->aliases->taken(), []);
     }
 
-    private static function begin(): Unwinding
+    private function begin(): Unwinding
     {
         $aliases = new Aliases();
 
-        return new Unwinding($aliases, new Entries($aliases));
+        return new Unwinding($aliases, new Entries($aliases, $this->made));
     }
 }

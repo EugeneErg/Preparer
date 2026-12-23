@@ -182,7 +182,7 @@ final class SelectQuery implements Source, Statement
             $source instanceof Union => $source->twin(),
             $source instanceof \EugeneErg\Preparer\Source\Unnest => $source->named($source->names),
             $source instanceof \EugeneErg\Preparer\Source\Series => $source->named($source->name),
-            $source instanceof Recursive => $source->reuse(),
+            $source instanceof Recursive, $source instanceof \EugeneErg\Preparer\Source\Changed => $source->reuse(),
             $source instanceof self => self::handleOf($source),
             default => throw new InvalidArgumentException('of() does not know ' . $source::class . '.'),
         };
