@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `INSERT … RETURNING id` of one row in MySQL is the INSERT alone, without a transaction and a reading after it, when the database numbers the row.
+
 - **`MERGE`** of the standard: `MERGE INTO stock s USING delivery d ON … WHEN MATCHED AND … THEN DELETE WHEN MATCHED THEN UPDATE SET … WHEN NOT MATCHED THEN INSERT …`, `MergeQuery`. PostgreSQL's own from version 15; in MySQL by `Connection`, in one transaction (docs/merge.md).
 
 - **Rows of a change read by another statement**: `WITH d AS (DELETE FROM orders … RETURNING id, total) INSERT INTO archive (id, total) SELECT d.id, d.total FROM d`, `$delete->returning([…])->rows()`. INSERT, UPDATE and DELETE, several of them; in MySQL by `Connection`, in one transaction (docs/returning.md).

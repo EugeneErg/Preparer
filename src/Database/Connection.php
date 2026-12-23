@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
+use EugeneErg\Preparer\Compiler\MySqlReturning;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\IsolationLevel;
 use EugeneErg\Preparer\Ddl\DdlStatement;
@@ -140,6 +141,17 @@ final class Connection
     {
         $compiler = $this->compiler instanceof MySqlCompiler ? $this->compiler : throw new LogicException('MySQL only.');
 
+        if ($statement instanceof InsertQuery && MySqlReturning::onlyNumber($statement, $this->knownTable($statement))) {
+            $this->run($this->prepare($statement->withoutReturning(), $bind));
+            $number = $this->pdo->lastInsertId();
+
+            if ($number === false || $number === '0') {
+                throw new LogicException(sprintf('The database has given no number to the row of "%s": its column is not AUTO_INCREMENT, though it is described so.', $statement->into->getName()));
+            }
+
+            return [Types::row(array_fill_keys(array_keys($statement->getReturning()), $number), array_fill_keys(array_keys($statement->getReturning()), SqlType::Integer))];
+        }
+
         return $this->transaction(function () use ($compiler, $statement, $bind): array {
             $plan = $this->plan($compiler, $statement, $bind);
             $result = [];
@@ -181,7 +193,7 @@ final class Connection
     }
 
     /** @param array<string, int|float|string|bool|null> $bind */
-    private function plan(MySqlCompiler $compiler, Statement $statement, array $bind): \EugeneErg\Preparer\Compiler\MySqlReturning
+    private function plan(MySqlCompiler $compiler, Statement $statement, array $bind): MySqlReturning
     {
         $plan = $compiler->returning(fn (CompiledQuery $q): PDOStatement => $this->run($q->bind($bind)), fn (): int => (int) $this->pdo->lastInsertId());
         $plan->begin($statement, $this->knownTable(...));
