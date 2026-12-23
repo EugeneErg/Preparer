@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `Connection::isTransactional($statement)` and `isAtomic($statement)`: whether a transaction undoes it, whether it is done as a whole or not at all; `Connection::family()`: `'postgres'` or `'mysql'` (docs/ddl.md).
+- `schema()->brokenIndexes('orders')`: what a failed `CREATE INDEX CONCURRENTLY` left. **Changed:** `indexes()` no longer gives them.
+- **Changed:** in MySQL DDL and rights inside an open transaction are refused by `execute()`: they committed what was done before them, and a rollback undid nothing.
+- A column renamed and changed at once is one statement in MySQL, `CHANGE COLUMN a b …`.
+
 - Fixed: in the string syntax a column given twice silently kept one of the two — `CREATE TABLE t (a integer NOT NULL, a text NULL)`, `INSERT INTO t (a, a) …`, `UPDATE t SET a = 1, a = 2`, the names of a view, WITH and a subquery. It is an error, as in the databases.
 - Fixed: `SET a[1] = x, a[2] = y` changed the last element only; `ON CONFLICT … DO UPDATE SET a[1] = x` put the number of the element into the column.
 

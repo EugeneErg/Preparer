@@ -12,6 +12,9 @@ use EugeneErg\Preparer\Database\SchemaReader;
 use EugeneErg\Preparer\Database\Session;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\ColumnChange;
+use EugeneErg\Preparer\Ddl\CreateDatabase;
+use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Ddl\DropDatabase;
 use EugeneErg\Preparer\Query\Statement;
 use LogicException;
 use PDOException;
@@ -150,6 +153,16 @@ class StandardExecution
     public function characteristics(array $characteristics): array
     {
         return [$characteristics === [] ? null : 'SET TRANSACTION ' . implode(', ', $characteristics), null];
+    }
+
+    public function isTransactional(Statement $statement): bool
+    {
+        return !($statement instanceof CreateIndex && $statement->concurrently || $statement instanceof CreateDatabase || $statement instanceof DropDatabase);
+    }
+
+    public function isAtomic(Session $session, Statement $statement): bool
+    {
+        return !($statement instanceof CreateIndex && $statement->concurrently);
     }
 
     /** Whether after this failure the whole transaction is gone, not the statement or the last savepoint only. */
