@@ -40,6 +40,12 @@ final class Scope
     /** A part that may name columns of the select list is being read. */
     public bool $reading = false;
 
+    /** In WHERE and the list itself a name is a column first, as in SQL: of the list only when no source here may have it. */
+    public bool $columnsFirst = false;
+
+    /** What is read by its name there is computed again: not in GROUP BY and ORDER BY, which mean the column itself. */
+    public bool $again = false;
+
     /** @var list<Scope> scopes of subqueries written inside this one */
     private array $children = [];
 

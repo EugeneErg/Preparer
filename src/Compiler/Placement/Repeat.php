@@ -99,6 +99,14 @@ final class Repeat
         };
     }
 
+    /** Another value each time it is computed, for one row too. */
+    public static function random(Expression $expression): bool
+    {
+        return $expression instanceof Random
+            || $expression instanceof FunctionCall && $expression->arguments->any(static fn (Expression $a): bool => self::random($a))
+            || $expression instanceof Aggregate && $expression->value !== null && self::random($expression->value);
+    }
+
     /** @param list<Expression> $order the rows of $query are fully ordered: the order holds a key of its only table */
     public static function fullOrder(SelectQuery $query, array $order): bool
     {

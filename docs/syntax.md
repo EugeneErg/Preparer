@@ -42,7 +42,7 @@ $q = Sql::select("
 | `EXISTS (… 1 …)` | `EXISTS (FROM orders o WHERE …)` или `EXISTS o` |
 | `total > ALL (…)`, `= ANY (…)` | `o.every(u.total > o.total)`, `o.some(…)` |
 | массив из запроса | `o.array_agg(o.id ORDER BY o.id)`; нет строк — NULL, а не пустой массив (пустой — `$query->array()`) |
-| список и вычисления внутри | вычисление снаружи: `x.total * 2`, `x.sum(x.total)` |
+| список и вычисления внутри | вычисление снаружи, с именем: `x.total * 2 AS d … WHERE d > 10` |
 | `DISTINCT user_id` внутри | `(FROM orders o GROUP BY o.user_id) x`, потом `x.user_id` |
 | `DISTINCT ON`, окно внутри и условие снаружи | `(FROM orders o) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.id) = 1` |
 | строка значений | `(VALUES (1, 2)) x (a, b)` |
@@ -64,6 +64,7 @@ $q = Sql::select("
 | `(a, b) = (x, y)`, `<>`, `<`, `<=`, `>`, `>=` | решает первая отличающаяся пара: «следующая страница» — `(o.total, o.id) > (:total, :id)`. В MySQL раскладывается, чтобы работал индекс | `Sql::row($a, $b)->greater([$total, $id])` |
 | `INSERT / UPDATE / DELETE … RETURNING id, total * 2 AS twice` | строки, которые изменились (docs/returning.md) | `->returning(['id' => $t->id])` |
 | `SELECT *`, `u.*`, `{$u}.*`, `RETURNING *` | все колонки описанной таблицы, представления, подзапроса. `*` — источники `FROM` и `JOIN`, без `CORRELATE`. Таблица не описана или два одинаковых имени — ошибка | `$q->select($users->all())` |
+| `SELECT total * 2 AS d, d + 1 AS e … WHERE d > 10` | имя из списка читают `WHERE` и столбцы после него: подзапрос ради имени не нужен. Как в стандарте, сначала это колонка; имя списка берётся, когда такой колонки точно нет, то есть таблицы описаны. `SUM(total) AS s … WHERE s > 10` уходит в `HAVING`. Окно в `WHERE` — `(FROM orders) x`, `x.row_number() OVER (…)`; `RANDOM()` по имени — ошибка: второй раз это другое число | переменная PHP: `$d = $o->total->times(2)` |
 | `GROUP BY size`, `HAVING n > 1`, `ORDER BY size`, `GROUP BY 1` | имя (или номер) столбца из списка `SELECT`. В `ORDER BY` имя списка главнее, как в стандарте; в остальных местах имя, которое есть и у колонки источника, — ошибка. Колонки неописанной таблицы нам неизвестны: там берётся имя списка | то же выражение в `groupBy()`, `orderBy()` |
 | `a IS [NOT] DISTINCT FROM b`, и `(a, b)` тоже | сравнение, где NULL — значение: NULL равен NULL. `<=>` — ошибка с подсказкой | `->same($b)`, `->same($b)->not()` |
 | `x LIKE 'a!%' ESCAPE '!'` | символ перед `%` или `_`, чтобы искать их самих; без `ESCAPE` это обратная черта | `->like('a!%', '!')` |
