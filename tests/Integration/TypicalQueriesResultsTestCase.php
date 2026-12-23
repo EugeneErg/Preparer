@@ -98,6 +98,37 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         $this->pdo()->exec('DROP TABLE items');
     }
 
+    #[TestDox('ALTER TABLE of an array of columns: new, changed as a whole and by one thing, renamed and changed at once, dropped; places in MySQL')]
+    public function testAlterByArray(): void
+    {
+        $my = $this->pdo()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $db = $this->db();
+        $names = static fn (): array => array_keys($db->schema()->table('users')?->getColumns() ?? []);
+        $db->execute(new \EugeneErg\Preparer\Ddl\AlterTable(new Table('users'), [
+            'phone' => Column::varchar(20)->nullable(),
+            'name' => Column::rename('title')->notNull()->default('none'),
+            'fax' => Column::integer()->default(1),
+        ]));
+        $db->execute(Sql::statement('INSERT INTO users (id) VALUES (7)'));
+        self::assertEqualsCanonicalizing(['id', 'title', 'phone', 'fax'], $names());
+        self::assertSame([['title' => 'none', 'fax' => 1]], $db->fetchAll(Sql::select('SELECT title, fax FROM users WHERE id = 7')));
+        $db->execute(new \EugeneErg\Preparer\Ddl\AlterTable(new Table('users'), [
+            'fax' => Column::drop(),
+            'title' => Column::varchar(50)->nullable()->change(),
+        ]));
+        self::assertTrue($db->schema()->table('users')?->getColumns()['title']->nullable);
+        $place = new \EugeneErg\Preparer\Ddl\AlterTable(new Table('users'), ['mark' => Column::integer()->nullable()->after('id'), 'phone' => Column::keep()->first()]);
+
+        if ($my) {
+            $db->execute($place);
+            $db->execute(Sql::statement('ALTER TABLE users ADD COLUMN zero integer NULL FIRST, ADD COLUMN one integer NULL AFTER zero'));
+            self::assertSame(['zero', 'one', 'phone', 'id', 'mark', 'title'], $names());
+        } else {
+            $this->expectException(\EugeneErg\Preparer\Exception\PlacementException::class);
+            $db->execute($place);
+        }
+    }
+
     #[TestDox('A view WITH CHECK OPTION takes only rows it shows, and is read back so; a table made LIKE another has its keys')]
     public function testCheckOption(): void
     {

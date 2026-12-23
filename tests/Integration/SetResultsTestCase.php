@@ -77,7 +77,7 @@ abstract class SetResultsTestCase extends TestCase
         self::assertSame([TypeKind::Set, ['a', 'b', 'c']], [$read?->kind, $read?->values]);
 
         // a value before the others: the values kept by their names
-        $this->db()->execute((new AlterTable($t))->alterColumn('tags', Column::set(['x', 'a', 'b', 'c'])->nullable()));
+        $this->db()->execute(new AlterTable($t, ['tags' => Column::set(['x', 'a', 'b', 'c'])->nullable()->change()]));
         $t = $this->db()->schema()->table('s_rows') ?? throw new \LogicException('No table.');
         self::assertSame([['x', 'a', 'b', 'c'], [['tags' => ['a', 'b', 'c']], ['tags' => ['b']], ['tags' => []], ['tags' => null]]], [
             $t->getColumns()['tags']->type->values, $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['tags' => $t->tags])),

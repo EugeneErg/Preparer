@@ -316,12 +316,21 @@ abstract class StandardDdl
         $before = [];
         $after = [];
 
-        foreach ($this->columnChanges($statement) as $change) {
+        $changes = $this->columnChanges($statement);
+        // the columns changed besides their names
+        $changed = [];
+
+        foreach ($changes as $change) {
+            $changed += in_array($change[0], ['addColumn', 'alterColumn', 'changeColumn', 'written'], true) ? [(string) $change[1] => true] : [];
+        }
+
+        foreach ($changes as $change) {
             $kind = $change[0];
 
             if ($kind === 'addColumn' || $kind === 'alterColumn') {
-                [, $name, $column] = $change;
-                assert(is_string($name) && $column instanceof Column);
+                [, $name, $column, $said] = $change;
+                assert(is_string($name) && $column instanceof Column && $said instanceof ColumnChange);
+                $place = $this->place($said);
                 // a column given here is named as one of the table
                 $column = (new Table($table->getName(), $table->getSchema(), [$name => $column]))->getColumns()[$name];
                 $old = $table->getColumns()[$name] ?? null;
@@ -338,7 +347,7 @@ abstract class StandardDdl
                 $definition = $this->columnDefinition($table, $name, $column);
 
                 if ($kind === 'addColumn') {
-                    $clauses[] = 'ADD COLUMN ' . $definition;
+                    $clauses[] = 'ADD COLUMN ' . $definition . $place;
 
                     foreach ($this->constraints(new Table($table->getName(), $table->getSchema(), [$name => $column])) as $constraint) {
                         $clauses[] = 'ADD ' . $this->constraint($table, $constraint);
@@ -373,6 +382,7 @@ abstract class StandardDdl
                         $altered[] = 'ADD CONSTRAINT ' . $this->spelling->quote($check) . ' CHECK (' . $newCheck . ')';
                     }
 
+                    $altered[0] .= $place;
                     array_push($clauses, ...$altered);
                 }
             } elseif ($kind === 'changeColumn') {
@@ -380,8 +390,8 @@ abstract class StandardDdl
                 $clauses = [...$clauses, ...$this->changeColumn($table, (string) $change[1], $change[2], $before, $after)];
             } elseif ($kind === 'written') {
                 // a column written anew by the database's dialect: what goes before, the clause
-                array_push($before, ...(array) $change[1]);
-                $clauses[] = (string) $change[2];
+                array_push($before, ...(array) $change[2]);
+                $clauses[] = (string) $change[3];
             } elseif ($kind === 'dropColumn') {
                 $clauses[] = 'DROP COLUMN ' . $this->spelling->quote((string) $change[1]);
                 $old = $table->getColumns()[(string) $change[1]] ?? null;
@@ -390,7 +400,8 @@ abstract class StandardDdl
                 array_push($after, ...$this->renameTypes($table, $table->getName(), [(string) $change[1], (string) $change[2]]));
                 $rename = 'RENAME COLUMN ' . $this->spelling->quote((string) $change[1]) . ' TO ' . $this->spelling->quote((string) $change[2]);
 
-                if ($this->supports(DdlFeature::RenameWithOtherChanges)) {
+                // a column of two names in one statement: MySQL finds it by neither
+                if ($this->supports(DdlFeature::RenameWithOtherChanges) && !isset($changed[(string) $change[1]])) {
                     $clauses[] = $rename;
                 } else {
                     unset($clauses);
@@ -433,6 +444,7 @@ abstract class StandardDdl
         $old = $table->getColumns()[$name] ?? null;
         $of = 'ALTER COLUMN ' . $quoted . ' ';
         $clauses = [];
+        $this->place($change);
 
         if ($change->type !== null) {
             $column = (new Table($table->getName(), $table->getSchema(), [$name => Column::of($change->type)]))->getColumns()[$name];
@@ -445,7 +457,7 @@ abstract class StandardDdl
             // a default is of the old type: set anew after it
             if ($old?->default !== null && [...$this->columnTypes($column->type)['create'], ...$this->columnTypes($old->type)['create']] !== []) {
                 array_push($before, ...$this->withoutOldDefault($table, $name, $old));
-                $change = (new ColumnChange(default: $old->default))->then($change);
+                $change = (new ColumnChange(default: $old->default))->with($change);
             }
 
             if ($this->columnTypes($column->type)['create'] !== []) {
@@ -485,6 +497,14 @@ abstract class StandardDdl
     private function withoutOldDefault(Table $table, string $name, ?Column $old): array
     {
         return $old?->default === null ? [] : ['ALTER TABLE ' . $this->name($table) . ' ALTER COLUMN ' . $this->spelling->quote($name) . ' DROP DEFAULT'];
+    }
+
+    /** AFTER c, FIRST: where the column stands; '' when it is not said. */
+    protected function place(ColumnChange $change): string
+    {
+        return $change->hasPlace()
+            ? throw new PlacementException(PlacementError::FeatureNotSupported, 'after() and first(): PostgreSQL puts a new column last and moves none. Columns are read by their names, so leave the place out (docs/ddl.md).')
+            : '';
     }
 
     /**

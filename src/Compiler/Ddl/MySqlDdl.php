@@ -238,6 +238,11 @@ final class MySqlDdl extends StandardDdl
         return array_map(static fn (string $t): string => 'TRUNCATE TABLE ' . $t, $tables);
     }
 
+    protected function place(ColumnChange $change): string
+    {
+        return $change->first ? ' FIRST' : ($change->after === null ? '' : ' AFTER ' . $this->spelling->quote($change->after));
+    }
+
     protected function withoutData(string $query): string
     {
         return 'SELECT * FROM (' . $query . ') AS `q` LIMIT 0';
@@ -272,7 +277,7 @@ final class MySqlDdl extends StandardDdl
             $name = (string) $change[1];
             $of[$name] ??= count($changes);
             $before = $changes[$of[$name]][2] ?? null;
-            $changes[$of[$name]] = ['changeColumn', $name, $before instanceof ColumnChange ? $before->then($change[2]) : $change[2]];
+            $changes[$of[$name]] = ['changeColumn', $name, $before instanceof ColumnChange ? $before->with($change[2]) : $change[2]];
         }
 
         foreach ($of as $name => $i) {
@@ -298,7 +303,7 @@ final class MySqlDdl extends StandardDdl
 
         if ($written === null) {
             return $old !== null
-                ? ['alterColumn', $name, $change->applied($old)]
+                ? ['alterColumn', $name, $change->applied($old), $change]
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
                     'MySQL writes a column anew to change its type or NOT NULL, and "%s" is not known here: run the statement by Connection, which reads it from the database, or describe the table (docs/ddl.md).',
                     $name,
@@ -315,7 +320,7 @@ final class MySqlDdl extends StandardDdl
             ? 'DEFAULT CURRENT_TIMESTAMP' . $written->fraction($type === null ? null : $this->columnType($type))
             : $this->defaultClause($this->expression($change->default, $table), $change->default instanceof Literal && !$written->takesNoLiteral(), false, $type ?? ColumnType::raw('unknown')));
 
-        return ['written', $before, 'MODIFY COLUMN ' . $written->write($quoted, $type === null ? null : $this->columnType($type), $change->nullable, $default, $change->dropsDefault)
+        return ['written', $name, $before, 'MODIFY COLUMN ' . $written->write($quoted, $type === null ? null : $this->columnType($type), $change->nullable, $default, $change->dropsDefault) . $this->place($change)
             . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->spelling->quote($check) . ' CHECK (' . $range . ')')];
     }
 

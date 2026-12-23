@@ -194,11 +194,12 @@ final class DdlSyntaxTest extends TestCase
             static function (): Statement {
                 $users = new Table('users');
 
-                return (new AlterTable($users))
-                    ->addColumn('phone', Column::varchar(20)->nullable()->unique())
-                    ->dropColumn('fax')
-                    ->renameColumn('name', 'full_name')
-                    ->alterColumn('balance', Column::decimal(14, 2)->notNull())
+                return (new AlterTable($users, [
+                    'phone' => Column::varchar(20)->nullable()->unique(),
+                    'fax' => Column::drop(),
+                    'name' => Column::rename('full_name'),
+                    'balance' => Column::decimal(14, 2)->notNull()->change(),
+                ]))
                     ->addConstraint(Constraint::check($users->getNumeric('balance')->less(1000000), 'users_max'))
                     ->dropConstraint('users_email_key');
             },
@@ -212,13 +213,13 @@ final class DdlSyntaxTest extends TestCase
             static function () use ($users): Statement {
                 $u = $users();
 
-                return (new AlterTable($u))
-                    ->setType('balance', ColumnType::decimal(14, 2))
-                    ->setNotNull('email')
-                    ->dropDefault('balance');
+                return new AlterTable($u, [
+                    'balance' => Column::keep()->type(ColumnType::decimal(14, 2))->withoutDefault(),
+                    'email' => Column::keep()->notNull(),
+                ]);
             },
             static fn (): Statement => Sql::statement("
-                ALTER TABLE {$users()} ALTER COLUMN balance SET DATA TYPE numeric(14, 2), ALTER COLUMN email SET NOT NULL, ALTER balance DROP DEFAULT
+                ALTER TABLE {$users()} ALTER COLUMN balance SET DATA TYPE numeric(14, 2), ALTER balance DROP DEFAULT, ALTER COLUMN email SET NOT NULL
             "),
         );
     }

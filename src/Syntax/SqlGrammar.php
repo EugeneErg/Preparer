@@ -177,13 +177,15 @@ final class SqlGrammar
                     Peg::seq(Peg::ref('alteration'), Peg::many(self::sym(','), Peg::ref('alteration'))),
                 ),
             ),
+            // of MySQL: PostgreSQL has no places of columns
+            'place' => Peg::node('place', Peg::choice(Peg::token('first', self::kw('first')), Peg::seq(self::kw('after'), Peg::ref('name')))),
             'alteration' => Peg::choice(
                 Peg::node('addConstraint', self::kw('add'), Peg::ref('tableConstraint')),
-                Peg::node('addColumn', self::kw('add'), Peg::optional(self::kw('column')), Peg::ref('columnDef')),
+                Peg::node('addColumn', self::kw('add'), Peg::optional(self::kw('column')), Peg::ref('columnDef'), Peg::optional(Peg::ref('place'))),
                 Peg::node('dropConstraint', self::kw('drop'), self::kw('constraint'), Peg::ref('name')),
                 Peg::node('dropColumn', self::kw('drop'), Peg::optional(self::kw('column')), Peg::ref('name')),
                 Peg::node('renameColumn', self::kw('rename'), Peg::optional(self::kw('column')), Peg::ref('name'), self::kw('to'), Peg::ref('name')),
-                Peg::node('modifyColumn', self::kw('modify'), Peg::optional(self::kw('column')), Peg::ref('columnDef')),
+                Peg::node('modifyColumn', self::kw('modify'), Peg::optional(self::kw('column')), Peg::ref('columnDef'), Peg::optional(Peg::ref('place'))),
                 Peg::node('alterColumn', self::kw('alter'), Peg::optional(self::kw('column')), Peg::ref('name'), Peg::choice(
                     Peg::node('setType', Peg::optional(self::kw('set'), self::kw('data')), self::kw('type'), Peg::ref('type')),
                     Peg::token('setNotNull', Peg::seq(self::kw('set'), self::kw('not'), self::kw('null'))),

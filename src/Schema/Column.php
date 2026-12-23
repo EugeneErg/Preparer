@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Schema;
 
 use DateTimeInterface;
+use EugeneErg\Preparer\Ddl\ColumnChange;
+use EugeneErg\Preparer\Ddl\ColumnDrop;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\TypedValue;
@@ -48,6 +50,9 @@ final readonly class Column
         public ?\Closure $generated = null,
         /** Of a generated column: kept in the row, or computed when read. */
         public bool $stored = true,
+        /** Where it stands: after(), first(). */
+        public ?string $after = null,
+        public bool $first = false,
     ) {
         if ($generated !== null && ($default !== null || $identity)) {
             throw new InvalidArgumentException('A generated column is always computed: it has no DEFAULT and no identity.');
@@ -514,6 +519,60 @@ final readonly class Column
     public function withoutDefault(): self
     {
         return $this->with(default: null);
+    }
+
+    /** In AlterTable: the column of that name becomes exactly this one — NOT NULL and without DEFAULT unless they are said. */
+    public function change(): ColumnChange
+    {
+        return new ColumnChange($this->placed(), after: $this->after, first: $this->first);
+    }
+
+    /**
+     * The place of the column: right after that one. In new Table() they are put in order; of a table that is there only
+     * MySQL can do it, PostgreSQL adds a column last (E15).
+     *
+     * @return self<T>
+     */
+    public function after(string $column): self
+    {
+        return $this->with(after: $column, first: false);
+    }
+
+    /**
+     * Before all the others; as after().
+     *
+     * @return self<T>
+     */
+    public function first(): self
+    {
+        return $this->with(after: null, first: true);
+    }
+
+    /**
+     * @internal its place is taken
+     * @return self<T>
+     */
+    public function placed(): self
+    {
+        return $this->with(after: null, first: false);
+    }
+
+    /** In AlterTable: only what is said after it changes, the rest of the column stays: Column::keep()->notNull(). */
+    public static function keep(): ColumnChange
+    {
+        return new ColumnChange();
+    }
+
+    /** In AlterTable: the column gets that name. */
+    public static function rename(string $name): ColumnChange
+    {
+        return new ColumnChange(newName: $name);
+    }
+
+    /** In AlterTable: the column goes, with all that is in it. */
+    public static function drop(): ColumnDrop
+    {
+        return new ColumnDrop();
     }
 
     /** Columns are NOT NULL already; this only says it where it helps the reader. */

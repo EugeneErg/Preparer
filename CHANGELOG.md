@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **One thing of a column changed, of a table that is not described**: `ALTER TABLE orders ALTER COLUMN total SET NOT NULL` (`DROP NOT NULL`, `SET DATA TYPE`, `SET DEFAULT`, `DROP DEFAULT`), `AlterTable::setNotNull()` and others. In MySQL `Connection` reads the column first and writes it anew as it is — its comment, collation and ON UPDATE too (docs/ddl.md).
+- **One thing of a column changed, of a table that is not described**: `ALTER TABLE orders ALTER COLUMN total SET NOT NULL` (`DROP NOT NULL`, `SET DATA TYPE`, `SET DEFAULT`, `DROP DEFAULT`), `Column::keep()->notNull()` and others. In MySQL `Connection` reads the column first and writes it anew as it is — its comment, collation and ON UPDATE too (docs/ddl.md).
+- **Changed: `AlterTable` takes its columns as an array**, as `Table` does: `new AlterTable($users, ['phone' => Column::varchar(20), 'email' => Column::varchar(100)->change(), 'total' => Column::keep()->notNull(), 'name' => Column::rename('full_name'), 'fax' => Column::drop()])`. `addColumn()`, `dropColumn()`, `renameColumn()`, `alterColumn()`, `setType()` and others are gone (docs/ddl.md).
+- `Column::…->after('email')`, `->first()`: the columns of a new table are put in order; of a table that is there in MySQL only, `ADD COLUMN … AFTER c` in strings too (E15 in PostgreSQL).
 - Tables from others: `CREATE TABLE t (a, b) AS …`, `… WITH NO DATA`, `CREATE TABLE t (LIKE users INCLUDING ALL)` (`CreateTableLike`); `CREATE VIEW v (a, b) AS … WITH CHECK OPTION`; `VALUES (1, 'a'), (2, 'b')` as a query; `TRUNCATE TABLE a, b`; `CREATE INDEX CONCURRENTLY`; `CREATE / DROP DATABASE`.
 - `INSERT INTO t (id, name) SELECT 10, 'a' UNION ALL SELECT 11, 'b'` asks for no names; `INSERT INTO t (id, name) FROM (…) x` takes the columns by their names.
 - **Changed:** `TruncateTable::$table` is `$tables`, a list; the constructor takes one table as before, or several.

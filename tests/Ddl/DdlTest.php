@@ -116,11 +116,12 @@ final class DdlTest extends TestCase
     public function testAlterTable(): void
     {
         $users = self::users();
-        $alter = (new AlterTable($users))
-            ->addColumn('phone', Column::varchar(20)->nullable()->unique())
-            ->renameColumn('name', 'full_name')
-            ->alterColumn('balance', Column::decimal(14, 2)->nullable())
-            ->dropColumn('active')
+        $alter = (new AlterTable($users, [
+            'phone' => Column::varchar(20)->nullable()->unique(),
+            'name' => Column::rename('full_name'),
+            'balance' => Column::decimal(14, 2)->nullable()->change(),
+            'active' => Column::drop(),
+        ]))
             ->addConstraint(Constraint::check($users->balance->less(1000000), 'users_balance_max'))
             ->dropConstraint(Constraint::unique(['email']));
 
@@ -168,6 +169,43 @@ final class DdlTest extends TestCase
             new CreateTableAs(new Table('rich'), (new SelectQuery())->from($users)
                 ->where($users->balance->greater(100))->where($users->name->equals('VIP'))->select(['email' => $users->email])),
         );
+    }
+
+    #[TestDox('after() and first(): in a new table the columns are put in order in both; a table that is there only MySQL rearranges')]
+    public function testPlaces(): void
+    {
+        $int = Column::integer();
+        $table = static fn (array $columns): Table => new Table('t', columns: $columns);
+        self::assertSame(
+            ['z', 'a', 'late', 'y', 'x', 'b'],
+            array_keys($table(['a' => $int, 'b' => $int, 'x' => $int->after('a'), 'y' => $int->after('a'), 'late' => $int->after('a'), 'z' => $int->first()])->getColumns()),
+        );
+        self::assertSame(['a', 'x', 'y'], array_keys($table(['y' => $int->after('x'), 'x' => $int->after('a'), 'a' => $int])->getColumns()));
+
+        foreach (['which the table does not have' => ['x' => $int->after('q')], 'which stands after it itself' => ['x' => $int->after('y'), 'y' => $int->after('x')]] as $message => $columns) {
+            try {
+                $table($columns);
+                self::fail('Taken: ' . $message);
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        $t = new Table('t', columns: ['a' => Column::text(), 'b' => $int]);
+        $alter = new AlterTable($t, [
+            'x' => $int->after('a'),
+            'y' => $int->nullable()->first(),
+            'a' => Column::text()->change()->after('b'),
+            'b' => Column::keep()->first(),
+        ]);
+        self::assertSame(
+            'ALTER TABLE `t` ADD COLUMN `x` INT NOT NULL AFTER `a`, ADD COLUMN `y` INT FIRST, MODIFY COLUMN `a` LONGTEXT NOT NULL AFTER `b`, MODIFY COLUMN `b` INT NOT NULL FIRST',
+            (string) preg_replace('/ CHARACTER SET \w+| COLLATE \w+/', '', (new MySqlCompiler('8.0.36'))->compile($alter)->sql),
+        );
+
+        foreach (['x' => $int->after('a'), 'a' => Column::text()->change()->first(), 'b' => Column::keep()->after('a')] as $name => $column) {
+            $this->assertRefused(PlacementError::FeatureNotSupported, new PostgresCompiler(), new AlterTable($t, [$name => $column]));
+        }
     }
 
     #[TestDox('DROP, TRUNCATE, RENAME, schemas')]

@@ -129,10 +129,11 @@ abstract class GeneratedResultsTestCase extends TestCase
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $this->db()->execute((new InsertQuery($t))->set(['id' => 1, 'price' => '60.50', 'amount' => 2, 'name' => 'ABC']));
-        $this->db()->execute((new AlterTable($t))
-            ->addColumn('half', Column::decimal(10, 2)->generated(static fn (Table $t) => $t->getNumeric('price')->divide(2)))
-            ->alterColumn('total', $t->getColumns()['total']->withType(ColumnType::decimal(12, 1))));
-        $this->db()->execute((new AlterTable($t))->alterColumn('dear', Column::boolean()));
+        $this->db()->execute(new AlterTable($t, [
+            'half' => Column::decimal(10, 2)->generated(static fn (Table $t) => $t->getNumeric('price')->divide(2)),
+            'total' => $t->getColumns()['total']->withType(ColumnType::decimal(12, 1))->change(),
+        ]));
+        $this->db()->execute(new AlterTable($t, ['dear' => Column::boolean()->change()]));
         $read = $this->db()->schema()->table('n_items');
         self::assertNotNull($read);
         self::assertNull($read->getColumns()['dear']->generated);
