@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -22,8 +23,17 @@ use EugeneErg\Preparer\Syntax\SyntaxException;
  */
 final class PostgresReading implements SchemaReading
 {
-    public function __construct(private readonly Spelling $spelling)
+    public function __construct(private readonly Spelling $spelling, private readonly bool $questionMarks = true)
     {
+    }
+
+    public function asked(string $sql, array $params): CompiledQuery
+    {
+        $next = 0;
+
+        return new CompiledQuery($this->questionMarks ? $sql : (string) preg_replace_callback('/\?/', static function () use (&$next): string {
+            return '$' . ++$next;
+        }, $sql), $params);
     }
 
     public function family(): string
@@ -107,6 +117,19 @@ final class PostgresReading implements SchemaReading
             LEFT JOIN pg_namespace fn ON fn.oid = fc.relnamespace
             WHERE n.nspname = COALESCE(?, current_schema()) AND c.relname = ? AND con.contype IN ('p', 'u', 'f', 'c')
             ORDER BY con.conname";
+    }
+
+    /**
+     * Rows {schema}: the index of that name that is there and serves no query, unless somebody is building it now or that
+     * cannot be known. Parameters: index, table, schema.
+     */
+    public function brokenIndexSql(): string
+    {
+        // a session of another user shows that it builds, not what: its index_relid is NULL
+        return "SELECT n.nspname AS schema FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid JOIN pg_namespace n ON n.oid = i.relnamespace
+                JOIN pg_class t ON t.oid = ix.indrelid
+                WHERE NOT ix.indisvalid AND i.relkind = 'i' AND i.relname = ? AND t.relname = ? AND n.nspname = COALESCE(CAST(? AS text), current_schema())
+                    AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.datname = current_database() AND (p.index_relid IS NULL OR p.index_relid = i.oid))";
     }
 
     public function indexesSql(): string

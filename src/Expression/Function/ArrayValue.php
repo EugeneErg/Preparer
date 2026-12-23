@@ -69,7 +69,7 @@ final readonly class ArrayValue extends FunctionCall
             return $literal->retyped($family);
         }
 
-        return new Literal(\EugeneErg\Preparer\Database\Intervals::convert($literal->value, $from, $family), $family);
+        return new Literal(\EugeneErg\Preparer\Value\Intervals::convert($literal->value, $from, $family), $family);
     }
 
     /**

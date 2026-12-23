@@ -48,7 +48,7 @@ enum SqlType: string
     public static function ofValue(int|float|string|bool|\DateTimeInterface|\DateInterval $value): self
     {
         return match (true) {
-            $value instanceof \DateInterval => \EugeneErg\Preparer\Database\Intervals::of($value)[0],
+            $value instanceof \DateInterval => \EugeneErg\Preparer\Value\Intervals::of($value)[0],
             $value instanceof \DateTimeInterface => self::DateTime,
             is_int($value) => self::Integer,
             is_float($value) => self::Numeric,

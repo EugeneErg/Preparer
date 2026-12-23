@@ -9,7 +9,7 @@ use DateInterval;
 use DateTimeImmutable;
 use DateTimeInterface;
 use EugeneErg\Preparer\Database\Connection;
-use EugeneErg\Preparer\Database\Intervals;
+use EugeneErg\Preparer\Value\Intervals;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\JsonShape;
@@ -436,7 +436,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             try {
                 $this->db->fetchAll($q);
                 self::fail('No error: ' . $reason);
-            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+            } catch (\EugeneErg\Preparer\Exception\QueryException $e) {
                 self::assertStringContainsString($reason, $e->getMessage());
             }
         }
@@ -519,7 +519,7 @@ abstract class FunctionsResultsTestCase extends TestCase
 
             try {
                 $sum = $this->db->fetchAll((new SelectQuery())->select(['x' => Sql::value($from)->plus($span)]))[0]['x'] ?? null;
-            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+            } catch (\EugeneErg\Preparer\Exception\QueryException $e) {
                 $sum = str_contains($e->getMessage(), 'no such date') ? 'no such date' : $e->getMessage();
             }
 

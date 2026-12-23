@@ -32,6 +32,9 @@ use EugeneErg\Preparer\Source\Table;
  */
 final class MySqlDdl extends StandardDdl
 {
+    /** Statements that undo a setting made for others: run though those fail. */
+    public const PUTS_BACK = ['SET SESSION innodb_ft_enable_stopword = @preparer_stopwords'];
+
     /** TINY…, plain, MEDIUM… and LONG… TEXT or BLOB: the bytes each holds */
     private const SIZES = [255, 65535, 16777215];
 
@@ -71,7 +74,7 @@ final class MySqlDdl extends StandardDdl
             'SET @preparer_stopwords = @@SESSION.innodb_ft_enable_stopword',
             'SET SESSION innodb_ft_enable_stopword = OFF',
             'CREATE FULLTEXT INDEX ' . $this->spelling->quote($name) . ' ON ' . $table . ' (' . implode(', ', array_map(fn (string $name): string => $this->spelling->quote($name), $columns)) . ')',
-            'SET SESSION innodb_ft_enable_stopword = @preparer_stopwords',
+            ...self::PUTS_BACK,
         ];
     }
 

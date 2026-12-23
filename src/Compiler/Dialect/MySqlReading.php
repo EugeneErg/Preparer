@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Now;
@@ -24,6 +25,11 @@ final class MySqlReading implements SchemaReading
 {
     public function __construct(private readonly Spelling $spelling)
     {
+    }
+
+    public function asked(string $sql, array $params): CompiledQuery
+    {
+        return new CompiledQuery($sql, $params);
     }
 
     public function family(): string

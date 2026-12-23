@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Plans** (docs/plan.md): `$compiler->plan($statement)` says how a statement is carried out — the queries one after another, and what they need of a transaction — and sends nothing itself: `$plan->run(fn (CompiledQuery $q): Answer => …)`. `RETURNING` and `MERGE` of MySQL work so without `Connection`, with any driver. Nothing but `Database` knows PDO now.
+- Fixed: in MySQL a function replaced by one with a mistake was gone. The new one is tried under another name first, then both statements are sent as one.
+- Fixed: in MySQL a full-text index that failed left the connection's setting of stop words changed, for the next ones too.
+- **Changed:** `QueryException` is in `EugeneErg\Preparer\Exception`. Several statements of one change inside an open transaction are under a savepoint of their own in PostgreSQL. `Compiler` has `plan()`.
+
 - A `CREATE INDEX CONCURRENTLY` that fails leaves nothing in PostgreSQL: `Connection` drops the broken index at once, or before the next try when the connection was lost (docs/ddl.md).
 
 - **Indexes as an array**, with a table and with its change: `new Table('users', columns: […], indexes: ['phone' => Index::on('phone')])`, named `users_phone_idx` in the database, or as the key is with `->exact()`, `new AlterTable($users, […], indexes: ['age' => Index::on('age'), 'fax' => Index::drop()])`; `CREATE TABLE t (…, INDEX n (a))`, `ALTER TABLE t ADD INDEX n (a), DROP INDEX m` in strings. In MySQL it is one statement, done as a whole or not at all (docs/ddl.md).

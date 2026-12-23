@@ -138,7 +138,7 @@ final readonly class ArrayOf
                 is_bool($value) => 'bool',
                 $value instanceof \DateTimeInterface => 'date',
                 // an interval: its kind by what it holds — months, time, or both
-                $value instanceof \DateInterval => \EugeneErg\Preparer\Database\Intervals::of($value)[0]->value,
+                $value instanceof \DateInterval => \EugeneErg\Preparer\Value\Intervals::of($value)[0]->value,
                 default => throw new InvalidArgumentException('An array element is an integer, a float, a string, a boolean, a date, an interval or null (docs/arrays.md).'),
             }] = true;
         }

@@ -26,6 +26,9 @@ use EugeneErg\Preparer\Access\TablesOf;
  */
 final class MySqlAccess extends StandardAccess
 {
+    /** Statements that clean up after others: run though those fail. */
+    public const PUTS_BACK = ['DEALLOCATE PREPARE preparer_default_roles', 'SET @preparer_roles = NULL, @preparer_sql = NULL'];
+
     /** @return non-empty-list<string> */
     protected function createUser(CreateUser $create): array
     {
@@ -171,8 +174,7 @@ final class MySqlAccess extends StandardAccess
             'SET @preparer_sql = CONCAT(\'SET DEFAULT ROLE \', @preparer_roles, \' TO \', ' . $this->spelling->literal($this->grantee($member)) . ')',
             'PREPARE preparer_default_roles FROM @preparer_sql',
             'EXECUTE preparer_default_roles',
-            'DEALLOCATE PREPARE preparer_default_roles',
-            'SET @preparer_roles = NULL, @preparer_sql = NULL',
+            ...self::PUTS_BACK,
         ];
     }
 

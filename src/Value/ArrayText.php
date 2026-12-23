@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Database;
+namespace EugeneErg\Preparer\Value;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\ArrayOf;

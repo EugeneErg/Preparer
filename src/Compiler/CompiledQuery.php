@@ -95,6 +95,27 @@ final readonly class CompiledQuery
         return $this->statements === [] ? [$this->sql] : $this->statements;
     }
 
+    /** One of its statements by itself. */
+    public function part(string $sql): self
+    {
+        return new self($sql, secretTexts: $this->secretTexts, literal: $this->literal);
+    }
+
+    /**
+     * To be sent now: all of its parameters are given.
+     *
+     * @param array<string, int|float|string|bool|\DateInterval|null> $values
+     */
+    public function ready(array $values, bool $inTransaction): self
+    {
+        if ($this->searchSeesUncommitted === false && $inTransaction) {
+            throw new LogicException('This query was compiled outside a transaction: its full-text search would not find rows the '
+                . 'transaction has not committed yet (docs/search.md). Pass the query itself, or compile it inside the transaction.');
+        }
+
+        return $values === [] && $this->unbound() === [] ? $this : $this->bind($values);
+    }
+
     /** @param array<string, int|float|string|bool|\DateInterval|null> $values name => value; an interval as its months or microseconds */
     public function bind(array $values): self
     {
@@ -123,7 +144,7 @@ final readonly class CompiledQuery
     private static function checked(Param $param, int|float|string|bool|\DateInterval|null $value): int|float|string|bool|null
     {
         if ($value instanceof \DateInterval) {
-            [$family, $value] = \EugeneErg\Preparer\Database\Intervals::of($value);
+            [$family, $value] = \EugeneErg\Preparer\Value\Intervals::of($value);
 
             if (!in_array($param->type, [$family, SqlType::Unknown], true)) {
                 throw new LogicException(sprintf('Parameter :%s is %s, given an interval of %s.', $param->name, strtolower($param->type->name), strtolower($family->name)));

@@ -26,6 +26,7 @@ Values come back by their column type, the same on every database: integer → `
 - DDL and the table schema that also types queries: [docs/ddl.md](docs/ddl.md)
 - Functions, aggregates, ROLLUP / CUBE: [docs/functions.md](docs/functions.md)
 - Query copies and recursion, INTERSECT/EXCEPT, windows, upsert, locks, transactions: [docs/queries.md](docs/queries.md)
+- Running it by another driver than PDO: [docs/plan.md](docs/plan.md)
 - Users, roles, rights; secrets in printed queries: [docs/access.md](docs/access.md)
 - Plan: [docs/roadmap.md](docs/roadmap.md)
 - Executable specification: `tests/Placement`

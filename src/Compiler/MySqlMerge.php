@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
-use Closure;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
-use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -17,6 +16,7 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AnyOf;
 use EugeneErg\Preparer\Expression\Function\CaseWhen;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeClause;
@@ -27,9 +27,7 @@ use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
-use PDO;
-use PDOException;
-use PDOStatement;
+use Generator;
 
 /**
  * MERGE, which MySQL has not: a few statements of one transaction in its place (docs/merge.md). Which row falls to which
@@ -39,17 +37,17 @@ use PDOStatement;
  */
 final class MySqlMerge
 {
-    /** @param Closure(CompiledQuery): PDOStatement $run */
-    public function __construct(private readonly Database $database, private readonly Closure $run)
+    /** @param array<string, int|float|string|bool|\DateInterval|null> $bind */
+    public function __construct(private readonly Database $database, private readonly array $bind)
     {
     }
 
     /**
      * @param Table $known the table merged into with its columns and keys
      *
-     * @return int how many rows are inserted, updated and deleted
+     * @return Generator<int, CompiledQuery, Answer, int> how many rows are inserted, updated and deleted
      */
-    public function merge(MergeQuery $merge, Table $known): int
+    public function merge(MergeQuery $merge, Table $known): Generator
     {
         // read by itself, one portion would see what another has changed
         $size = $this->ofItself($merge) ? 60000 : MySqlReturning::PORTION;
@@ -61,30 +59,31 @@ final class MySqlMerge
         $seen = [];
 
         foreach ($matched as $i => [, $when]) {
-            $rows[$i] = $this->keys($merge, $fields, $when);
+            $rows[$i] = yield from $this->keys($merge, $fields, $when);
 
             foreach ($rows[$i] as $row) {
                 $id = serialize(array_map(static fn (Literal $v): mixed => $v->value, $row));
 
                 if (isset($seen[$id])) {
-                    $twice = new PDOException(sprintf('MERGE command cannot affect a row of "%s" a second time.', $merge->into->getName()));
-                    $twice->errorInfo = ['21000', 0, $twice->getMessage()];
-
-                    throw new QueryException($this->compile($this->pairs($merge, $fields, $when)), $twice);
+                    throw new QueryException(
+                        $this->compile($this->pairs($merge, $fields, $when)),
+                        sprintf('MERGE command cannot affect a row of "%s" a second time.', $merge->into->getName()),
+                        '21000',
+                    );
                 }
 
                 $seen[$id] = true;
             }
         }
 
-        $count = $this->insert($merge);
+        $count = yield from $this->insert($merge);
 
         foreach ($matched as $i => [$clause, $when]) {
             foreach ($rows[$i] === [] ? [] : array_chunk($rows[$i], $size) as $portion) {
                 $these = new BooleanType(MySqlReturning::anyOf($fields, $portion));
-                $this->write($clause->set === null
+                yield $this->compile($clause->set === null
                     ? (new DeleteQuery($merge->into))->where($these)
-                    : (new UpdateQuery($merge->into))->set($clause->set)->from($merge->using, $merge->on)->where($when === null ? $these : $these->and($when)));
+                    : (new UpdateQuery($merge->into))->set($clause->set)->from($merge->using, $merge->on)->where($when === null ? $these : $these->and($when)))->bind($this->bind);
                 $count += count($portion);
             }
         }
@@ -122,14 +121,13 @@ final class MySqlMerge
     /**
      * @param list<Field> $fields
      *
-     * @return list<list<Literal>>
+     * @return Generator<int, CompiledQuery, Answer, list<list<Literal>>>
      */
-    private function keys(MergeQuery $merge, array $fields, ?BooleanType $when): array
+    private function keys(MergeQuery $merge, array $fields, ?BooleanType $when): Generator
     {
-        /** @var list<list<mixed>> $rows */
-        $rows = $this->write($this->pairs($merge, $fields, $when))->fetchAll(PDO::FETCH_NUM);
+        $answer = yield $this->compile($this->pairs($merge, $fields, $when))->bind($this->bind);
 
-        return array_map(static fn (array $row): array => array_map(MySqlReturning::literal(...), $row), $rows);
+        return array_map(static fn (array $row): array => array_map(MySqlReturning::literal(...), array_values($row)), $answer->rows());
     }
 
     /**
@@ -150,7 +148,8 @@ final class MySqlMerge
         return $when === null ? $query : $query->where($when);
     }
 
-    private function insert(MergeQuery $merge): int
+    /** @return Generator<int, CompiledQuery, Answer, int> */
+    private function insert(MergeQuery $merge): Generator
     {
         $clauses = $this->clauses($merge, false);
 
@@ -191,7 +190,9 @@ final class MySqlMerge
             }
         }
 
-        return $this->write((new InsertQuery($merge->into->copy(), $rows))->set($set))->rowCount();
+        $answer = yield $this->compile((new InsertQuery($merge->into->copy(), $rows))->set($set))->bind($this->bind);
+
+        return $answer->count();
     }
 
     /** Merged into itself: a statement would see what the ones before it have done. */
@@ -210,11 +211,6 @@ final class MySqlMerge
         }
 
         return $itself !== [];
-    }
-
-    private function write(Statement $statement): PDOStatement
-    {
-        return ($this->run)($this->compile($statement));
     }
 
     private function compile(Statement $statement): CompiledQuery

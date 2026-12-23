@@ -8,10 +8,13 @@ use Closure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Database\Execution\StandardExecution;
 use EugeneErg\Preparer\Enum\IsolationLevel;
+use EugeneErg\Preparer\Exception\QueryException;
+use EugeneErg\Preparer\Plan\Plan;
+use EugeneErg\Preparer\Plan\Result;
+use EugeneErg\Preparer\Plan\Transaction;
 use LogicException;
 use PDO;
 use PDOException;
-use PDOStatement;
 use RuntimeException;
 
 /**
@@ -185,7 +188,7 @@ final class Session
 
     public function statement(string $sql): void
     {
-        $this->run(new CompiledQuery($sql));
+        $this->send(new CompiledQuery($sql));
     }
 
     private static function isConflict(\Throwable $e): bool
@@ -201,7 +204,19 @@ final class Session
         return false;
     }
 
-    public function run(CompiledQuery $compiled): PDOStatement
+    /**
+     * Carries a plan out: in a transaction of its own where it needs one.
+     *
+     * @param array<string, int|float|string|bool|null> $bind
+     */
+    public function perform(Plan $plan, array $bind): Result
+    {
+        $work = fn (): Result => $plan->run($this->send(...), $bind, $this->inTransaction());
+
+        return $plan->transaction === Transaction::Atomic ? $this->transaction($work) : $work();
+    }
+
+    public function send(CompiledQuery $query): PdoAnswer
     {
         $this->checkNotLost();
 
@@ -210,13 +225,19 @@ final class Session
         }
 
         try {
-            $statement = $this->pdo->prepare($compiled->sql);
+            if (count($query->statements()) > 1) {
+                $this->execution->together($this->pdo, $query->statements());
+
+                return new PdoAnswer($this->pdo, null);
+            }
+
+            $statement = $this->pdo->prepare($query->sql);
 
             if ($statement === false) {
                 throw new LogicException('PDO could not prepare: ' . implode(' ', $this->pdo->errorInfo()));
             }
 
-            foreach ($compiled->params as $i => $value) {
+            foreach ($query->params as $i => $value) {
                 if (!is_scalar($value) && $value !== null) {
                     throw new LogicException('A parameter is still unbound.');
                 }
@@ -233,7 +254,7 @@ final class Session
                 throw new LogicException('The statement failed: ' . implode(' ', $statement->errorInfo()));
             }
         } catch (PDOException $e) {
-            $failed = new QueryException($compiled, $e);
+            $failed = new QueryException($query, $e->getMessage(), (string) ($e->errorInfo[0] ?? $e->getCode()), $e);
 
             if ($this->levels !== [] && $this->execution->endsTransaction($e)) {
                 $this->lost = $failed;
@@ -242,6 +263,6 @@ final class Session
             throw $failed;
         }
 
-        return $statement;
+        return new PdoAnswer($this->pdo, $statement);
     }
 }

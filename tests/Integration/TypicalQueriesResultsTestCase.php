@@ -334,7 +334,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     {
         try {
             $do();
-        } catch (\EugeneErg\Preparer\Database\QueryException) {
+        } catch (\EugeneErg\Preparer\Exception\QueryException) {
             $this->addToAssertionCount(1);
 
             return;

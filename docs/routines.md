@@ -43,7 +43,8 @@ CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(o.total) FRO
 - `$a->price` нужного типа; `$a->prise` — ошибка. То же с типом, который видит редактор: `$a->getNumeric('price')`, `getString`, `getBoolean`, `getDateTime`.
 - `fn ($a) => …` — PHPStan знает имена и типы аргументов. С `fn (Arguments $a) => …` подсказывает редактор, но PHPStan не знает, какие они.
 
-- `orReplace: true`, `CREATE OR REPLACE`: в MySQL такого для функций нет, старая удаляется и создаётся новая. PostgreSQL не даёт заменить имена
+- `orReplace: true`, `CREATE OR REPLACE`: в MySQL такого для функций нет, старая удаляется и создаётся новая.
+  Новую сначала создаём под временным именем, `<имя>_preparer`: если в ней ошибка, старая остаётся. На миг между удалением и созданием функции нет. PostgreSQL не даёт заменить имена
   параметров и тип ответа — удалите функцию сначала.
 - `new DropFunction($discount)`, `DROP FUNCTION discount`. В PostgreSQL бывает несколько функций с одним именем и разными параметрами:
   по описанию удаляется именно эта.

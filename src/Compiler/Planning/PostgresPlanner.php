@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Planning;
+
+use EugeneErg\Preparer\Compiler\CompiledQuery;
+use EugeneErg\Preparer\Compiler\Compiler;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresReading;
+use EugeneErg\Preparer\Ddl\AlterTable;
+use EugeneErg\Preparer\Ddl\ColumnChange;
+use EugeneErg\Preparer\Ddl\CreateDatabase;
+use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Ddl\DropDatabase;
+use EugeneErg\Preparer\Plan\Plan;
+use EugeneErg\Preparer\Plan\Transaction;
+use EugeneErg\Preparer\Query\Statement;
+use Generator;
+
+/**
+ * PostgreSQL does by one query what others need several for, and rolls DDL back: a transaction is all it takes. Besides
+ * what it does not do in one.
+ *
+ * @internal
+ */
+final class PostgresPlanner extends StandardPlanner
+{
+    public function __construct(Compiler $compiler, private readonly PostgresReading $reading)
+    {
+        parent::__construct($compiler);
+    }
+
+    public function plan(Statement|CompiledQuery $statement): Plan
+    {
+        if (self::isOutside($statement)) {
+            return new Plan(Transaction::Outside, $statement, $this);
+        }
+
+        // its text is known when the table is read
+        if (self::isUnknown($statement)) {
+            return new Plan(Transaction::Atomic, $statement, $this);
+        }
+
+        $compiled = $statement instanceof CompiledQuery ? $statement : $this->compiler->compile($statement);
+
+        return new Plan(count($compiled->statements()) === 1 ? Transaction::Any : Transaction::Atomic, $statement, $this, $compiled);
+    }
+
+    public function steps(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, array $bind, bool $inTransaction): Generator
+    {
+        $steps = parent::steps($statement, $compiled, $bind, $inTransaction);
+
+        // in a transaction the database refuses it, and nothing is left
+        return $statement instanceof CreateIndex && $statement->concurrently && !$inTransaction
+            ? yield from (new BrokenIndex($this->reading, $statement))->around($steps)
+            : yield from $steps;
+    }
+
+    public function text(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, bool $inTransaction): Generator
+    {
+        if ($statement instanceof AlterTable && self::isUnknown($statement)) {
+            $table = yield from (new SchemaSteps($this->reading))->table($statement->table->getName(), $statement->table->getSchema());
+            $statement = $table === null ? $statement : $statement->of($table);
+        }
+
+        return yield from parent::text($statement, $compiled, $inTransaction);
+    }
+
+    public function isAtomic(Statement|CompiledQuery $statement, ?CompiledQuery $compiled): Generator
+    {
+        yield from [];
+
+        return !($statement instanceof CreateIndex && $statement->concurrently);
+    }
+
+    private static function isOutside(Statement|CompiledQuery $statement): bool
+    {
+        return $statement instanceof CreateIndex && $statement->concurrently || $statement instanceof CreateDatabase || $statement instanceof DropDatabase;
+    }
+
+    /**
+     * A column's type changed: what kept the old one — a CHECK, an enum — goes with it, so a table not described is
+     * read from the database (docs/ddl.md).
+     */
+    private static function isUnknown(Statement|CompiledQuery $statement): bool
+    {
+        return $statement instanceof AlterTable && $statement->table->getColumns() === []
+            && array_filter($statement->getColumnChanges(), static fn (ColumnChange $c): bool => $c->type !== null) !== [];
+    }
+}
