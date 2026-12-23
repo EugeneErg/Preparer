@@ -29,13 +29,13 @@ $discount = new DbFunction('discount', [
 new CreateFunction($discount, fn ($price, $percent) => $price->minus($price->times($percent)->divide(100)));
 ```
 ```sql
-CREATE FUNCTION {$discount} RETURN price - price * percent / 100
 CREATE FUNCTION discount (price numeric(12, 2), percent integer) RETURNS numeric(12, 2) RETURN price - price * percent / 100
 CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(o.total) FROM orders o WHERE o.user_id = u)
 ```
 
 `RETURN выражение` — запись стандарта (SQL/PSM), в PostgreSQL с версии 14. В объектах тело — функция PHP: ей дают параметры, она возвращает
-значение или запрос из одной колонки.
+значение или запрос из одной колонки. В строке — обычный SQL: имя и типы в ней самой, объект для создания не нужен. Вызвать функцию потом
+можно по описанию, своему или прочитанному: `$db->schema()->function('discount')`.
 
 - `orReplace: true`, `CREATE OR REPLACE`: в MySQL такого для функций нет, старая удаляется и создаётся новая. PostgreSQL не даёт заменить имена
   параметров и тип ответа — удалите функцию сначала.
@@ -59,7 +59,7 @@ CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(o.total) FRO
 Одна запись на обе базы: в строке — язык стандарта (SQL/PSM), в объектах — `Body`. В PostgreSQL это становится PL/pgSQL.
 
 ```sql
-CREATE FUNCTION {$factorial} BEGIN
+CREATE FUNCTION factorial_of (n integer) RETURNS bigint BEGIN
     DECLARE r bigint DEFAULT 1;
     WHILE n > 1 DO
         SET r = r * n;

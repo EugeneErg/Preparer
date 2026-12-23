@@ -65,7 +65,6 @@ abstract class RoutinesResultsTestCase extends TestCase
 
         foreach ([
             new CreateFunction($discount, static fn (NumericType $price, NumericType $percent) => $price->minus($price->times($percent)->divide(100))),
-            Sql::statement("CREATE OR REPLACE FUNCTION {$discount} RETURN price - price * percent / 100"),
             Sql::statement('CREATE OR REPLACE FUNCTION discount (price numeric(12, 2), percent integer) RETURNS numeric(12, 2) RETURN price - price * percent / 100'),
         ] as $create) {
             $this->db()->execute($create);
@@ -128,7 +127,7 @@ abstract class RoutinesResultsTestCase extends TestCase
                 });
                 $b->return($r);
             }, orReplace: true),
-            Sql::statement("CREATE OR REPLACE FUNCTION {$factorial} BEGIN
+            Sql::statement("CREATE OR REPLACE FUNCTION factorial_of (n integer) RETURNS bigint BEGIN
                 DECLARE r bigint DEFAULT 1;
                 IF n < 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = CONCAT(CAST(n AS text), ' is negative'); END IF;
                 WHILE n > 1 DO SET r = r * n; SET n = n - 1; END WHILE;
@@ -165,7 +164,7 @@ abstract class RoutinesResultsTestCase extends TestCase
                 });
                 $b->return($t);
             }, orReplace: true),
-            Sql::statement("CREATE OR REPLACE FUNCTION {$spent} BEGIN
+            Sql::statement("CREATE OR REPLACE FUNCTION spent (id integer) RETURNS text BEGIN
                 DECLARE t text DEFAULT '';
                 each: FOR g AS SELECT o.id, o.amount * 2 AS twice FROM {$goods} o ORDER BY o.id, o.amount DO
                     IF g.twice = 0 THEN ITERATE each; ELSEIF g.id > id THEN LEAVE each; ELSE SET t = CONCAT(t, CAST(g.twice AS text), '/'); END IF;
@@ -288,6 +287,8 @@ abstract class RoutinesResultsTestCase extends TestCase
             'f(n) takes 1 values, 0 given' => "SELECT {$f}() AS a",
             'Only a DbFunction is called' => "SELECT {$goods}(1) AS a",
             '"id" is a parameter and a column' => "CREATE FUNCTION g (id integer) RETURNS bigint RETURN (SELECT SUM(g.amount) FROM {$goods} g WHERE g.id = id)",
+            'says its name and types itself' => "CREATE FUNCTION {$f} RETURN n",
+            'CREATE FUNCTION f (a integer) RETURNS bigint' => 'CREATE FUNCTION g RETURN 1',
             'The parameter "a" is given twice' => 'CREATE FUNCTION g (a integer, a integer) RETURNS integer RETURN a',
         ] as $message => $sql) {
             try {

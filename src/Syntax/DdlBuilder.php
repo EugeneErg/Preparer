@@ -563,39 +563,31 @@ final class DdlBuilder
     {
         $target = $this->tree->first($node, 'ddlTarget');
         $signature = $this->tree->first($node, 'signature', false);
-        $function = $this->isObject($target) ? $this->tree->object($this->tree->token($target, 'object')) : null;
 
-        if ($function !== null && !$function instanceof DbFunction) {
-            throw $this->tree->error($target, 'A function is expected here, new DbFunction(…).');
-        }
-
-        if (($function === null) === ($signature === null)) {
-            throw $this->tree->error($node, 'Write CREATE FUNCTION f (a integer) RETURNS integer RETURN …, or CREATE FUNCTION {$f} RETURN … of a function described by the object.');
+        if ($signature === null || $this->isObject($target)) {
+            throw $this->tree->error($node, 'CREATE FUNCTION says its name and types itself: CREATE FUNCTION f (a integer) RETURNS bigint RETURN …, or BEGIN … END.');
         }
 
         $value = $this->tree->first($node, 'value', false);
         $steps = $value === null ? $this->tree->nodes($this->tree->first($node, 'begin')) : [];
         $body = fn (DbFunction $of): \Closure => $value === null ? $this->written($steps, $of) : $this->body($value, $of);
 
-        if ($signature !== null) {
-            [$name, $schema] = $this->tableName($target);
-            $parameters = [];
+        [$name, $schema] = $this->tableName($target);
+        $parameters = [];
 
-            foreach ($this->tree->all($signature, 'parameter') as $parameter) {
-                $of = $this->name($parameter);
-                $parameters[$of] = isset($parameters[$of])
-                    ? throw $this->tree->error($parameter, sprintf('The parameter "%s" is given twice.', $of))
-                    : Column::of($this->type($this->tree->first($parameter, 'type')));
-            }
-
-            $function = new DbFunction($name, $parameters, Column::of($this->type($this->tree->first($signature, 'type'))), $schema);
-            // said by the body itself: there is no other description of it
-            if ($this->isRandom($body($function), $function)) {
-                $function = new DbFunction($name, $parameters, $function->returns, $schema, volatile: true);
-            }
+        foreach ($this->tree->all($signature, 'parameter') as $parameter) {
+            $of = $this->name($parameter);
+            $parameters[$of] = isset($parameters[$of])
+                ? throw $this->tree->error($parameter, sprintf('The parameter "%s" is given twice.', $of))
+                : Column::of($this->type($this->tree->first($parameter, 'type')));
         }
 
-        \assert($function !== null);
+        $function = new DbFunction($name, $parameters, Column::of($this->type($this->tree->first($signature, 'type'))), $schema);
+
+        // said by the body itself: there is no other description of it
+        if ($this->isRandom($body($function), $function)) {
+            $function = new DbFunction($name, $parameters, $function->returns, $schema, volatile: true);
+        }
 
         return new CreateFunction($function, $body($function), $node->get('orReplace') !== null);
     }
