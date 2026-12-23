@@ -219,7 +219,7 @@
 
 ## 0.1.0 — 2026-12-18
 
-First release of the rewrite. The previous code is kept in the tag `legacy-2023`.
+First release of the rewrite.
 
 - Object API: tables, Values arrays, unions and queries share one source interface; fields and functions are typed objects.
 - Placement: aliases, lifting values out of subqueries, correlation (decorrelated to JOIN … ON where possible, LATERAL otherwise), sibling branches in dependency order, aggregates by the query they are called on, Correlate sources (one value per row, checked by the database), unions with NULL fill and part keys. Ambiguities are refused with coded errors (E1–E14) instead of guessed: docs/placement.md.
