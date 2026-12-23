@@ -1066,7 +1066,7 @@ final class SqlGrammar
                 Peg::node(
                     'function',
                     self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign'
-                        . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|nullif|greatest|least|grouping'
+                        . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|md5|sha1|sha2|sha|sha224|sha256|sha384|sha512|gen_random_uuid|uuidv7|uuid|nullif|greatest|least|grouping'
                         . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
                         . '|cardinality|array_max_cardinality|trim_array|array_length|array_upper|array_lower|array_ndims|array_append|array_prepend|array_cat|array_position'
                         . '|int4multirange|int8multirange|nummultirange|datemultirange|tsmultirange|tstzmultirange|multirange|range_merge|host|masklen|family|network|broadcast|netmask|hostmask|set_masklen'

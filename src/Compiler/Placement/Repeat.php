@@ -11,7 +11,7 @@ use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
-use EugeneErg\Preparer\Expression\Function\Random;
+use EugeneErg\Preparer\Expression\Function\Drawn;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
@@ -76,7 +76,7 @@ final class Repeat
 
     public static function volatile(Expression $expression): bool
     {
-        if ($expression instanceof Random || $expression instanceof UserCall && $expression->function->volatile) {
+        if ($expression instanceof Drawn || $expression instanceof UserCall && $expression->function->volatile) {
             return true;
         }
 
@@ -103,7 +103,7 @@ final class Repeat
     /** Another value each time it is computed, for one row too. */
     public static function random(Expression $expression): bool
     {
-        return $expression instanceof Random || $expression instanceof UserCall && $expression->function->volatile
+        return $expression instanceof Drawn || $expression instanceof UserCall && $expression->function->volatile
             || $expression instanceof FunctionCall && $expression->arguments->any(static fn (Expression $a): bool => self::random($a))
             || $expression instanceof Aggregate && $expression->value !== null && self::random($expression->value);
     }

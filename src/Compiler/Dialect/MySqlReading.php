@@ -277,7 +277,7 @@ final class MySqlReading implements SchemaReading
             };
         }
 
-        return preg_match('/^current_timestamp(\(\d\))?$/i', $text) === 1 ? new Now() : $this->readCondition($text, $table);
+        return preg_match('/^current_timestamp(\(\d\))?$/i', $text) === 1 ? new Now() : MySqlUuid::read($text) ?? $this->readCondition($text, $table);
     }
 
     /** '0.00' → 0, '12.50' → 12.5: the number as one would write it, the scale is the column's */

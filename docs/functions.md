@@ -40,9 +40,33 @@ Sql::select("SELECT status, LISTAGG(code, ', ') WITHIN GROUP (ORDER BY id DESC) 
 | `->left(3)`, `->right(3)`, `->padLeft(5, '0')`, `->padRight(5)`, `->reverse()` | `left`, `right`, `lpad`, `rpad`, `reverse` | |
 | `->toInteger()`, `->toNumeric()`, `->toDateTime()` | `CAST(s AS …)` | a text that is not one fails: see Conversions |
 
+| `->md5()`, `->sha2(256)` | `MD5(s)`, `SHA2(s, 256)` | in hex digits; of a text in UTF-8 or of bytes; 224, 256, 384 or 512 bits. PostgreSQL: `ENCODE(SHA256(…), 'hex')` |
+| `->sha1()` | `SHA1(s)` | MySQL only: PostgreSQL has it in an extension, E15 |
+
+An index can be made of a hash: `new CreateIndex('pages_text_hash', $pages, [$pages->text->sha2()], unique: true)`. None
+of them is for passwords: those are for `password_hash()` of PHP.
+
 Plain `LIKE` and `=` on strings follow the column's collation in MySQL (often case-insensitive) and are
 case-sensitive in PostgreSQL. That is the schema's choice, not emulated; use `ilike()` to ignore case
 in both.
+
+## Uuids
+
+| Object | String | Note |
+|---|---|---|
+| `Sql::randomUuid()` | `GEN_RANDOM_UUID()` | version 4: random numbers |
+| `Sql::uuidV7()` | `UUIDV7()` | version 7: the time in milliseconds, then random numbers. Later ones are greater, so a key of them grows at its end |
+
+New for each row and each call. In a query of its own or as a default of the database:
+
+```php
+new Table('orders', columns: ['id' => Column::uuid()->primaryKey()->default(Sql::uuidV7()), …]);
+```
+
+MySQL's own `UUID()` is of version 1 and tells the time and the server's address, so both are made of `RANDOM_BYTES` there;
+PostgreSQL has `uuidv7()` from version 18, and before it the same is made of `gen_random_uuid()`. Uuids made within one
+millisecond are in no order among themselves. To cut or to change one as a text, in PostgreSQL say so first:
+`REPLACE(CAST(GEN_RANDOM_UUID() AS text), '-', '')`.
 
 ## Fractions
 

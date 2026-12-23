@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Hashes and uuids**: `MD5(x)`, `SHA2(x, 256)`, `SHA1(x)` (MySQL), `GEN_RANDOM_UUID()`, `UUIDV7()` — `$t->text->sha2()`, `Sql::uuidV7()`; as a default of a column too, and read back as one (docs/functions.md).
+
 - **Triggers**, one writing for both databases: `new CreateTrigger('log', $orders, fn ($new, $old, $b) => $b->execute($insert), after: [Change::Update], when: …)`, `CREATE [OR REPLACE] TRIGGER … FOR EACH ROW …`, `DropTrigger` (docs/triggers.md).
 - `Routine\Body` keeps what is of a function, the rest is of `Routine\Steps`, that triggers write by, too.
 

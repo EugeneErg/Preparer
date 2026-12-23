@@ -25,6 +25,7 @@ use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\NewUuid;
 use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Type\CaseBuilder;
 use EugeneErg\Preparer\Type\NumericType;
@@ -242,6 +243,18 @@ final class Sql
     public static function random(): NumericType
     {
         return new NumericType(new Random());
+    }
+
+    /** A new uuid of random numbers for each row (version 4): GEN_RANDOM_UUID(). */
+    public static function randomUuid(): StringType
+    {
+        return new StringType(new NewUuid(false));
+    }
+
+    /** A new uuid that begins with the time (version 7), so that later ones are greater: for keys. UUIDV7(). */
+    public static function uuidV7(): StringType
+    {
+        return new StringType(new NewUuid(true));
     }
 
     public static function case(): CaseBuilder

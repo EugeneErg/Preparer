@@ -530,7 +530,7 @@ abstract class Writer
         $of = $order->value->of;
         $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
         // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
-        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Random || $of instanceof A\Count || $of instanceof F\IsNull
+        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Drawn || $of instanceof A\Count || $of instanceof F\IsNull
             || $of instanceof WindowFunction && in_array($of->name, ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'COUNT'], true);
         $nullable = !$known || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
         $plain = in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
@@ -928,6 +928,7 @@ abstract class Writer
             $c instanceof F\Concat => $this->concat($args),
             $c instanceof F\Now => 'NOW()',
             $c instanceof F\Random => $this->random(),
+            $c instanceof F\NewUuid => $c->byTime ? $this->uuidByTime() : $this->randomUuid(),
             $c instanceof F\Extract => $this->extract($c->part, $raw[0]),
             $c instanceof F\ArrayValue => $this->arrayValue($raw, $c->of),
             $c instanceof F\RangeCall => $this->call($c->fn, $c->option, $typed($raw), $types),
@@ -1385,6 +1386,12 @@ abstract class Writer
 
     /** A random number from 0 to 1, new per row. */
     abstract protected function random(): string;
+
+    /** A new uuid per row, version 4. */
+    abstract protected function randomUuid(): string;
+
+    /** The same of version 7: the time in milliseconds first. */
+    abstract protected function uuidByTime(): string;
 
     /**
      * A function of the common set, written so that it means the same in this database (docs/functions.md).

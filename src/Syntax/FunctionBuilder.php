@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Expression\Function\Concat;
 use EugeneErg\Preparer\Expression\Function\Length;
 use EugeneErg\Preparer\Expression\Function\Lower;
 use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Function\NewUuid;
 use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\Literal;
@@ -27,6 +28,7 @@ use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\MultiRangeType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\RangeType;
+use EugeneErg\Preparer\Type\StringType;
 
 /**
  * Functions by their names, ranges and figures among them.
@@ -56,6 +58,15 @@ final class FunctionBuilder
             'array_ndims' => 'an array of arrays (docs/arrays.md)', 'array_append' => 'a || ARRAY[x]', 'array_prepend' => 'ARRAY[x] || a',
             'array_cat' => 'a || b', 'array_position' => 'x = ANY (a)'][$name] ?? null;
 
+        $other = [
+            'sha' => 'SHA1(x)', 'sha224' => 'SHA2(x, 224)', 'sha256' => 'SHA2(x, 256)', 'sha384' => 'SHA2(x, 384)', 'sha512' => 'SHA2(x, 512)',
+            'uuid' => 'GEN_RANDOM_UUID() or UUIDV7()',
+        ][$name] ?? null;
+
+        if ($other !== null) {
+            throw $this->tree->error($node, "Write $other (one spelling per operation: docs/syntax.md, C5).");
+        }
+
         if ($arrays !== null) {
             throw $this->tree->error($node, "Write $arrays (one spelling per operation: docs/syntax.md, C5).");
         }
@@ -76,6 +87,7 @@ final class FunctionBuilder
             'current_date' => [0, 0], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 1], 'ceil' => [1, 1],
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
+            'md5' => [1, 1], 'sha1' => [1, 1], 'sha2' => [2, 2], 'gen_random_uuid' => [0, 0], 'uuidv7' => [0, 0],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
             'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
             'cardinality' => [1, 1], 'array_max_cardinality' => [1, 1], 'trim_array' => [2, 2],
@@ -226,6 +238,9 @@ final class FunctionBuilder
             'upper_inf' => $this->rangeOf($node, $first)->upperEndless()->expression,
             'length', 'char_length' => new Length(...$arguments),
             'random', 'rand' => new Random(),
+            'gen_random_uuid' => new NewUuid(false),
+            'uuidv7' => new NewUuid(true),
+            'md5', 'sha1', 'sha2' => $this->hash($node, $name, $first, $arguments[1] ?? null),
             'now', 'current_timestamp' => new Now(),
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
             'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
@@ -260,6 +275,31 @@ final class FunctionBuilder
             ), // calendar days, as MySQL's DATEDIFF
             default => $call(Func::from($name), SqlType::String, ...$arguments),
         };
+    }
+
+    private function hash(Node $node, string $name, Expression $value, ?Expression $bits): Expression
+    {
+        if (!in_array($value->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
+            throw $this->tree->error($node, sprintf('%s is of a text: CAST(x AS text).', strtoupper($name)));
+        }
+
+        $of = new StringType($value);
+
+        if ($name === 'sha2' && !($bits instanceof Literal && is_int($bits->value))) {
+            throw $this->tree->error($node, 'SHA2(x, 256): the bits are written as a number.');
+        }
+
+        try {
+            $hash = match ($name) {
+                'md5' => $of->md5(),
+                'sha1' => $of->sha1(),
+                default => $of->sha2($bits instanceof Literal ? (int) $bits->value : 256),
+            };
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+
+        return $hash->expression;
     }
 
     /** The whole-unit difference a − b (docs/functions.md): DATEDIFF counts days, TIMESTAMPDIFF(unit, b, a) the rest. */

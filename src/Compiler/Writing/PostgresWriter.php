@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresFigures;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresJson;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresRanges;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresUuid;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
 use EugeneErg\Preparer\Compiler\Dialect\WholeMonths;
@@ -240,6 +241,24 @@ final class PostgresWriter extends Writer
         return $once ? ' MATERIALIZED' : ' NOT MATERIALIZED';
     }
 
+    protected function randomUuid(): string
+    {
+        return $this->spelling->atLeast('13')
+            ? 'gen_random_uuid()'
+            : throw new PlacementException(PlacementError::FeatureNotSupported, 'GEN_RANDOM_UUID() before PostgreSQL 13.');
+    }
+
+    /** The bytes of a text. CONVERT_TO would say it plainer, but it is not IMMUTABLE: no index and no generated column of it. */
+    private static function bytes(string $option, string $value): string
+    {
+        return str_ends_with($option, 'b') ? $value : "DECODE(REPLACE($value, E'\\\\', E'\\\\\\\\'), 'escape')";
+    }
+
+    protected function uuidByTime(): string
+    {
+        return $this->spelling->atLeast('18') ? 'uuidv7()' : PostgresUuid::byTime($this->randomUuid());
+    }
+
     protected function random(): string
     {
         return 'random()';
@@ -384,6 +403,9 @@ final class PostgresWriter extends Writer
                 default => "CAST(TRUNC(EXTRACT(EPOCH FROM ($a - $b)) / " . ['second' => 1, 'minute' => 60, 'hour' => 3600, 'day' => 86400, 'week' => 604800][$option ?? 'second'] . ') AS bigint)',
             },
             Func::DayOfWeek => "CAST(EXTRACT(ISODOW FROM $a) AS integer)",
+            // in hex, as MySQL gives it
+            Func::Sha2 => sprintf("ENCODE(SHA%d(%s), 'hex')", (int) $option, self::bytes((string) $option, $args[0])),
+            Func::Sha1 => throw new PlacementException(PlacementError::FeatureNotSupported, 'SHA1(): PostgreSQL has it in an extension only, pgcrypto. SHA2(x, 256) is in both.'),
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
         };
     }

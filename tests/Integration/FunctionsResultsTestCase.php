@@ -10,6 +10,8 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use Tests\Connection;
 use EugeneErg\Preparer\Value\Intervals;
+use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Expression\Function\NewUuid;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\JsonShape;
@@ -141,6 +143,85 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['sub' => 'cabc', 'trim' => 'abcabc', 'rep' => 'aXcaXc', 'pos' => 3.0, 'left' => 'abc', 'rev' => 'cbacba', 'il' => false, 'nullif' => null],
             ['sub' => null, 'trim' => null, 'rep' => null, 'pos' => null, 'left' => null, 'rev' => null, 'il' => null, 'nullif' => 'b'],
         ], $this->rows($q));
+    }
+
+    #[TestDox('MD5 and SHA2 of a text are those of PHP, whatever is in it; of bytes too; an index is made of them')]
+    public function testHashes(): void
+    {
+        self::assertNotNull($this->db);
+        $t = new Table('h_rows', columns: ['id' => Column::integer()->primaryKey(), 's' => Column::text()->nullable(), 'b' => Column::binary()->nullable()]);
+        $this->db->execute(new DropTable([$t], ifExists: true));
+        $this->db->execute(new CreateTable($t));
+        $texts = [1 => 'Привет \\ \\x41 é', 2 => '', 3 => null];
+
+        foreach ($texts as $id => $text) {
+            $this->db->execute(Sql::insert('INSERT INTO h_rows (id, s, b) VALUES (:id, :s, :b)'), ['id' => $id, 's' => $text, 'b' => $id === 1 ? 'abc' : null]);
+        }
+
+        $q = (new SelectQuery())->from($t)->orderBy($t->id);
+        $q->select(['md5' => $t->s->md5(), 'sha224' => $t->s->sha2(224), 'sha256' => $t->s->sha2(), 'sha384' => $t->s->sha2(384), 'sha512' => $t->s->sha2(512)]);
+        $of = static fn (string $algo): array => array_map(static fn (?string $text): ?string => $text === null ? null : hash($algo, $text), array_values($texts));
+        $rows = $this->db->fetchAll($q);
+
+        foreach (['md5', 'sha224', 'sha256', 'sha384', 'sha512'] as $algo) {
+            self::assertSame($of($algo), array_column($rows, $algo), $algo);
+        }
+
+        self::assertSame(
+            ['m' => md5('abc'), 's' => hash('sha256', 'abc')],
+            $this->db->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['m' => $t->b->md5(), 's' => $t->b->sha2()])),
+        );
+        self::assertSame(hash('sha512', 'a'), $this->db->fetchValue(Sql::select("SELECT SHA2('a', 512) AS x")));
+
+        $this->db->execute(new CreateIndex('h_rows_hash', $t, [$t->s->sha2()], unique: true));
+        self::assertSame(2, $this->db->fetchValue(Sql::select("SELECT id FROM {$t} WHERE SHA2(s, 256) = SHA2('', 256)")));
+
+        if ($this->db->family() === 'postgres') {
+            $this->expectExceptionMessage('E15');
+        }
+
+        self::assertSame(sha1('a'), $this->db->fetchValue(Sql::select("SELECT SHA1('a') AS x")));
+    }
+
+    #[TestDox('Uuids: new for each row and each call, of versions 4 and 7, as a value, as a default and as that default read back')]
+    public function testUuids(): void
+    {
+        self::assertNotNull($this->db);
+        $t = new Table('u_rows', columns: [
+            'id' => Column::uuid()->primaryKey()->default(Sql::uuidV7()),
+            'token' => Column::uuid()->default(Sql::randomUuid()),
+            'n' => Column::integer(),
+        ]);
+        $this->db->execute(new DropTable([$t], ifExists: true));
+        $this->db->execute(new CreateTable($t));
+        $before = (int) floor(microtime(true) * 1000);
+
+        $this->db->execute(Sql::statement("INSERT INTO {$t} (n) VALUES (1), (2)"));
+        usleep(2000);
+        $this->db->execute(Sql::statement("INSERT INTO {$t} (id, token, n) SELECT UUIDV7(), GEN_RANDOM_UUID(), n + 2 FROM {$t}"));
+        $rows = $this->db->fetchAll(Sql::select("SELECT id, token, n FROM {$t} ORDER BY id"));
+
+        self::assertCount(4, $rows);
+        self::assertCount(8, array_unique([...array_column($rows, 'id'), ...array_column($rows, 'token')]));
+        self::assertGreaterThan(2, $rows[2]['n'], 'later ones are greater');
+        self::assertGreaterThan(2, $rows[3]['n'], 'later ones are greater');
+
+        foreach ($rows as $row) {
+            self::assertIsString($row['id']);
+            self::assertIsString($row['token']);
+            self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $row['id']);
+            self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $row['token']);
+            self::assertEqualsWithDelta($before, hexdec(substr(str_replace('-', '', $row['id']), 0, 12)), 60000);
+        }
+
+        $two = $this->db->fetchOne((new SelectQuery())->select(['a' => Sql::randomUuid(), 'b' => Sql::randomUuid()]));
+        self::assertNotNull($two);
+        self::assertNotSame($two['a'], $two['b']);
+
+        $read = $this->db->schema()->table('u_rows')?->getColumns();
+        self::assertNotNull($read);
+        self::assertEquals(new NewUuid(true), $read['id']->default);
+        self::assertEquals(new NewUuid(false), $read['token']->default);
     }
 
     #[TestDox('GREATEST / LEAST skip NULLs in both; booleans turn into true / false')]
