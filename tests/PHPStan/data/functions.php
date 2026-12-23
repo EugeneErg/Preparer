@@ -1,0 +1,23 @@
+<?php
+
+declare(strict_types=1);
+
+use EugeneErg\Preparer\Routine\Arguments;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\DbFunction;
+
+/** Lines PHPStan must report end with an error marker comment. */
+function functions(): void
+{
+    $discount = new DbFunction('discount', [
+        'price' => Column::decimal(12, 2),
+        'title' => Column::varchar(20),
+    ], returns: Column::decimal(12, 2), body: fn ($a) => $a->price->times(2));
+
+    $discount(5, 'a')->greater(100);
+    $discount(5, 'a')->lower(); // error
+
+    new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn (Arguments $a) => $a->price->times(2));
+    new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn ($a) => $a->prise); // error
+    new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn ($a) => $a->price->lower()); // error
+}

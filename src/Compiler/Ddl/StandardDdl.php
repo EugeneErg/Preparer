@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\IndexDrop;
 use EugeneErg\Preparer\Schema\IndexChange;
 use EugeneErg\Preparer\Schema\Index;
@@ -855,23 +856,28 @@ abstract class StandardDdl
         $name = $this->qualified($function->schema, $function->name);
         $among = false;
 
-        if (is_array($statement->body)) {
-            $body = $statement->body[$this->spelling->family()] ?? throw new PlacementException(
+        if ($function->body === null) {
+            throw new LogicException(sprintf('"%s" is described without its body: new DbFunction(…, body: fn (Arguments $a) => …).', $function->name));
+        }
+
+        if (is_array($function->body)) {
+            $body = $function->body[$this->spelling->family()] ?? throw new PlacementException(
                 PlacementError::FeatureNotSupported,
                 sprintf('The body of "%s" is not written for %s: [\'%2$s\' => \'…\'].', $function->name, $this->spelling->family()),
             );
-        } elseif (self::isWritten($statement->body)) {
-            $written = new Body($function);
-            ($statement->body)($written, ...$written->parameters());
+        } elseif (self::isWritten($function->body)) {
+            $arguments = $this->arguments($function, false);
+            $written = new Body($function, $arguments);
+            ($function->body)($arguments, $written);
             $steps = $written->steps();
             $body = $this->functionTraits($this->factsOf($function, $written->expressions(), $written->readsTables())) . ' '
                 . $this->routineWriter($this->expression(...), $this->select(...), $this->parameterType(...))->body($written->variables(), $steps);
         } else {
-            $value = $this->bodyOf($function, $statement->body, false);
+            $value = $this->bodyOf($function, $function->body, false);
 
             // beside columns a parameter is not to be taken for one of them
             if ($among = FunctionBody::readsTables($value)) {
-                $value = $this->bodyOf($function, $statement->body, true);
+                $value = $this->bodyOf($function, $function->body, true);
             }
 
             $body = $this->functionTraits($this->factsOf($function, [$value], false)) . ' RETURN ' . $this->expression($value);
@@ -890,12 +896,25 @@ abstract class StandardDdl
         );
     }
 
-    /** function (Body $b, …): it writes the statements; without it, it returns the value. */
+    /** function (Arguments $a, Body $b): it writes the statements; without the second, it returns the value. */
     private static function isWritten(\Closure $body): bool
     {
-        $type = ((new \ReflectionFunction($body))->getParameters()[0] ?? null)?->getType();
+        return (new \ReflectionFunction($body))->getNumberOfParameters() > 1;
+    }
 
-        return $type instanceof \ReflectionNamedType && $type->getName() === Body::class;
+    /**
+     * @param DbFunction<AbstractType> $function
+     * @param bool $among columns of tables are read beside them
+     */
+    private function arguments(DbFunction $function, bool $among): Arguments
+    {
+        $arguments = [];
+
+        foreach ($function->parameters as $name => $column) {
+            $arguments[(string) $name] = new Argument($this->argumentPath($function->name, (string) $name, $among), $column->type);
+        }
+
+        return new Arguments($arguments);
     }
 
     /**
@@ -917,13 +936,7 @@ abstract class StandardDdl
      */
     private function bodyOf(DbFunction $function, \Closure $body, bool $among): Expression
     {
-        $arguments = [];
-
-        foreach ($function->parameters as $parameter => $column) {
-            $arguments[] = AbstractType::of(new Argument($this->argumentPath($function->name, (string) $parameter, $among), $column->type));
-        }
-
-        $value = $body(...$arguments);
+        $value = $body($this->arguments($function, $among));
 
         if ($value instanceof SelectQuery) {
             $select = array_values($value->getSelect());

@@ -7,7 +7,9 @@
 $discount = new DbFunction('discount', [
     'price'   => Column::decimal(12, 2),
     'percent' => Column::integer(),
-], returns: Column::decimal(12, 2));          // третьим — схема: schema: 'app'
+], returns: Column::decimal(12, 2),
+   body: fn ($a) => $a->price->minus($a->price->times($a->percent)->divide(100)),   // если создаём сами
+);                                                                                 // schema: 'app' — схема
 ```
 
 Функций, которые описывать не нужно, — docs/functions.md. Имя, которого нет ни там, ни в описании, — ошибка:
@@ -26,16 +28,20 @@ $discount = new DbFunction('discount', [
 ## Создание
 
 ```php
-new CreateFunction($discount, fn ($price, $percent) => $price->minus($price->times($percent)->divide(100)));
+new CreateFunction($discount)          // orReplace: true — заменить
 ```
 ```sql
 CREATE FUNCTION discount (price numeric(12, 2), percent integer) RETURNS numeric(12, 2) RETURN price - price * percent / 100
 CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(o.total) FROM orders o WHERE o.user_id = u)
 ```
 
-`RETURN выражение` — запись стандарта (SQL/PSM), в PostgreSQL с версии 14. В объектах тело — функция PHP: ей дают параметры, она возвращает
-значение или запрос из одной колонки. В строке — обычный SQL: имя и типы в ней самой, объект для создания не нужен. Вызвать функцию потом
-можно по описанию, своему или прочитанному: `$db->schema()->function('discount')`.
+`RETURN выражение` — запись стандарта (SQL/PSM), в PostgreSQL с версии 14. В строке — обычный SQL: имя и типы в ней самой. В объектах тело
+лежит в самом описании, как колонки в `Table`, и создаёт функцию `new CreateFunction($discount)`; функции, которая в базе уже есть, тело не нужно.
+
+Тело — функция PHP. Ей дают аргументы, `$a->price`, — как `$t->email` у таблицы; возвращает она значение или запрос из одной колонки.
+
+- `$a->price` нужного типа; `$a->prise` — ошибка. То же с типом, который видит редактор: `$a->getNumeric('price')`, `getString`, `getBoolean`, `getDateTime`.
+- `fn ($a) => …` — PHPStan знает имена и типы аргументов. С `fn (Arguments $a) => …` подсказывает редактор, но PHPStan не знает, какие они.
 
 - `orReplace: true`, `CREATE OR REPLACE`: в MySQL такого для функций нет, старая удаляется и создаётся новая. PostgreSQL не даёт заменить имена
   параметров и тип ответа — удалите функцию сначала.
@@ -69,17 +75,17 @@ CREATE FUNCTION factorial_of (n integer) RETURNS bigint BEGIN
 END
 ```
 ```php
-new CreateFunction($factorial, function (Body $b, NumericType $n) {
+$factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt(), body: function (Arguments $a, Body $b) {
     $r = $b->variable(Column::bigInt(), 1);
-    $b->while($n->greater(1), function () use ($b, $r, $n) {
-        $b->set($r, $r->times($n));
-        $b->set($n, $n->minus(1));
+    $b->while($a->n->greater(1), function () use ($a, $b, $r) {
+        $b->set($r, $r->times($a->n));
+        $b->set($a->n, $a->n->minus(1));
     });
     $b->return($r);
 });
 ```
 
-Первый параметр `Body` и отличает такое тело от функции, которая просто возвращает значение. PHP выполняется один раз, при создании:
+Второй параметр, `$b`, и отличает такое тело от функции, которая просто возвращает значение. PHP выполняется один раз, при создании:
 то, что стоит в `while()` и `if()`, записывается в базу, а не вычисляется в PHP.
 
 | Строкой | Объектами |
@@ -100,7 +106,7 @@ new CreateFunction($factorial, function (Body $b, NumericType $n) {
 Чего здесь нет, пишется языком самой базы — всё, что стоит после `RETURNS тип`; для базы, текста которой нет, — E15:
 
 ```php
-new CreateFunction($f, ['postgres' => 'LANGUAGE plpgsql AS $$ … $$', 'mysql' => 'DETERMINISTIC BEGIN … END']);
+new DbFunction('f', […], returns: …, body: ['postgres' => 'LANGUAGE plpgsql AS $$ … $$', 'mysql' => 'DETERMINISTIC BEGIN … END']);
 ```
 
 ## Ещё не сделано

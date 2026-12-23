@@ -27,14 +27,14 @@ use LogicException;
 /**
  * The body of a function with variables, conditions and loops, the same for every database (docs/routines.md):
  *
- *     new CreateFunction($factorial, function (Body $b, NumericType $n) {
+ *     body: function (Arguments $a, Body $b) {
  *         $r = $b->variable(Column::bigInt(), 1);
- *         $b->while($n->greater(1), function () use ($b, $r, $n) {
- *             $b->set($r, $r->times($n));
- *             $b->set($n, $n->minus(1));
+ *         $b->while($a->n->greater(1), function () use ($a, $b, $r) {
+ *             $b->set($r, $r->times($a->n));
+ *             $b->set($a->n, $a->n->minus(1));
  *         });
  *         $b->return($r);
- *     })
+ *     }
  *
  * PHP runs once, when the function is made: what stands in while() and if() is written into the database, not computed.
  */
@@ -67,10 +67,10 @@ final class Body
      * @internal
      * @param DbFunction<AbstractType> $function
      */
-    public function __construct(private readonly DbFunction $function)
+    public function __construct(private readonly DbFunction $function, Arguments $arguments)
     {
-        foreach ($function->parameters as $name => $column) {
-            $this->names[strtolower((string) $name)] = new Argument([(string) $name], $column->type);
+        foreach ($arguments->all() as $name => $argument) {
+            $this->names[strtolower((string) $name)] = $argument;
         }
     }
 
@@ -203,15 +203,6 @@ final class Body
     public function readsTables(): bool
     {
         return $this->reads;
-    }
-
-    /**
-     * @internal
-     * @return list<AbstractType>
-     */
-    public function parameters(): array
-    {
-        return array_map(fn (string $name): AbstractType => AbstractType::of($this->names[strtolower($name)]), array_map('strval', array_keys($this->function->parameters)));
     }
 
     private function declare(ColumnType $type, ?string $name): AbstractType

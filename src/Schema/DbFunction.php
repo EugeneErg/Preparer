@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Schema;
 
+use EugeneErg\Preparer\Routine\Body;
+use EugeneErg\Preparer\Routine\Arguments;
+use Closure;
 use DateTimeInterface;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -19,30 +22,44 @@ use InvalidArgumentException;
  *     $discount = new DbFunction('discount', [
  *         'price' => Column::decimal(12, 2),
  *         'percent' => Column::integer(),
- *     ], returns: Column::decimal(12, 2));
+ *     ], returns: Column::decimal(12, 2), body: fn (Arguments $a) => $a->price->minus($a->price->times($a->percent)->divide(100)));
  *
  *     $discount($orders->total, 10)->greater(100);          // NumericType
  *     "SELECT {$discount}(o.total, 10) AS t FROM orders o"
  *
+ * The body is for CreateFunction; one that is there already needs none to be called. With variables, conditions and loops it is
+ * function (Arguments $a, Body $b) { … }. What only one database has is its text, all that stands after RETURNS type:
+ * ['postgres' => 'LANGUAGE plpgsql AS $$ BEGIN … END $$', 'mysql' => 'DETERMINISTIC BEGIN … END'].
+ *
+ * fn ($a) => … without a type lets PHPStan know the arguments; with Arguments $a it takes any of them.
+ *
  * $volatile: it returns another value each time it is called, for the same arguments and the same rows too.
  *
  * @template-covariant T of AbstractType = AbstractType
+ * @template-covariant TParameters of array<string, Column<AbstractType>> = array<string, Column<AbstractType>>
  */
 final readonly class DbFunction
 {
     use Embeddable;
 
+    /** @var Closure|array<string, string>|null */
+    public Closure|array|null $body;
+
     /**
-     * @param array<string, Column<AbstractType>> $parameters
+     * @param TParameters $parameters
      * @param Column<T> $returns
+     * @param (Closure(Arguments<TParameters>, Body): mixed)|array<string, string>|null $body
      */
     public function __construct(
         public string $name,
         public array $parameters,
         public Column $returns,
+        Closure|array|null $body = null,
         public ?string $schema = null,
         public bool $volatile = false,
     ) {
+        $this->body = $body;
+
         foreach ([...$parameters, 'the result' => $returns] as $parameter => $column) {
             $type = $column->type;
 
