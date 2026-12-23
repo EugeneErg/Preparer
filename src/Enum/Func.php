@@ -19,6 +19,22 @@ enum Func: string
     case Power = 'power';
     case Sqrt = 'sqrt';
     case Sign = 'sign';
+    case Truncate = 'truncate';
+    case Exp = 'exp';
+    case Ln = 'ln';
+    /** of a base, then of what: LOG(2, x) */
+    case Log = 'log';
+    /** of a degree */
+    case Root = 'root';
+    case Sin = 'sin';
+    case Cos = 'cos';
+    case Tan = 'tan';
+    case Asin = 'asin';
+    case Acos = 'acos';
+    case Atan = 'atan';
+    case Atan2 = 'atan2';
+    case Degrees = 'degrees';
+    case Radians = 'radians';
     // strings
     case Substring = 'substring';
     case Trim = 'trim';

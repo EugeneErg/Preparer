@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Mathematics** (docs/functions.md): `->ln()`, `->exp()`, `->log(10)`, `->root(3)`; angles, `$t->lat->degrees()->sin()`, `$x->asin()->toDegrees()`; rounding to a side, `->floor(2)`, `->ceil(2)`, `->truncate(2)`. In a string `LN(x)`, `LOG(10, x)`, `SIN(RADIANS(lat))`, `FLOOR(x, 2)`, `TRUNC(x, 2)`, `ROOT(x, 3)`.
+- **Changed:** `sqrt()` of a negative number fails in MySQL too; it was NULL.
+- Fixed: `round()` of a double took a half to the even number, 2.5 to 2.
+
 - **A procedure called inside** a function, a trigger or another procedure: `$left = $body->call($pay($args->id, 100))`, then `$left->rest`; in a string `CALL {$pay}(id, 100, r)`, a variable where a value is given back (docs/routines.md).
 - A query may be a value of a procedure as it is, `$pay($query, 100)`, without `value()`.
 

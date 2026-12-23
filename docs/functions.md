@@ -24,9 +24,28 @@ Sql::select("SELECT status, LISTAGG(code, ', ') WITHIN GROUP (ORDER BY id DESC) 
 | Object | String | Note |
 |---|---|---|
 | `->round()`, `->round(2)` | `round(x)`, `round(x, 2)` | halves away from zero in both (PostgreSQL rounds a double to even: it is rounded as numeric) |
-| `->abs()`, `->floor()`, `->ceil()`, `->sign()`, `->sqrt()` | `abs`, `floor`, `ceil`, `sign`, `sqrt` | |
+| `->floor(2)`, `->ceil(2)`, `->truncate(2)` | `floor(x, 2)`, `ceil(x, 2)`, `trunc(x, 2)` | down, up, towards zero: of −2.567 it is −2.57, −2.56, −2.56; −2 is to hundreds; without digits — whole. A double is taken as the decimal it is written as |
+| `->abs()`, `->sign()`, `->sqrt()` | `abs`, `sign`, `sqrt` | |
+| `->root(3)` | `root(x, 3)` (ours) | of −8 it is −2; an even one of a negative number fails. A whole root is whole |
+| `->exp()`, `->ln()`, `->log(10)` | `exp(x)`, `ln(x)`, `log(10, x)` | `log(x)` alone is refused: of 10 in PostgreSQL, of e in MySQL |
 | `->mod(3)`, `->power(2)` | `mod(x, 3)`, `power(x, 2)` | the remainder has the sign of x |
 | `->toInteger()`, `->toString()` | `CAST(x AS integer)`, `CAST(x AS text)` | a fraction is rounded, halves away from zero |
+
+What there is no answer for — `ln(0)`, `sqrt(-1)`, `asin(2)` — fails in both; MySQL's own gives NULL.
+
+### Angles
+
+A number has no `sin()`: say first what it is, so that degrees are not taken for radians.
+
+| Object | String |
+|---|---|
+| `$t->lat->degrees()->sin()`, `->cos()`, `->tan()` | `sin(radians(lat))` |
+| `$t->phi->radians()->sin()` | `sin(phi)`: radians, as in the standard |
+| `$x->asin()->toDegrees()`, `->toRadians()`; `->acos()`, `->atan()` | `degrees(asin(x))`, `asin(x)` |
+| `$y->atan2($x)->toDegrees()` | `degrees(atan2(y, x))`: the direction to a point, from −180 to 180 |
+| `$t->lat->degrees()->toRadians()` | `radians(lat)` |
+
+They are doubles, so `sin(radians(30))` is 0.49999999999999994: round what is shown.
 
 ## Strings
 

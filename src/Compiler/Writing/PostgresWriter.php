@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Dialect\PostgresNumbers;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSeries;
 use EugeneErg\Preparer\Compiler\Plain;
@@ -383,8 +384,7 @@ final class PostgresWriter extends Writer
             Func::JsonQuery => PostgresJson::jsonQuery($a, array_slice($args, 1), array_slice($types, 1), PostgresJson::jsonOption($option)),
             Func::IsJson => "$a IS JSON " . strtoupper((string) $option),
             Func::JsonKind => "jsonb_typeof($a)",
-            // round(double, n) does not exist: by numeric, which rounds halves away from zero as MySQL's DECIMAL does
-            Func::Round => count($args) === 1 ? "ROUND($a)" : "ROUND(CAST($a AS numeric), $b)",
+            Func::Round, Func::Floor, Func::Ceil, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => PostgresNumbers::call($fn, $option, $args),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "($a ILIKE $b)",

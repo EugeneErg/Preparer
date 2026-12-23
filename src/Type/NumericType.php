@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
+use InvalidArgumentException;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\Func;
@@ -72,14 +74,22 @@ final readonly class NumericType extends AbstractType
         return new self(new Call(Func::Abs, $this->expression->sqlType(), null, $this->expression));
     }
 
-    public function floor(): self
+    /** Down; to $digits after the point (negative: before it). */
+    public function floor(int $digits = 0): self
     {
-        return new self(new Call(Func::Floor, SqlType::Numeric, null, $this->expression));
+        return $this->cut(Func::Floor, $digits);
     }
 
-    public function ceil(): self
+    /** Up; to $digits after the point (negative: before it). */
+    public function ceil(int $digits = 0): self
     {
-        return new self(new Call(Func::Ceil, SqlType::Numeric, null, $this->expression));
+        return $this->cut(Func::Ceil, $digits);
+    }
+
+    /** Towards zero: the digits past $digits are dropped (negative: before the point). */
+    public function truncate(int $digits = 0): self
+    {
+        return $this->cut(Func::Truncate, $digits);
     }
 
     /** The remainder, with the sign of this value. */
@@ -96,6 +106,69 @@ final readonly class NumericType extends AbstractType
     public function sqrt(): self
     {
         return new self(new Call(Func::Sqrt, SqlType::Float, null, $this->expression));
+    }
+
+    /** Of a degree from 2: root(3) of 8 is 2, of -8 is -2; an even one of a negative number fails. */
+    public function root(int $degree): self
+    {
+        return match (true) {
+            $degree < 2 => throw new InvalidArgumentException('The degree of a root is from 2.'),
+            $degree === 2 => $this->sqrt(),
+            default => $this->float(Func::Root, (string) $degree),
+        };
+    }
+
+    /** e to this power. */
+    public function exp(): self
+    {
+        return $this->float(Func::Exp);
+    }
+
+    /** The natural logarithm; of 0 and less fails, as log() does. */
+    public function ln(): self
+    {
+        return $this->float(Func::Ln);
+    }
+
+    public function log(self|int|float $base): self
+    {
+        return new self(new Call(Func::Log, SqlType::Float, null, $this->operand($base), $this->expression));
+    }
+
+    /** This number is an angle in degrees: $lat->degrees()->sin(). */
+    public function degrees(): Angle
+    {
+        return new Angle($this->expression, true);
+    }
+
+    /** This number is an angle in radians. */
+    public function radians(): Angle
+    {
+        return new Angle($this->expression, false);
+    }
+
+    /** The angle whose sine this is: from -90 to 90 degrees; of what is not between -1 and 1 fails. */
+    public function asin(): Angle
+    {
+        return new Angle($this->float(Func::Asin)->expression, false);
+    }
+
+    /** The angle whose cosine this is: from 0 to 180 degrees; of what is not between -1 and 1 fails. */
+    public function acos(): Angle
+    {
+        return new Angle($this->float(Func::Acos)->expression, false);
+    }
+
+    /** The angle whose tangent this is: from -90 to 90 degrees. */
+    public function atan(): Angle
+    {
+        return new Angle($this->float(Func::Atan)->expression, false);
+    }
+
+    /** The direction to the point ($x, this): from -180 to 180 degrees. */
+    public function atan2(self|int|float $x): Angle
+    {
+        return new Angle(new Call(Func::Atan2, SqlType::Float, null, $this->expression, $this->operand($x)), false);
     }
 
     /** -1, 0 or 1. */
@@ -119,5 +192,21 @@ final readonly class NumericType extends AbstractType
     public function toString(): StringType
     {
         return new StringType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::text()));
+    }
+
+    private function cut(Func $function, int $digits): self
+    {
+        return new self(self::cutting($function, $this->expression, $digits));
+    }
+
+    /** @internal */
+    public static function cutting(Func $function, Expression $value, int $digits): Call
+    {
+        return abs($digits) <= 30 ? new Call($function, SqlType::Numeric, (string) $digits, $value) : throw new InvalidArgumentException('Digits are up to 30, after the point or before it.');
+    }
+
+    private function float(Func $function, ?string $option = null): self
+    {
+        return new self(new Call($function, SqlType::Float, $option, $this->expression));
     }
 }
