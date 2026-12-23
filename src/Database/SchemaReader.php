@@ -17,6 +17,7 @@ use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
+use EugeneErg\Preparer\Enum\CheckOption;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -208,7 +209,7 @@ final class SchemaReader
             $query = new RawSql($text, $this->reading->family());
         }
 
-        return new View($name, $query, $schema, (bool) $row['materialized'], $columns);
+        return new View($name, $query, $schema, (bool) $row['materialized'], $columns, CheckOption::tryFrom(strtoupper((string) ($row['check_option'] ?? ''))));
     }
 
     /** @return list<array<string, mixed>> */

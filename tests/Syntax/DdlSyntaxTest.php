@@ -7,6 +7,11 @@ namespace Tests\Syntax;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Ddl\AlterTable;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Enum\CheckOption;
+use EugeneErg\Preparer\Ddl\DropDatabase;
+use EugeneErg\Preparer\Ddl\CreateTableLike;
+use EugeneErg\Preparer\Ddl\CreateDatabase;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -177,7 +182,7 @@ final class DdlSyntaxTest extends TestCase
         );
     }
 
-    #[TestDox('ALTER TABLE: add, drop, rename, MODIFY (the whole column), ALTER COLUMN (one change, the rest from the schema)')]
+    #[TestDox('ALTER TABLE: add, drop, rename, MODIFY (the whole column), ALTER COLUMN (one change, the rest kept)')]
     public function testAlter(): void
     {
         $users = static fn (): Table => new Table('users', columns: [
@@ -208,8 +213,9 @@ final class DdlSyntaxTest extends TestCase
                 $u = $users();
 
                 return (new AlterTable($u))
-                    ->alterColumn('balance', $u->getColumns()['balance']->withType(ColumnType::decimal(14, 2))->withoutDefault())
-                    ->alterColumn('email', $u->getColumns()['email']->notNull());
+                    ->setType('balance', ColumnType::decimal(14, 2))
+                    ->setNotNull('email')
+                    ->dropDefault('balance');
             },
             static fn (): Statement => Sql::statement("
                 ALTER TABLE {$users()} ALTER COLUMN balance SET DATA TYPE numeric(14, 2), ALTER COLUMN email SET NOT NULL, ALTER balance DROP DEFAULT
@@ -217,7 +223,64 @@ final class DdlSyntaxTest extends TestCase
         );
     }
 
-    #[TestDox('Refusals: NULL or NOT NULL unsaid, FLOAT (other sizes per database), GENERATED ALWAYS, ALTER COLUMN without the schema, columns twice')]
+    #[TestDox('ALTER COLUMN of a table not described: PostgreSQL changes one thing by itself; MySQL so its default only, the rest by Connection, that reads the column')]
+    public function testAlterUnknown(): void
+    {
+        $sql = static fn (string $change): string => 'ALTER TABLE users ALTER COLUMN a ' . $change;
+        $pg = new PostgresCompiler();
+        $my = new MySqlCompiler('8.0.46');
+
+        foreach ([
+            'SET DEFAULT 5' => ['SET DEFAULT 5', 'SET DEFAULT 5'],
+            'DROP DEFAULT' => ['DROP DEFAULT', 'DROP DEFAULT'],
+            'SET NOT NULL' => ['SET NOT NULL', null],
+            'DROP NOT NULL' => ['DROP NOT NULL', null],
+            'SET DATA TYPE bigint' => ['TYPE bigint', null],
+        ] as $change => [$postgres, $mysql]) {
+            $statement = Sql::statement($sql($change)); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+            self::assertSame('ALTER TABLE "users" ALTER COLUMN "a" ' . $postgres, $pg->compile($statement)->sql);
+
+            try {
+                self::assertSame('ALTER TABLE `users` ALTER COLUMN `a` ' . $mysql, $my->compile($statement)->sql);
+            } catch (PlacementException $e) {
+                self::assertNull($mysql);
+                self::assertStringContainsString('run the statement by Connection', $e->getMessage());
+            }
+        }
+    }
+
+    #[TestDox('Tables and views from others: AS with names and WITH NO DATA, LIKE, VALUES, CHECK OPTION; several tables emptied; an index built beside the writes; databases')]
+    public function testFromOthers(): void
+    {
+        $users = static fn (): Table => new Table('users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()]);
+        $all = static function (?array $names = null) use ($users): SelectQuery {
+            $u = $users();
+
+            return (new SelectQuery())->from($u)->select(array_combine($names ?? ['id', 'name'], [$u->id, $u->name]));
+        };
+
+        foreach ([
+            [new CreateTableAs(new Table('t'), $all(['a', 'b'])), "CREATE TABLE t (a, b) AS SELECT id, name FROM {$users()}", 'CREATE TABLE "t" AS SELECT "t1"."id" AS "a", "t1"."name" AS "b" FROM "users" AS "t1"', null],
+            [new CreateTableAs(new Table('t'), $all(), withData: false), "CREATE TABLE t AS SELECT id, name FROM {$users()} WITH NO DATA", 'CREATE TABLE "t" AS SELECT "t1"."id" AS "id", "t1"."name" AS "name" FROM "users" AS "t1" WITH NO DATA', 'CREATE TABLE `t` AS SELECT * FROM (SELECT `t1`.`id` AS `id`, `t1`.`name` AS `name` FROM `users` AS `t1`) AS `q` LIMIT 0'],
+            [new CreateTableLike(new Table('t'), new Table('users'), ifNotExists: true), 'CREATE TABLE IF NOT EXISTS t (LIKE users INCLUDING ALL)', 'CREATE TABLE IF NOT EXISTS "t" (LIKE "users" INCLUDING ALL)', 'CREATE TABLE IF NOT EXISTS `t` LIKE `users`'],
+            [new CreateView(new View('v', $all(['a', 'b']), checkOption: CheckOption::Cascaded)), "CREATE VIEW v (a, b) AS SELECT id, name FROM {$users()} WITH CHECK OPTION", 'CREATE VIEW "v" AS SELECT "t1"."id" AS "a", "t1"."name" AS "b" FROM "users" AS "t1" WITH CASCADED CHECK OPTION', null],
+            [new CreateView(new View('v', $all(), checkOption: CheckOption::Local)), "CREATE VIEW v AS SELECT id, name FROM {$users()} WITH LOCAL CHECK OPTION", 'CREATE VIEW "v" AS SELECT "t1"."id" AS "id", "t1"."name" AS "name" FROM "users" AS "t1" WITH LOCAL CHECK OPTION', null],
+            [new TruncateTable([new Table('a'), new Table('b')]), 'TRUNCATE TABLE a, b', 'TRUNCATE TABLE "a", "b" RESTART IDENTITY', 'TRUNCATE TABLE `a`; TRUNCATE TABLE `b`'],
+            [new CreateDatabase('app'), 'CREATE DATABASE app', 'CREATE DATABASE "app"', null],
+            [new DropDatabase('app', ifExists: true), 'DROP DATABASE IF EXISTS app', 'DROP DATABASE IF EXISTS "app"', null],
+        ] as [$object, $sql, $postgres, $mysql]) {
+            foreach ([$object, Sql::statement($sql)] as $statement) { // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+                self::assertSame($postgres, implode('; ', (new PostgresCompiler())->compile($statement)->statements()));
+                self::assertSame($mysql ?? strtr($postgres, '"', '`'), implode('; ', (new MySqlCompiler('8.0.46'))->compile($statement)->statements()));
+            }
+        }
+
+        $index = Sql::statement('CREATE UNIQUE INDEX CONCURRENTLY i ON users (id)');
+        self::assertSame('CREATE UNIQUE INDEX CONCURRENTLY "i" ON "users" ("id")', (new PostgresCompiler())->compile($index)->sql);
+        self::assertSame('CREATE UNIQUE INDEX `i` ON `users` (`id`) LOCK = NONE', (new MySqlCompiler('8.0.46'))->compile($index)->sql);
+    }
+
+    #[TestDox('Refusals: NULL or NOT NULL unsaid, FLOAT (other sizes per database), GENERATED ALWAYS, a partial LIKE, columns twice')]
     public function testErrors(): void
     {
         $users = new Table('users', columns: ['id' => Column::bigInt()]);
@@ -226,7 +289,8 @@ final class DdlSyntaxTest extends TestCase
             'FLOAT is single precision' => 'CREATE TABLE t (a float NULL)',
             'Write NULL or NOT NULL for "a"' => 'CREATE TABLE t (a integer)',
             'GENERATED ALWAYS forbids' => 'CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY)',
-            'known only from the table' => 'ALTER TABLE users ALTER COLUMN balance SET DATA TYPE numeric(14, 2)',
+            'write (LIKE t INCLUDING ALL)' => 'CREATE TABLE t (LIKE users)',
+            '2 column names for 1 columns' => 'CREATE VIEW v (a, b) AS SELECT id FROM users',
             'Write integer' => 'CREATE TABLE t (a int NOT NULL)',
             'Write GENERATED BY DEFAULT AS IDENTITY' => 'CREATE TABLE t (a integer AUTO_INCREMENT PRIMARY KEY)',
             'VARCHAR needs its length' => 'CREATE TABLE t (a varchar NOT NULL)',

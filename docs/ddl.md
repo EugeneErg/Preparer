@@ -213,6 +213,8 @@ total numeric(10, 2) GENERATED ALWAYS AS (price * amount) STORED NOT NULL
 | `CreateIndex($name, $table, [$users->email->lower(), new Order($users->created->expression, true)], unique, where: …)`, `DropIndex` | индекс по колонкам и выражениям, `DESC`; частичный (`where`) — PostgreSQL; `fulltext: true` — полнотекстовый (docs/search.md) |
 | `CreateView(new View('name', $query, materialized: …), orReplace)`, `DropView`, `RefreshMaterializedView`; `RawDdl` — DDL одной базы, прочитанный из неё | представление — источник: `from($view)`, `$view->email` |
 | `CreateSchema`, `DropSchema` | схема PG / база MySQL |
+| `CreateDatabase`, `DropDatabase` | база |
+| `CreateTableLike` | пустая таблица, как другая |
 
 Всё компилируется тем же `compile()` и выполняется `Connection::execute()`.
 
@@ -221,6 +223,12 @@ total numeric(10, 2) GENERATED ALWAYS AS (price * amount) STORED NOT NULL
 Повторяется:
 - PG не умеет `RENAME COLUMN` вместе с другими изменениями в одном `ALTER TABLE` — оператор режется на несколько; `CompiledQuery::statements()` отдаёт их списком, `Connection` выполняет в одной транзакции (DDL в PG транзакционный).
 - `alterColumn` в PG — по частям (`TYPE`, `SET/DROP NOT NULL`, `SET/DROP DEFAULT`), в MySQL — `MODIFY COLUMN` целиком. В обоих случаях итог — колонка ровно как описана.
+- Одно изменение колонки, `ALTER COLUMN c SET NOT NULL` (`setNotNull()`, `setType()`, `setDefault()`…). PG меняет его само. MySQL сама меняет только `DEFAULT`, остальное — переписыванием колонки целиком, и всё, что в нём не сказано, пропадает. Поэтому `Connection` сначала читает `SHOW CREATE TABLE` и повторяет колонку как есть — с комментарием, сравнением строк, `ON UPDATE`, — поменяв одно. Без базы, одним `compile()`, нужна описанная таблица, иначе E15.
+- Смена типа забирает с собой то, что держало старый: проверку `<таблица>_<колонка>_type`, а в PG и тип-перечисление; таблицу, которая не описана, `Connection` для этого читает из базы.
+- `TRUNCATE` нескольких таблиц: в PG один оператор, в MySQL по одному на таблицу. На таблицу, на которую ссылаются внешним ключом, MySQL ответит ошибкой, даже если ссылающаяся опустошается рядом.
+- `CREATE TABLE … WITH NO DATA` в MySQL — `LIMIT 0`; `LIKE … INCLUDING ALL` — её `LIKE`. Просто `LIKE users` (без ключей и значений по умолчанию) у нас нет: в MySQL такой копии нет.
+- `CREATE INDEX CONCURRENTLY` в MySQL — `LOCK = NONE`: таблицу не запирают, а если такой индекс (полнотекстовый, пространственный) так не построить, MySQL откажет. В PG — вне транзакции.
+- `CREATE DATABASE` в MySQL то же, что `CREATE SCHEMA`; в PG — вне транзакции.
 - `DROP INDEX` в MySQL требует таблицу, `DROP CONSTRAINT` для уникального ключа — `DROP INDEX`.
 - `RENAME TO` в MySQL получает схему явно, иначе таблица переедет в текущую базу.
 

@@ -83,7 +83,9 @@ final class QueryBuilder
                 return $this->select($parts[0], $outer);
             }
 
-            $inner = $this->query($this->tree->nodes($parts[0])[0], $outer);
+            $inner = $parts[0]->name === 'valuesQuery'
+                ? $this->builder->sources->valuesQuery($parts[0], $outer)
+                : $this->query($this->tree->nodes($parts[0])[0], $outer);
 
             return $tail === null ? $inner : $this->ordered($inner, $tail, $outer);
         }
@@ -92,6 +94,11 @@ final class QueryBuilder
         $last = count($parts) - 1;
 
         foreach ($parts as $i => $part) {
+            if ($part->name === 'valuesQuery') {
+                $queries[] = $this->builder->sources->valuesQuery($part, $outer);
+                continue;
+            }
+
             if ($part->name === 'part') {
                 $queries[] = $this->asQuery($this->query($this->tree->nodes($part)[0], $outer));
                 continue;

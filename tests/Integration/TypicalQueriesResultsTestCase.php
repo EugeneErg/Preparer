@@ -54,6 +54,107 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('ALTER COLUMN of a table not described: one thing changes, all the rest of the column stays')]
+    public function testAlterColumn(): void
+    {
+        $my = $this->pdo()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $this->pdo()->exec($my
+            ? "CREATE TABLE items (id int PRIMARY KEY, title varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT 'it''s (x)' COMMENT 'a \\'b\\', NOT NULL', at datetime(3) NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3), note text)"
+            : "CREATE TABLE items (id int PRIMARY KEY, title varchar(20) COLLATE \"C\" DEFAULT 'it''s (x)', at timestamp(3) NULL DEFAULT CURRENT_TIMESTAMP(3), note text)");
+        $db = $this->db();
+
+        foreach ([
+            'ALTER TABLE items ALTER COLUMN title SET NOT NULL, ALTER COLUMN at SET NOT NULL',
+            'ALTER TABLE items ALTER COLUMN note SET DEFAULT \'none\'',
+            'INSERT INTO items (id) VALUES (1)',
+        ] as $sql) {
+            $db->execute(Sql::statement($sql));
+        }
+
+        self::assertSame([["it's (x)", 'none', 1]], array_map(static fn (array $r): array => [$r['title'], $r['note'], (int) ($r['at'] !== null)], $db->fetchAll(Sql::select('SELECT title, note, at FROM items'))));
+
+        if ($my) {
+            $row = $this->pdo()->query('SHOW CREATE TABLE items')->fetch(PDO::FETCH_NUM); // @phpstan-ignore method.nonObject
+            self::assertIsArray($row);
+            self::assertStringContainsString("`title` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'it''s (x)' COMMENT 'a ''b'', NOT NULL'", (string) $row[1]);
+            self::assertStringContainsString('`at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)', (string) $row[1]);
+        }
+
+        // the type's CHECK goes with the type, both ways
+        $db->execute(Sql::statement('ALTER TABLE items ALTER COLUMN id SET DATA TYPE tinyint'));
+        $this->assertFails(static fn () => $db->execute(Sql::statement('INSERT INTO items (id) VALUES (1000)')));
+        $db->execute(Sql::statement('ALTER TABLE items ALTER COLUMN id SET DATA TYPE bigint'));
+        $db->execute(Sql::statement('INSERT INTO items (id) VALUES (1000)'));
+        $db->execute(Sql::statement('ALTER TABLE items ALTER COLUMN title DROP NOT NULL, ALTER COLUMN title DROP DEFAULT, ALTER COLUMN title SET DEFAULT NULL'));
+        $db->execute(Sql::statement('INSERT INTO items (id) VALUES (1001)'));
+        self::assertNull($db->fetchAll(Sql::select('SELECT title FROM items WHERE id = 1001'))[0]['title']);
+
+        // a column of an enum, there and back
+        $db->execute(Sql::statement("ALTER TABLE items ALTER COLUMN note SET DATA TYPE ENUM('none', 'some')"));
+        self::assertSame(\EugeneErg\Preparer\Schema\TypeKind::Enum, $db->schema()->table('items')?->getColumns()['note']->type->kind);
+        $db->execute(Sql::statement('ALTER TABLE items ALTER COLUMN note SET DATA TYPE varchar(10)'));
+        $db->execute(Sql::statement('INSERT INTO items (id) VALUES (2)'));
+        self::assertSame(['none', 'none'], array_column($db->fetchAll(Sql::select('SELECT note FROM items WHERE id < 3')), 'note'));
+        $this->pdo()->exec('DROP TABLE items');
+    }
+
+    #[TestDox('A view WITH CHECK OPTION takes only rows it shows, and is read back so; a table made LIKE another has its keys')]
+    public function testCheckOption(): void
+    {
+        $db = $this->db();
+        $this->pdo()->exec('DROP VIEW IF EXISTS rich');
+        $db->execute(Sql::statement('CREATE VIEW rich (number, amount) AS SELECT o.id, o.total FROM orders o WHERE o.total > 5 WITH CHECK OPTION'));
+        $db->execute(Sql::statement('INSERT INTO rich (number, amount) VALUES (10, 6)'));
+        $this->assertFails(static fn () => $db->execute(Sql::statement('INSERT INTO rich (number, amount) VALUES (11, 5)')));
+        self::assertSame(\EugeneErg\Preparer\Enum\CheckOption::Cascaded, $db->schema()->view('rich')?->getCheckOption());
+        $this->pdo()->exec('DROP VIEW rich');
+        $this->pdo()->exec('DROP TABLE IF EXISTS copies');
+        $db->execute(Sql::statement('CREATE TABLE copies (LIKE orders INCLUDING ALL)'));
+        $db->execute(Sql::statement('INSERT INTO copies (id, total) VALUES (1, 1)'));
+        $this->assertFails(static fn () => $db->execute(Sql::statement('INSERT INTO copies (id, total) VALUES (1, 1)')));
+        $db->execute(Sql::statement('CREATE INDEX CONCURRENTLY copies_total ON copies (total)'));
+        self::assertCount(1, $db->schema()->indexes('copies'));
+        $db->execute(Sql::statement('TRUNCATE TABLE copies, orders'));
+        self::assertSame([[], []], [$this->table('copies'), $this->table('orders')]);
+        $this->pdo()->exec('DROP TABLE copies');
+    }
+
+    #[TestDox('CREATE TABLE … AS: names of its own, rows of VALUES and UNION; WITH NO DATA — the columns alone')]
+    public function testTableFromQuery(): void
+    {
+        $db = $this->db();
+
+        foreach ([
+            ["CREATE TABLE made (a, b) AS VALUES (1, 'x'), (2, 'y') UNION ALL SELECT id, name FROM users", [['1', 'a'], ['1', 'x'], ['2', 'b'], ['2', 'y'], ['3', 'c']]],
+            ['CREATE TABLE made AS SELECT id, name FROM users WITH NO DATA', []],
+        ] as [$sql, $rows]) {
+            $this->pdo()->exec('DROP TABLE IF EXISTS made');
+            $db->execute(Sql::statement($sql));
+            self::assertSame($rows, $this->table('made'));
+            self::assertSame(\EugeneErg\Preparer\Schema\TypeKind::Integer, array_values($db->schema()->table('made')?->getColumns() ?? [])[0]->type->kind);
+        }
+
+        $this->pdo()->exec('DROP TABLE made');
+    }
+
+    private function assertFails(\Closure $do): void
+    {
+        try {
+            $do();
+        } catch (\EugeneErg\Preparer\Database\QueryException) {
+            $this->addToAssertionCount(1);
+
+            return;
+        }
+
+        self::fail('The database took it.');
+    }
+
+    private function pdo(): PDO
+    {
+        return $this->pdo ?? throw new \LogicException('No connection.');
+    }
+
     /** @param list<list<string|null>> $rows */
     #[DataProvider('selects')]
     #[TestDox('Read: $_dataName')]
@@ -184,6 +285,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'row in list' => ['SELECT id FROM orders WHERE (user_id, total) IN ((1, 10), (2, 5))', [['1'], ['3']]];
         yield 'row in subq' => ['SELECT o.id FROM orders o CORRELATE orders x ON x.user_id = o.user_id WHERE o.total = x.max(x.total)', [['2'], ['3']]];
         yield 'row compare' => ['SELECT id FROM orders WHERE (user_id, id) > (1, 1)', [['2'], ['3']]];
+        yield 'values' => ["VALUES (1, 'x'), (2, 'y')", [['1', 'x'], ['2', 'y']]];
+        yield 'numbers of a union' => ['SELECT x.a + 1 AS n FROM (SELECT 10 AS a UNION ALL SELECT 11) x', [['11'], ['12']]];
         yield 'union' => ['SELECT id FROM users UNION SELECT user_id FROM orders', [['1'], ['2'], ['3']]];
         yield 'union all order' => ['SELECT id FROM users UNION ALL SELECT id FROM orders ORDER BY id LIMIT 3', [['1'], ['1'], ['2']]];
         yield 'intersect' => ['SELECT id FROM users INTERSECT SELECT id FROM orders', [['1'], ['2'], ['3']]];
@@ -246,6 +349,9 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     public static function changes(): iterable
     {
         yield 'insert select' => ['INSERT INTO users (id, name) SELECT id + 100, name FROM users', [['1', 'a'], ['2', 'b'], ['3', 'c'], ['101', 'a'], ['102', 'b'], ['103', 'c']]];
+        yield 'insert select union' => ["INSERT INTO users (id, name) SELECT 10, 'x' UNION ALL SELECT 11, 'y'", [['1', 'a'], ['2', 'b'], ['3', 'c'], ['10', 'x'], ['11', 'y']]];
+        yield 'insert without a list' => ['INSERT INTO users (name, id) FROM (FROM users u WHERE u.id > 1) x WHERE 1 = 0', [['1', 'a'], ['2', 'b'], ['3', 'c']]];
+        yield 'insert without a list, by names' => ["INSERT INTO users (id, name) FROM (VALUES ('x', 10)) v (name, id)", [['1', 'a'], ['2', 'b'], ['3', 'c'], ['10', 'x']]];
         yield 'insert multi' => ["INSERT INTO users (id, name) VALUES (50, 'x'), (51, 'y')", [['1', 'a'], ['2', 'b'], ['3', 'c'], ['50', 'x'], ['51', 'y']]];
         yield 'insert default' => ['INSERT INTO users (id, name) VALUES (60, DEFAULT)', [['1', 'a'], ['2', 'b'], ['3', 'c'], ['60', null]]];
         yield 'insert with a number of ours' => ["INSERT INTO users (id, name) OVERRIDING SYSTEM VALUE VALUES (70, 'o')", [['1', 'a'], ['2', 'b'], ['3', 'c'], ['70', 'o']]];

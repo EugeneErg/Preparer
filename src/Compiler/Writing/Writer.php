@@ -308,7 +308,7 @@ abstract class Writer
             $items[] = $this->spelling->quote($entry->name)
                 . ($query->recursive ? ' (' . $this->names($entry->columns) . ')' : '')
                 . ' AS' . ($entry->once === null ? '' : $this->withMaterialized($entry->once))
-                . ' (' . ($entry->change !== null ? $this->changeWithin($entry->change) : $this->select($entry->body ?? throw new LogicException('An empty entry of WITH.')))
+                . ' (' . ($entry->change !== null ? $this->changeWithin($entry->change) : $this->select($entry->body ?? throw new LogicException('An empty entry of WITH.'), inside: true))
                 . ($entry->step === null ? '' : ($entry->distinct ? ' UNION ' : ' UNION ALL ') . $this->select($entry->step)) . ')';
         }
 
@@ -338,7 +338,7 @@ abstract class Writer
     protected bool $grouped = false;
 
     /** @param Plain\Union|null $union it is part number $part of */
-    private function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0): string
+    private function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0, bool $inside = false): string
     {
         $s = $this->adapted($s);
         $around = $this->grouped;
@@ -347,7 +347,7 @@ abstract class Writer
         $positions = [];
 
         foreach ($s->bare || $union !== null ? [] : $s->list as $name => $value) {
-            $list[] = $this->value($value) . ' AS ' . $this->spelling->quote((string) $name);
+            $list[] = ($inside ? $this->constantColumn($value) : $this->value($value)) . ' AS ' . $this->spelling->quote((string) $name);
 
             // written twice, its constants would be other parameters and it another expression: GROUP BY 1, ORDER BY 1;
             // MySQL also reads DISTINCT … ORDER BY by the names and numbers of the list only
@@ -361,7 +361,7 @@ abstract class Writer
         }
 
         foreach ($union === null ? [] : $union->columns as $name => $type) {
-            $list[] = (isset($s->list[$name]) ? $this->value($s->list[$name]) : 'CAST(NULL AS ' . $this->castType($type) . ')') . ' AS ' . $this->spelling->quote((string) $name);
+            $list[] = (isset($s->list[$name]) ? ($part === 1 ? $this->constantColumn($s->list[$name]) : $this->value($s->list[$name])) : 'CAST(NULL AS ' . $this->castType($type) . ')') . ' AS ' . $this->spelling->quote((string) $name);
         }
 
         $group = array_map(fn (Plain\Value $v): string => (string) ($positions[(string) $v->of->identity()][0] ?? $this->value($v)), $s->groupBy);
@@ -401,6 +401,15 @@ abstract class Writer
             fn (): string => $this->alias(),
             $s->ties,
         ));
+    }
+
+    /** A constant of a list read by others: its type is said where the database would take it for a text. */
+    private function constantColumn(Plain\Value $value): string
+    {
+        $sql = $this->value($value);
+
+        return $value instanceof Plain\Constant && $value->of instanceof Literal && !$value->of->moment && $value->of->written === null && !$this->inline
+            && in_array($value->of->sqlType(), [...self::NUMBERS, SqlType::Boolean], true) ? $this->constantCell($sql, $value->of->sqlType()) : $sql;
     }
 
     private function join(Plain\Join $join, int $i): string
@@ -458,7 +467,7 @@ abstract class Writer
         return match (true) {
             $source instanceof Table, $source instanceof View => $this->read($source, $alias),
             $source instanceof Plain\With => $this->spelling->quote($source->name),
-            $source instanceof Plain\Select => '(' . $this->select($source) . ')',
+            $source instanceof Plain\Select => '(' . $this->select($source, inside: true) . ')',
             $source instanceof Plain\Union => '(' . $this->union($source) . ')',
             $source instanceof Plain\Numbers => '(' . implode(' UNION ALL ', array_map(
                 static fn (int $k): string => 'SELECT ' . $k . ($k === 1 ? ' AS k' : ''),
@@ -1480,6 +1489,12 @@ abstract class Writer
     protected function rowCell(string $sql, SqlType $type): string
     {
         return 'CAST(' . $sql . ' AS ' . $this->castType($type) . ')';
+    }
+
+    /** A number or a boolean as a column others read. */
+    protected function constantCell(string $sql, SqlType $type): string
+    {
+        return $sql;
     }
 
     /** A bare value (a parameter) where a function needs its type: PostgreSQL cannot resolve EXTRACT(YEAR FROM $1). */

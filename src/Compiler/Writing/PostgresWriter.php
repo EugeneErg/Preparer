@@ -636,6 +636,12 @@ final class PostgresWriter extends Writer
         return $type === SqlType::Integer ? 'CAST(' . $sql . ' AS bigint)' : parent::rowCell($sql, $type);
     }
 
+    /** A parameter of no type is a text in the end. */
+    protected function constantCell(string $sql, SqlType $type): string
+    {
+        return $this->rowCell($sql, $type);
+    }
+
     protected function typedValue(string $sql, SqlType $type): string
     {
         return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;

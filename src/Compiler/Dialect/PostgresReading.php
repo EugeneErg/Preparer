@@ -198,7 +198,8 @@ final class PostgresReading implements SchemaReading
 
     public function viewSql(): string
     {
-        return "SELECT pg_get_viewdef(c.oid, true) AS definition, c.relkind = 'm' AS materialized
+        return "SELECT pg_get_viewdef(c.oid, true) AS definition, c.relkind = 'm' AS materialized,
+                (SELECT option_value FROM pg_options_to_table(c.reloptions) WHERE option_name = 'check_option') AS check_option
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relkind IN ('v', 'm') AND n.nspname = COALESCE(?, current_schema()) AND c.relname = ?";
     }

@@ -108,6 +108,8 @@ $q = Sql::select("
 | `GENERATE_SERIES(1, 10) AS g (i)`, `GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d (day)` | ряд чисел или дат (docs/queries.md, §12) | `Series::numbers(1, 10)`, `Series::dates($a, $b, $step)` |
 | `(SELECT id, name FROM users UNION SELECT …) x (a, b)`, `WITH x (a, b) AS (…)` | имена колонок объединения по местам, вычисленным — тоже | — |
 | `u LEFT JOIN (orders o JOIN items i ON …) ON …` | сначала соединить то, что в скобках; `o` и `i` видны снаружи | подзапрос без списка |
+| `INSERT INTO t (id, name) FROM (…) x` | без списка — колонки `x` с этими именами, порядок не важен | — |
+| `VALUES (1, 'a'), (2, 'b')` | строки сами по себе, запрос; колонки — `column1`, `column2` | `(new SelectQuery())->from(new Values(…))` |
 | `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `new InsertQuery($t)` |
 | `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $update->correlate($orders, …)`, `->set(['a' => $o->sum($orders->total)])` |
 | `INSERT INTO t (id, …) OVERRIDING SYSTEM VALUE VALUES …` | своё число в колонку `GENERATED ALWAYS AS IDENTITY`; `USER VALUE` — число базы, данное не берётся (в MySQL — E15) | `->overriding(Overriding::System)` |
@@ -125,13 +127,15 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | Строкой | Объектами |
 |---|---|
 | `CREATE TABLE [IF NOT EXISTS] t (col тип NOT NULL / NULL (обязательно; не нужно у PRIMARY KEY и identity) [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
-| `CREATE TABLE t AS SELECT …` | `CreateTableAs` |
+| `CREATE TABLE t [(a, b)] AS SELECT … [WITH NO DATA]` — `(a, b)`: имена колонок; `WITH NO DATA`: только колонки, без строк | `new CreateTableAs($t, $query, withData: false)` |
+| `CREATE TABLE t (LIKE users INCLUDING ALL)` — пустая таблица, как `users`: колонки, ключи, проверки, индексы; без внешних ключей | `new CreateTableLike($t, $users)` |
+| `CREATE DATABASE app`, `DROP DATABASE [IF EXISTS] app` | `CreateDatabase`, `DropDatabase` |
 | `ALTER TABLE t ADD [COLUMN] …, DROP [COLUMN] c, RENAME [COLUMN] a TO b, MODIFY [COLUMN] c <всё определение>, ADD CONSTRAINT …, DROP CONSTRAINT n` | `AlterTable` |
-| `ALTER TABLE {$t} ALTER [COLUMN] c SET DATA TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное из схемы объекта; по имени таблицы без схемы — ошибка (пишите `MODIFY`) | `alterColumn($c, $column->withType(…))` |
-| `ALTER TABLE t RENAME TO u`, `DROP TABLE [IF EXISTS] a, b [CASCADE]`, `TRUNCATE TABLE t [CONTINUE IDENTITY]` (по умолчанию счётчик сбрасывается, как в объектах) | `RenameTable`, `DropTable`, `TruncateTable` |
-| `CREATE [UNIQUE] INDEX n ON t (lower(email), created DESC, …) [WHERE …]`, `DROP INDEX n ON t` | `CreateIndex` (WHERE — PostgreSQL), `DropIndex` |
+| `ALTER TABLE t ALTER [COLUMN] c SET DATA TYPE … / SET NOT NULL / DROP NOT NULL / SET DEFAULT … / DROP DEFAULT` — одно изменение, остальное у колонки остаётся; описывать таблицу не нужно (docs/ddl.md) | `->setType($c, ColumnType::bigInt())`, `->setNotNull($c)`, `->dropNotNull($c)`, `->setDefault($c, 5)`, `->dropDefault($c)` |
+| `ALTER TABLE t RENAME TO u`, `DROP TABLE [IF EXISTS] a, b [CASCADE]`, `TRUNCATE TABLE a, b [CONTINUE IDENTITY]` (по умолчанию счётчик сбрасывается, как в объектах) | `RenameTable`, `DropTable`, `TruncateTable` |
+| `CREATE [UNIQUE] INDEX [CONCURRENTLY] n ON t (lower(email), created DESC, …) [WHERE …]`, `DROP INDEX n ON t` | `CreateIndex` (WHERE — PostgreSQL; `CONCURRENTLY` — `concurrently: true`: в таблицу пишут, пока индекс строится), `DropIndex` |
 | `CREATE INDEX n ON t USING gin (to_tsvector('simple', body))`; несколько колонок — `to_tsvector('simple', title, body)` | `CreateIndex(…, fulltext: true)` (docs/search.md) |
-| `CREATE [OR REPLACE] [MATERIALIZED] VIEW v AS SELECT …`, `DROP VIEW`, `REFRESH MATERIALIZED VIEW`, `CREATE / DROP SCHEMA` | `CreateView`… |
+| `CREATE [OR REPLACE] [MATERIALIZED] VIEW v [(a, b)] AS SELECT … [WITH [LOCAL / CASCADED] CHECK OPTION]`, `DROP VIEW`, `REFRESH MATERIALIZED VIEW`, `CREATE / DROP SCHEMA` | `CreateView`… |
 | `CREATE USER [IF NOT EXISTS] bob [WITH] PASSWORD :pw [CONNECTION LIMIT n]` (не указан — без ограничения); `'bob'@'host'`; `CREATE ROLE app` | `CreateUser`, `CreateRole`; пароль всегда `Secret` |
 | `ALTER USER bob [WITH] PASSWORD … / CONNECTION LIMIT n / CONNECTION LIMIT NULL (снять предел) / LOGIN / NOLOGIN` (что не названо — не меняется); `DROP USER / ROLE`; `ALTER USER a RENAME TO b` | `AlterUser`, `DropUser`, `RenameUser` |
 | `GRANT SELECT, UPDATE (a, b) ON [TABLE] t TO app [WITH GRANT OPTION]`; `ALL [PRIVILEGES]` | `Grant` |

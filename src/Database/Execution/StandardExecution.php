@@ -8,7 +8,10 @@ use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
 use EugeneErg\Preparer\Database\Results;
+use EugeneErg\Preparer\Database\SchemaReader;
 use EugeneErg\Preparer\Database\Session;
+use EugeneErg\Preparer\Ddl\AlterTable;
+use EugeneErg\Preparer\Ddl\ColumnChange;
 use EugeneErg\Preparer\Query\Statement;
 use LogicException;
 use PDOException;
@@ -36,7 +39,23 @@ class StandardExecution
 
     public function compile(Session $session, Statement $statement): CompiledQuery
     {
-        return $this->compiler->compile($statement);
+        return $this->compiler->compile($this->known($session, $statement));
+    }
+
+    /**
+     * A column's type changed: what kept the old one — a CHECK, an enum — goes with it, so a table not described is
+     * read from the database (docs/ddl.md).
+     */
+    protected function known(Session $session, Statement $statement): Statement
+    {
+        if (!$statement instanceof AlterTable || $statement->table->getColumns() !== []
+            || array_filter($statement->getColumnChanges(), static fn (ColumnChange $c): bool => $c->type !== null) === []) {
+            return $statement;
+        }
+
+        $table = (new SchemaReader($session->pdo, $this->reading()))->table($statement->table->getName(), $statement->table->getSchema());
+
+        return $table === null ? $statement : $statement->of($table);
     }
 
     /** @param array<string, int|float|string|bool|null> $bind */

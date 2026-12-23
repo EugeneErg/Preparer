@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Enum\CheckOption;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\RawSql;
@@ -33,13 +34,17 @@ final class View implements Source
 
     private readonly bool $viewMaterialized;
 
+    private readonly ?CheckOption $viewCheckOption;
+
     /**
      * A view read from the database carries its columns' types; its query is ours where the syntax takes
      * it, the database's own SQL (RawSql) otherwise.
      *
+     * $checkOption: rows written through the view have to be of those it shows, WITH CHECK OPTION.
+     *
      * @param array<string, ColumnType> $columns
      */
-    public function __construct(string $name, SelectQuery|RawSql $query, ?string $schema = null, bool $materialized = false, array $columns = [])
+    public function __construct(string $name, SelectQuery|RawSql $query, ?string $schema = null, bool $materialized = false, array $columns = [], ?CheckOption $checkOption = null)
     {
         if ($query instanceof RawSql && $columns === []) {
             throw new InvalidArgumentException(sprintf('View "%s" of raw SQL needs its columns.', $name));
@@ -50,6 +55,7 @@ final class View implements Source
         $this->viewSchema = $schema;
         $this->viewMaterialized = $materialized;
         $this->viewColumns = $columns;
+        $this->viewCheckOption = $checkOption;
     }
 
     /** @return array<string, ColumnType> the columns' types where the view was read from the database */
@@ -71,6 +77,11 @@ final class View implements Source
     public function getQuery(): SelectQuery|RawSql
     {
         return $this->viewQuery;
+    }
+
+    public function getCheckOption(): ?CheckOption
+    {
+        return $this->viewCheckOption;
     }
 
     /** PostgreSQL only: the rows are stored and refreshed on demand. */

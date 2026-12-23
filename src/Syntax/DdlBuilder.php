@@ -12,6 +12,10 @@ use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
+use EugeneErg\Preparer\Ddl\CreateDatabase;
+use EugeneErg\Preparer\Ddl\CreateTableLike;
+use EugeneErg\Preparer\Ddl\DropDatabase;
+use EugeneErg\Preparer\Enum\CheckOption;
 use EugeneErg\Preparer\Ddl\CreateView;
 use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Ddl\DropIndex;
@@ -66,6 +70,8 @@ final class DdlBuilder
             'createView' => $this->createView($node),
             'dropView' => new DropView($this->view($this->tree->first($node, 'ddlTarget'), $node->get('materialized') !== null), $node->get('ifExists') !== null, $node->get('cascade') !== null),
             'refresh' => new RefreshMaterializedView($this->view($this->tree->first($node, 'ddlTarget'), true)),
+            'createDatabase' => new CreateDatabase($this->name($node)),
+            'dropDatabase' => new DropDatabase($this->name($node), $node->get('ifExists') !== null),
             'createSchema' => new CreateSchema($this->name($node), $node->get('ifNotExists') !== null),
             'dropSchema' => new DropSchema($this->name($node), $node->get('ifExists') !== null, $node->get('cascade') !== null),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
@@ -80,7 +86,15 @@ final class DdlBuilder
         $ifNotExists = $node->get('ifNotExists') !== null;
 
         if (($as = $this->tree->first($node, 'as', false)) !== null) {
-            return new CreateTableAs($this->table($target), $this->builder->queries->asQuery($this->builder->queries->query($this->tree->first($as, 'query'), null)), $ifNotExists);
+            $data = $as->get('data');
+
+            return new CreateTableAs($this->table($target), $this->namedQuery($as), $ifNotExists, !$data instanceof Token || preg_match('/\sno\s/i', $data->value) !== 1);
+        }
+
+        if (($like = $this->tree->first($node, 'like', false)) !== null) {
+            return $like->get('all') === null
+                ? throw $this->tree->error($like, 'LIKE alone copies names and types without defaults, keys and indexes, and MySQL has no such copy: write (LIKE t INCLUDING ALL).')
+                : new CreateTableLike($this->table($target), $this->table($this->tree->first($like, 'ddlTarget')), $ifNotExists);
         }
 
         $definition = $this->tree->first($node, 'definition', false);
@@ -140,8 +154,6 @@ final class DdlBuilder
         }
 
         $alter = new AlterTable($table);
-        /** @var array<string, Column> $altered columns changed piece by piece, in one definition each */
-        $altered = [];
 
         foreach ($this->tree->nodes($node) as $change) {
             match ($change->name) {
@@ -149,15 +161,11 @@ final class DdlBuilder
                 'dropColumn' => $alter->dropColumn($this->name($change)),
                 'renameColumn' => $alter->renameColumn(...$this->names($change)),
                 'modifyColumn' => $alter->alterColumn($this->name($this->tree->first($change, 'columnDef')), $this->column($this->tree->first($change, 'columnDef'), $table)[0]),
-                'alterColumn' => $altered[$this->name($change)] = $this->alterColumn($change, $table, $altered[$this->name($change)] ?? null),
+                'alterColumn' => $this->alterColumn($alter, $change),
                 'addConstraint' => $alter->addConstraint($this->constraint($this->tree->first($change, 'tableConstraint'), $table)),
                 'dropConstraint' => $alter->dropConstraint($this->name($change)),
                 default => null,
             };
-        }
-
-        foreach ($altered as $name => $column) {
-            $alter->alterColumn($name, $column);
         }
 
         return $alter;
@@ -174,37 +182,26 @@ final class DdlBuilder
         }
     }
 
-    /**
-     * ALTER COLUMN … TYPE / SET NOT NULL / DROP DEFAULT…: one change, the rest of the column kept. It
-     * takes the column's definition from the table's schema; without it the change would replace the
-     * whole column and lose what is not said (MODIFY COLUMN says it all).
-     */
-    private function alterColumn(Node $change, Table $table, ?Column $current): Column
+    /** ALTER COLUMN … SET DATA TYPE / SET NOT NULL / SET DEFAULT…: one change, the rest of the column kept. */
+    private function alterColumn(AlterTable $alter, Node $change): void
     {
         $name = $this->name($change);
-        $current ??= $table->getColumns()[$name] ?? throw $this->tree->error($change, sprintf(
-            'ALTER COLUMN %s changes one thing and keeps the rest, which is known only from the table\'s schema: '
-                . 'write ALTER TABLE {$table} with the table object, or MODIFY COLUMN %1$s with the whole definition.',
-            $name,
-        ));
 
         if (($type = $this->tree->first($change, 'setType', false)) !== null) {
             if (!preg_match('/^\s*set\b/i', $type->text)) {
                 $this->tree->canonical($type, 'ALTER COLUMN x SET DATA TYPE t');
             }
 
-            return $current->withType($this->type($this->tree->first($type, 'type')));
+            $alter->setType($name, $this->type($this->tree->first($type, 'type')));
+        } elseif (($default = $this->tree->first($change, 'setDefault', false)) !== null) {
+            $alter->setDefault($name, AbstractType::of($this->builder->expressions->expr($this->tree->nodes($default)[0], new Scope())));
+        } elseif ($change->get('setNotNull') !== null) {
+            $alter->setNotNull($name);
+        } elseif ($change->get('dropNotNull') !== null) {
+            $alter->dropNotNull($name);
+        } else {
+            $alter->dropDefault($name);
         }
-
-        if (($default = $this->tree->first($change, 'setDefault', false)) !== null) {
-            return $current->default(AbstractType::of($this->builder->expressions->expr($this->tree->nodes($default)[0], new Scope())));
-        }
-
-        return match (true) {
-            $change->get('setNotNull') !== null => $current->notNull(),
-            $change->get('dropNotNull') !== null => $current->nullable(),
-            default => $current->withoutDefault(),
-        };
     }
 
     /** @return array{Column<AbstractType>, ?Node} the column, and its CHECK for the table */
@@ -344,17 +341,29 @@ final class DdlBuilder
             $node->get('ifNotExists') !== null,
             $where === null ? null : new BooleanType($this->builder->expressions->expr($this->tree->nodes($where)[0], $scope)),
             $vector === null ? false : ($vector->language === 'simple' ? true : $vector->language),
+            concurrently: $node->get('concurrently') !== null,
         );
     }
 
     private function createView(Node $node): CreateView
     {
         $target = $this->tree->first($node, 'ddlTarget');
-        $query = $this->builder->queries->asQuery($this->builder->queries->query($this->tree->first($node, 'query'), null));
+        $query = $this->namedQuery($node);
+        $check = $node->get('checkOption');
+        $check = $check instanceof Token ? (preg_match('/\slocal\s/i', $check->value) === 1 ? CheckOption::Local : CheckOption::Cascaded) : null;
 
         [$name, $schema] = $this->tableName($target);
 
-        return new CreateView(new View($name, $query, $schema, $node->get('materialized') !== null), $node->get('orReplace') !== null);
+        return new CreateView(new View($name, $query, $schema, $node->get('materialized') !== null, checkOption: $check), $node->get('orReplace') !== null);
+    }
+
+    /** (a, b) AS query: the query, its columns named by the list where there is one. */
+    private function namedQuery(Node $node): SelectQuery
+    {
+        $list = $this->tree->first($node, 'nameList', false);
+        $names = $list === null ? null : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($list, 'name'));
+
+        return $this->builder->with->columnsNamed($this->tree->first($node, 'query'), $names, null);
     }
 
     // ------------------------------------------------------------ names and types
@@ -505,7 +514,7 @@ final class DdlBuilder
         }
 
         return new TruncateTable(
-            $this->table($this->tree->first($node, 'ddlTarget')),
+            $this->nonEmpty(array_map($this->table(...), $this->tree->all($node, 'ddlTarget')), $node),
             // ours: restarted, the same in both databases; CONTINUE IDENTITY keeps the counter (PostgreSQL)
             !(($identity = $node->get('identity')) instanceof Token && str_starts_with(strtolower($identity->value), 'continue')),
             $node->get('cascade') !== null,

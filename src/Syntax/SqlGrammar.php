@@ -45,6 +45,8 @@ final class SqlGrammar
                     Peg::ref('createIndex'),
                     Peg::ref('createView'),
                     Peg::ref('createSchema'),
+                    Peg::ref('createDatabase'),
+                    Peg::ref('dropDatabase'),
                     Peg::ref('alterTable'),
                     Peg::ref('dropTable'),
                     Peg::ref('dropIndex'),
@@ -77,8 +79,16 @@ final class SqlGrammar
                 Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
                 Peg::ref('ddlTarget'),
                 Peg::optional(Peg::choice(
+                    Peg::node('like', self::sym('('), self::kw('like'), Peg::ref('ddlTarget'), Peg::optional(Peg::token('all', Peg::seq(self::kw('including'), self::kw('all')))), self::sym(')')),
+                    // CREATE TABLE t (a, b) AS …: the columns named here
+                    Peg::node(
+                        'as',
+                        Peg::optional(Peg::ref('nameList')),
+                        self::kw('as'),
+                        Peg::ref('query'),
+                        Peg::optional(self::ws(Peg::token('data', Peg::pattern('with\s+(?:no\s+)?data\b', 'i')))),
+                    ),
                     Peg::node('definition', self::sym('('), Peg::ref('tableElement'), Peg::many(self::sym(','), Peg::ref('tableElement')), self::sym(')')),
-                    Peg::node('as', self::kw('as'), Peg::ref('query')),
                 )),
             ),
             'ddlTarget' => Peg::node('ddlTarget', Peg::choice(
@@ -196,6 +206,7 @@ final class SqlGrammar
                 self::kw('truncate'),
                 Peg::optional(self::kw('table')),
                 Peg::ref('ddlTarget'),
+                Peg::many(self::sym(','), Peg::ref('ddlTarget')),
                 Peg::optional(self::ws(Peg::token('identity', Peg::pattern('(?:restart|continue)\s+identity\b', 'i')))),
                 Peg::optional(Peg::token('cascade', self::kw('cascade'))),
             ),
@@ -204,6 +215,7 @@ final class SqlGrammar
                 self::kw('create'),
                 Peg::optional(Peg::token('unique', self::kw('unique'))),
                 self::kw('index'),
+                Peg::optional(Peg::token('concurrently', self::kw('concurrently'))),
                 Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
                 Peg::ref('name'),
                 self::kw('on'),
@@ -237,8 +249,10 @@ final class SqlGrammar
                 Peg::optional(Peg::token('materialized', self::kw('materialized'))),
                 self::kw('view'),
                 Peg::ref('ddlTarget'),
+                Peg::optional(Peg::ref('nameList')),
                 self::kw('as'),
                 Peg::ref('query'),
+                Peg::optional(self::ws(Peg::token('checkOption', Peg::pattern('with\s+(?:(?:local|cascaded)\s+)?check\s+option\b', 'i')))),
             ),
             'dropView' => Peg::node(
                 'dropView',
@@ -250,6 +264,14 @@ final class SqlGrammar
                 Peg::optional(Peg::token('cascade', self::kw('cascade'))),
             ),
             'refresh' => Peg::node('refresh', self::kw('refresh'), self::kw('materialized'), self::kw('view'), Peg::ref('ddlTarget')),
+            'createDatabase' => Peg::node('createDatabase', self::kw('create'), self::kw('database'), Peg::ref('name')),
+            'dropDatabase' => Peg::node(
+                'dropDatabase',
+                self::kw('drop'),
+                self::kw('database'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('name'),
+            ),
             'createSchema' => Peg::node(
                 'createSchema',
                 self::kw('create'),
@@ -397,7 +419,12 @@ final class SqlGrammar
                 )),
                 Peg::node('tail', Peg::ref('ordering')),
             ),
-            'queryPart' => Peg::choice(Peg::ref('select'), Peg::node('part', self::sym('('), Peg::ref('query'), self::sym(')'))),
+            'queryPart' => Peg::choice(
+                Peg::ref('select'),
+                // VALUES (1, 2), (3, 4) as a query: its columns are column1, column2, as PostgreSQL names them
+                Peg::node('valuesQuery', self::kw('values'), Peg::ref('sourceRow'), Peg::many(self::sym(','), Peg::ref('sourceRow'))),
+                Peg::node('part', self::sym('('), Peg::ref('query'), self::sym(')')),
+            ),
             // WITH [RECURSIVE] name [(columns)] AS (query), …: a name read twice is the same rows (reuse())
             'with' => Peg::node(
                 'with',

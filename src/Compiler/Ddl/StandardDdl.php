@@ -12,7 +12,11 @@ use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\ColumnChange;
+use EugeneErg\Preparer\Ddl\CreateDatabase;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
+use EugeneErg\Preparer\Ddl\CreateTableLike;
+use EugeneErg\Preparer\Ddl\DropDatabase;
 use EugeneErg\Preparer\Ddl\CreateView;
 use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Ddl\DropIndex;
@@ -67,6 +71,8 @@ abstract class StandardDdl
             $statement instanceof CreateTable => [...$this->types($statement->table, 'create'), $this->single($statement)],
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
             $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
+            $statement instanceof TruncateTable => $this->truncate(array_map($this->name(...), $statement->tables), $statement->restartIdentity, $statement->cascade),
+            $statement instanceof CreateIndex && $statement->concurrently => $this->concurrently($this->statements($statement->plain())),
             $statement instanceof CreateIndex && $statement->searchLanguage() !== null => $this->createFulltextIndex($statement),
             $statement instanceof CreateIndex && $statement->spatial => [$this->createSpatialIndex($statement)],
             default => [$this->single($statement)],
@@ -120,13 +126,10 @@ abstract class StandardDdl
         return match (true) {
             $statement instanceof CreateTable => $this->createTable($statement),
             $statement instanceof CreateTableAs => 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
-                . $this->name($statement->table) . ' AS ' . $this->select($statement->query),
+                . $this->name($statement->table) . ' AS ' . ($statement->withData ? $this->select($statement->query) : $this->withoutData($this->select($statement->query))),
+            $statement instanceof CreateTableLike => 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
+                . $this->name($statement->table) . ' ' . $this->like($this->name($statement->like)),
             $statement instanceof DropTable => $this->dropTable($statement),
-            $statement instanceof TruncateTable => $this->truncate(
-                $this->name($statement->table),
-                $statement->restartIdentity,
-                $statement->cascade,
-            ),
             $statement instanceof RenameTable => 'ALTER TABLE ' . $this->name($statement->table) . ' RENAME TO '
                 . $this->renameTo($statement->newName, $statement->table->getSchema()),
             $statement instanceof CreateIndex => $this->createIndex($statement),
@@ -143,6 +146,8 @@ abstract class StandardDdl
             $statement instanceof RawDdl => $statement->family === $this->spelling->family()
                 ? $statement->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('DDL of %s read from the database: %s', $statement->family, $statement->sql)),
+            $statement instanceof CreateDatabase => 'CREATE DATABASE ' . $this->spelling->quote($statement->name),
+            $statement instanceof DropDatabase => 'DROP DATABASE ' . ($statement->ifExists ? 'IF EXISTS ' : '') . $this->spelling->quote($statement->name),
             $statement instanceof CreateSchema => 'CREATE SCHEMA ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
                 . $this->spelling->quote($statement->name),
             $statement instanceof DropSchema => $this->dropSchema($statement),
@@ -311,7 +316,7 @@ abstract class StandardDdl
         $before = [];
         $after = [];
 
-        foreach ($statement->getChanges() as $change) {
+        foreach ($this->columnChanges($statement) as $change) {
             $kind = $change[0];
 
             if ($kind === 'addColumn' || $kind === 'alterColumn') {
@@ -324,6 +329,7 @@ abstract class StandardDdl
                 if ($kind === 'addColumn') {
                     array_push($before, ...$this->columnTypes($column->type)['create']);
                 } elseif ($this->columnTypes($column->type)['create'] !== []) {
+                    array_push($before, ...$this->withoutOldDefault($table, $name, $old));
                     array_push($before, ...$this->retypeEnum($this->name($table), $this->spelling->quote($name), $column->type));
                 } elseif ($old !== null) {
                     array_push($after, ...$this->columnTypes($old->type)['drop']);
@@ -369,6 +375,13 @@ abstract class StandardDdl
 
                     array_push($clauses, ...$altered);
                 }
+            } elseif ($kind === 'changeColumn') {
+                assert($change[2] instanceof ColumnChange);
+                $clauses = [...$clauses, ...$this->changeColumn($table, (string) $change[1], $change[2], $before, $after)];
+            } elseif ($kind === 'written') {
+                // a column written anew by the database's dialect: what goes before, the clause
+                array_push($before, ...(array) $change[1]);
+                $clauses[] = (string) $change[2];
             } elseif ($kind === 'dropColumn') {
                 $clauses[] = 'DROP COLUMN ' . $this->spelling->quote((string) $change[1]);
                 $old = $table->getColumns()[(string) $change[1]] ?? null;
@@ -404,6 +417,84 @@ abstract class StandardDdl
         }
 
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : [...$before, ...$statements, ...$after];
+    }
+
+    /**
+     * ALTER COLUMN x SET DEFAULT 5 and others: one thing by itself, as the standard has it. The type moves what keeps it:
+     * its CHECK and, in a database that has them, the type of its values.
+     *
+     * @param list<string> $before
+     * @param list<string> $after
+     * @return list<string>
+     */
+    private function changeColumn(Table $table, string $name, ColumnChange $change, array &$before, array &$after): array
+    {
+        $quoted = $this->spelling->quote($name);
+        $old = $table->getColumns()[$name] ?? null;
+        $of = 'ALTER COLUMN ' . $quoted . ' ';
+        $clauses = [];
+
+        if ($change->type !== null) {
+            $column = (new Table($table->getName(), $table->getSchema(), [$name => Column::of($change->type)]))->getColumns()[$name];
+            $check = $table->getName() . '_' . $name . '_type';
+
+            if ($old !== null && $this->typeCheck($old->type, $quoted) !== null) {
+                $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName());
+            }
+
+            // a default is of the old type: set anew after it
+            if ($old?->default !== null && [...$this->columnTypes($column->type)['create'], ...$this->columnTypes($old->type)['create']] !== []) {
+                array_push($before, ...$this->withoutOldDefault($table, $name, $old));
+                $change = (new ColumnChange(default: $old->default))->then($change);
+            }
+
+            if ($this->columnTypes($column->type)['create'] !== []) {
+                array_push($before, ...$this->retypeEnum($this->name($table), $quoted, $column->type));
+            } else {
+                $clauses[] = $of . 'TYPE ' . $this->columnType($column->type);
+                array_push($after, ...($old === null ? [] : $this->columnTypes($old->type)['drop']));
+            }
+
+            if (($range = $this->typeCheck($column->type, $quoted)) !== null) {
+                $clauses[] = 'ADD CONSTRAINT ' . $this->spelling->quote($check) . ' CHECK (' . $range . ')';
+            }
+        }
+
+        if ($change->nullable !== null) {
+            $clauses[] = $of . ($change->nullable ? 'DROP NOT NULL' : 'SET NOT NULL');
+        }
+
+        if ($change->default !== null) {
+            $clauses[] = $of . 'SET ' . $this->defaultClause(
+                $this->expression($change->default, $table),
+                $change->default instanceof Literal,
+                $change->default instanceof Now,
+                $change->type ?? $old->type ?? ColumnType::raw('unknown'),
+            );
+        } elseif ($change->dropsDefault) {
+            $clauses[] = $of . 'DROP DEFAULT';
+        }
+
+        return $clauses;
+    }
+
+    /**
+     * @param Column<AbstractType>|null $old
+     * @return list<string>
+     */
+    private function withoutOldDefault(Table $table, string $name, ?Column $old): array
+    {
+        return $old?->default === null ? [] : ['ALTER TABLE ' . $this->name($table) . ' ALTER COLUMN ' . $this->spelling->quote($name) . ' DROP DEFAULT'];
+    }
+
+    /**
+     * The changes of an ALTER TABLE as this database makes them.
+     *
+     * @return list<non-empty-list<mixed>>
+     */
+    protected function columnChanges(AlterTable $statement): array
+    {
+        return $statement->getChanges();
     }
 
     /**
@@ -544,6 +635,7 @@ abstract class StandardDdl
     private function createView(CreateView $statement): string
     {
         $materialized = $statement->view->isMaterialized();
+        $check = $statement->view->getCheckOption();
 
         if ($materialized) {
             $this->need(DdlFeature::MaterializedViews);
@@ -554,7 +646,8 @@ abstract class StandardDdl
         }
 
         return 'CREATE ' . ($statement->orReplace ? 'OR REPLACE ' : '') . ($materialized ? 'MATERIALIZED ' : '')
-            . 'VIEW ' . $this->name($statement->view) . ' AS ' . $this->viewQuery($statement->view->getQuery());
+            . 'VIEW ' . $this->name($statement->view) . ' AS ' . $this->viewQuery($statement->view->getQuery())
+            . ($check === null ? '' : ' WITH ' . $check->value . ' CHECK OPTION');
     }
 
     private function dropView(DropView $statement): string
@@ -610,7 +703,7 @@ abstract class StandardDdl
         return '';
     }
 
-    private function name(Table|View $source): string
+    protected function name(Table|View $source): string
     {
         return ($source->getSchema() === null ? '' : $this->spelling->quote($source->getSchema()) . '.')
             . $this->spelling->quote($source->getName());
@@ -638,7 +731,7 @@ abstract class StandardDdl
         return ($this->queries)()->write((new Unwind())->statement($query))->sql;
     }
 
-    private function expression(\EugeneErg\Preparer\Expression\Expression $expression, Table $table): string
+    protected function expression(\EugeneErg\Preparer\Expression\Expression $expression, Table $table): string
     {
         return ($this->queries)()->write((new Unwind())->expression($expression, $table))->sql;
     }
@@ -684,12 +777,33 @@ abstract class StandardDdl
         return 'GENERATED BY DEFAULT AS IDENTITY';
     }
 
-    protected function truncate(string $table, bool $restartIdentity, bool $cascade): string
+    /**
+     * @param non-empty-list<string> $tables
+     * @return non-empty-list<string>
+     */
+    protected function truncate(array $tables, bool $restartIdentity, bool $cascade): array
     {
-        return 'TRUNCATE TABLE ' . $table . ($restartIdentity ? ' RESTART IDENTITY' : ' CONTINUE IDENTITY') . ($cascade ? ' CASCADE' : '');
+        return ['TRUNCATE TABLE ' . implode(', ', $tables) . ($restartIdentity ? ' RESTART IDENTITY' : ' CONTINUE IDENTITY') . ($cascade ? ' CASCADE' : '')];
+    }
+
+    /** The query of CREATE TABLE … AS that gives its columns alone. */
+    protected function withoutData(string $query): string
+    {
+        return $query . ' WITH NO DATA';
     }
 
     // ---------------------------------------------------------------- words each database has its own
+
+    /** What CREATE TABLE copies of another table: all but its rows and foreign keys. */
+    abstract protected function like(string $table): string;
+
+    /**
+     * CREATE INDEX that lets others write to the table meanwhile.
+     *
+     * @param non-empty-list<string> $statements
+     * @return non-empty-list<string>
+     */
+    abstract protected function concurrently(array $statements): array;
 
     abstract protected function columnType(ColumnType $type): string;
 

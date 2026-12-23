@@ -214,6 +214,20 @@ final class SourceBuilder
     }
 
     /** (VALUES (1, 'a'), (2, 'b')) AS v (id, name): each database would name the columns its own way, so the names are said. */
+    /** VALUES (1, 2), (3, 4) by itself: a query of its rows. */
+    public function valuesQuery(Node $node, ?Scope $outer): SelectQuery
+    {
+        $rows = $this->tree->all($node, 'row');
+        $query = new SelectQuery();
+        $values = $this->rowsNamed($rows, array_map(static fn (int $i): string => 'column' . ($i + 1), array_keys($this->tree->nodes($rows[0]))), new Scope($query, $outer));
+
+        foreach ($values->columns as $name) {
+            $query->select([$name => AbstractType::of($this->builder->names->property($values, $name, $node))]);
+        }
+
+        return $query->from($values);
+    }
+
     private function rows(Node $node, Scope $scope): Values
     {
         $columns = $this->tree->first($node, 'columns', false)
@@ -224,9 +238,18 @@ final class SourceBuilder
             throw $this->tree->error($columns, 'Two columns of the rows have one name.');
         }
 
+        return $this->rowsNamed($this->tree->all($node, 'row'), $names, $scope);
+    }
+
+    /**
+     * @param list<Node> $nodes
+     * @param list<string> $names
+     */
+    private function rowsNamed(array $nodes, array $names, Scope $scope): Values
+    {
         $rows = [];
 
-        foreach ($this->tree->all($node, 'row') as $row) {
+        foreach ($nodes as $row) {
             $cells = $this->tree->nodes($row);
 
             if (count($cells) !== count($names)) {

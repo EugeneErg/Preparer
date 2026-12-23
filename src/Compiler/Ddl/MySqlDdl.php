@@ -11,13 +11,19 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlInet;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlMultiRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
+use EugeneErg\Preparer\Ddl\AlterTable;
+use EugeneErg\Preparer\Ddl\ColumnChange;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Table;
 
 /**
  * DDL of MySQL 8.0.
@@ -218,7 +224,7 @@ final class MySqlDdl extends StandardDdl
         };
     }
 
-    protected function truncate(string $table, bool $restartIdentity, bool $cascade): string
+    protected function truncate(array $tables, bool $restartIdentity, bool $cascade): array
     {
         if (!$restartIdentity) {
             throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL always restarts AUTO_INCREMENT on TRUNCATE.');
@@ -228,7 +234,89 @@ final class MySqlDdl extends StandardDdl
             throw new PlacementException(PlacementError::FeatureNotSupported, 'TRUNCATE … CASCADE.');
         }
 
-        return 'TRUNCATE TABLE ' . $table;
+        // one table each: MySQL's takes no list
+        return array_map(static fn (string $t): string => 'TRUNCATE TABLE ' . $t, $tables);
+    }
+
+    protected function withoutData(string $query): string
+    {
+        return 'SELECT * FROM (' . $query . ') AS `q` LIMIT 0';
+    }
+
+    protected function like(string $table): string
+    {
+        return 'LIKE ' . $table;
+    }
+
+    /** InnoDB builds an index beside the writes; LOCK = NONE refuses one it cannot build so. */
+    protected function concurrently(array $statements): array
+    {
+        return array_map(static fn (string $s): string => str_starts_with($s, 'CREATE ') ? $s . ' LOCK = NONE' : $s, $statements);
+    }
+
+    /**
+     * MySQL changes the default by itself, and all else by writing the column anew: from what SHOW CREATE TABLE says of
+     * it, or from the table's description. All that is changed in a column is one clause.
+     */
+    protected function columnChanges(AlterTable $statement): array
+    {
+        $changes = [];
+        $of = [];
+
+        foreach ($statement->getChanges() as $change) {
+            if (!($change[2] ?? null) instanceof ColumnChange) {
+                $changes[] = $change;
+                continue;
+            }
+
+            $name = (string) $change[1];
+            $of[$name] ??= count($changes);
+            $before = $changes[$of[$name]][2] ?? null;
+            $changes[$of[$name]] = ['changeColumn', $name, $before instanceof ColumnChange ? $before->then($change[2]) : $change[2]];
+        }
+
+        foreach ($of as $name => $i) {
+            assert($changes[$i][2] instanceof ColumnChange);
+            $changes[$i] = $this->rewritten($statement, (string) $name, $changes[$i][2]);
+        }
+
+        return array_values($changes);
+    }
+
+    /** @return non-empty-list<mixed> */
+    private function rewritten(AlterTable $statement, string $name, ColumnChange $change): array
+    {
+        $table = $statement->table;
+        $quoted = $this->spelling->quote($name);
+        $written = $statement->getWritten() === null ? null : MySqlColumnText::of($statement->getWritten(), $quoted);
+
+        if ($change->onlyDefault() && !($change->default instanceof Literal && $written?->takesNoLiteral() === true)) {
+            return ['changeColumn', $name, $change];
+        }
+
+        $old = $table->getColumns()[$name] ?? null;
+
+        if ($written === null) {
+            return $old !== null
+                ? ['alterColumn', $name, $change->applied($old)]
+                : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+                    'MySQL writes a column anew to change its type or NOT NULL, and "%s" is not known here: run the statement by Connection, which reads it from the database, or describe the table (docs/ddl.md).',
+                    $name,
+                ));
+        }
+
+        $check = $table->getName() . '_' . $name . '_type';
+        $type = $change->type === null ? null : (new Table($table->getName(), $table->getSchema(), [$name => Column::of($change->type)]))->getColumns()[$name]->type;
+        $range = $type === null ? null : $this->typeCheck($type, $quoted);
+        $before = $type !== null && str_contains((string) $statement->getWritten(), 'CONSTRAINT ' . $this->spelling->quote($check) . ' ')
+            ? ['ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName())]
+            : [];
+        $default = $change->default === null ? null : ($change->default instanceof Now
+            ? 'DEFAULT CURRENT_TIMESTAMP' . $written->fraction($type === null ? null : $this->columnType($type))
+            : $this->defaultClause($this->expression($change->default, $table), $change->default instanceof Literal && !$written->takesNoLiteral(), false, $type ?? ColumnType::raw('unknown')));
+
+        return ['written', $before, 'MODIFY COLUMN ' . $written->write($quoted, $type === null ? null : $this->columnType($type), $change->nullable, $default, $change->dropsDefault)
+            . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->spelling->quote($check) . ' CHECK (' . $range . ')')];
     }
 
     protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string

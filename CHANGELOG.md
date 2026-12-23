@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **One thing of a column changed, of a table that is not described**: `ALTER TABLE orders ALTER COLUMN total SET NOT NULL` (`DROP NOT NULL`, `SET DATA TYPE`, `SET DEFAULT`, `DROP DEFAULT`), `AlterTable::setNotNull()` and others. In MySQL `Connection` reads the column first and writes it anew as it is — its comment, collation and ON UPDATE too (docs/ddl.md).
+- Tables from others: `CREATE TABLE t (a, b) AS …`, `… WITH NO DATA`, `CREATE TABLE t (LIKE users INCLUDING ALL)` (`CreateTableLike`); `CREATE VIEW v (a, b) AS … WITH CHECK OPTION`; `VALUES (1, 'a'), (2, 'b')` as a query; `TRUNCATE TABLE a, b`; `CREATE INDEX CONCURRENTLY`; `CREATE / DROP DATABASE`.
+- `INSERT INTO t (id, name) SELECT 10, 'a' UNION ALL SELECT 11, 'b'` asks for no names; `INSERT INTO t (id, name) FROM (…) x` takes the columns by their names.
+- **Changed:** `TruncateTable::$table` is `$tables`, a list; the constructor takes one table as before, or several.
+- Fixed: numbers written in the parts of a UNION were texts in PostgreSQL, so `x.a + 1` over them, or an INSERT into an integer column, failed.
+- Fixed: a column with a default could not become an ENUM in PostgreSQL.
+
 - A regular expression over a column of a subquery with GROUP BY, or LIMIT without an order, is computed once inside it when no step around it may lose a row (docs/placement.md, П9): 2 to 3.5 times faster where it is read twice or multiplied by a LEFT JOIN.
 
 - Inside: `Connection` no longer knows how each database carries a statement out. That is of `Database\Execution` — the standard's, PostgreSQL's, MySQL's; what is open on the connection is of `Database\Session` (docs/placement.md, §5a). Nothing changes outside.
