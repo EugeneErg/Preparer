@@ -33,6 +33,8 @@
 
 - **The median and percentiles**: `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)` and `PERCENTILE_DISC` of the standard, `$q->median($x)`, `percentileCont()`, `percentileDisc()`, `o.median(o.total)`; in MySQL, which has none, too (docs/functions.md).
 
+- **Series**: `GENERATE_SERIES(1, 10)`, `GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d (day)`, `Series::numbers()`, `Series::dates()`: a row for each number or date, also between values of each row (docs/queries.md, §12). MySQL has none: the elements of a JSON array as long as the series.
+
 - **UPDATE and DELETE in portions**: `DELETE FROM logs ORDER BY created_at LIMIT 1000`, `new DeleteQuery($logs, limit: 1000)`; in PostgreSQL, which has no such LIMIT, the rows are found and locked first (docs/queries.md, §11).
 
 - Fixed: UPDATE and DELETE whose subquery reads the table being changed (below its own average, duplicates) were refused by MySQL, error 1093. The rows are found first, by the key of a described table, or the subqueries read a copy; everything is seen as it was before the statement. `SET a = b, b = a` works in MySQL too for a table with a described key (docs/placement.md, §8).

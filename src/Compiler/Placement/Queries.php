@@ -177,7 +177,7 @@ final class Queries
         return $on;
     }
 
-    private function source(Node $node): Table|View|Plain\Select|Plain\Union|Plain\With|Plain\Rows|Plain\Unnest
+    private function source(Node $node): Table|View|Plain\Select|Plain\Union|Plain\With|Plain\Rows|Plain\Unnest|Plain\Series
     {
         $source = $node->source;
 
@@ -186,6 +186,11 @@ final class Queries
             $source instanceof \EugeneErg\Preparer\Source\Unnest => new Plain\Unnest(
                 $source,
                 $this->unwinding->values->all($node->parent ?? throw new LogicException('UNNEST at the root.'), $source->arrays),
+            ),
+            $source instanceof \EugeneErg\Preparer\Source\Series => new Plain\Series(
+                $source,
+                $this->unwinding->values->at($node->parent ?? throw new LogicException('A series at the root.'), $source->from),
+                $this->unwinding->values->at($node->parent, $source->to),
             ),
             $source instanceof Recursive => $this->unwinding->entries->recursive($source),
             $source instanceof Values => new Plain\Rows(array_map(fn (array $row): array => array_map(fn (mixed $cell): Plain\Value => $this->cell($cell), array_values($row)), $source->rows), $source->columns, array_map(fn (string $column): ?Expression => $source->typical($column), $source->columns)),

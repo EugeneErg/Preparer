@@ -28,7 +28,7 @@ use InvalidArgumentException;
  *
  * @template T of AbstractType = AbstractType the type of the first array's elements
  */
-final class Unnest implements Source
+final class Unnest implements Source, ReadsBeside
 {
     /** @var list<Expression> */
     public readonly array $arrays;
@@ -118,6 +118,11 @@ final class Unnest implements Source
         $i = array_search($name, $this->names, true);
 
         return is_int($i) ? $this->of[$i] ?? null : null;
+    }
+
+    public function reads(): array
+    {
+        return $this->arrays;
     }
 
     /** The column of this name: a value or the ordinality; null when there is none. */

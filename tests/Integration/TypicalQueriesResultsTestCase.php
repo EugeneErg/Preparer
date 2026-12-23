@@ -185,6 +185,11 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'no from' => ['SELECT 1 + 1 AS x', [['2']]];
         yield 'is true' => ['SELECT id, (total > 6) IS TRUE a, (total > 6) IS NOT FALSE b FROM orders WHERE (total > 100) IS NOT TRUE', [['1', '1', '1'], ['2', '1', '1'], ['3', '', '']]];
         yield 'between symmetric' => ['SELECT id FROM orders WHERE total BETWEEN SYMMETRIC 10 AND 1', [['1'], ['3']]];
+        yield 'series' => ['SELECT g.i FROM GENERATE_SERIES(1, 7, 3) AS g (i)', [['1'], ['4'], ['7']]];
+        yield 'series back, over nothing' => ['SELECT a, b.b FROM GENERATE_SERIES(3, 1, -2) a LEFT JOIN GENERATE_SERIES(1, NULL) b ON TRUE', [['1', null], ['3', null]]];
+        yield 'series of each row' => ['SELECT o.id, g.g FROM orders o JOIN GENERATE_SERIES(1, o.user_id) g', [['1', '1'], ['2', '1'], ['3', '1'], ['3', '2']]];
+        yield 'days without orders' => ["SELECT EXTRACT(DAY FROM d.day) n, COUNT(o.id) c FROM GENERATE_SERIES(DATE '2026-01-04', DATE '2026-01-06', INTERVAL '1' DAY) d (day) LEFT JOIN orders o ON o.total = EXTRACT(DAY FROM d.day) GROUP BY d.day", [['4', '0'], ['5', '1'], ['6', '0']]];
+        yield 'long series' => ['SELECT COUNT(*) n, MAX(g) m FROM GENERATE_SERIES(1, 50000) g', [['50000', '50000']]];
         yield 'overlaps' => ["SELECT (DATE '2026-01-05', DATE '2026-01-01') OVERLAPS (DATE '2026-01-04', INTERVAL '5' DAY) a, (DATE '2026-01-01', DATE '2026-01-03') OVERLAPS (DATE '2026-01-03', DATE '2026-01-04') b", [['1', '']]];
         yield 'columns named by places' => ['SELECT x.who, x.n FROM (SELECT user_id, COUNT(*) FROM orders GROUP BY user_id) x (who, n)', [['1', '2'], ['2', '1']]];
         yield 'joined first' => ["SELECT u.name, o.id FROM users u LEFT JOIN (orders o JOIN users z ON z.id = o.user_id AND z.name = 'a') ON o.user_id = u.id", [['a', '1'], ['a', '2'], ['b', null], ['c', null]]];
@@ -232,6 +237,9 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     {
         yield 'natural join' => ['SELECT u.name FROM users u NATURAL JOIN orders o', 'write JOIN x USING (id)'];
         yield 'natural join without another name' => ['SELECT orders.total FROM users NATURAL LEFT JOIN orders', 'write JOIN x USING (id)'];
+        yield 'series of dates without a step' => ["SELECT g FROM GENERATE_SERIES(DATE '2026-01-01', DATE '2026-01-02') g", 'A series of dates says its step'];
+        yield 'series by 0' => ['SELECT g FROM GENERATE_SERIES(1, 3, 0) g', 'A series does not go on by a step of 0'];
+        yield 'series of fractions' => ['SELECT g FROM GENERATE_SERIES(1.5, 3) g', 'of fractions — count from it'];
         yield 'an order of a change without a limit' => ['DELETE FROM orders ORDER BY id', 'which rows its LIMIT takes'];
         yield 'is true of a number' => ['SELECT 5 IS TRUE x', 'IS TRUE asks of a condition'];
         yield 'insert without columns' => ["INSERT INTO users VALUES (9, 'q')", 'Name the columns: INSERT INTO users (a, b) …, or describe the table'];

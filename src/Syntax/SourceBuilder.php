@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Type\MonthsType;
+use EugeneErg\Preparer\Type\DateTimeType;
+use EugeneErg\Preparer\Source\Series;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Database\Intervals;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
@@ -164,6 +170,9 @@ final class SourceBuilder
         if ($first instanceof Node && $first->name === 'unnest') {
             $source = $this->unnest($first, $scope);
             $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'unnestAlias'), 'name')->value);
+        } elseif ($first instanceof Node && $first->name === 'series') {
+            $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'rowsAlias'), 'name')->value);
+            $source = $this->series($first, $alias, $scope);
         } elseif ($first instanceof Node && $first->name === 'rows') {
             $source = $this->rows($first, $scope);
             $named = $this->tree->first($first, 'rowsAlias', false);
@@ -230,6 +239,46 @@ final class SourceBuilder
         }
 
         return new Values(...$rows);
+    }
+
+    /**
+     * GENERATE_SERIES(from, to[, step]) AS n: without a name for its column, it is called as the series, n.
+     *
+     * @return Series<DateTimeType>|Series<NumericType>
+     */
+    private function series(Node $node, string $alias, Scope $scope): Series
+    {
+        $parts = $this->tree->nodes($node);
+        $step = in_array($parts[2]->name, ['rowsAlias', 'columns'], true) ? null : $parts[2];
+        $ends = array_map(fn (Node $e): AbstractType => AbstractType::of($this->builder->expressions->expr($e, $scope)), array_slice($parts, 0, 2));
+        $columns = $this->tree->first($node, 'columns', false);
+        $name = $columns === null ? $alias : $this->tree->unquote($this->tree->token($columns, 'name')->value);
+
+        try {
+            if ($step?->name === 'interval') {
+                $by = $this->builder->intervals->intervalValue($step, $scope);
+                $number = $by->expression instanceof Literal && is_int($by->expression->value) ? $by->expression->value : throw $this->tree->error($step, 'The step of a series is known: an interval, not of a column.');
+                $dates = array_map(static fn (AbstractType $e): DateTimeType => in_array($e->expression->sqlType(), [SqlType::DateTime, SqlType::Unknown], true) || $e->expression instanceof Literal && $e->expression->value === null ? new DateTimeType($e->expression) : throw new \InvalidArgumentException("A step by an INTERVAL is between dates: GENERATE_SERIES(DATE '2026-01-01', DATE '2026-01-31', INTERVAL '1' DAY)."), $ends);
+
+                return Series::dates($dates[0], $dates[1], $by instanceof MonthsType ? Intervals::months($number) : Intervals::duration($number))->named($name);
+            }
+
+            $by = $step === null ? new Literal(1) : $this->builder->expressions->expr($step, $scope);
+
+            if (!$by instanceof Literal || !is_int($by->value)) {
+                throw $this->tree->error($step ?? $node, "The step of a series is a whole number, or of dates an interval: INTERVAL '1' DAY.");
+            }
+
+            $numbers = array_map(static fn (AbstractType $e): NumericType => match (true) {
+                $e->expression->sqlType() === SqlType::DateTime => throw new \InvalidArgumentException("A series of dates says its step: GENERATE_SERIES(a, b, INTERVAL '1' DAY)."),
+                $e->expression instanceof Literal && $e->expression->value === null, in_array($e->expression->sqlType(), [SqlType::Integer, SqlType::Unknown], true) => new NumericType($e->expression),
+                default => throw new \InvalidArgumentException('A series is of whole numbers or of dates: of fractions — count from it, i * 0.5.'),
+            }, $ends);
+
+            return Series::numbers($numbers[0], $numbers[1], $by->value)->named($name);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     /**

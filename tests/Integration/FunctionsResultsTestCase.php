@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Source\Series;
 use DateInterval;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -78,6 +79,35 @@ abstract class FunctionsResultsTestCase extends TestCase
             'b' => Column::boolean()->nullable(),
             'g' => Column::varchar(5),
         ]);
+    }
+
+    #[TestDox('A series of dates: forward and back, by days, hours and months, the same as in PHP; a day the month lacks fails')]
+    public function testSeries(): void
+    {
+        $from = new DateTimeImmutable('2026-01-10');
+
+        foreach (['P1D', 'P3D', 'PT7H', 'P1M', 'P2M'] as $text) {
+            foreach ([false, true] as $back) {
+                foreach ([-70, -31, -1, 0, 5, 31, 59, 90] as $days) {
+                    $step = new DateInterval($text);
+                    $step->invert = $back ? 1 : 0;
+                    $to = $from->modify("$days days");
+                    $expected = [];
+
+                    for ($date = $from; $back ? $date >= $to : $date <= $to; $date = $date->add($step)) {
+                        $expected[] = $date->format('Y-m-d H:i:s');
+                    }
+
+                    $date = Series::dates($from, $to, $step);
+                    $rows = $this->rows((new SelectQuery())->from($date)->select(['d' => $date->value()])->orderBy($date->value(), desc: $back));
+                    self::assertSame($expected, array_map(static fn (array $row): string => is_string($row['d']) ? substr($row['d'], 0, 19) : '', $rows), "$text $days");
+                }
+            }
+        }
+
+        $this->expectExceptionMessage('no such date: 2026-01-31');
+        $month = Series::dates(new DateTimeImmutable('2026-01-31'), new DateTimeImmutable('2026-03-31'), new DateInterval('P1M'));
+        $this->rows((new SelectQuery())->from($month)->select(['d' => $month->value()]));
     }
 
     #[TestDox('Numbers: ROUND halves away from zero, MOD keeps the sign, a cast to integer rounds')]

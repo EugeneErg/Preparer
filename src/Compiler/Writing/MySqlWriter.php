@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Dialect\MySqlSeries;
 use EugeneErg\Preparer\Expression\Field;
 use Closure;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
@@ -705,6 +706,17 @@ final class MySqlWriter extends Writer
     protected function longConcatHint(): string
     {
         return '/*+ SET_VAR(group_concat_max_len = 4294967295) */';
+    }
+
+    protected function series(Plain\Series $series, string $from, string $to, string $alias, string $name): string
+    {
+        $beside = !$series->from instanceof Plain\Constant || !$series->to instanceof Plain\Constant;
+
+        if ($beside && !$this->spelling->atLeast('8.0.14')) {
+            throw new PlacementException(PlacementError::LateralNotSupported, 'A series between values of the query has to be LATERAL.');
+        }
+
+        return MySqlSeries::of($from, $to, $series->of->step, $series->ofDays(), $beside, $alias, $name);
     }
 
     protected function span(Span $span): string

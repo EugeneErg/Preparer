@@ -511,6 +511,19 @@ final class SqlGrammar
                         Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
                     ),
                     Peg::ref('object'),
+                    // GENERATE_SERIES(1, 10[, 2]) AS n [(i)], GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d [(day)]
+                    Peg::node(
+                        'series',
+                        self::ws(Peg::pattern('generate_series(?=\s*\()', 'i')),
+                        self::sym('('),
+                        Peg::ref('expr'),
+                        self::sym(','),
+                        Peg::ref('expr'),
+                        Peg::optional(self::sym(','), Peg::choice(Peg::ref('interval'), Peg::ref('expr'))),
+                        self::sym(')'),
+                        Peg::node('rowsAlias', Peg::ref('alias')),
+                        Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name')), self::sym(')')),
+                    ),
                     // (VALUES (1, 'a'), (2, 'b')) AS v (id, name) of the standard
                     Peg::node(
                         'rows',

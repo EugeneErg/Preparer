@@ -83,6 +83,7 @@ $q = Sql::select("
 | `(x > 1) IS [NOT] TRUE / FALSE / UNKNOWN` | да или нет, даже когда условие неизвестно | `->isTrue()`, `->isFalse()`, `->isNull()` |
 | `x BETWEEN SYMMETRIC b AND a` | границы в любом порядке | `between(a, b)` или `between(b, a)` |
 | `(a, b) OVERLAPS (c, d)` | два периода пересекаются; вместо конца можно `INTERVAL`; конец в период не входит | `Sql::overlaps(a, b, c, d)` |
+| `GENERATE_SERIES(1, 10) AS g (i)`, `GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d (day)` | ряд чисел или дат (docs/queries.md, §12) | `Series::numbers(1, 10)`, `Series::dates($a, $b, $step)` |
 | `(SELECT …) x (a, b)` | имена колонок подзапроса по местам, вычисленным — тоже | — |
 | `u LEFT JOIN (orders o JOIN items i ON …) ON …` | сначала соединить то, что в скобках; `o` и `i` видны снаружи | подзапрос без списка |
 | `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `new InsertQuery($t)` |
