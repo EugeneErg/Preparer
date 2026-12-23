@@ -1228,7 +1228,7 @@ final class MySqlWriter extends Writer
 
     protected function returningClause(array $items): string
     {
-        throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING.');
+        throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING in one statement: run the query itself by fetchAll() of Connection.');
     }
 
     /**

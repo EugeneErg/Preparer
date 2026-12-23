@@ -11,7 +11,11 @@ use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\IsolationLevel;
+use EugeneErg\Preparer\Ddl\DdlStatement;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Source\Table;
 use LogicException;
 use PDO;
 use PDOException;
@@ -38,6 +42,9 @@ final class Connection
     private bool $streaming = false;
 
     private int $cursors = 0;
+
+    /** @var array<string, Table> tables that are not described, as the database has them */
+    private array $known = [];
 
     public function __construct(
         private readonly PDO $pdo,
@@ -72,6 +79,12 @@ final class Connection
      */
     public function fetchAll(Statement|CompiledQuery $statement, array $bind = [], ?string $class = null): array
     {
+        if ($statement instanceof Statement && $this->returnsByParts($statement)) {
+            $rows = $this->returned($statement, $bind);
+
+            return $class === null ? $rows : array_map(fn (array $row): object => $this->map($row, $class), $rows);
+        }
+
         $compiled = $this->prepare($statement, $bind);
         $result = $this->run($compiled);
         $rows = [];
@@ -84,6 +97,42 @@ final class Connection
         }
 
         return $rows;
+    }
+
+    /** @phpstan-assert-if-true InsertQuery|ModifyingQuery $statement */
+    private function returnsByParts(Statement $statement): bool
+    {
+        return $this->compiler instanceof MySqlCompiler && ($statement instanceof InsertQuery || $statement instanceof ModifyingQuery) && $statement->getReturning() !== [];
+    }
+
+    /**
+     * RETURNING where the database has none: the change and what reads its rows, in one transaction (docs/returning.md).
+     *
+     * @param array<string, int|float|string|bool|null> $bind
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function returned(InsertQuery|ModifyingQuery $statement, array $bind): array
+    {
+        $compiler = $this->compiler instanceof MySqlCompiler ? $this->compiler : throw new LogicException('MySQL only.');
+        $table = $statement instanceof InsertQuery ? $statement->into : $statement->target;
+        // a table not described: its keys as the database has them
+        $known = $table->getColumns() !== [] ? $table : $this->known[$table->getSchema() . '.' . $table->getName()] ??= $this->schema()->table($table->getName(), $table->getSchema()) ?? $table;
+
+        return $this->transaction(function () use ($compiler, $statement, $known, $bind): array {
+            $plan = $compiler->returning(fn (CompiledQuery $q): PDOStatement => $this->run($q->bind($bind)), fn (): int => (int) $this->pdo->lastInsertId());
+            $result = [];
+
+            foreach ($plan->rows($statement, $known) as [$read, $rows, $compiled]) {
+                $columns = $this->resultTypes($read, $compiled->columns);
+
+                foreach ($rows as $row) {
+                    $result[] = Types::row(array_intersect_key($row, $statement->getReturning()), $columns);
+                }
+            }
+
+            return $result;
+        });
     }
 
     /**
@@ -293,6 +342,14 @@ final class Connection
      */
     public function execute(Statement|CompiledQuery $statement, array $bind = []): int
     {
+        if ($statement instanceof Statement && $this->returnsByParts($statement)) {
+            return count($this->returned($statement, $bind));
+        }
+
+        if ($statement instanceof DdlStatement) {
+            $this->known = [];
+        }
+
         $compiled = $this->prepare($statement, $bind);
         $statements = $compiled->statements();
 

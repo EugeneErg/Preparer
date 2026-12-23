@@ -83,14 +83,11 @@ final class Changes
 
         $returning = [];
 
-        foreach ($insert->getReturning() as $alias => $value) {
-            $field = $value->expression;
-
-            if (!$field instanceof Field || $field->source !== $into) {
-                throw new PlacementException(PlacementError::SourceNotInQuery, 'INSERT … RETURNING takes columns of the inserted table only.');
-            }
-
-            $returning[$alias] = new Plain\Column($field, new Plain\Place(), $field->name);
+        if ($insert->getReturning() !== []) {
+            $scope = $this->unwinding->tree->tree(self::withSubqueries((new SelectQuery())->from($into), self::expressions($insert->getReturning())));
+            // a subquery may have a column of the same name
+            $scope->children[0]->place = $scope->source instanceof SelectQuery && $scope->source->getSelect() !== [] ? new Plain\Place(null, $into) : new Plain\Place();
+            $returning = array_map(fn (AbstractType $v): Plain\Value => $this->unwinding->values->at($scope, $v->expression), $insert->getReturning());
         }
 
         return new Plain\Insert($into, $names, $body, $insert->getOnConflict() === null ? null : $this->conflict($into, $insert->getOnConflict()), $returning);
@@ -204,7 +201,7 @@ final class Changes
             $root->where($filter->exists());
         }
 
-        $scope = $this->unwinding->tree->tree(self::withSubqueries($root, [...self::expressions($set ?? []), ...$order]), $read);
+        $scope = $this->unwinding->tree->tree(self::withSubqueries($root, [...self::expressions($set ?? []), ...self::expressions($statement->getReturning()), ...$order]), $read);
 
         foreach ($scope->children as $child) {
             if ($child->joinType === JoinType::Correlate) {

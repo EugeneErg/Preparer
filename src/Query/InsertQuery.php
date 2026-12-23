@@ -106,9 +106,9 @@ final class InsertQuery implements Statement
     }
 
     /**
-     * Columns of the inserted rows. PostgreSQL only.
+     * What the inserted rows are now; in MySQL by Connection only (docs/returning.md).
      *
-     * @param array<string, AbstractType> $values alias => a field of $into
+     * @param array<string, AbstractType> $values alias => a value of $into
      */
     public function returning(array $values): self
     {
@@ -121,6 +121,15 @@ final class InsertQuery implements Statement
     public function getSet(): array
     {
         return $this->set;
+    }
+
+    /** @internal the same insert that returns nothing */
+    public function withoutReturning(): self
+    {
+        $insert = clone $this;
+        $insert->returning = [];
+
+        return $insert;
     }
 
     /** @return array<string, AbstractType> */
