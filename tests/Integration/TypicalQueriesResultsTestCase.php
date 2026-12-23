@@ -215,6 +215,10 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'insert select' => ['INSERT INTO users (id, name) SELECT id + 100, name FROM users', [['1', 'a'], ['2', 'b'], ['3', 'c'], ['101', 'a'], ['102', 'b'], ['103', 'c']]];
         yield 'insert multi' => ["INSERT INTO users (id, name) VALUES (50, 'x'), (51, 'y')", [['1', 'a'], ['2', 'b'], ['3', 'c'], ['50', 'x'], ['51', 'y']]];
         yield 'insert default' => ['INSERT INTO users (id, name) VALUES (60, DEFAULT)', [['1', 'a'], ['2', 'b'], ['3', 'c'], ['60', null]]];
+        yield 'insert with a number of ours' => ["INSERT INTO users (id, name) OVERRIDING SYSTEM VALUE VALUES (70, 'o')", [['1', 'a'], ['2', 'b'], ['3', 'c'], ['70', 'o']]];
+        yield 'update by a row of another table' => ['UPDATE orders o CORRELATE (FROM users z WHERE z.id = 1) u ON u.id = o.user_id SET user_id = u.id + 1, total = 7', [['1', '2', '7'], ['2', '2', '7'], ['3', null, '7']]];
+        yield 'update by rows of each' => ['UPDATE orders o CORRELATE orders x ON x.user_id = o.user_id SET total = x.sum(x.total), user_id = x.count()', [['1', '2', '30'], ['2', '2', '30'], ['3', '1', '5']]];
+        yield 'update a row of values' => ['UPDATE orders SET (user_id, total) = (3, id * 2), id = id + 10 WHERE id > 1', [['1', '1', '10'], ['12', '3', '4'], ['13', '3', '6']]];
         yield 'update join' => ["UPDATE orders SET total = 0 FROM users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20'], ['3', '2', '0']]];
         yield 'update subq' => ['UPDATE orders SET total = (SELECT MAX(id) FROM users) WHERE id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
         yield 'delete using' => ["DELETE FROM orders USING users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20']]];
@@ -245,6 +249,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'an order of a change without a limit' => ['DELETE FROM orders ORDER BY id', 'which rows its LIMIT takes'];
         yield 'is true of a number' => ['SELECT 5 IS TRUE x', 'IS TRUE asks of a condition'];
         yield 'insert without columns' => ["INSERT INTO users VALUES (9, 'q')", 'Name the columns: INSERT INTO users (a, b) …, or describe the table'];
+        yield 'more columns than values' => ['UPDATE orders SET (user_id, total) = (1, 2, 3)', '2 columns, 3 values'];
+        yield 'a row from a query' => ['UPDATE orders SET (user_id, total) = (SELECT id, 7 FROM users)', 'A query stands in FROM and JOIN only'];
         yield 'no such day' => ["SELECT DATE '2026-02-30' d", 'There is no such day: 2026-02-30'];
         yield 'a day written otherwise' => ["SELECT DATE '30.01.2026' d", "A date is written DATE '2026-01-31'"];
         yield 'a filter of a rank' => ['SELECT RANK() FILTER (WHERE id > 1) OVER (ORDER BY id) r FROM orders', 'FILTER is for COUNT, SUM, AVG, MIN and MAX'];

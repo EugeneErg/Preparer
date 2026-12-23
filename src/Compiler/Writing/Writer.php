@@ -17,6 +17,7 @@ use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Enum\SetOperator;
+use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -163,10 +164,15 @@ abstract class Writer
             $rows = $this->conflicting($rows, $values);
         }
 
-        [$names, $rows] = $insert->columns === [] ? ['', $this->defaultValues()] : [' (' . $this->names($insert->columns) . ')', $rows];
+        [$names, $rows] = $insert->columns === [] ? ['', $this->defaultValues()] : [' (' . $this->names($insert->columns) . ')' . ($insert->overriding === null ? '' : $this->overriding($insert->overriding)), $rows];
 
         return $this->inserted('INSERT INTO ' . $this->table($insert->into) . $names, $this->with($statement), $rows)
             . $end . $this->returning($insert->returning);
+    }
+
+    protected function overriding(Overriding $whose): string
+    {
+        return ' OVERRIDING ' . $whose->value . ' VALUE';
     }
 
     private function modify(Plain\Modify $modify): string

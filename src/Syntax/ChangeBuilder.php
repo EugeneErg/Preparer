@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\DeleteQuery;
@@ -111,6 +112,11 @@ final class ChangeBuilder
 
             $insert->set(array_combine($columns, $expressions));
         }
+
+        if (($overriding = $node->get('overriding')) instanceof Token) {
+            $insert->overriding(Overriding::from(strtoupper($overriding->groups['whose'])));
+        }
+
         $scope = new Scope();
         $scope->add($table, $this->tree->aliasOf($this->tree->first($node, 'target')) ?? $table->getName());
         $this->conflict($node, $insert, $scope);
@@ -154,6 +160,10 @@ final class ChangeBuilder
                 $set[$this->tree->unquote($names[count($names) - 1]->value)] = AbstractType::of($this->builder->expressions->expr($value, $scope));
             }
 
+            foreach ($this->tree->all($update, 'assignRow') as $row) {
+                $set += $this->row($row, $scope);
+            }
+
             $where = $this->tree->first($update, 'where', false);
             $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
         } finally {
@@ -195,6 +205,10 @@ final class ChangeBuilder
                 $set[$name] = $value;
             }
 
+            foreach ($this->tree->all($node, 'assignRow') as $row) {
+                $set += $this->row($row, $scope);
+            }
+
             $statement->set($set);
         }
 
@@ -220,6 +234,27 @@ final class ChangeBuilder
         $this->returning($node, $scope, $statement->returning(...));
 
         return $statement;
+    }
+
+    /**
+     * (a, b) = (1, o.sum(o.total)): each column its value.
+     *
+     * @return array<string, AbstractType>
+     */
+    private function row(Node $row, Scope $scope): array
+    {
+        [$columns, $value] = $this->tree->nodes($row);
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name'));
+
+        if ($value->name === 'row') {
+            $cells = array_map(fn (Node $e): AbstractType => AbstractType::of($this->builder->expressions->expr($e, $scope)), $this->tree->nodes($value));
+
+            return count($cells) === count($names)
+                ? array_combine($names, $cells)
+                : throw $this->tree->error($row, sprintf('%d columns, %d values.', count($names), count($cells)));
+        }
+
+        throw $this->tree->error($row, 'A query stands in FROM and JOIN only: UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count().');
     }
 
     /**

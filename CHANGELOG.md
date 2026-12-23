@@ -17,6 +17,9 @@
 - Fixed in MySQL: a window whose argument is an expression of GROUP BY was refused by the database.
 - Fixed in MySQL: a RANGE with a distance ordered by a column that may be NULL, a window ordered by an expression of GROUP BY, and SELECT DISTINCT of a window ordered by it were refused by the database.
 
+- `UPDATE t SET (a, b) = (1, 2)`; `INSERT … OVERRIDING SYSTEM VALUE`, `$insert->overriding(Overriding::System)`.
+- Fixed in PostgreSQL: a number or a date alone in the list of a subquery taken as a value was read as a text.
+
 - **Arrays of arrays** (docs/arrays.md), the standard's `T ARRAY ARRAY`: `Column::array(Column::array(Column::integer(), max: 2))`, inner arrays of their own lengths, empty or NULL; jsonb with a CHECK in PostgreSQL, nested JSON schema in MySQL; read back from both schemas. `->at(1)->at(2)` / `a[1][2]`, `count()`, `maxCount()`, `trim()`, `concat()`, `with()` / `SET a[i] = ARRAY[…]`, `equals()` down to the leaves (NULL where a NULL decides), `Unnest`, `arrayAgg()`, `ARRAY[ARRAY[…], …]`, `T ARRAY[n] ARRAY` in strings. Not yet: CAST, has / contains / overlaps, `<` / `>`, ORDER BY (E15).
 
 - **Arrays, second step** (docs/arrays.md): `Unnest::of($a, $b)` / `UNNEST(a, b) WITH ORDINALITY AS u(x, y, n)` as a source; `->with($i, $x)` / `SET a[i] = x` growing the array with NULLs as the standard says; `->less()` / `->greater()` / `<` / `>` by the first elements that differ (NULL where a NULL decides); `ORDER BY` an array the same in MySQL as in PostgreSQL. MySQL's wrong semijoin over JSON_TABLE in EXISTS / IN is avoided.

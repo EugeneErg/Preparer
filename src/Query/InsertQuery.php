@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
@@ -27,6 +28,8 @@ final class InsertQuery implements Statement
     private array $returning = [];
 
     private ?OnConflict $onConflict = null;
+
+    private ?Overriding $overriding = null;
 
     public function __construct(
         public readonly Table $into,
@@ -98,6 +101,22 @@ final class InsertQuery implements Statement
         }
 
         return new ($column::class)(new Excluded($this->into, $field->name, $field->type));
+    }
+
+    /**
+     * OVERRIDING SYSTEM VALUE: a number of ours in a column GENERATED ALWAYS AS IDENTITY; USER VALUE: the database's,
+     * whatever is given. A column of identity() takes a given number as it is.
+     */
+    public function overriding(Overriding $whose): self
+    {
+        $this->overriding = $whose;
+
+        return $this;
+    }
+
+    public function getOverriding(): ?Overriding
+    {
+        return $this->overriding;
     }
 
     public function getOnConflict(): ?OnConflict
