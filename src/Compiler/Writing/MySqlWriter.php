@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Dialect\MySqlNumbers;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSeries;
 use EugeneErg\Preparer\Expression\Field;
@@ -654,6 +655,7 @@ final class MySqlWriter extends Writer
 
         return match ($fn) {
             // MySQL's LIKE follows the column's collation; lower case on both sides is case-insensitive in any
+            Func::Round, Func::Floor, Func::Ceil, Func::Sqrt, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => MySqlNumbers::call($fn, $option, $args, $types[0] ?? null),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "(LOWER($a) LIKE LOWER($b))",

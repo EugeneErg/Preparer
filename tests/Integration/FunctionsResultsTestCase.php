@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Type\NumericType;
+use EugeneErg\Preparer\Syntax\SyntaxException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Source\Series;
 use DateInterval;
 use DateTimeImmutable;
@@ -127,6 +130,57 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['round' => 3.0, 'round1' => 2.5, 'abs' => 2.5, 'floor' => 2.0, 'ceil' => 3.0, 'mod' => 1.0, 'pow' => 1.0, 'sign' => 1.0, 'int' => 3.0, 'text' => '001'],
             ['round' => -3.0, 'round1' => -2.5, 'abs' => 2.5, 'floor' => -3.0, 'ceil' => -2.0, 'mod' => 0.0, 'pow' => 4.0, 'sign' => -1.0, 'int' => -3.0, 'text' => '002'],
         ], $this->rows($q));
+    }
+
+    #[TestDox('Rounding to a side, to digits after the point and before it; a double as the decimal it is written as')]
+    public function testCuts(): void
+    {
+        $x = Sql::value(-2.567);
+        $n = Sql::value(1234);
+        $double = $n->minus(1228.71)->sqrt(); // 2.3
+        self::assertSame([['floor' => -2.57, 'ceil' => -2.56, 'cut' => -2.56, 'whole' => -2.0, 'hundreds' => 1200.0, 'up' => 1300.0, 'dropped' => 1200.0, 'double' => 2.3, 'half' => 3.0]], $this->rows((new SelectQuery())->select([
+            'floor' => $x->floor(2), 'ceil' => $x->ceil(2), 'cut' => $x->truncate(2), 'whole' => $x->truncate(),
+            'hundreds' => $n->floor(-2), 'up' => $n->ceil(-2), 'dropped' => $n->truncate(-2),
+            'double' => $double->floor(1), 'half' => $n->minus(1227.75)->sqrt()->round(),
+        ])));
+        self::assertSame([['a' => 2.56, 'b' => 2.57, 'c' => 2.56, 'd' => 1200.0, 'e' => 2.0]], $this->rows(Sql::select('SELECT FLOOR(2.567, 2) AS a, CEIL(2.567, 2) AS b, TRUNC(2.567, 2) AS c, FLOOR(1234, -2) AS d, TRUNC(2.5) AS e')));
+    }
+
+    #[TestDox('Logarithms, powers, roots, angles; what they have no answer for fails in both')]
+    public function testMathematics(): void
+    {
+        $of = static fn (int|float $x): NumericType => Sql::value($x);
+
+        foreach ([
+            [$of(1)->ln(), 'LN(1)', 0], [$of(1)->exp(), 'EXP(1)', M_E], [$of(1000)->log(10), 'LOG(10, 1000)', 3], [$of(81)->log(3), 'LOG(3, 81)', 4],
+            [$of(125)->root(3), 'ROOT(125, 3)', 5], [$of(-32)->root(5), 'ROOT(-32, 5)', -2], [$of(9)->root(2), 'ROOT(9, 2)', 3], [$of(2)->root(4), 'ROOT(2, 4)', 2 ** 0.25],
+            [$of(30)->degrees()->sin(), 'SIN(RADIANS(30))', 0.5], [$of(M_PI)->radians()->cos(), 'COS(3.141592653589793)', -1], [$of(45)->degrees()->tan(), 'TAN(RADIANS(45))', 1],
+            [$of(1)->asin()->toDegrees(), 'DEGREES(ASIN(1))', 90], [$of(-1)->acos()->toRadians(), 'ACOS(-1)', M_PI], [$of(1)->atan()->toDegrees(), 'DEGREES(ATAN(1))', 45],
+            [$of(1)->atan2(-1)->toDegrees(), 'DEGREES(ATAN2(1, -1))', 135], [$of(180)->degrees()->toDegrees(), '180', 180],
+        ] as [$object, $string, $expected]) {
+            $row = $this->rows(Sql::select("SELECT $string AS s")); // @phpstan-ignore preparer.rawInterpolation (the strings are here)
+            self::assertEqualsWithDelta($expected, $row[0]['s'], 1e-12, $string);
+            self::assertSame($row, $this->rows((new SelectQuery())->select(['s' => $object])), $string);
+        }
+
+        foreach (['LN(0)', 'LOG(10, -1)', 'LOG(1, 5)', 'SQRT(-1)', 'ROOT(-16, 4)', 'ASIN(2)', 'ACOS(-1.5)', 'EXP(1000)'] as $string) {
+            try {
+                $this->rows(Sql::select("SELECT $string AS s")); // @phpstan-ignore preparer.rawInterpolation (the strings are here)
+                self::fail($string);
+            } catch (QueryException) {
+            }
+
+            self::assertNull($this->rows(Sql::select('SELECT LN(NULL) AS s'))[0]['s']);
+        }
+
+        foreach (['write LOG(10, x) or LN(x)' => 'LOG(5)', 'LOG(10, x)' => 'LOG10(5)', 'ROOT(x, 3)' => 'CBRT(8)', 'TRUNC(x, 2)' => 'TRUNCATE(5, 1)', 'from 2' => 'ROOT(8, 1)', 'whole number written in place' => 'FLOOR(5, 1.5)', 'up to 30' => 'CEIL(5, 31)'] as $message => $string) {
+            try {
+                Sql::select("SELECT $string AS s"); // @phpstan-ignore preparer.rawInterpolation (the strings are here)
+                self::fail($string);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('Strings: SUBSTRING, TRIM, REPLACE, POSITION, LEFT, REVERSE; ILIKE ignores case in both')]

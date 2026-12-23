@@ -51,6 +51,7 @@ final class FunctionBuilder
             'rand' => 'random()', 'datediff' => "date_diff('day', from, to)", 'regexp_like' => "x LIKE_REGEX 'pattern' [FLAG 'i']",
             'regexp_substr' => "SUBSTRING_REGEX('pattern' IN x)", 'regexp_replace' => "TRANSLATE_REGEX('pattern' IN x WITH 'replacement')",
             'json_typeof' => 'jsonb_typeof(x)',
+            'truncate' => 'TRUNC(x, 2)', 'log10' => 'LOG(10, x)', 'log2' => 'LOG(2, x)', 'cbrt' => 'ROOT(x, 3)',
         ][$name] ?? null;
 
         // PostgreSQL's array functions: other meanings (array_length of {} is NULL) or other spellings
@@ -80,11 +81,17 @@ final class FunctionBuilder
         }
 
         $name = ['ceiling' => 'ceil', 'pow' => 'power', 'substr' => 'substring'][$name] ?? $name;
+        if ($name === 'log' && count($this->tree->nodes($node)) === 1) {
+            throw $this->tree->error($node, 'LOG(x) is of 10 in PostgreSQL and of e in MySQL: write LOG(10, x) or LN(x).');
+        }
+
         $arguments = $this->builder->comparisons->each($this->tree->nodes($node), $scope);
         $arity = [
             'coalesce' => [1, null], 'concat' => [1, null], 'greatest' => [1, null], 'least' => [1, null],
             'lower' => [1, 1], 'upper' => [1, 1], 'length' => [1, 1], 'char_length' => [1, 1], 'now' => [0, 0], 'current_timestamp' => [0, 0],
-            'current_date' => [0, 0], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 1], 'ceil' => [1, 1],
+            'current_date' => [0, 0], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 2], 'ceil' => [1, 2], 'trunc' => [1, 2],
+            'exp' => [1, 1], 'ln' => [1, 1], 'log' => [2, 2], 'root' => [2, 2], 'sin' => [1, 1], 'cos' => [1, 1], 'tan' => [1, 1], 'asin' => [1, 1], 'acos' => [1, 1], 'atan' => [1, 1],
+            'atan2' => [2, 2], 'degrees' => [1, 1], 'radians' => [1, 1],
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
             'md5' => [1, 1], 'sha1' => [1, 1], 'sha2' => [2, 2], 'gen_random_uuid' => [0, 0], 'uuidv7' => [0, 0],
@@ -245,8 +252,10 @@ final class FunctionBuilder
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
             'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
             'abs', 'greatest', 'least', 'nullif' => $call(Func::from($name), $first->sqlType(), ...$arguments),
-            'floor', 'ceil', 'mod' => $call(Func::from($name), SqlType::Numeric, ...$arguments),
-            'power', 'sqrt' => $call(Func::from($name), SqlType::Float, ...$arguments),
+            'floor', 'ceil', 'trunc' => $this->said($node, fn (): Expression => NumericType::cutting($name === 'trunc' ? Func::Truncate : Func::from($name), $first, isset($arguments[1]) ? $this->whole($node, $arguments[1]) : 0)),
+            'mod' => $call(Func::Mod, SqlType::Numeric, ...$arguments),
+            'root' => $this->said($node, fn (): Expression => (new NumericType($first))->root($this->whole($node, $arguments[1]))->expression),
+            'power', 'sqrt', 'exp', 'ln', 'log', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'degrees', 'radians' => $call(Func::from($name), SqlType::Float, ...$arguments),
             'sign', 'grouping' => $call(Func::from($name), SqlType::Integer, ...$arguments),
             'date_trunc' => new Call(Func::DateTrunc, SqlType::DateTime, $this->tree->unit($node, $first)->value, $arguments[1]),
             'date_diff' => $this->diff($node, $this->tree->unit($node, $first)->value, $arguments[2], $arguments[1]),
@@ -452,6 +461,26 @@ final class FunctionBuilder
                 'st_dwithin' => $a->withinDistance($b, new NumericType($arguments[2]))->expression,
                 default => throw $this->tree->error($node, $refused),
             };
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
+    /** Digits, a degree: known when the query is written */
+    private function whole(Node $node, Expression $value): int
+    {
+        return $value instanceof Literal && is_int($value->value) ? $value->value : throw $this->tree->error($node, 'The second argument is a whole number written in place: FLOOR(x, 2), ROOT(x, 3).');
+    }
+
+    /**
+     * What an object refuses, said where it is written.
+     *
+     * @param \Closure(): Expression $make
+     */
+    private function said(Node $node, \Closure $make): Expression
+    {
+        try {
+            return $make();
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
