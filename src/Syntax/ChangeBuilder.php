@@ -161,7 +161,7 @@ final class ChangeBuilder
             }
 
             foreach ($this->tree->all($update, 'assignRow') as $row) {
-                $set += $this->row($row, $scope, null);
+                $set += $this->row($row, $scope);
             }
 
             $where = $this->tree->first($update, 'where', false);
@@ -206,7 +206,7 @@ final class ChangeBuilder
             }
 
             foreach ($this->tree->all($node, 'assignRow') as $row) {
-                $set += $this->row($row, $scope, $statement);
+                $set += $this->row($row, $scope);
             }
 
             $statement->set($set);
@@ -237,11 +237,11 @@ final class ChangeBuilder
     }
 
     /**
-     * (a, b) = (SELECT x, y …): one row for each row changed, NULLs where there is none; (a, b) = (1, 2).
+     * (a, b) = (1, o.sum(o.total)): each column its value.
      *
      * @return array<string, AbstractType>
      */
-    private function row(Node $row, Scope $scope, ?UpdateQuery $statement): array
+    private function row(Node $row, Scope $scope): array
     {
         [$columns, $value] = $this->tree->nodes($row);
         $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($columns, 'name'));
@@ -254,14 +254,7 @@ final class ChangeBuilder
                 : throw $this->tree->error($row, sprintf('%d columns, %d values.', count($names), count($cells)));
         }
 
-        if ($statement === null) {
-            throw $this->tree->error($row, 'In DO UPDATE each column takes a value of its own: SET a = (SELECT …), b = (SELECT …).');
-        }
-
-        $query = $this->builder->with->columnsNamed($value, $names, $scope);
-        $statement->correlate($query);
-
-        return array_combine($names, array_map(static fn (string $name): AbstractType => $query->column($name), $names));
+        throw $this->tree->error($row, 'A query stands in FROM and JOIN only: UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count().');
     }
 
     /**

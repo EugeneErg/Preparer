@@ -626,7 +626,7 @@ final class SqlGrammar
             'inSchema' => Peg::node('inSchema', Peg::ref('name'), self::sym('.'), Peg::ref('member name')),
             'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('inSchema'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
             // SET a[i] = x: one element of an array (the standard's; past the end the array grows)
-            // SET (a, b) = (SELECT x, y …), SET (a, b) = (1, 2) of the standard
+            // SET (a, b) = (1, o.sum(o.total)) of the standard; its (SELECT x, y …) is refused with what to write
             'assignment' => Peg::choice(
                 Peg::node(
                     'assignRow',

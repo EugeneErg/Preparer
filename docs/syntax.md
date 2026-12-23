@@ -83,7 +83,7 @@ $q = Sql::select("
 | `(SELECT …) x (a, b)` | имена колонок подзапроса по местам, вычисленным — тоже | — |
 | `u LEFT JOIN (orders o JOIN items i ON …) ON …` | сначала соединить то, что в скобках; `o` и `i` видны снаружи | подзапрос без списка |
 | `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `new InsertQuery($t)` |
-| `UPDATE t SET (a, b) = (SELECT x, y …)`, `SET (a, b) = (1, 2)` | несколько колонок сразу; строки в запросе нет — NULL, больше одной — ошибка базы | `$x = $update->correlate($query)`, `->set(['a' => $query->column('x'), …])` |
+| `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $update->correlate($orders, …)`, `->set(['a' => $o->sum($orders->total)])` |
 | `INSERT INTO t (id, …) OVERRIDING SYSTEM VALUE VALUES …` | своё число в колонку `GENERATED ALWAYS AS IDENTITY`; `USER VALUE` — число базы, данное не берётся (в MySQL — E15) | `->overriding(Overriding::System)` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |

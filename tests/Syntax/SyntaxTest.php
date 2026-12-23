@@ -476,8 +476,6 @@ final class SyntaxTest extends TestCase
             Sql::insert("INSERT INTO users (id, name) OVERRIDING USER VALUE VALUES (7, 'o') ON CONFLICT (id) DO UPDATE SET (name, visits) = (excluded.name, 1)"),
             [7, 'o', 1],
         );
-        $this->expectExceptionMessage('each column takes a value of its own');
-        Sql::insert('INSERT INTO users (id) VALUES (7) ON CONFLICT (id) DO UPDATE SET (name, visits) = (SELECT a, b FROM c)');
     }
 
     #[TestDox('Errors: position of a syntax error, unused binding, ambiguous column, unknown name')]
