@@ -35,12 +35,6 @@ final readonly class CreateIndex implements DdlStatement
     ) {
     }
 
-    /** @internal the same one, made as usual */
-    public function plain(): self
-    {
-        return new self($this->name, $this->table, $this->parts, $this->unique, $this->ifNotExists, $this->where, $this->fulltext, $this->spatial);
-    }
-
     /** The language of a full-text index ('simple' for true), null for another index. */
     public function searchLanguage(): ?string
     {

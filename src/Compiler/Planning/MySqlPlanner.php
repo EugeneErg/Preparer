@@ -8,7 +8,7 @@ use EugeneErg\Preparer\Access\AccessStatement;
 use EugeneErg\Preparer\Compiler\Access\MySqlAccess;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Database;
-use EugeneErg\Preparer\Compiler\Ddl\MySqlDdl;
+use EugeneErg\Preparer\Compiler\Ddl\MySqlIndexesDdl;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\MySqlMerge;
 use EugeneErg\Preparer\Compiler\MySqlReturning;
@@ -130,7 +130,7 @@ final class MySqlPlanner extends StandardPlanner
 
     protected function putsBack(string $sql): bool
     {
-        return in_array($sql, [...MySqlDdl::PUTS_BACK, ...MySqlAccess::PUTS_BACK], true);
+        return in_array($sql, [...MySqlIndexesDdl::PUTS_BACK, ...MySqlAccess::PUTS_BACK], true);
     }
 
     /**
