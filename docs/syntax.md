@@ -57,6 +57,9 @@ $q = Sql::select("
 | `ORDER BY total DESC FETCH FIRST 3 ROWS WITH TIES` | первые три и все, кто равен третьей по `ORDER BY` (docs/queries.md, §10) | `new SelectQuery(limit: 3, ties: true)` |
 | `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new SelectQuery(limit: n, offset: m)` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
+| `MODE() WITHIN GROUP (ORDER BY city)` | самое частое значение | `$q->mode($o->city)` |
+| `CORR(x, y)`, `COVAR_SAMP(x, y)`, `COVAR_POP(x, y)` | связь двух величин: от −1 до 1; ковариация | `$q->corr($x, $y)`, `$q->covariance($x, $y)` |
+| `GROUP BY a, ROLLUP (b)`, `ROLLUP ((a, b), c)` | итоги внутри каждого `a`; список — один шаг (docs/functions.md) | `$q->groupBy($a)->groupByRollup($b)` |
 | `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total)`, `PERCENTILE_DISC(…)` | медиана и процентили (docs/functions.md); строк источника — `o.median(o.total)`, `o.percentile_cont(o.total, 0.9)` | `$q->median($o->total)`, `$q->percentileCont($o->total, 0.9)` |
 | `JSON_ARRAYAGG(JSON_OBJECT('id' VALUE o.id) ORDER BY o.id)`, `JSON_ARRAY(…)`, `JSON_OBJECTAGG(k VALUE x)` | JSON из значений и строк (docs/functions.md, JSON); строк источника — `o.json_arrayagg(…)` | `Sql::jsonObject()`, `$q->jsonArrayAgg()` |
 | `COUNT(*)` и т. п. без объекта | агрегат текущего запроса | `$q->count()` |

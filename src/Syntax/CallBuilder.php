@@ -16,6 +16,8 @@ use EugeneErg\Preparer\Expression\Aggregate\JsonArrayAgg;
 use EugeneErg\Preparer\Expression\Aggregate\JsonObjectAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
+use EugeneErg\Preparer\Expression\Aggregate\Covariance;
+use EugeneErg\Preparer\Expression\Aggregate\Mode;
 use EugeneErg\Preparer\Expression\Aggregate\Percentile;
 use EugeneErg\Preparer\Expression\Aggregate\StdDev;
 use EugeneErg\Preparer\Expression\Aggregate\StringAgg;
@@ -278,8 +280,24 @@ final class CallBuilder
             );
         }
 
+        if ($function === 'mode') {
+            $items = $within === null ? [] : $this->orderItems($this->tree->first($within, 'order'), $scope);
+
+            return $value === null && count($items) === 1
+                ? new Mode($query, $items[0], $filter)
+                : throw $this->tree->error($node, 'The most frequent value: MODE() WITHIN GROUP (ORDER BY x).');
+        }
+
+        if (in_array($function, ['corr', 'covar_pop', 'covar_samp'], true)) {
+            $other = $this->tree->first($node, 'separator', false);
+
+            return $value !== null && $other !== null && !$distinct && $node->get('separatorWord') === null && $this->tree->first($node, 'order', false) === null
+                ? new Covariance($query, strtoupper($function), $value, $this->builder->expressions->expr($this->tree->nodes($other)[0], $scope), $filter)
+                : throw $this->tree->error($node, sprintf('%s takes two values: %1$s(a, b).', strtoupper($function)));
+        }
+
         if ($within !== null && $function !== 'listagg') {
-            throw $this->tree->error($within, 'WITHIN GROUP is for LISTAGG, PERCENTILE_CONT and PERCENTILE_DISC.');
+            throw $this->tree->error($within, 'WITHIN GROUP is for LISTAGG, MODE, PERCENTILE_CONT and PERCENTILE_DISC.');
         }
 
         if ($function === 'listagg') {
@@ -416,6 +434,14 @@ final class CallBuilder
             }
 
             return $this->percentile($member, $object, new Order($arguments[0]), $arguments[1] ?? new Literal(0.5), strtolower($name) !== 'percentile_disc');
+        }
+
+        if (strtolower($name) === 'mode' && count($arguments) === 1) {
+            return new Mode($object, new Order($arguments[0]));
+        }
+
+        if (in_array(strtolower($name), ['corr', 'covar_pop', 'covar_samp'], true) && count($arguments) === 2) {
+            return new Covariance($object, strtoupper($name), $arguments[0], $arguments[1]);
         }
 
         return $this->aggregate(strtolower($name), $object, $arguments[0] ?? null, false, $member);

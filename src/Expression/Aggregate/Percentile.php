@@ -44,6 +44,11 @@ final readonly class Percentile extends Aggregate
         return [$this->order];
     }
 
+    public function manner(): string
+    {
+        return ($this->continuous ? 'cont ' : 'disc ') . var_export($this->fraction, true);
+    }
+
     public function sqlType(): SqlType
     {
         return $this->continuous ? SqlType::Float : $this->order->value->sqlType();

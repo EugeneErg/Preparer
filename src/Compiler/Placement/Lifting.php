@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
@@ -136,8 +137,13 @@ final class Lifting
         }
 
         if ($a instanceof Aggregate && $b instanceof Aggregate) {
-            return $a::class === $b::class && $a->distinct === $b->distinct
-                && ($a->value === null ? $b->value === null : $b->value !== null && $this->sameValue($scope, $a->value, $b->value))
+            [$ours, $theirs] = [$a->parts(), $b->parts()];
+            $order = static fn (Order $o): array => [$o->descending, $o->nulls()];
+
+            return $a::class === $b::class && $a->distinct === $b->distinct && $a->manner() === $b->manner()
+                && ($a->value === null) === ($b->value === null) && ($a->filter === null) === ($b->filter === null) && count($ours) === count($theirs)
+                && array_map($order, $a->sorted()) === array_map($order, $b->sorted())
+                && array_filter($ours, fn (Expression $e, int $i): bool => !$this->sameValue($scope, $e, $theirs[$i]), ARRAY_FILTER_USE_BOTH) === []
                 && $this->unwinding->tree->find($scope, $a->context) === $this->unwinding->tree->find($scope, $b->context);
         }
 

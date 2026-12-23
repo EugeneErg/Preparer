@@ -35,6 +35,12 @@ abstract readonly class Aggregate implements Expression
         return [];
     }
 
+    /** What tells it from another over the same values: a fraction, a separator. */
+    public function manner(): string
+    {
+        return '';
+    }
+
     public function identity(): string
     {
         return static::class . '#' . spl_object_id($this->context)

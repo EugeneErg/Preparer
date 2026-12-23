@@ -412,14 +412,26 @@ final class PostgresWriter extends Writer
 
     protected function percentile(\EugeneErg\Preparer\Expression\Aggregate\Percentile $of, string $value, array $order, ?string $filter): string
     {
-        $column = $of->order->value instanceof Field ? $of->order->value->columnType() : null;
-        $enum = !$of->continuous && $column?->kind === TypeKind::Enum;
+        return $this->within(($of->continuous ? 'PERCENTILE_CONT(' : 'PERCENTILE_DISC(') . var_export($of->fraction, true) . ')', $of->order, !$of->continuous, $value, $order, $filter);
+    }
+
+    protected function mode(\EugeneErg\Preparer\Expression\Aggregate\Mode $of, string $value, array $order, ?string $filter): string
+    {
+        return $this->within('MODE()', $of->order, true, $value, $order, $filter);
+    }
+
+    protected function covariance(\EugeneErg\Preparer\Expression\Aggregate\Covariance $of, string $value, string $other, ?string $filter): string
+    {
+        return self::filtered("$of->function($value, $other)", $filter);
+    }
+
+    /** @param list<string> $order */
+    private function within(string $function, \EugeneErg\Preparer\Query\Order $by, bool $taken, string $value, array $order, ?string $filter): string
+    {
+        $column = $by->value instanceof Field ? $by->value->columnType() : null;
+        $enum = $taken && $column?->kind === TypeKind::Enum;
         // the value itself, not what stands for it in an ORDER BY: it is what is given back; of an enum its place in the list
-        $sql = self::filtered(
-            ($of->continuous ? 'PERCENTILE_CONT(' : 'PERCENTILE_DISC(') . var_export($of->fraction, true) . ') WITHIN GROUP (ORDER BY '
-                . ($enum ? implode(', ', $order) : $value . ($of->order->descending ? ' DESC' : '')) . ')',
-            $filter,
-        );
+        $sql = self::filtered("$function WITHIN GROUP (ORDER BY " . ($enum ? implode(', ', $order) : $value . ($by->descending ? ' DESC' : '')) . ')', $filter);
 
         return $enum ? '(' . PostgresColumns::textArray($column->values) . ')[' . $sql . ']' : $sql;
     }

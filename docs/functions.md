@@ -231,19 +231,24 @@ Every aggregate takes `filter:`, `FILTER (WHERE …)` in the string. PostgreSQL 
 | `stringAgg($s, ', ', [[$t->id, true]], distinct: …)` | `LISTAGG(s, ', ') WITHIN GROUP (ORDER BY id DESC)` | NULLs skipped, NULL over no rows. MySQL's 1024-byte cut of GROUP_CONCAT is lifted for the statement (`SET_VAR` hint), so nothing is cut silently |
 | `boolAnd()`, `boolOr()` | `EVERY(b)`, `SOME(b)` | MySQL: MIN / MAX of the booleans |
 | `median($x)`, `percentileCont($x, 0.9)`, `percentileDisc($x, 0.9)` | `PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY x)`, `PERCENTILE_DISC(…)`; of a source's rows — `o.median(o.total)`, `o.percentile_cont(o.total, 0.9)` | NULLs skipped, NULL over no rows. CONT: a number, between two values where it falls so (10, 20 → 15). DISC: one of the values, so also a date or a text. The fraction is a constant from 0 to 1. MySQL has neither: the ordered values are joined by GROUP_CONCAT and the one at its place is taken; more than `max_allowed_packet` holds is an error, not another value. DISC there needs the type of the value (E14) |
+| `mode($x)` | `MODE() WITHIN GROUP (ORDER BY x)`; `o.mode(o.city)` | the most frequent value, NULLs skipped; of several as frequent — the first by the order. In MySQL as PERCENTILE_DISC: through GROUP_CONCAT, by a known type (E14) |
+| `corr($x, $y)`, `covariance($x, $y)` | `CORR(x, y)`, `COVAR_SAMP(x, y)`, `COVAR_POP(x, y)`; `o.corr(o.x, o.y)` | how two values go together, over the rows that have both: CORR from −1 to 1, NULL where one never changes. MySQL has none: counted by exact sums of whole and decimal numbers, of others — by variances, so the last digits of doubles may differ |
 | `stdDev()`, `variance()` | `STDDEV_SAMP`, `VAR_SAMP` | the sample forms |
 
 ## Grouping
 
 ```php
 $q->groupByRollup($t->region, $t->city);          // GROUP BY ROLLUP (region, city)
-$q->groupByCube($t->region, $t->city);            // PostgreSQL only
-$q->groupingSets([$t->region, $t->city], [$t->region], []);  // PostgreSQL only
+$q->groupByCube($t->region, $t->city);            // every combination of them
+$q->groupingSets([$t->region, $t->city], [$t->region], []);
+$q->groupBy($t->year)->groupByRollup($t->region); // GROUP BY year, ROLLUP (region): subtotals inside each year
+$q->groupByRollup([$t->region, $t->city], $t->shop);  // ROLLUP ((region, city), shop): a list is one step
 $q->grouping($t->city);                           // 1 in the subtotal rows: tells a rolled-up NULL from a NULL value
 ```
 
 The string syntax takes `GROUP BY ROLLUP (…)`, `GROUP BY … WITH ROLLUP` (the same thing),
-`CUBE (…)` and `GROUPING SETS ((a, b), a, ())`.
+`CUBE (…)` and `GROUPING SETS ((a, b), a, ())`. Several of them in one GROUP BY, and plain values beside them, are
+multiplied, as the standard says: each grouping of one with each of the others. They are written as GROUPING SETS.
 
 MySQL has only `… WITH ROLLUP`, which rolls up every column it groups by. CUBE, GROUPING SETS, and ROLLUP
 in a subquery a parent joins on keys (the keys must not be rolled up) are written by hand there: every

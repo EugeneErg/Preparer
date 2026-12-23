@@ -312,15 +312,28 @@ final class QueryBuilder
 
         if (($group = $this->tree->first($node, 'group', false)) !== null) {
             $values = fn (Node $n): array => array_map(fn (Node $e): AbstractType => AbstractType::of($this->byName($e, $scope, false)), $this->tree->nodes($n));
-            $mode = $this->tree->nodes($group)[0];
+            $groups = $this->tree->nodes($group);
+            $grouping = static fn (Node $n): bool => $n->name === 'rollup' || $n->name === 'sets';
 
-            match (true) {
-                $mode->name === 'rollup' && strtolower($this->tree->token($mode, 'mode')->value) === 'cube' => $query->groupByCube(...$values($mode)),
-                $mode->name === 'rollup' => $query->groupByRollup(...$values($mode)),
-                $mode->name === 'sets' => $query->groupingSets(...array_map($values, $this->tree->nodes($mode))),
-                $group->get('withRollup') !== null => $query->groupByRollup(...$values($group)),
-                default => $query->groupBy(...$values($group)),
-            };
+            if ($group->get('withRollup') !== null) {
+                if (array_filter($groups, $grouping) !== []) {
+                    throw $this->tree->error($group, 'WITH ROLLUP rolls up plain values: beside others write ROLLUP (…) alone.');
+                }
+
+                $query->groupByRollup(...$values($group));
+                $groups = [];
+            }
+
+            foreach ($groups as $one) {
+                $steps = $grouping($one) ? array_map($values, $this->tree->nodes($one)) : [];
+
+                match (true) {
+                    $one->name === 'sets' => $query->groupingSets(...$steps),
+                    $one->name === 'rollup' && strtolower($this->tree->token($one, 'mode')->value) === 'cube' => $query->groupByCube(...$steps),
+                    $one->name === 'rollup' => $query->groupByRollup(...$steps),
+                    default => $query->groupBy(AbstractType::of($this->byName($one, $scope, false))),
+                };
+            }
         }
 
         if (($having = $this->tree->first($node, 'having', false)) !== null) {

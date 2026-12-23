@@ -31,6 +31,11 @@ final readonly class JsonArrayAgg extends Aggregate
         return $this->order;
     }
 
+    public function manner(): string
+    {
+        return $this->nulls ? 'nulls' : '';
+    }
+
     public function sqlType(): SqlType
     {
         return SqlType::Json;

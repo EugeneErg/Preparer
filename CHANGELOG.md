@@ -26,6 +26,11 @@
 - **Mixed intervals** of months and time (docs/intervals.md): `Column::interval()`, `IntervalType`, a `DateInterval` with both; months plus a duration make one. Added to a date months first going forward and time first going back, so it can always be taken back; added and multiplied by parts; equal by parts; compared after any date — NULL when it depends on the date (1 month > 30 days). `$d->intervalSince($other)` / `date_interval(other, d)`: whole months, then the time left. Stored as PostgreSQL's `interval`, in MySQL as checked text.
 - **Changed:** `diff()` by months, quarters and years counts the months that keep the day and do not pass the date: January 31 → February 28 is 0 months (was 1), so `plus()` of what it counts always works.
 
+- `MODE() WITHIN GROUP (ORDER BY x)`, `CORR(x, y)`, `COVAR_SAMP`, `COVAR_POP`: `$q->mode($x)`, `$q->corr($x, $y)`, `$q->covariance($x, $y)`; in MySQL counted by what it has.
+- `GROUP BY a, ROLLUP (b)`, several groupings in one GROUP BY, `ROLLUP ((a, b), c)`: `$q->groupBy($a)->groupByRollup($b)`.
+- Fixed: an aggregate of a subquery used outside it could give the value of another one in its list over the same column — with another FILTER, fraction, order or separator (the 0.9 percentile gave the median).
+- Fixed in PostgreSQL: ROLLUP of an expression with a constant, `GROUP BY ROLLUP (a + 1)`, was refused by the database.
+
 - **The median and percentiles**: `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)` and `PERCENTILE_DISC` of the standard, `$q->median($x)`, `percentileCont()`, `percentileDisc()`, `o.median(o.total)`; in MySQL, which has none, too (docs/functions.md).
 
 - **UPDATE and DELETE in portions**: `DELETE FROM logs ORDER BY created_at LIMIT 1000`, `new DeleteQuery($logs, limit: 1000)`; in PostgreSQL, which has no such LIMIT, the rows are found and locked first (docs/queries.md, §11).
