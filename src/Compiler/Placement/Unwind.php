@@ -40,11 +40,11 @@ final class Unwind
         return new Plain\Statement($body, $unwinding->entries->entries(), $unwinding->entries->isRecursive(), $unwinding->aliases->taken(), ResultColumns::of($statement));
     }
 
-    /** An expression over one table, its columns bare: for CHECK, DEFAULT and indexes. */
-    public function expression(Expression $expression, ?Table $table): Plain\Statement
+    /** An expression over one table, its columns bare: for CHECK, DEFAULT and indexes; over none: the body of a function. */
+    public function expression(Expression $expression, ?Table $table = null): Plain\Statement
     {
         $unwinding = $this->begin();
-        $scope = $unwinding->tree->tree($table === null ? new SelectQuery() : (new SelectQuery())->from($table));
+        $scope = $unwinding->tree->tree($table === null ? (new SelectQuery())->select(['value' => \EugeneErg\Preparer\Type\AbstractType::of($expression)]) : (new SelectQuery())->from($table));
 
         foreach ($scope->children as $child) {
             $child->place = new Plain\Place();

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Expression\Function\UserCall;
+use EugeneErg\Preparer\Expression\Function\FunctionValue;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -101,6 +104,36 @@ final class Into
         }
 
         return $type === null ? $value : new ColumnValue($type, $value);
+    }
+
+    /**
+     * The arguments of a function of the database, each of the type of its parameter.
+     *
+     * @return list<Expression>
+     */
+    public static function arguments(UserCall $call): array
+    {
+        $parameters = $call->function->parameters;
+        $types = new Table($call->function->name, columns: $parameters);
+
+        return array_map(
+            static fn (string $name, Expression $value): Expression => self::given($types, $name, $value),
+            array_map('strval', array_keys($parameters)),
+            $call->arguments->toArray(),
+        );
+    }
+
+    /** The value a function returns, of the type it says. */
+    public static function returned(DbFunction $function, Expression $value): Expression
+    {
+        return self::given(new Table($function->name, columns: ['returns' => $function->returns]), 'returns', $value);
+    }
+
+    private static function given(Table $types, string $name, Expression $value): Expression
+    {
+        $into = self::into($types, $name, $value);
+
+        return $into instanceof ColumnValue ? new FunctionValue($into->column, $into->arguments->toArray()[0]) : $into;
     }
 
     /** A range or multirange built of values, of these ends: its ranges too; anything else as it is. */

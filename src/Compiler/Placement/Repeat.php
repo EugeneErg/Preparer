@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\Function\UserCall;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
@@ -75,7 +76,7 @@ final class Repeat
 
     public static function volatile(Expression $expression): bool
     {
-        if ($expression instanceof Random) {
+        if ($expression instanceof Random || $expression instanceof UserCall && $expression->function->volatile) {
             return true;
         }
 
@@ -102,7 +103,7 @@ final class Repeat
     /** Another value each time it is computed, for one row too. */
     public static function random(Expression $expression): bool
     {
-        return $expression instanceof Random
+        return $expression instanceof Random || $expression instanceof UserCall && $expression->function->volatile
             || $expression instanceof FunctionCall && $expression->arguments->any(static fn (Expression $a): bool => self::random($a))
             || $expression instanceof Aggregate && $expression->value !== null && self::random($expression->value);
     }

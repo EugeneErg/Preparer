@@ -46,6 +46,8 @@ final class SqlGrammar
                     Peg::ref('createView'),
                     Peg::ref('createSchema'),
                     Peg::ref('createDatabase'),
+                    Peg::ref('createFunction'),
+                    Peg::ref('dropFunction'),
                     Peg::ref('dropDatabase'),
                     Peg::ref('alterTable'),
                     Peg::ref('dropTable'),
@@ -266,6 +268,32 @@ final class SqlGrammar
                 Peg::optional(Peg::token('cascade', self::kw('cascade'))),
             ),
             'refresh' => Peg::node('refresh', self::kw('refresh'), self::kw('materialized'), self::kw('view'), Peg::ref('ddlTarget')),
+            // CREATE FUNCTION f (a integer, …) RETURNS integer RETURN a + 1 | RETURN (SELECT …); {$f} is described already
+            'createFunction' => Peg::node(
+                'createFunction',
+                self::kw('create'),
+                Peg::optional(Peg::token('orReplace', Peg::seq(self::kw('or'), self::kw('replace')))),
+                self::kw('function'),
+                Peg::ref('ddlTarget'),
+                Peg::optional(Peg::node(
+                    'signature',
+                    self::sym('('),
+                    Peg::optional(Peg::ref('parameter'), Peg::many(self::sym(','), Peg::ref('parameter'))),
+                    self::sym(')'),
+                    self::kw('returns'),
+                    Peg::ref('type'),
+                )),
+                self::kw('return'),
+                Peg::choice(Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('expr')),
+            ),
+            'parameter' => Peg::node('parameter', Peg::ref('name'), Peg::ref('type')),
+            'dropFunction' => Peg::node(
+                'dropFunction',
+                self::kw('drop'),
+                self::kw('function'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('ddlTarget'),
+            ),
             'createDatabase' => Peg::node('createDatabase', self::kw('create'), self::kw('database'), Peg::ref('name')),
             'dropDatabase' => Peg::node(
                 'dropDatabase',
@@ -973,6 +1001,8 @@ final class SqlGrammar
                     self::sym(')'),
                 ),
                 Peg::node('function', self::ws(Peg::token('function', Peg::pattern('(?:current_timestamp|current_date)\b', 'i')))),
+                // {$discount}(o.total, 10): a function of the database, described (docs/routines.md)
+                Peg::node('userCall', Peg::ref('object'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::node('reference', Peg::ref('object'), Peg::many(Peg::ref('member'))),
                 Peg::node('param', self::ws(Peg::token('param', Peg::pattern(':(?<name>[A-Za-z_]\w*)')))),
                 Peg::node('number', self::ws(Peg::token('number', Peg::pattern('\d+(?:\.\d+)?')))),
@@ -986,6 +1016,7 @@ final class SqlGrammar
                 Peg::node('row', Peg::optional(self::ws(Peg::token('rowWord', Peg::pattern('row(?=\s*\()', 'i')))), self::sym('('), Peg::ref('expr'), Peg::some(self::sym(','), Peg::ref('expr')), self::sym(')')),
                 Peg::node('paren', self::sym('('), Peg::ref('expr'), self::sym(')')),
                 Peg::ref('rowsCall'),
+                Peg::node('unknownCall', Peg::ref('name'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::ref('column'),
             ),
             // name(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS|RANGE|GROUPS …]): over the rows of the query it is in

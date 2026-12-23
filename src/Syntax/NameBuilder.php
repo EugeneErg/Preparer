@@ -38,6 +38,9 @@ final class NameBuilder
     /** @var \WeakMap<SelectQuery, Scope> the names inside a query written in a string */
     private \WeakMap $inside;
 
+    /** @var array<string, Expression> the parameters of a function, by their names in lower case */
+    public array $arguments = [];
+
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
         $this->asked = new \WeakMap();
@@ -225,6 +228,17 @@ final class NameBuilder
 
         if (count($names) === 2) {
             return $this->property($this->sourceNamed($node, $names[0], $scope), $names[1], $node);
+        }
+
+        // a parameter of the function whose body this is
+        if (($argument = $this->arguments[strtolower($names[0])] ?? null) !== null) {
+            for ($at = $scope; $at !== null; $at = $at->parent) {
+                if (array_filter($at->sources, fn (Source $s): bool => $this->has($s, $names[0]) === true) !== []) {
+                    throw $this->tree->error($node, sprintf('"%s" is a parameter and a column: write source.%1$s for the column, or name the parameter otherwise.', $names[0]));
+                }
+            }
+
+            return $argument;
         }
 
         $selected = $scope->reading ? $scope->selected[strtolower($names[0])] ?? null : null;

@@ -248,6 +248,33 @@ final class MySqlDdl extends StandardDdl
         return 'SELECT * FROM (' . $query . ') AS `q` LIMIT 0';
     }
 
+    /** A collation stands after its character set there. */
+    protected function parameterType(ColumnType $type): string
+    {
+        return str_replace(' COLLATE ', ' CHARACTER SET utf8mb4 COLLATE ', $this->columnType($type));
+    }
+
+    protected function functionTraits(FunctionBody $body): string
+    {
+        return match (true) {
+            $body->reads => 'READS SQL DATA',
+            $body->random, $body->now => 'NOT DETERMINISTIC NO SQL',
+            default => 'DETERMINISTIC',
+        };
+    }
+
+    /** No OR REPLACE for functions: the old one dropped. */
+    protected function functionWritten(string $name, string $rest, bool $orReplace): array
+    {
+        return [...($orReplace ? ["DROP FUNCTION IF EXISTS $name"] : []), "CREATE FUNCTION $name $rest"];
+    }
+
+    /** A parameter has no name of its function before it, and a column of the same name wins. */
+    protected function argumentPath(string $function, string $parameter, bool $among): array
+    {
+        return [$among ? 'p_' . $parameter : $parameter];
+    }
+
     protected function like(string $table): string
     {
         return 'LIKE ' . $table;

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Functions of the database**, described as tables are: `$discount = new DbFunction('discount', ['price' => Column::decimal(12, 2), 'percent' => Column::integer()], returns: Column::decimal(12, 2))`, called as `$discount($orders->total, 10)` and `{$discount}(o.total, 10)`, typed. `CreateFunction` with a body in PHP or `CREATE FUNCTION … RETURN …`, `DropFunction`, `$db->schema()->function('discount')` (docs/routines.md).
+- A function nobody knows, `SELECT cuont(id)`, is told by its name and what to do.
+
 - Fixed: in the string syntax a column given twice silently kept one of the two — `CREATE TABLE t (a integer NOT NULL, a text NULL)`, `INSERT INTO t (a, a) …`, `UPDATE t SET a = 1, a = 2`, the names of a view, WITH and a subquery. It is an error, as in the databases.
 - Fixed: `SET a[1] = x, a[2] = y` changed the last element only; `ON CONFLICT … DO UPDATE SET a[1] = x` put the number of the element into the column.
 

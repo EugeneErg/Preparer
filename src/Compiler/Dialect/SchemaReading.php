@@ -82,6 +82,15 @@ interface SchemaReading
      */
     public function viewText(array $view): string;
 
+    /** Rows {name}: the functions of a schema that return one value, besides those of extensions. */
+    public function functionsSql(): string;
+
+    /**
+     * Rows of a function (schema, name): {name, type, …} as those of columnsSql(), the result first with name null;
+     * of: which function it is (a name may have several), volatile.
+     */
+    public function functionSql(): string;
+
     /** Rows {name}: the schemas (MySQL: databases) one may read, without the system ones. */
     public function schemasSql(): string;
 

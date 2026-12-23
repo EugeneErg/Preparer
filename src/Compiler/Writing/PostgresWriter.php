@@ -636,6 +636,19 @@ final class PostgresWriter extends Writer
         return $type === SqlType::Integer ? 'CAST(' . $sql . ' AS bigint)' : parent::rowCell($sql, $type);
     }
 
+    /** A function is found by the types of its arguments, and forgets the size of numeric(12, 2): both said here. */
+    protected function givenAs(ColumnType $type, Plain\Value $value): string
+    {
+        $sql = parent::givenAs($type, $value);
+
+        return match (true) {
+            $value instanceof Plain\Column && $value->kept === $type => $sql,
+            // CAST to varchar(20) would cut the text off
+            $type->kind === TypeKind::String && $type->raw === null => $value instanceof Plain\Constant ? "CAST($sql AS text)" : $sql,
+            default => "CAST($sql AS " . PostgresColumns::columnType($type) . ')',
+        };
+    }
+
     /** A parameter of no type is a text in the end. */
     protected function constantCell(string $sql, SqlType $type): string
     {
