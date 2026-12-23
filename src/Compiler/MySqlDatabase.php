@@ -35,7 +35,7 @@ final readonly class MySqlDatabase implements Database
 
         return match (true) {
             $statement instanceof Plain\Statement => $queries(false)->write($statement),
-            $statement instanceof DdlStatement => (new MySqlDdl($spelling, static fn (): MySqlWriter => $queries(true)))->write($statement),
+            $statement instanceof DdlStatement => MySqlDdl::of($spelling, static fn (): MySqlWriter => $queries(true))->write($statement),
             $statement instanceof AccessStatement => (new MySqlAccess($spelling))->write($statement),
         };
     }

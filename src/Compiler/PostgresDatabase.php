@@ -34,7 +34,7 @@ final readonly class PostgresDatabase implements Database
 
         return match (true) {
             $statement instanceof Plain\Statement => $queries(false)->write($statement),
-            $statement instanceof DdlStatement => (new PostgresDdl($spelling, static fn (): PostgresWriter => $queries(true)))->write($statement),
+            $statement instanceof DdlStatement => PostgresDdl::of($spelling, static fn (): PostgresWriter => $queries(true))->write($statement),
             $statement instanceof AccessStatement => (new PostgresAccess($spelling))->write($statement),
         };
     }
