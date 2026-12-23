@@ -17,5 +17,6 @@ enum DdlFeature: string
     case DropConstraintByName = 'DROP CONSTRAINT by name alone';
     case PartialIndexes = 'partial indexes (CREATE INDEX … WHERE)';
     case IndexNullsOrder = 'NULLS FIRST / LAST in an index';
+    case IndexesOfTable = 'indexes in CREATE and ALTER TABLE';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }

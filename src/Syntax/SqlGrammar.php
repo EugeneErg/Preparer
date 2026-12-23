@@ -97,7 +97,17 @@ final class SqlGrammar
                 Peg::ref('object'),
                 Peg::seq(Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'))),
             )),
-            'tableElement' => Peg::choice(Peg::ref('tableConstraint'), Peg::ref('columnDef')),
+            'tableElement' => Peg::choice(Peg::ref('tableConstraint'), Peg::ref('tableIndex'), Peg::ref('columnDef')),
+            // MySQL's: in CREATE TABLE and after ADD; in PostgreSQL a statement after it
+            'tableIndex' => Peg::node('tableIndex', Peg::optional(Peg::token('unique', self::kw('unique'))), self::kw('index'), Peg::ref('name'), Peg::ref('indexOf')),
+            'indexOf' => Peg::seq(
+                Peg::optional(Peg::token('gin', Peg::seq(self::kw('using'), self::kw('gin')))),
+                self::sym('('),
+                Peg::ref('indexPart'),
+                Peg::many(self::sym(','), Peg::ref('indexPart')),
+                self::sym(')'),
+                Peg::optional(Peg::node('indexWhere', self::kw('where'), Peg::ref('expr'))),
+            ),
             'columnDef' => Peg::node('columnDef', Peg::ref('name'), Peg::ref('type'), Peg::many(Peg::ref('columnOption'))),
             'type' => Peg::node(
                 'type',
@@ -183,6 +193,9 @@ final class SqlGrammar
             'place' => Peg::node('place', Peg::choice(Peg::token('first', self::kw('first')), Peg::seq(self::kw('after'), Peg::ref('name')))),
             'alteration' => Peg::choice(
                 Peg::node('addConstraint', self::kw('add'), Peg::ref('tableConstraint')),
+                Peg::node('addIndex', self::kw('add'), Peg::ref('tableIndex')),
+                Peg::node('dropIndexOf', self::kw('drop'), self::kw('index'), Peg::ref('name')),
+                Peg::node('renameIndex', self::kw('rename'), self::kw('index'), Peg::ref('name'), self::kw('to'), Peg::ref('name')),
                 Peg::node('addColumn', self::kw('add'), Peg::optional(self::kw('column')), Peg::ref('columnDef'), Peg::optional(Peg::ref('place'))),
                 Peg::node('dropConstraint', self::kw('drop'), self::kw('constraint'), Peg::ref('name')),
                 Peg::node('dropColumn', self::kw('drop'), Peg::optional(self::kw('column')), Peg::ref('name')),
@@ -224,12 +237,7 @@ final class SqlGrammar
                 Peg::ref('name'),
                 self::kw('on'),
                 Peg::ref('ddlTarget'),
-                Peg::optional(Peg::token('gin', Peg::seq(self::kw('using'), self::kw('gin')))),
-                self::sym('('),
-                Peg::ref('indexPart'),
-                Peg::many(self::sym(','), Peg::ref('indexPart')),
-                self::sym(')'),
-                Peg::optional(Peg::node('indexWhere', self::kw('where'), Peg::ref('expr'))),
+                Peg::ref('indexOf'),
             ),
             'indexPart' => Peg::node(
                 'indexPart',

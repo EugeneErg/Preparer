@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Schema\IndexDrop;
+use EugeneErg\Preparer\Schema\IndexChange;
+use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Compiler\Placement\Into;
 use EugeneErg\Preparer\Schema\DbFunction;
@@ -77,7 +80,7 @@ abstract class StandardDdl
         return match (true) {
             $statement instanceof AlterTable => $this->alterTable($statement),
             // the types of its columns first, dropped after it (docs/ddl.md, Т1)
-            $statement instanceof CreateTable => [...$this->types($statement->table, 'create'), $this->single($statement)],
+            $statement instanceof CreateTable => $this->createTable($statement),
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
             $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
             $statement instanceof CreateFunction => $this->createFunction($statement),
@@ -134,7 +137,6 @@ abstract class StandardDdl
     private function single(DdlStatement $statement): string
     {
         return match (true) {
-            $statement instanceof CreateTable => $this->createTable($statement),
             $statement instanceof CreateTableAs => 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
                 . $this->name($statement->table) . ' AS ' . ($statement->withData ? $this->select($statement->query) : $this->withoutData($this->select($statement->query))),
             $statement instanceof CreateTableLike => 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
@@ -168,7 +170,36 @@ abstract class StandardDdl
         };
     }
 
-    private function createTable(CreateTable $statement): string
+    /**
+     * The indexes given with a table or its change, by what has to run around them: as clauses of one statement where the
+     * database takes them so, as statements after it where not.
+     *
+     * @param array<string, Index> $indexes
+     * @return array{before: list<string>, made: list<string>, after: list<string>}
+     */
+    private function indexesOf(array $indexes, Table $table): array
+    {
+        $result = ['before' => [], 'made' => [], 'after' => []];
+
+        foreach ($indexes as $name => $index) {
+            $made = false;
+
+            foreach ($this->statements($index->of((string) $name, $table)) as $sql) {
+                $made = $made || str_starts_with($sql, 'CREATE ');
+                $where = str_starts_with($sql, 'CREATE ') ? 'made' : ($made ? 'after' : 'before');
+
+                // a setting around several of a kind is saved and put back once
+                if (!in_array($sql, $result[$where], true)) {
+                    $result[$where][] = $sql;
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return non-empty-list<string> */
+    private function createTable(CreateTable $statement): array
     {
         $table = $statement->table;
 
@@ -186,8 +217,17 @@ abstract class StandardDdl
             $items[] = $this->constraint($table, $constraint);
         }
 
-        return 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $this->name($table)
-            . ' (' . implode(', ', $items) . ')';
+        $indexes = $this->indexesOf($table->getIndexes(), $table);
+        $inside = $this->supports(DdlFeature::IndexesOfTable);
+        array_push($items, ...($inside ? array_map(fn (string $sql): string => $this->indexClause($sql, $this->name($table)), $indexes['made']) : []));
+
+        return [
+            ...$this->types($table, 'create'),
+            ...$indexes['before'],
+            'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $this->name($table) . ' (' . implode(', ', $items) . ')',
+            ...($inside ? [] : array_map(static fn (string $sql): string => $statement->ifNotExists ? (string) preg_replace('/^CREATE (UNIQUE )?INDEX /', '$0IF NOT EXISTS ', $sql) : $sql, $indexes['made'])),
+            ...$indexes['after'],
+        ];
     }
 
     /**
@@ -369,11 +409,12 @@ abstract class StandardDdl
                     }
                 } else {
                     // the CHECK that keeps the column inside its type follows the type: the old one dropped first
-                    // (MySQL takes no name twice in one statement), the new one added where the database does not
+                    // (before the statement that moves the column to an enum), the new one added where the database does not
                     $check = $table->getName() . '_' . $name . '_type';
 
                     if ($old !== null && $this->typeCheck($old->type, $this->spelling->quote($name)) !== null) {
-                        $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName());
+                        $drop = $this->dropConstraint($check, $table->getName());
+                        $this->columnTypes($column->type)['create'] === [] ? $clauses[] = $drop : array_unshift($before, 'ALTER TABLE ' . $this->name($table) . ' ' . $drop);
                     }
 
                     $newName = $table->getName() . '_' . $to . '_type';
@@ -405,9 +446,8 @@ abstract class StandardDdl
                 assert($change[2] instanceof ColumnChange);
                 $clauses = [...$clauses, ...$this->changeColumn($table, (string) $change[1], $change[2], $before, $after)];
             } elseif ($kind === 'written') {
-                // a column written anew by the database's dialect: what goes before, the clause
-                array_push($before, ...(array) $change[2]);
-                $clauses[] = (string) $change[3];
+                // a column written anew by the database's dialect
+                $clauses[] = (string) $change[2];
             } elseif ($kind === 'dropColumn') {
                 $clauses[] = 'DROP COLUMN ' . $this->spelling->quote((string) $change[1]);
                 $old = $table->getColumns()[(string) $change[1]] ?? null;
@@ -434,6 +474,15 @@ abstract class StandardDdl
             }
         }
 
+        [$dropped, $renamed, $made] = $this->indexChanges($statement);
+
+        if ($this->supports(DdlFeature::IndexesOfTable)) {
+            $on = $this->name($table);
+            $groups[0] = [...array_map(fn (string $sql): string => $this->indexClause($sql, $on), $dropped), ...$groups[0]];
+            array_push($clauses, ...$renamed, ...array_map(fn (string $sql): string => 'ADD ' . $this->indexClause($sql, $on), $made['made']));
+            [$dropped, $renamed, $made['made']] = [[], [], []];
+        }
+
         unset($clauses);
         $statements = [];
 
@@ -443,7 +492,36 @@ abstract class StandardDdl
             }
         }
 
-        return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : [...$before, ...$statements, ...$after];
+        // an index goes before its column would take it along, and is made of the columns as they have become
+        $statements = [...$dropped, ...$made['before'], ...$before, ...$statements, ...$after, ...$renamed, ...$made['made'], ...$made['after']];
+
+        return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
+    }
+
+    /**
+     * @return array{list<string>, list<string>, array{before: list<string>, made: list<string>, after: list<string>}} dropped, renamed, made
+     */
+    private function indexChanges(AlterTable $statement): array
+    {
+        $table = $statement->table;
+        [$dropped, $renamed, $made] = [[], [], []];
+
+        foreach ($statement->getIndexes() as $name => $index) {
+            $name = (string) $name;
+
+            if ($index instanceof IndexDrop || $index instanceof IndexChange && $index->index !== null) {
+                $dropped[] = $this->dropIndex($name, $this->name($table), $table->getSchema(), false);
+            }
+
+            if ($index instanceof IndexChange && $index->newName !== null) {
+                $renamed[] = $this->renameIndex($this->spelling->quote($name), $this->spelling->quote($index->newName), $table->getSchema());
+            }
+
+            $new = $index instanceof IndexChange ? $index->index : $index;
+            $made += $new instanceof Index ? [$name => $new] : [];
+        }
+
+        return [$dropped, $renamed, $this->indexesOf($made, $made === [] ? $table : $statement->changed())];
     }
 
     /**
@@ -467,7 +545,8 @@ abstract class StandardDdl
             $check = $table->getName() . '_' . $name . '_type';
 
             if ($old !== null && $this->typeCheck($old->type, $quoted) !== null) {
-                $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName());
+                $drop = $this->dropConstraint($check, $table->getName());
+                $this->columnTypes($column->type)['create'] === [] ? $clauses[] = $drop : $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $drop;
             }
 
             // a default is of the old type: set anew after it
@@ -987,6 +1066,15 @@ abstract class StandardDdl
     abstract protected function defaultClause(string $value, bool $isLiteral, bool $isNow, ColumnType $type): string;
 
     abstract protected function supports(DdlFeature $feature): bool;
+
+    /** The clause of CREATE or ALTER TABLE for a statement of an index, where the database has such. */
+    protected function indexClause(string $statement, string $table): string
+    {
+        throw new LogicException('No such clause.');
+    }
+
+    /** All quoted: a statement, or a clause of ALTER TABLE. */
+    abstract protected function renameIndex(string $from, string $to, ?string $schema): string;
 
     abstract protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string;
 

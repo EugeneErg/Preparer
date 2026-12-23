@@ -250,6 +250,36 @@ new AlterTable($users, [
 строки, закрыв её на это время (миллион строк — около 2 с против 0,6 мс у добавления в конец), вместе с внешними ключами,
 представлениями и правами. Молча так не делаем. На запросы место не влияет: колонки в них названы.
 
+## Индексы
+
+Массивом, ключ — имя. Вместе с таблицей или её изменением:
+
+```php
+new Table('users', columns: […], indexes: [
+    'users_phone' => Index::on('phone', 'created'),
+    'users_email' => Index::unique(fn (Table $t) => $t->email->lower()),   // по выражению — функцией
+    'users_last'  => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
+    'users_bio'   => Index::fulltext('bio'),                              // docs/search.md; spatial('at') — docs/geometry.md
+    'users_live'  => Index::on('email')->where(fn (Table $t) => $t->active),   // PostgreSQL
+]);
+
+new AlterTable($users, [], indexes: [
+    'users_age'   => Index::on('age'),               // новый
+    'users_phone' => Index::on('age')->change(),     // другой под тем же именем
+    'users_email' => Index::rename('users_mail'),
+    'users_fax'   => Index::drop(),
+]);
+```
+
+В строке: `CREATE TABLE t (…, INDEX n (a, b DESC), UNIQUE INDEX n (LOWER(a)))`, `ALTER TABLE t ADD [UNIQUE] INDEX n (a), DROP INDEX n, RENAME INDEX a TO b`.
+
+- Индексы видят колонки такими, какими они станут: новые и под новыми именами.
+- В MySQL всё это один `CREATE TABLE` или `ALTER TABLE`; в PostgreSQL — несколько операторов, `Connection` выполняет их в одной транзакции.
+  Не создался индекс — в обеих базах не появится и колонка из того же изменения.
+- MySQL не переименует колонку, по которой есть индекс по выражению: ошибка базы, такой индекс сначала удаляют.
+- Отдельным оператором индекс создаёт `CreateIndex` — он нужен для `CONCURRENTLY`.
+- `$db->schema()->table()` индексы не читает, их даёт `$db->schema()->indexes('users')`.
+
 ## Транзакции и сбой посередине
 
 ```php

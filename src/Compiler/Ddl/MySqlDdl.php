@@ -218,7 +218,7 @@ final class MySqlDdl extends StandardDdl
         return match ($feature) {
             DdlFeature::CheckConstraints => $this->spelling->atLeast('8.0.16'),
             DdlFeature::DropConstraintByName => $this->spelling->atLeast('8.0.19'),
-            DdlFeature::RenameWithOtherChanges => true,
+            DdlFeature::RenameWithOtherChanges, DdlFeature::IndexesOfTable => true,
             DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists, DdlFeature::PartialIndexes, DdlFeature::IndexNullsOrder,
             DdlFeature::ReplaceMaterializedView, DdlFeature::SetDefaultAction, DdlFeature::DropSchemaRestrict => false,
         };
@@ -370,14 +370,32 @@ final class MySqlDdl extends StandardDdl
         $type = $change->type === null ? null : (new Table($table->getName(), $table->getSchema(), [$name => Column::of($change->type)]))->getColumns()[$name]->type;
         $range = $type === null ? null : $this->typeCheck($type, $newName);
         $before = $type !== null && str_contains((string) $statement->getWritten(), 'CONSTRAINT ' . $this->spelling->quote($check) . ' ')
-            ? ['ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName())]
-            : [];
+            ? $this->dropConstraint($check, $table->getName()) . ', '
+            : '';
         $default = $change->default === null ? null : ($change->default instanceof Now
             ? 'DEFAULT CURRENT_TIMESTAMP' . $written->fraction($type === null ? null : $this->columnType($type))
             : $this->defaultClause($this->expression($change->default, $table), $change->default instanceof Literal && !$written->takesNoLiteral(), false, $type ?? ColumnType::raw('unknown')));
 
-        return ['written', $name, $before, ($to === null ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $quoted . ' ') . $written->write($newName, $type === null ? null : $this->columnType($type), $change->nullable, $default, $change->dropsDefault) . $this->place($change)
+        return ['written', $name, $before . ($to === null ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $quoted . ' ') . $written->write($newName, $type === null ? null : $this->columnType($type), $change->nullable, $default, $change->dropsDefault) . $this->place($change)
             . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->spelling->quote($newCheck) . ' CHECK (' . $range . ')')];
+    }
+
+    /** CREATE UNIQUE INDEX i ON t (a) → UNIQUE INDEX i (a), after ADD in ALTER TABLE; DROP INDEX i ON t → DROP INDEX i. */
+    protected function indexClause(string $statement, string $table): string
+    {
+        if (str_starts_with($statement, 'DROP ')) {
+            return substr($statement, 0, -strlen(' ON ' . $table));
+        }
+
+        $on = ' ON ' . $table . ' ';
+        $at = strpos($statement, $on);
+
+        return $at === false ? throw new \LogicException('Not of this table: ' . $statement) : substr($statement, strlen('CREATE '), $at - strlen('CREATE ')) . ' ' . substr($statement, $at + strlen($on));
+    }
+
+    protected function renameIndex(string $from, string $to, ?string $schema): string
+    {
+        return 'RENAME INDEX ' . $from . ' TO ' . $to;
     }
 
     protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string

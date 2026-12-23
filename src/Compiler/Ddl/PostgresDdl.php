@@ -107,7 +107,7 @@ final class PostgresDdl extends StandardDdl
 
     protected function supports(DdlFeature $feature): bool
     {
-        return $feature !== DdlFeature::ReplaceMaterializedView && $feature !== DdlFeature::RenameWithOtherChanges;
+        return $feature !== DdlFeature::ReplaceMaterializedView && $feature !== DdlFeature::RenameWithOtherChanges && $feature !== DdlFeature::IndexesOfTable;
     }
 
     protected function overload(DbFunction $function): string
@@ -143,6 +143,11 @@ final class PostgresDdl extends StandardDdl
     protected function concurrently(array $statements): array
     {
         return array_map(static fn (string $s): string => (string) preg_replace('/^(CREATE (?:UNIQUE )?INDEX) /', '$1 CONCURRENTLY ', $s), $statements);
+    }
+
+    protected function renameIndex(string $from, string $to, ?string $schema): string
+    {
+        return 'ALTER INDEX ' . ($schema === null ? '' : $this->spelling->quote($schema) . '.') . $from . ' RENAME TO ' . $to;
     }
 
     protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
@@ -49,9 +50,16 @@ final class Table implements Source
 
     private readonly ?string $tableSchema;
 
-    /** @param TColumns $columns */
-    public function __construct(string $name, ?string $schema = null, array $columns = [])
+    /** @var array<string, Index> */
+    private readonly array $tableIndexes;
+
+    /**
+     * @param TColumns $columns
+     * @param array<string, Index> $indexes by their names; made with the table
+     */
+    public function __construct(string $name, ?string $schema = null, array $columns = [], array $indexes = [])
     {
+        $this->tableIndexes = $indexes;
         $this->tableName = $name;
         $this->tableSchema = $schema;
 
@@ -126,6 +134,12 @@ final class Table implements Source
     public function getColumns(): array
     {
         return $this->tableColumns;
+    }
+
+    /** @return array<string, Index> the indexes given here; those of the database: $db->schema()->indexes('users') */
+    public function getIndexes(): array
+    {
+        return $this->tableIndexes;
     }
 
     /** @return list<Constraint> table constraints added with primaryKey(), unique(), foreignKey(), check() */
@@ -260,7 +274,7 @@ final class Table implements Source
      */
     public function copy(): self
     {
-        $copy = new self($this->tableName, $this->tableSchema, $this->tableColumns);
+        $copy = new self($this->tableName, $this->tableSchema, $this->tableColumns, $this->tableIndexes);
         $copy->tableConstraints = $this->tableConstraints;
 
         return $copy;

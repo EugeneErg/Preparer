@@ -134,10 +134,10 @@ final class MySqlExecution extends StandardExecution
         return !$statement instanceof DdlStatement && !$statement instanceof AccessStatement;
     }
 
-    /** One statement of DDL or rights is atomic in MySQL 8.0; several are each by itself. */
+    /** One statement of DDL or rights is atomic in MySQL 8.0; several are each by itself, settings of the session around it aside. */
     public function isAtomic(Session $session, Statement $statement): bool
     {
-        return $this->isTransactional($statement) || count($this->compile($session, $statement)->statements()) === 1;
+        return $this->isTransactional($statement) || count(array_filter($this->compile($session, $statement)->statements(), static fn (string $sql): bool => !str_starts_with($sql, 'SET '))) === 1;
     }
 
     /** A deadlock. PDO still takes the transaction for open then: the server says so only with its next answer. */
