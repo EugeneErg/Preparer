@@ -45,6 +45,9 @@ use LogicException;
  */
 final class Placing
 {
+    /** The query whose aggregate is being written: values inside it are of each of its rows, not of a group. */
+    private ?Node $counted = null;
+
     public function __construct(private readonly Unwinding $unwinding)
     {
     }
@@ -268,6 +271,11 @@ final class Placing
             return $this->scalar($context, $aggregate);
         }
 
+        // Beside groups it is of the group, as in HAVING: joined, it would have to be grouped by.
+        if ($context->joinType === JoinType::Correlate && $this->ofGroup($q, $aggregate)) {
+            return $this->scalar($context, $aggregate);
+        }
+
         if ($context->joinType === JoinType::Correlate) {
             $context->groupedForParent = true;
             $column = $this->unwinding->lifting->ask($context, $aggregate, $this->at($context, $aggregate));
@@ -290,14 +298,36 @@ final class Placing
 
     private function aggregated(Node $q, Aggregate $aggregate): Plain\Aggregated
     {
-        $filter = $aggregate->filter === null ? null : $this->at($q, $aggregate->filter);
+        [$before, $this->counted] = [$this->counted, $q];
 
-        return new Plain\Aggregated(
-            $aggregate,
-            $aggregate->value === null ? null : $this->at($q, $aggregate->value),
-            $filter,
-            $this->orders($q, $aggregate->sorted()),
-        );
+        try {
+            $filter = $aggregate->filter === null ? null : $this->at($q, $aggregate->filter);
+
+            return new Plain\Aggregated(
+                $aggregate,
+                $aggregate->value === null ? null : $this->at($q, $aggregate->value),
+                $filter,
+                $this->orders($q, $aggregate->sorted()),
+            );
+        } finally {
+            $this->counted = $before;
+        }
+    }
+
+    /** An aggregate of an attached query, used in $q beside its groups: not in an aggregate of $q, not grouped by. */
+    private function ofGroup(Node $q, Aggregate $aggregate): bool
+    {
+        if ($this->counted === $q || !Walk::aggregates($q->query())) {
+            return false;
+        }
+
+        foreach (array_merge($q->query()->getGroupBy(), ...($q->query()->getGrouping()[1] ?? [])) as $key) {
+            if (Walk::countsOf($key->expression, $aggregate->context)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** value IN (SELECT one column …): the query's own single column. */

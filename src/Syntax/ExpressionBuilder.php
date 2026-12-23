@@ -82,7 +82,7 @@ final class ExpressionBuilder
             'timestampdiff' => $this->tree->native ? $this->builder->functions->diff($node, strtolower($this->tree->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope))
                 : throw $this->tree->error($node, "Write date_diff('unit', from, to) (one spelling per operation: docs/syntax.md, C5)."),
             'quantified' => throw $this->tree->error($node, sprintf(
-                '%s (…) is not supported: write (SELECT …).every(x < col) or .some(x = col) — there NULL means no, not unknown.',
+                '%s (…) is not supported: write CORRELATE orders o ON …, then o.every(x < o.total) or o.some(x = o.total) — there NULL means no, not unknown.',
                 strtoupper($this->tree->token($node, 'quantifier')->value),
             )),
             'subqueryCall' => $this->builder->names->subqueryCall($node, $scope),
@@ -264,6 +264,7 @@ final class ExpressionBuilder
         }
 
         $written = $this->tree->first($first, 'query');
+        $this->tree->withoutList($written);
         $before = $this->builder->queries->existsSelect;
         $this->builder->queries->existsSelect = $this->builder->queries->simple($written);
         $this->builder->queries->namelessSelect = $this->tree->nodes($written)[0];

@@ -35,12 +35,6 @@ final class FunctionsTest extends TestCase
             [1, 2],
             $q,
         );
-
-        [$users, $payments] = [new Table('users'), new Table('payments')];
-        $this->assertSameAs($q, Sql::select("
-            SELECT {$users}.name FROM {$users}
-            WHERE {$users}.id IN (1, 2) AND {$users}.id NOT IN (SELECT {$payments}.user_id FROM {$payments})
-        "));
     }
 
     #[TestDox('LIKE, LOWER, BETWEEN')]

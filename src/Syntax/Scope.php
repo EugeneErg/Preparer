@@ -68,6 +68,11 @@ final class Scope
         return true;
     }
 
+    public function own(string $alias): ?Source
+    {
+        return $this->aliases[strtolower($alias)] ?? null;
+    }
+
     public function correlated(Source $source, SelectQuery $rows): void
     {
         $this->rows[spl_object_id($source)] = $rows;
@@ -115,6 +120,13 @@ final class Scope
             array_push($found, ...$child->inner($alias));
         }
 
-        return array_values(array_unique($found, SORT_REGULAR));
+        // by what they are, not by how they look: two tables of one name are two sources
+        $one = [];
+
+        foreach ($found as $source) {
+            $one[spl_object_id($source)] = $source;
+        }
+
+        return array_values($one);
     }
 }

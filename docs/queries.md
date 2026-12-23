@@ -82,7 +82,7 @@ MySQL умеет их с 8.0.31. Раньше форма DISTINCT пишется
 
 В строковом синтаксисе: `SELECT … INTERSECT [ALL] SELECT …`, `… EXCEPT …`. Вперемешку — как в стандарте: сначала `INTERSECT`, остальные слева направо, так что `a UNION b INTERSECT c` — это `a UNION (b INTERSECT c)`; то же с `UNION` и `UNION ALL` рядом. Другой порядок — скобками.
 
-`UNION`, `INTERSECT` и `EXCEPT` в строке стоят везде, где запрос: сами по себе, в `IN`, `EXISTS`, `WITH`, `INSERT … SELECT`, представлении, как значение.
+`UNION`, `INTERSECT` и `EXCEPT` в строке стоят сами по себе, в `FROM`, `JOIN`, `CORRELATE`, `EXISTS`, `WITH`, `INSERT … SELECT`, представлении.
 - Столбцы идут по местам, имена — от первой части, как в стандарте; в остальных частях имена не нужны. Чего в части нет, пишется `NULL`. (В объектах `new Union(…)` столбцы сходятся по именам, недостающие — NULL.)
 - `ORDER BY` и `LIMIT` после последней части — всего результата; одной части — в скобках: `(SELECT … LIMIT 1) UNION ALL SELECT …`.
 - `UNION` без `ALL` убирает повторы целых строк, и по тем столбцам, которые снаружи не читают.
@@ -231,7 +231,7 @@ $q = (new SelectQuery(limit: 10))->from($o)->distinctOn($o->user_id)
 
 - В скобках — на что одна строка; `ORDER BY` начинается с того же, а дальше говорит, какая из строк первая. Иначе — ошибка.
 - Без `ORDER BY` берётся любая строка. Равные по всему порядку — тоже любая из них: добавьте ключ, `…, total DESC, id`.
-- Другой порядок результата — снаружи: `SELECT … FROM (SELECT DISTINCT ON …) x ORDER BY x.total`.
+- Другой порядок результата: `SELECT … FROM (FROM orders) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.total DESC) = 1 ORDER BY x.total`.
 - Запись PostgreSQL, туда и уходит как есть; в MySQL собирается через `ROW_NUMBER() OVER (PARTITION BY …) = 1`.
 - Когда рядом есть сами пользователи, то же делает `CORRELATE (FROM orders o WHERE … ORDER BY … LIMIT 1)`, и пользователь без заказов остаётся.
 

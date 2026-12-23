@@ -95,7 +95,7 @@ final class FunctionsSyntaxTest extends TestCase
         );
     }
 
-    #[TestDox('(SELECT …).every(cond) / .some(cond): the same as $query->every() / some()')]
+    #[TestDox('(FROM …).every(cond) / .some(cond): the same as $query->every() / some()')]
     public function testEverySome(): void
     {
         $this->assertSame2(
@@ -108,7 +108,7 @@ final class FunctionsSyntaxTest extends TestCase
                     ->where($ids->every($t->getNumeric('id')->less($u->getNumeric('id'))))
                     ->select(['id' => $t->getNumeric('id')]);
             },
-            static fn (): SelectQuery => Sql::select("SELECT t.id FROM t WHERE (SELECT FROM u WHERE u.g = 'b').every(t.id < u.id)"),
+            static fn (): SelectQuery => Sql::select("SELECT t.id FROM t WHERE (FROM u WHERE u.g = 'b').every(t.id < u.id)"),
         );
     }
 
@@ -148,7 +148,7 @@ final class FunctionsSyntaxTest extends TestCase
             'SELECT date_trunc(u, d) AS x FROM t' => 'unit is written as text',
             'SELECT sum(n ORDER BY id) AS x FROM t' => 'STRING_AGG',
             'SELECT round(n, 1, 2) AS x FROM t' => 'ROUND takes 1–2',
-            'SELECT id FROM t WHERE id < ALL (SELECT id FROM u)' => '.every(x < col)',
+            'SELECT id FROM t WHERE id < ALL (SELECT id FROM u)' => 'o.every(x < o.total)',
             "SELECT id FROM t WHERE s LIKE_REGEX 'a' FLAG 'x'" => "are 'i' (ignore case) or 'c'",
             "SELECT id FROM t WHERE s ~ 'a'" => 'Write x LIKE_REGEX',
             'SELECT id FROM t ORDER BY id LIMIT 1 FETCH FIRST 1 ROWS ONLY' => 'write one of them',

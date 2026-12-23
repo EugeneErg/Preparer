@@ -86,7 +86,7 @@ abstract class ResultsTestCase extends TestCase
 
         self::assertSame([['1', 'Ann', null], ['2', 'Bob', '1'], ['3', 'Cid', null]], $this->rows(Sql::select("SELECT * FROM {$u} u LEFT JOIN {$e} e USING (id) ORDER BY id")));
         self::assertSame([['1', 'Ann'], ['2', 'Bob'], ['3', 'Cid']], $this->rows(Sql::select("SELECT id, name FROM {$e} e RIGHT JOIN {$u} u USING (id) ORDER BY id")));
-        self::assertSame([['Bob']], $this->rows(Sql::select("SELECT name FROM {$u} u WHERE EXISTS (SELECT 1 FROM {$e} e WHERE e.id = u.id AND boss_id = 1 AND name <> 'Ann')")));
+        self::assertSame([['Bob']], $this->rows(Sql::select("SELECT name FROM {$u} u WHERE EXISTS (FROM {$e} e WHERE e.id = u.id AND boss_id = 1 AND name <> 'Ann')")));
         self::assertSame([['1'], ['2']], $this->rows(Sql::select("SELECT id FROM {$u} u JOIN {$e} e USING (id) JOIN {$e->copy()} m USING (id) GROUP BY id ORDER BY id")));
     }
 
@@ -97,13 +97,13 @@ abstract class ResultsTestCase extends TestCase
             'SELECT u.name, x.id FROM users u JOIN (FROM orders o WHERE EXISTS (FROM orders z WHERE z.id = o.id AND z.user_id = u.id)) x',
         )));
         self::assertSame([['Ann', '10'], ['Ann', '11'], ['Ann', '12'], ['Bob', '20']], $this->rows(Sql::select(
-            'SELECT u.name, x.id FROM users u JOIN (SELECT o.id FROM orders o WHERE o.id IN (SELECT z.id FROM orders z WHERE z.user_id = u.id)) x',
+            'SELECT u.name, x.o.id FROM users u JOIN (FROM orders o CORRELATE orders z ON z.user_id = u.id WHERE o.id IN z.id) x',
         )));
         self::assertSame([['Ann', '3'], ['Bob', '1'], ['Cid', '0']], $this->rows(Sql::select(
-            'SELECT u.name, x.n FROM users u JOIN (SELECT p.id, (SELECT COUNT(*) FROM orders z WHERE z.user_id = u.id) n FROM users p WHERE p.id = 1) x',
+            'SELECT u.name, x.z.count() n FROM users u JOIN (FROM users p CORRELATE orders z ON z.user_id = u.id WHERE p.id = 1) x',
         )));
         self::assertSame([['Ann', '12'], ['Bob', '20'], ['Cid', null]], $this->rows(Sql::select(
-            'SELECT u.name, x.id FROM users u LEFT JOIN (SELECT o.id FROM orders o WHERE o.user_id = u.id AND NOT EXISTS (SELECT 1 FROM orders z WHERE z.user_id = u.id AND z.total > o.total)) x',
+            'SELECT u.name, x.id FROM users u LEFT JOIN (FROM orders o WHERE o.user_id = u.id AND NOT EXISTS (FROM orders z WHERE z.user_id = u.id AND z.total > o.total)) x',
         )));
     }
 
@@ -359,18 +359,17 @@ abstract class ResultsTestCase extends TestCase
         foreach ([
             'SELECT o.id FROM orders o WHERE (o.user_id, o.total) IN ((1, 7), (2, 4), (2, 5)) ORDER BY o.id' => [['11'], ['20']],
             'SELECT o.id FROM orders o WHERE (o.user_id, o.total) NOT IN ((1, 7), (2, 4)) ORDER BY o.id' => [['10'], ['12']],
-            // the greatest of each: a computed column of IN (SELECT …) needs no name
-            'SELECT o.id FROM orders o WHERE (o.user_id, o.total) IN (SELECT user_id, MAX(total) FROM orders GROUP BY user_id) ORDER BY o.id' => [['12'], ['20']],
+            'SELECT o.id FROM orders o JOIN (FROM orders GROUP BY user_id) x ON (o.user_id, o.total) = (x.user_id, x.max(x.total)) ORDER BY o.id' => [['12'], ['20']],
             // the next page after the row (1, 11)
             'SELECT o.id FROM orders o WHERE (o.user_id, o.id) > (1, 11) ORDER BY o.user_id, o.id LIMIT 2' => [['12'], ['20']],
             'SELECT o.id FROM orders o WHERE (o.user_id, o.total, o.id) <= (1, 7, 11) ORDER BY o.id' => [['10'], ['11']],
             'SELECT o.id FROM orders o WHERE (o.user_id, o.id) <> (1, 11) ORDER BY o.id LIMIT 2 OFFSET 1' => [['12'], ['20']],
-            'WITH t AS (SELECT user_id, SUM(total) AS s FROM orders GROUP BY user_id) SELECT * FROM t ORDER BY s' => [['1', '21'], ['2', '4']],
+            'WITH t AS (FROM orders GROUP BY user_id) SELECT t.user_id, t.sum(t.total) AS s FROM t ORDER BY s' => [['1', '21'], ['2', '4']],
             "SELECT CASE WHEN o.total > 6 THEN 'much' ELSE 'little' END AS size, COUNT(*) AS n FROM orders o GROUP BY size HAVING n > 1 ORDER BY size DESC" => [['much', '2'], ['little', '2']],
             'SELECT UPPER(u.name) AS name, COUNT(*) AS n FROM users u GROUP BY 1 ORDER BY 1 DESC LIMIT 1' => [['CID', '1']],
             'SELECT DISTINCT o.user_id * 2 AS k FROM orders o ORDER BY k DESC LIMIT 1' => [['4']],
             // the name written is the column's name
-            'SELECT x.k FROM (SELECT o.user_id AS k FROM orders o WHERE o.id = 20) x' => [['2']],
+            'SELECT x.user_id AS k FROM (FROM orders o WHERE o.id = 20) x' => [['2']],
         ] as $sql => $expected) {
             self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
         }
@@ -392,16 +391,16 @@ abstract class ResultsTestCase extends TestCase
     {
         foreach ([
             // Cid has no orders: neither the constant nor COALESCE is counted again outside
-            'SELECT u.name, x.has, x.t FROM users u LEFT JOIN (SELECT o.user_id, 1 AS has, COALESCE(o.total, 0) AS t FROM orders o WHERE o.id IN (10, 20)) x ON x.user_id = u.id'
+            'SELECT u.name, CASE WHEN x.id IS NULL THEN NULL ELSE 1 END AS has, x.total AS t FROM users u LEFT JOIN (FROM orders o WHERE o.id IN (10, 20)) x ON x.user_id = u.id'
                 => [['Ann', '1', '5'], ['Bob', '1', '4'], ['Cid', null, null]],
-            'SELECT u.name FROM users u LEFT JOIN (SELECT o.user_id, 1 AS has FROM orders o) x ON x.user_id = u.id WHERE x.has IS NULL' => [['Cid']],
-            'SELECT x.k, x.n FROM (SELECT o.total * 2 AS k, COUNT(*) AS n FROM orders o WHERE o.id > 11 GROUP BY k) x' => [['8', '1'], ['18', '1']],
-            'SELECT x.k FROM (SELECT DISTINCT o.user_id * 2 AS k FROM orders o) x' => [['2'], ['4']],
-            'SELECT u.name, x.d FROM users u JOIN (SELECT o.user_id + 0 AS k, o.total * 2 AS d FROM orders o) x ON x.k = u.id WHERE x.d > 10' => [['Ann', '14'], ['Ann', '18']],
+            'SELECT u.name FROM users u LEFT JOIN (FROM orders o) x ON x.user_id = u.id WHERE x.id IS NULL' => [['Cid']],
+            'SELECT x.total * 2 AS k, x.count() AS n FROM (FROM orders o WHERE o.id > 11 GROUP BY o.total) x' => [['8', '1'], ['18', '1']],
+            'SELECT x.user_id * 2 AS k FROM (FROM orders o GROUP BY o.user_id) x' => [['2'], ['4']],
+            'SELECT u.name, x.total * 2 AS d FROM users u JOIN (FROM orders o) x ON x.user_id + 0 = u.id WHERE x.total * 2 > 10' => [['Ann', '14'], ['Ann', '18']],
             // of each row: an aggregate has its row always, the last order may be none
-            'SELECT u.name, x.s FROM users u CORRELATE (SELECT COALESCE(SUM(o.total), 0) AS s FROM orders o WHERE o.user_id = u.id) x' => [['Ann', '21'], ['Bob', '4'], ['Cid', '0']],
-            'SELECT u.name, x.d FROM users u CORRELATE (SELECT COALESCE(o.total, 0) AS d FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC LIMIT 1) x' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
-            'SELECT u.name, x.sum(x.d) AS s FROM users u CORRELATE (SELECT o.total * 2 AS d FROM orders o WHERE o.user_id = u.id) x WHERE x.some(x.d > 10)' => [['Ann', '42']],
+            'SELECT u.name, COALESCE(x.sum(x.total), 0) AS s FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id) x' => [['Ann', '21'], ['Bob', '4'], ['Cid', '0']],
+            'SELECT u.name, x.total AS d FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC LIMIT 1) x' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
+            'SELECT u.name, x.sum(x.total * 2) AS s FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id) x WHERE x.some(x.total * 2 > 10)' => [['Ann', '42']],
         ] as $sql => $expected) {
             self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
         }
@@ -415,16 +414,16 @@ abstract class ResultsTestCase extends TestCase
             ->select(['name' => $users->getString('name'), 't' => $x->column('t')])));
     }
 
-    #[TestDox('(SELECT …) as a value, CORRELATE (FROM …) asked by the name inside, IS DISTINCT FROM, LIKE … ESCAPE')]
+    #[TestDox('Values of CORRELATE, CORRELATE (FROM …) asked by the name inside, IS DISTINCT FROM, LIKE … ESCAPE')]
     public function testValuesOfQueries(): void
     {
         foreach ([
-            'SELECT u.name, (SELECT MAX(o.total) FROM orders o WHERE o.user_id = u.id) AS m FROM users u' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
+            'SELECT u.name, o.max(o.total) AS m FROM users u CORRELATE orders o ON o.user_id = u.id' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
             // no row is NULL, whatever is selected; COUNT has its row always
-            'SELECT u.name, (SELECT COALESCE(o.total, 0) FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC LIMIT 1) AS last, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS n FROM users u'
+            'SELECT u.name, x.total AS last, o.count() AS n FROM users u CORRELATE (FROM orders z WHERE z.user_id = u.id ORDER BY z.id DESC LIMIT 1) x CORRELATE orders o ON o.user_id = u.id'
                 => [['Ann', '9', '3'], ['Bob', '4', '1'], ['Cid', null, '0']],
-            'SELECT o.id FROM orders o WHERE o.total > (SELECT AVG(total) FROM orders)' => [['11'], ['12']],
-            'SELECT u.name, COUNT(*) AS n, (SELECT COUNT(*) FROM users) AS of FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.name' => [['Ann', '3', '3'], ['Bob', '1', '3']],
+            'SELECT o.id FROM orders o CORRELATE orders x WHERE o.total > x.avg(x.total)' => [['11'], ['12']],
+            'SELECT u.name, COUNT(*) AS n, x.count() AS of FROM users u JOIN orders o ON o.user_id = u.id CORRELATE users x GROUP BY u.name' => [['Ann', '3', '3'], ['Bob', '1', '3']],
             'SELECT u.name, o.max(o.total) AS m FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id)' => [['Ann', '9'], ['Bob', '4'], ['Cid', null]],
             'SELECT u.name, x.max(x.total) AS m FROM users u CORRELATE (FROM orders o WHERE o.user_id = u.id) x WHERE EXISTS x' => [['Ann', '9'], ['Bob', '4']],
             // without ON: all orders of each, and the users who are in one of them
@@ -464,7 +463,7 @@ abstract class ResultsTestCase extends TestCase
             // whole rows are compared, also by the columns nobody reads outside
             'SELECT x.user_id FROM (SELECT o.user_id, o.id FROM orders o UNION SELECT o.user_id, o.id FROM orders o) x' => [['1'], ['1'], ['1'], ['2']],
             'SELECT COUNT(*) AS n FROM (SELECT o.user_id, o.id FROM orders o UNION SELECT o.user_id, o.id FROM orders o) x' => [['4']],
-            'SELECT o.id FROM orders o WHERE o.user_id IN (SELECT u.id FROM users u WHERE u.id = 2 UNION SELECT 5)' => [['20']],
+            'SELECT o.id FROM orders o CORRELATE (SELECT u.id FROM users u WHERE u.id = 2 UNION SELECT 5) x WHERE o.user_id IN x.id' => [['20']],
             'SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id UNION ALL SELECT 1 FROM orders o WHERE o.total = u.id + 1)' => [['Ann'], ['Bob'], ['Cid']],
             'WITH t (k) AS (SELECT u.id FROM users u UNION SELECT o.total FROM orders o) SELECT k FROM t ORDER BY k DESC LIMIT 1' => [['9']],
         ] as $sql => $expected) {
@@ -486,15 +485,11 @@ abstract class ResultsTestCase extends TestCase
             'SELECT DISTINCT ON (user_id) user_id, id, total FROM orders ORDER BY user_id, total DESC' => [['1', '12', '9'], ['2', '20', '4']],
             'SELECT DISTINCT ON (user_id) id FROM orders ORDER BY user_id, id' => [['10'], ['20']],
             'SELECT DISTINCT ON (o.user_id) u.name, o.id FROM orders o JOIN users u ON u.id = o.user_id WHERE o.total < 9 ORDER BY o.user_id DESC, o.total DESC LIMIT 1 OFFSET 1' => [['Ann', '11']],
-            'SELECT x.id FROM (SELECT DISTINCT ON (user_id) id, total FROM orders ORDER BY user_id, total DESC) x ORDER BY x.total DESC LIMIT 1' => [['12']],
-            'SELECT COUNT(*) AS n, SUM(x.total) AS s FROM (SELECT DISTINCT ON (user_id) total FROM orders ORDER BY user_id, total DESC) x' => [['2', '13']],
+            'SELECT x.id FROM (FROM orders) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.total DESC) = 1 ORDER BY x.total DESC LIMIT 1' => [['12']],
+            'SELECT COUNT(*) AS n, SUM(x.total) AS s FROM (FROM orders) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.total DESC) = 1' => [['2', '13']],
             'SELECT DISTINCT ON (user_id) user_id FROM orders' => [['1'], ['2']],
             'SELECT DISTINCT ON (big) o.total > 6 AS big, o.id FROM orders o WHERE o.user_id = 1 AND o.total > 6 ORDER BY big, o.id DESC' => [['1', '12']],
             // of each user, chosen among the user's own; counted after the choice
-            'SELECT u.name, (SELECT DISTINCT ON (o.user_id) o.id FROM orders o WHERE o.user_id = u.id ORDER BY o.user_id, o.total DESC) AS id FROM users u' => [['Ann', '12'], ['Bob', '20'], ['Cid', null]],
-            'SELECT u.name, x.count() AS n FROM users u CORRELATE (SELECT DISTINCT ON (o.user_id) o.id FROM orders o WHERE o.user_id = u.id ORDER BY o.user_id, o.id) x' => [['Ann', '1'], ['Bob', '1'], ['Cid', '0']],
-            'SELECT u.name, x.total FROM users u JOIN (SELECT DISTINCT ON (user_id) user_id, total FROM orders ORDER BY user_id, id DESC) x ON x.user_id = u.id' => [['Ann', '9'], ['Bob', '4']],
-            'SELECT u.name FROM users u WHERE u.id IN (SELECT DISTINCT ON (user_id) user_id FROM orders ORDER BY user_id)' => [['Ann'], ['Bob']],
             'SELECT DISTINCT ON (o.user_id) o.user_id, o.total > 6 AS big, COUNT(*) AS n FROM orders o GROUP BY o.user_id, o.total > 6 ORDER BY o.user_id, n DESC LIMIT 1' => [['1', '1', '2']],
             '(SELECT DISTINCT ON (user_id) id FROM orders ORDER BY user_id, id DESC) UNION ALL SELECT id FROM users WHERE id = 3' => [['3'], ['12'], ['20']],
         ] as $sql => $expected) {
@@ -570,8 +565,8 @@ abstract class ResultsTestCase extends TestCase
             // a subquery has no list to write; 1 and * in EXISTS say nothing
             'SELECT u.name, o.total FROM users u JOIN (FROM orders o WHERE o.total > 5) ON o.user_id = u.id' => [['Ann', '7'], ['Ann', '9']],
             'SELECT u.name FROM users u WHERE EXISTS (FROM orders o WHERE o.user_id = u.id AND o.total > 5)' => [['Ann']],
-            'SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)' => [['Ann'], ['Bob']],
-            'SELECT u.name FROM users u WHERE NOT EXISTS (SELECT * FROM orders o WHERE o.user_id = u.id)' => [['Cid']],
+            'SELECT u.name FROM users u WHERE EXISTS (FROM orders o WHERE o.user_id = u.id)' => [['Ann'], ['Bob']],
+            'SELECT u.name FROM users u WHERE NOT EXISTS (FROM orders o WHERE o.user_id = u.id)' => [['Cid']],
             // numbers alone are numbers; a recursive query is one source
             'SELECT 1 + 1 AS a, 7 - 2.5 AS b, greatest(9, 10) AS c' => [['2', '4.5', '10']],
             "SELECT CASE WHEN 9 < 10 THEN 'less' ELSE 'more' END AS a" => [['less']],
@@ -630,12 +625,12 @@ abstract class ResultsTestCase extends TestCase
         self::assertSame([['Ann', '501'], ['Ann', '502'], ['Bob', '601']], $this->rows(Sql::select("
             SELECT {$users}.name, {$oi}.product_id AS product
             FROM {$users}
-            JOIN (SELECT FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
-            JOIN (SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC FETCH FIRST 1 ROWS ONLY)
+            JOIN (FROM {$oi} WHERE {$oi}.order_id = {$orders}.id)
+            JOIN (FROM {$orders} WHERE {$orders}.user_id = {$users}.id ORDER BY {$orders}.created_at DESC FETCH FIRST 1 ROWS ONLY)
         ")));
 
         self::assertSame([['Ann']], $this->rows(Sql::select(
-            'SELECT u.name FROM users u WHERE EXISTS (SELECT FROM orders o WHERE o.user_id = u.id AND o.status = :status) AND u.id < 2',
+            'SELECT u.name FROM users u WHERE EXISTS (FROM orders o WHERE o.user_id = u.id AND o.status = :status) AND u.id < 2',
             ['status' => 'paid'],
         )));
     }

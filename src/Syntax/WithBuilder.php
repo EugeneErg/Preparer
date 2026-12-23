@@ -100,6 +100,7 @@ final class WithBuilder
             ? null
             : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($list, 'name'));
         $body = $this->tree->first($cte, 'query');
+        $this->tree->withoutList($body);
         $parts = [$this->tree->nodes($body)[$this->tree->first($body, 'with', false) === null ? 0 : 1], ...array_map(fn (Node $u): Node => $this->tree->nodes($u)[0], $this->tree->all($body, 'union'))];
 
         if ($entry->recursive && count($parts) === 2 && $parts[0]->name === 'select' && $parts[1]->name === 'select' && $this->mentions($parts[1], $key)) {
@@ -146,6 +147,7 @@ final class WithBuilder
         }
 
         // A union in WITH: read through a query over it, so that it can be read again.
+        $this->builder->queries->namelessSelect = $columns === null ? $this->builder->queries->namelessSelect : $select;
         $query = $this->builder->queries->asQuery($this->builder->queries->query($body, $outer));
 
         if ($columns === null) {

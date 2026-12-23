@@ -30,13 +30,12 @@ final class QueriesSyntaxTest extends TestCase
     public function testWith(): void
     {
         $string = static fn (): Statement => Sql::statement("
-            WITH paid AS (SELECT o.user_id, o.total FROM orders o WHERE o.status = 'paid')
+            WITH paid AS (FROM orders o WHERE o.status = 'paid')
             SELECT a.total, b.total AS again FROM paid AS a LEFT JOIN paid AS b ON b.user_id = a.user_id
         ");
         $objects = static function (): Statement {
             $orders = new Table('orders');
-            $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'))
-                ->select(['user_id' => $orders->getInteger('user_id'), 'total' => $orders->getNumeric('total')]);
+            $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
             $again = $paid->reuse();
             $o2 = $again->of($orders);
 
@@ -50,10 +49,10 @@ final class QueriesSyntaxTest extends TestCase
             static function (): Statement {
                 $orders = new Table('orders');
 
-                return (new SelectQuery())->from((new SelectQuery())->from($orders)->select(['total' => $orders->getNumeric('total')]))
+                return (new SelectQuery())->from((new SelectQuery())->from($orders))
                     ->select(['total' => $orders->getNumeric('total')]);
             },
-            static fn (): Statement => Sql::statement('WITH x AS (SELECT o.total FROM orders o) SELECT x.total FROM x'),
+            static fn (): Statement => Sql::statement('WITH x AS (FROM orders o) SELECT x.total FROM x'),
         );
     }
 
@@ -91,30 +90,19 @@ final class QueriesSyntaxTest extends TestCase
     public function testWindows(): void
     {
         $string = static fn (): Statement => Sql::statement('
-            SELECT r.id, r.prev FROM (
-                SELECT o.id,
-                       ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.total DESC) AS n,
-                       LAG(o.total, 1, 0) OVER (PARTITION BY o.user_id ORDER BY o.total DESC) AS prev,
-                       AVG(o.total) OVER (ORDER BY o.id ROWS 2 PRECEDING) AS a,
-                       COUNT(*) OVER () AS c
-                FROM orders o
-            ) r
-            WHERE r.n <= 3
+            SELECT r.id, r.lag(r.total, 1, 0) OVER (PARTITION BY r.user_id ORDER BY r.total DESC) AS prev,
+                   r.avg(r.total) OVER (ORDER BY r.id ROWS 2 PRECEDING) AS a, r.count(*) OVER () AS c
+            FROM (FROM orders o) r
+            WHERE r.row_number() OVER (PARTITION BY r.user_id ORDER BY r.total DESC) <= 3
         ');
         $objects = static function (): Statement {
             $orders = new Table('orders');
             $ranked = (new SelectQuery())->from($orders);
             $w = $ranked->window()->partitionBy($orders->getInteger('user_id'))->orderBy($orders->getNumeric('total'), desc: true);
-            $ranked->select([
-                'id' => $orders->getInteger('id'),
-                'n' => $w->rowNumber(),
-                'prev' => $w->lag($orders->getNumeric('total'), 1, 0),
-                'a' => $ranked->window()->orderBy($orders->getInteger('id'))->rows(-2, 0)->avg($orders->getNumeric('total')),
-                'c' => $ranked->window()->count(),
-            ]);
 
             return (new SelectQuery())->from($ranked)->where($w->rowNumber()->lessOrEquals(3))
-                ->select(['id' => $orders->getInteger('id'), 'prev' => $w->lag($orders->getNumeric('total'), 1, 0)]);
+                ->select(['id' => $orders->getInteger('id'), 'prev' => $w->lag($orders->getNumeric('total'), 1, 0),
+                    'a' => $ranked->window()->orderBy($orders->getInteger('id'))->rows(-2, 0)->avg($orders->getNumeric('total')), 'c' => $ranked->window()->count()]);
         };
         $this->assertSame2($objects, $string);
     }
@@ -178,13 +166,13 @@ final class QueriesSyntaxTest extends TestCase
         $this->assertSame2(
             static function (): Statement {
                 $orders = new Table('orders');
-                $x = (new SelectQuery())->from($orders)->select(['id' => $orders->getInteger('id')]);
+                $x = (new SelectQuery())->from($orders);
                 $copy = new SelectQuery();
                 $copy->from($x)->select(['id' => $orders->getInteger('id')]);
 
                 return new InsertQuery(new Table('archive'), $copy);
             },
-            static fn (): Statement => Sql::statement('WITH x AS (SELECT o.id FROM orders o) INSERT INTO archive (id) SELECT x.id FROM x'),
+            static fn (): Statement => Sql::statement('WITH x AS (FROM orders o) INSERT INTO archive (id) SELECT x.id FROM x'),
         );
     }
 
@@ -192,12 +180,12 @@ final class QueriesSyntaxTest extends TestCase
     public function testErrors(): void
     {
         foreach ([
-            'reads itself' => 'WITH t AS (SELECT t.id FROM t) SELECT t.id FROM t',
+            'reads itself' => 'WITH t AS (FROM t) SELECT t.id FROM t',
             'Two sources named "a"' => 'SELECT a.id FROM x a JOIN y a ON a.id = a.id',
             'DO UPDATE needs the key' => "INSERT INTO u (e) VALUES ('x') ON CONFLICT DO UPDATE SET e = excluded.e",
             'A frame starts before it ends' => 'SELECT SUM(o.t) OVER (ORDER BY o.id ROWS BETWEEN UNBOUNDED FOLLOWING AND CURRENT ROW) AS s FROM o',
             'takes a whole number' => 'SELECT LAG(o.t, o.n) OVER (ORDER BY o.id) AS p FROM o',
-            'WITH names "x" twice' => 'WITH x AS (SELECT a.id FROM a), x AS (SELECT b.id FROM b) SELECT x.id FROM x',
+            'WITH names "x" twice' => 'WITH x AS (FROM a), x AS (FROM b) SELECT x.id FROM x',
         ] as $message => $sql) {
             try {
                 Sql::statement($sql);

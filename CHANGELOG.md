@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Changed: SELECT is of the whole query only.** In the string syntax queries stand inside others in FROM, JOIN, CORRELATE and WITH, without a list: `(FROM orders o WHERE …) x`, then `x.total`, `x.count()`. A nested SELECT, a query as a value, in IN or in ARRAY(…) is an error that says what to write (docs/syntax.md, §3). Lists stay in the parts of UNION, INTERSECT, EXCEPT and a recursive WITH; what a database wrote is read as before.
+- `o.array_agg(o.id ORDER BY o.id)`, `o.listagg(o.name, ', ') WITHIN GROUP (ORDER BY o.id)`, `o.count(DISTINCT o.x)`, `o.sum(o.total) FILTER (WHERE …)`: aggregates of a source take what those of the query do.
+- `x.id` of a subquery of several tables when only one has it, `x.o.id` and `x.o.count()` of its source o; windows of a query of FROM in UPDATE and DELETE: `UPDATE orders SET n = r.row_number() OVER (ORDER BY r.total) FROM (FROM orders) r WHERE r.id = orders.id`.
+- Fixed: `o.count()` of CORRELATE beside GROUP BY was refused by the databases; one name of two equal tables in two subqueries silently meant the first.
+
 - Fixed: `FROM users NATURAL JOIN orders` read NATURAL as another name of `users` and joined every row with every row. NATURAL JOIN is refused with a hint to write USING, `JOIN LATERAL (…)` with a hint that LATERAL is not needed; both words need quotes to be names, as in the databases.
 - The typical queries of an application are a test on both databases (tests/Integration/TypicalQueriesResultsTestCase.php).
 

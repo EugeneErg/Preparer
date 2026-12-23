@@ -380,7 +380,7 @@ final class SelectQuery implements Source, Statement
         if ($order !== [] && array_diff($by, $begins) !== []) {
             throw new LogicException(
                 'ORDER BY begins with what DISTINCT ON names, then says which row of each is the first: DISTINCT ON (user_id) … ORDER BY user_id, total DESC.'
-                . ' To order the result otherwise, read it: SELECT … FROM (SELECT DISTINCT ON …) x ORDER BY x.total.',
+                . ' To order the result otherwise, number the rows: SELECT … FROM (FROM orders) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.id) = 1 ORDER BY x.total.',
             );
         }
 

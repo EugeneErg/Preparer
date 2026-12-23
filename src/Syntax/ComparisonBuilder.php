@@ -442,6 +442,7 @@ final class ComparisonBuilder
         $query = $this->tree->first($node, 'query', false);
 
         if ($query !== null) {
+            $this->tree->onlyInFrom($query, 'CORRELATE orders o ON …, then id IN o.user_id; for several values EXISTS (FROM orders o WHERE o.a = a AND o.b = b).');
             $this->builder->queries->namelessSelect = $this->tree->nodes($query)[0];
 
             return new InQuery($left, $this->builder->queries->asQuery($this->builder->queries->query($query, $scope)));
@@ -451,12 +452,15 @@ final class ComparisonBuilder
         if (($rows = $this->tree->first($node, 'inRows', false)) !== null) {
             $column = $this->tree->first($rows, 'column');
             $names = $this->tree->tokens($column, 'name');
-            $source = count($names) === 2 ? $this->builder->names->sourceNamed($column, $this->tree->unquote($names[0]->value), $scope) : null;
-            $of = $source === null ? null : $scope->rowsOf($source);
+            $of = match (count($names)) {
+                2 => $scope->rowsOf($this->builder->names->sourceNamed($column, $this->tree->unquote($names[0]->value), $scope)),
+                3 => $this->builder->names->sourceInside($column, $this->tree->unquote($names[0]->value), $this->tree->unquote($names[1]->value), $scope)[1],
+                default => null,
+            };
 
             return $of !== null
                 ? $of->some(new BooleanType(new Equals($this->builder->expressions->expr($column, $scope), $left)))->expression
-                : throw $this->tree->error($node, 'IN takes a list, a query in brackets, or a column of a source attached by CORRELATE.');
+                : throw $this->tree->error($node, 'IN takes a list or a column of a source attached by CORRELATE.');
         }
 
         return new In($left, ...$this->each($this->tree->nodes($node), $scope));

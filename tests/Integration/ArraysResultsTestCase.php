@@ -133,7 +133,7 @@ abstract class ArraysResultsTestCase extends TestCase
         }
     }
 
-    #[TestDox('ARRAY_AGG in its order with NULLs among the elements, NULL over no rows; ARRAY(SELECT …) is empty instead')]
+    #[TestDox('ARRAY_AGG in its order with NULLs among the elements, NULL over no rows; array() is empty instead')]
     public function testAggregate(): void
     {
         $g = new Table('a_groups', columns: [
@@ -161,7 +161,9 @@ abstract class ArraysResultsTestCase extends TestCase
         $rows = $g->copy();
         $none = (new SelectQuery())->from($rows)->where($rows->id->greater(5))->select(['id' => $rows->id]);
         self::assertSame([['none' => []]], $this->db()->fetchAll((new SelectQuery())->select(['none' => $none->array()])));
-        self::assertSame([['ids' => [3, 2, 1]]], $this->db()->fetchAll(Sql::select("SELECT ARRAY(SELECT id FROM {$g} ORDER BY id DESC) AS ids")));
+        self::assertSame([['id' => 2, 'ids' => [2, 1]], ['id' => 3, 'ids' => [3]]], $this->db()->fetchAll(Sql::select("SELECT {$g}.id, x.array_agg(x.id ORDER BY x.id DESC) AS ids FROM {$g} CORRELATE {$g->copy()} x ON x.g = {$g}.g WHERE {$g}.id > 1 ORDER BY {$g}.id")));
+        $all = (new SelectQuery())->from($g)->orderBy($g->id, desc: true)->select(['id' => $g->id]);
+        self::assertSame([['ids' => [3, 2, 1]]], $this->db()->fetchAll((new SelectQuery())->select(['ids' => $all->array()])));
     }
 
     #[TestDox('The string syntax of the standard: ARRAY[…], a[i], CARDINALITY, TRIM_ARRAY, ||, = ANY, @>, &&, CAST(… AS T ARRAY), ARRAY_AGG; PostgreSQL\'s other spellings refused')]
@@ -242,7 +244,7 @@ abstract class ArraysResultsTestCase extends TestCase
         )));
         // MySQL 8.0 would answer this wrongly as a semijoin: kept a subquery there
         self::assertSame([['id' => 1]], $this->db()->fetchAll(Sql::select(
-            "SELECT {$t}.id FROM {$t} WHERE EXISTS (SELECT 1 AS one FROM UNNEST({$t}.tags) AS u(x) WHERE u.x = 'b c')",
+            "SELECT {$t}.id FROM {$t} WHERE EXISTS (FROM UNNEST({$t}.tags) AS u(x) WHERE u.x = 'b c')",
         )));
     }
 

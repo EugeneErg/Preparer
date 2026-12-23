@@ -109,8 +109,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     public static function ownChanges(): iterable
     {
         yield 'duplicates' => ['DELETE FROM {orders} a USING orders b WHERE b.user_id = a.user_id AND b.id < a.id', [['1', '1', '10'], ['3', '2', '5']]];
-        yield 'a sum' => ['UPDATE {orders} a SET total = (SELECT SUM(o.total) FROM orders o WHERE o.id <= a.id) WHERE a.id > 1', [['1', '1', '10'], ['2', '1', '30'], ['3', '2', '35']]];
-        yield 'a portion' => ['UPDATE {orders} a SET total = 0 WHERE total < (SELECT MAX(o.total) FROM orders o) ORDER BY total DESC LIMIT 1', [['1', '1', '0'], ['2', '1', '20'], ['3', '2', '5']]];
+        yield 'a sum' => ['UPDATE {orders} a SET total = o.sum(o.total) CORRELATE orders o ON o.id <= a.id WHERE a.id > 1', [['1', '1', '10'], ['2', '1', '30'], ['3', '2', '35']]];
+        yield 'a portion' => ['UPDATE {orders} a SET total = 0 CORRELATE orders o WHERE a.total < o.max(o.total) ORDER BY a.total DESC LIMIT 1', [['1', '1', '0'], ['2', '1', '20'], ['3', '2', '5']]];
         yield 'two columns changing places' => ['UPDATE {orders} a SET user_id = total, total = user_id WHERE id = 1', [['1', '10', '1'], ['2', '1', '20'], ['3', '2', '5']]];
     }
 
@@ -159,11 +159,11 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'distinct' => ['SELECT DISTINCT user_id FROM orders', [['1'], ['2']]];
         yield 'distinct on' => ['SELECT DISTINCT ON (user_id) id, total FROM orders ORDER BY user_id, total DESC', [['2', '20'], ['3', '5']]];
         yield 'count distinct' => ['SELECT COUNT(DISTINCT user_id) AS c FROM orders', [['2']]];
-        yield 'in subquery' => ['SELECT name FROM users WHERE id IN (SELECT user_id FROM orders)', [['a'], ['b']]];
-        yield 'not exists' => ['SELECT u.name FROM users u WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)', [['c']]];
-        yield 'scalar subquery' => ['SELECT u.name, (SELECT MAX(o.total) FROM orders o WHERE o.user_id = u.id) AS m FROM users u', [['a', '20'], ['b', '5'], ['c', null]]];
+        yield 'in subquery' => ['SELECT u.name FROM users u CORRELATE orders o WHERE u.id IN o.user_id', [['a'], ['b']]];
+        yield 'not exists' => ['SELECT u.name FROM users u WHERE NOT EXISTS (FROM orders o WHERE o.user_id = u.id)', [['c']]];
+        yield 'scalar subquery' => ['SELECT u.name, o.max(o.total) AS m FROM users u CORRELATE orders o ON o.user_id = u.id', [['a', '20'], ['b', '5'], ['c', null]]];
         yield 'row in list' => ['SELECT id FROM orders WHERE (user_id, total) IN ((1, 10), (2, 5))', [['1'], ['3']]];
-        yield 'row in subq' => ['SELECT id FROM orders WHERE (user_id, total) IN (SELECT user_id, MAX(total) FROM orders GROUP BY user_id)', [['2'], ['3']]];
+        yield 'row in subq' => ['SELECT o.id FROM orders o CORRELATE orders x ON x.user_id = o.user_id WHERE o.total = x.max(x.total)', [['2'], ['3']]];
         yield 'row compare' => ['SELECT id FROM orders WHERE (user_id, id) > (1, 1)', [['2'], ['3']]];
         yield 'union' => ['SELECT id FROM users UNION SELECT user_id FROM orders', [['1'], ['2'], ['3']]];
         yield 'union all order' => ['SELECT id FROM users UNION ALL SELECT id FROM orders ORDER BY id LIMIT 3', [['1'], ['1'], ['2']]];
@@ -172,7 +172,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'union then intersect' => ['SELECT id FROM users UNION SELECT total FROM orders INTERSECT SELECT 20', [['1'], ['2'], ['3'], ['20']]];
         yield 'union all then union' => ['SELECT id FROM users UNION ALL SELECT id FROM orders UNION SELECT 1 UNION ALL SELECT 1', [['1'], ['1'], ['2'], ['3']]];
         yield 'from union' => ['SELECT x.id FROM (SELECT id FROM users UNION ALL SELECT id FROM orders) x', [['1'], ['1'], ['2'], ['2'], ['3'], ['3']]];
-        yield 'cte' => ['WITH t AS (SELECT user_id, SUM(total) AS s FROM orders GROUP BY user_id) SELECT u.name, t.s FROM users u JOIN t ON t.user_id = u.id', [['a', '30'], ['b', '5']]];
+        yield 'cte' => ['WITH t AS (FROM orders GROUP BY user_id) SELECT u.name, t.sum(t.total) AS s FROM users u JOIN t ON t.user_id = u.id', [['a', '30'], ['b', '5']]];
         yield 'recursive' => ['WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) SELECT i FROM n', [['1'], ['2'], ['3']]];
         yield 'window' => ['SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY total DESC) AS r, SUM(total) OVER (PARTITION BY user_id) AS s FROM orders', [['1', '2', '30'], ['2', '1', '30'], ['3', '1', '5']]];
         yield 'filter' => ['SELECT COUNT(*) FILTER (WHERE total > 5) AS c FROM orders', [['2']]];
@@ -193,7 +193,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'days without orders' => ["SELECT EXTRACT(DAY FROM d.day) n, COUNT(o.id) c FROM GENERATE_SERIES(DATE '2026-01-04', DATE '2026-01-06', INTERVAL '1' DAY) d (day) LEFT JOIN orders o ON o.total = EXTRACT(DAY FROM d.day) GROUP BY d.day", [['4', '0'], ['5', '1'], ['6', '0']]];
         yield 'long series' => ['SELECT COUNT(*) n, MAX(g) m FROM GENERATE_SERIES(1, 50000) g', [['50000', '50000']]];
         yield 'overlaps' => ["SELECT (DATE '2026-01-05', DATE '2026-01-01') OVERLAPS (DATE '2026-01-04', INTERVAL '5' DAY) a, (DATE '2026-01-01', DATE '2026-01-03') OVERLAPS (DATE '2026-01-03', DATE '2026-01-04') b", [['1', '']]];
-        yield 'columns named by places' => ['SELECT x.who, x.n FROM (SELECT user_id, COUNT(*) FROM orders GROUP BY user_id) x (who, n)', [['1', '2'], ['2', '1']]];
+        yield 'columns named by places' => ['SELECT x.who, x.n FROM (SELECT user_id, COUNT(*) FROM orders GROUP BY user_id UNION SELECT 7, 0) x (who, n)', [['1', '2'], ['2', '1'], ['7', '0']]];
         yield 'joined first' => ["SELECT u.name, o.id FROM users u LEFT JOIN (orders o JOIN users z ON z.id = o.user_id AND z.name = 'a') ON o.user_id = u.id", [['a', '1'], ['a', '2'], ['b', null], ['c', null]]];
         yield 'rollup beside a value' => ['SELECT user_id, id, SUM(total) s FROM orders GROUP BY user_id, ROLLUP (id)', [['1', null, '30'], ['1', '1', '10'], ['1', '2', '20'], ['2', null, '5'], ['2', '3', '5']]];
         yield 'rollups multiplied' => ['SELECT user_id, total, COUNT(*) n FROM orders WHERE id < 3 GROUP BY ROLLUP (user_id), CUBE (total)', [[null, null, '2'], [null, '10', '1'], [null, '20', '1'], ['1', null, '2'], ['1', '10', '1'], ['1', '20', '1']]];
@@ -204,12 +204,19 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'union all without lists' => ['SELECT x.id, x.name FROM (FROM users UNION ALL FROM users u WHERE u.id > 2) x WHERE x.id > 1', [['2', 'b'], ['3', 'c'], ['3', 'c']]];
         yield 'with without a list, twice' => ['WITH x AS (FROM orders WHERE total > 5) SELECT a.id, b.id AS next FROM x a JOIN x b ON b.id > a.id', [['1', '2']]];
         yield 'a condition on a limited query attached' => ['SELECT u.id, x.count() n FROM users u CORRELATE (FROM orders o ORDER BY o.id DESC LIMIT 2) x ON x.user_id = u.id', [['1', '1'], ['2', '1'], ['3', '0']]];
+        yield 'of two tables, twice' => ['WITH x AS (FROM orders o JOIN users u ON u.id = o.user_id) SELECT a.o.id, b.u.name FROM x a JOIN x b ON b.o.id = a.o.id + 1', [['1', 'a'], ['2', 'b']]];
+        yield 'attached inside, twice' => ['WITH x AS (FROM users u CORRELATE orders o ON o.user_id = u.id) SELECT a.u.id, b.o.count() n FROM x a JOIN x b ON b.u.id = a.u.id WHERE a.o.count() < 2', [['2', '1'], ['3', '0']]];
+        yield 'one of those inside' => ['SELECT u.id FROM users u JOIN (FROM users z CORRELATE orders o ON o.user_id = z.id) x ON x.z.id = u.id WHERE u.id IN x.o.user_id', [['1'], ['2']]];
+        yield 'attached beside groups' => ['SELECT u.name, SUM(o.total) s, x.count() n, z.max(z.total) m FROM users u JOIN orders o ON o.user_id = u.id CORRELATE users x CORRELATE orders z ON z.user_id = u.id GROUP BY u.name, u.id', [['a', '30', '3', '20'], ['b', '5', '3', '5']]];
+        yield 'attached and grouped by' => ['SELECT x.count() c, COUNT(*) n FROM users u CORRELATE orders x ON x.user_id = u.id GROUP BY x.count()', [['0', '1'], ['1', '1'], ['2', '1']]];
+        yield 'attached inside an aggregate' => ['SELECT SUM(o.total * x.count()) s, x.count() n FROM orders o CORRELATE users x', [['105', '3']]];
+        yield 'texts and different ones of each' => ["SELECT u.id, o.listagg(CAST(o.total AS text), ', ') WITHIN GROUP (ORDER BY o.total DESC) a, o.count(DISTINCT o.user_id) b, o.sum(o.total) FILTER (WHERE o.total > 10) c FROM users u CORRELATE orders o ON o.user_id = u.id", [['1', '20, 10', '1', '20'], ['2', '5', '1', null], ['3', null, '0', null]]];
         yield 'like escape' => ["SELECT name FROM users WHERE name LIKE 'a!%' ESCAPE '!'", []];
         yield 'between' => ['SELECT id FROM orders WHERE total BETWEEN 1 AND 10', [['1'], ['3']]];
         yield 'is distinct' => ['SELECT id FROM orders WHERE total IS DISTINCT FROM 5', [['1'], ['2']]];
         yield 'grouping sets' => ['SELECT user_id, SUM(total) AS s FROM orders GROUP BY ROLLUP (user_id)', [[null, '35'], ['1', '30'], ['2', '5']]];
         yield 'for update' => ['SELECT id FROM orders WHERE id = 1 FOR UPDATE SKIP LOCKED', [['1']]];
-        yield 'any row of a subquery' => ['SELECT u.name FROM users u WHERE (SELECT o.user_id FROM orders o).some(o.user_id = u.id)', [['a'], ['b']]];
+        yield 'any row of a subquery' => ['SELECT u.name FROM users u WHERE (FROM orders o).some(o.user_id = u.id)', [['a'], ['b']]];
         yield 'the last order of each user' => ['SELECT u.name, x.total FROM users u JOIN (FROM orders o WHERE o.user_id = u.id ORDER BY o.total DESC LIMIT 1) x', [['a', '20'], ['b', '5']]];
         yield 'correlate' => ['SELECT u.name, o.count() n, o.sum(o.total) s FROM users u CORRELATE orders o ON o.user_id = u.id', [['a', '2', '30'], ['b', '1', '5'], ['c', '0', null]]];
     }
@@ -229,17 +236,17 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'update from, by its rows' => ['UPDATE orders o SET total = x.sum(x.total), user_id = x.count() FROM orders x WHERE x.user_id = o.user_id + 1', [['1', '1', '5'], ['2', '1', '5'], ['3', '2', '5']]];
         yield 'update from, how many' => ['UPDATE orders o SET total = 0 FROM orders x WHERE x.user_id = o.user_id AND x.count() > 1', [['1', '1', '0'], ['2', '1', '0'], ['3', '2', '5']]];
         yield 'update from the first rows' => ['UPDATE orders o SET total = x.count() FROM (FROM orders z ORDER BY z.id LIMIT 1) x WHERE x.user_id = o.user_id', [['1', '1', '1'], ['2', '1', '1'], ['3', '2', '5']]];
-        yield 'update subq' => ['UPDATE orders SET total = (SELECT MAX(id) FROM users) WHERE id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
+        yield 'update subq' => ['UPDATE orders SET total = u.max(u.id) CORRELATE users u WHERE orders.id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
         yield 'delete using' => ["DELETE FROM orders USING users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20']]];
-        yield 'delete in' => ["DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE name = 'b')", [['1', '1', '10'], ['2', '1', '20']]];
+        yield 'delete in' => ["DELETE FROM orders CORRELATE (FROM users z WHERE z.name = 'b') u WHERE orders.user_id IN u.id", [['1', '1', '10'], ['2', '1', '20']]];
         yield 'delete what has no pair' => ['DELETE FROM orders o LEFT JOIN users u ON u.id = o.user_id AND u.name <> \'b\' WHERE u.id IS NULL', [['1', '1', '10'], ['2', '1', '20']]];
         yield 'delete by a pair or none' => ['DELETE FROM orders o LEFT JOIN orders b ON b.id = o.id + 1 WHERE b.id IS NULL OR b.total > 15', [['2', '1', '20']]];
         yield 'update by a left join' => ['UPDATE orders o LEFT JOIN users u ON u.id = o.total / 5 SET total = COALESCE(u.id, 0)', [['1', '1', '2'], ['2', '1', '0'], ['3', '2', '1']]];
         // of the table being changed: as it was before the statement
-        yield 'delete by its own average' => ['DELETE FROM orders WHERE total < (SELECT AVG(o.total) FROM orders o)', [['2', '1', '20']]];
+        yield 'delete by its own average' => ['DELETE FROM orders CORRELATE orders o WHERE orders.total < o.avg(o.total)', [['2', '1', '20']]];
         yield 'delete duplicates' => ['DELETE FROM orders USING orders b WHERE b.user_id = orders.user_id AND b.id < orders.id', [['1', '1', '10'], ['3', '2', '5']]];
-        yield 'delete what its number says' => ['DELETE FROM orders WHERE id = 1 OR id = 3 AND (SELECT COUNT(*) FROM orders o) = 3', [['2', '1', '20']]];
-        yield 'update by its own sum' => ['UPDATE orders SET total = (SELECT SUM(o.total) FROM orders o WHERE o.id <= orders.id)', [['1', '1', '10'], ['2', '1', '30'], ['3', '2', '35']]];
+        yield 'delete what its number says' => ['DELETE FROM orders CORRELATE orders o WHERE orders.id = 1 OR orders.id = 3 AND o.count() = 3', [['2', '1', '20']]];
+        yield 'update by its own sum' => ['UPDATE orders SET total = o.sum(o.total) CORRELATE orders o ON o.id <= orders.id', [['1', '1', '10'], ['2', '1', '30'], ['3', '2', '35']]];
         yield 'update by the next row' => ['UPDATE orders a SET total = b.total FROM orders b WHERE b.id = a.id + 1', [['1', '1', '20'], ['2', '1', '5'], ['3', '2', '5']]];
         yield 'delete a portion' => ['DELETE FROM orders ORDER BY total DESC LIMIT 2', [['3', '2', '5']]];
         yield 'delete a portion of some' => ['DELETE FROM orders WHERE user_id = 1 ORDER BY id LIMIT 1', [['2', '1', '20'], ['3', '2', '5']]];
@@ -267,8 +274,25 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'a day written otherwise' => ["SELECT DATE '30.01.2026' d", "A date is written DATE '2026-01-31'"];
         yield 'a filter of a rank' => ['SELECT RANK() FILTER (WHERE id > 1) OVER (ORDER BY id) r FROM orders', 'FILTER is for COUNT, SUM, AVG, MIN and MAX'];
         yield 'lateral' => ['SELECT u.name, x.total FROM users u JOIN LATERAL (SELECT o.total FROM orders o WHERE o.user_id = u.id LIMIT 1) x ON TRUE', 'LATERAL is not needed'];
-        yield 'any' => ['SELECT name FROM users WHERE id = ANY (SELECT user_id FROM orders)', '.some(x = col)'];
-        yield 'all' => ['SELECT id FROM orders WHERE total >= ALL (SELECT total FROM orders)', '.every(x < col)'];
+        yield 'any' => ['SELECT name FROM users WHERE id = ANY (SELECT user_id FROM orders)', 'o.some(x = o.total)'];
+        yield 'all' => ['SELECT id FROM orders WHERE total >= ALL (SELECT total FROM orders)', 'o.every(x < o.total)'];
+        yield 'of two tables, whose is it' => ['SELECT x.id FROM (FROM orders o JOIN users u ON u.id = o.user_id) x', 'write x.o.id'];
+        yield 'no such source inside' => ['SELECT x.z.id FROM (FROM orders o) x', '"x" has no source "z" inside'];
+        yield 'a name in two subqueries' => ['SELECT o.id FROM (FROM orders o) a CROSS JOIN (FROM orders o) b', '"o" names a source in several subqueries: write x.o.column'];
+        yield 'an order of a sum' => ['SELECT o.sum(o.id ORDER BY o.id) a FROM users u CORRELATE orders o', 'sum takes no ORDER BY'];
+        yield 'a filter of every' => ['SELECT o.every(o.id > 1) FILTER (WHERE o.id > 2) a FROM users u CORRELATE orders o', 'every takes no FILTER'];
+        yield 'a query in IN' => ['SELECT name FROM users WHERE id IN (SELECT user_id FROM orders)', 'A query stands in FROM and JOIN only. Write CORRELATE orders o ON …, then id IN o.user_id'];
+        yield 'a query without a list in IN' => ['SELECT name FROM users WHERE id IN (FROM orders)', 'A query stands in FROM and JOIN only'];
+        yield 'a query as a value' => ['SELECT u.name, (SELECT MAX(o.total) FROM orders o WHERE o.user_id = u.id) m FROM users u', 'then its value: o.total, o.max(o.total), o.count()'];
+        yield 'a query as an array' => ['SELECT ARRAY(SELECT id FROM users) x', 'then o.array_agg('];
+        yield 'a list in EXISTS' => ['SELECT u.name FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)', 'needs no SELECT: write (FROM orders o WHERE …) x'];
+        yield 'a list in FROM' => ['SELECT x.t FROM (SELECT total * 2 AS t FROM orders) x', 'needs no SELECT: write (FROM orders o WHERE …) x'];
+        yield 'a list in brackets' => ['SELECT x.t FROM ((SELECT total AS t FROM orders)) x', 'needs no SELECT'];
+        yield 'a list in WITH' => ['WITH x AS (SELECT id FROM orders) SELECT x.id FROM x', 'needs no SELECT'];
+        yield 'a list of different ones' => ['SELECT x.user_id FROM (SELECT DISTINCT user_id FROM orders) x', '(FROM orders o GROUP BY o.user_id) x'];
+        yield 'a list of the first of each' => ['SELECT x.id FROM (SELECT DISTINCT ON (user_id) id FROM orders ORDER BY user_id) x', 'x.row_number() OVER ('];
+        yield 'a list of no table' => ['SELECT x.a FROM (SELECT 1 AS a) x', '(VALUES (1, 2)) x (a, b)'];
+        yield 'a list before a method' => ['SELECT u.name FROM users u WHERE (SELECT user_id FROM orders o).some(o.user_id = u.id)', 'needs no SELECT'];
         yield '* of a table that is not described' => ['SELECT * FROM users', 'name the columns, or describe it'];
     }
 
