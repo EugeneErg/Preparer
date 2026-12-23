@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Literal;
@@ -183,8 +184,14 @@ final class ChangeBuilder
             $this->builder->sources->join($join, $scope, $add);
         }
 
+        /** @var SelectQuery|null $rows of FROM x, when x.sum(…) is asked of it: of each row changed */
+        $rows = null;
+
         if (($using = $this->tree->first($node, 'using', false)) !== null) {
-            $this->builder->sources->sources($using, $scope, $add);
+            $this->builder->sources->sources($using, $scope, $this->counted($node, $using) ? static function (Source $s) use ($scope, &$rows): void {
+                $rows = $s instanceof SelectQuery && !Walk::counted($s) ? $s : (new SelectQuery())->from($s);
+                $scope->correlated($s, $rows);
+            } : $add);
         }
 
         if ($statement instanceof UpdateQuery) {
@@ -198,8 +205,13 @@ final class ChangeBuilder
             $statement->set($set);
         }
 
-        if (($where = $this->tree->first($node, 'where', false)) !== null) {
-            $statement->where($this->builder->expressions->condition($where, $scope));
+        $where = $this->tree->first($node, 'where', false);
+        $where = $where === null ? null : $this->builder->expressions->condition($where, $scope);
+
+        if ($rows !== null) {
+            $this->attached($statement, $rows, $where);
+        } elseif ($where !== null) {
+            $statement->where($where);
         }
 
         if (($order = $this->tree->first($node, 'order', false)) !== null) {
@@ -220,6 +232,45 @@ final class ChangeBuilder
         $this->returning($node, $scope, $statement->returning(...));
 
         return $statement;
+    }
+
+    /** The rows of x that WHERE gives to each row changed; one that has none is left as it was, as FROM says. */
+    private function attached(ModifyingQuery $statement, SelectQuery $rows, ?BooleanType $where): void
+    {
+        $sources = array_map(spl_object_id(...), Walk::subtreeSources($rows));
+        $on = null;
+
+        foreach ($where === null ? [] : Walk::conjuncts($where->expression) as $part) {
+            $condition = new BooleanType($part);
+
+            // x.sum(…) > 5 is asked of all its rows, x.user_id = u.id says which they are
+            if (Walk::contexts($part) === [] && array_intersect(array_map(spl_object_id(...), Walk::sources($part)), $sources) !== []) {
+                $on = $on === null ? $condition : $on->and($condition);
+            } else {
+                $statement->where($condition);
+            }
+        }
+
+        $statement->from($rows, $on, JoinType::Correlate)->where($rows->exists());
+    }
+
+    /** FROM orders x — alone there, and x.sum(…) is asked of it. */
+    private function counted(Node $change, Node $using): bool
+    {
+        $first = $this->tree->first($using, 'source');
+        $names = $this->tree->tokens($first, 'name');
+        $name = $this->tree->aliasOf($first) ?? (isset($names[0]) ? $this->tree->unquote($names[0]->value) : null);
+
+        return $name !== null && $this->tree->all($using, 'join') === [] && $this->asks($change, $name);
+    }
+
+    private function asks(Node $node, string $name): bool
+    {
+        if ($node->name === 'rowsCall' && strcasecmp($this->tree->unquote($this->tree->tokens($node, 'name')[0]->value), $name) === 0) {
+            return true;
+        }
+
+        return array_filter($this->tree->nodes($node), fn (Node $n): bool => $this->asks($n, $name)) !== [];
     }
 
     /**

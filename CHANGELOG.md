@@ -31,6 +31,9 @@
 - Fixed: an aggregate of a subquery used outside it could give the value of another one in its list over the same column — with another FILTER, fraction, order or separator (the 0.9 percentile gave the median).
 - Fixed in PostgreSQL: ROLLUP of an expression with a constant, `GROUP BY ROLLUP (a + 1)`, was refused by the database.
 
+- Nested queries without a list of columns: `x.row_number() OVER (…)` over the rows of a query of FROM, `(FROM users UNION ALL FROM archive) x`, a `WITH` without a list read twice. `UPDATE … SET a = x.sum(x.total) FROM orders x WHERE …`; `CORRELATE` stands after SET too.
+- Fixed: `CORRELATE (FROM … LIMIT n) x ON condition` lost the condition in UPDATE and DELETE and failed in SELECT for more rows than one: the condition is asked of the rows counted off.
+
 - **The median and percentiles**: `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)` and `PERCENTILE_DISC` of the standard, `$q->median($x)`, `percentileCont()`, `percentileDisc()`, `o.median(o.total)`; in MySQL, which has none, too (docs/functions.md).
 
 - **Series**: `GENERATE_SERIES(1, 10)`, `GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d (day)`, `Series::numbers()`, `Series::dates()`: a row for each number or date, also between values of each row (docs/queries.md, §12). MySQL has none: the elements of a JSON array as long as the series.

@@ -87,8 +87,7 @@ final class SourceBuilder
         }
 
         // the rows of each row: what o.count() counts and EXISTS o asks of
-        if ($joinType === JoinType::Correlate && !$source instanceof SelectQuery) {
-            $rows = (new SelectQuery())->from($source);
+        if ($joinType === JoinType::Correlate && ($rows = SelectQuery::attached($source, $condition)) !== $source) {
             $scope->correlated($source, $rows);
             $add($rows, $condition, $joinType);
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
@@ -29,8 +30,12 @@ use EugeneErg\Preparer\Type\AbstractType;
  */
 final class NameBuilder
 {
+    /** @var \WeakMap<Union, true> unions without lists: each column is taken when it is asked for */
+    private \WeakMap $asked;
+
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
+        $this->asked = new \WeakMap();
     }
 
     public function sourceNamed(Node $node, string $name, Scope $scope): Source
@@ -105,11 +110,15 @@ final class NameBuilder
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
             $object instanceof Unnest => ($object->column($name) ?? throw $this->tree->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
             $object instanceof Series => (strcasecmp($name, $object->name) === 0 ? $object->value() : throw $this->tree->error($node, sprintf('The series has one column, "%s".', $object->name)))->expression,
+            $object instanceof Union && !isset($object->all()[$name]) && ($object->all() === [] || isset($this->asked[$object])) => $this->ofEach($object, $name, $node),
             $object instanceof Union => ($object->all()[$name] ?? throw $this->tree->error($node, sprintf('The union selects no "%s".', $name)))->expression,
             $object instanceof Values => in_array($name, $object->columns, true)
                 ? new Field($object, $name, $object->typical($name)?->sqlType() ?? SqlType::Unknown)
                 : throw $this->tree->error($node, sprintf('The rows have no column "%s".', $name)),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
+            // (FROM orders o …) x read twice: the column of its source, as this reading has it
+            $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() && $object->getSelect() === [] && count($object->getJoins()) === 1
+                => $this->property($object->of($object->getJoins()[0]->source), $name, $node),
             // A second reading of a query (WITH read twice): its own column, not the first reading's sources.
             $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() => new Field(
                 $object,
@@ -121,6 +130,29 @@ final class NameBuilder
             $object instanceof SelectQuery => isset($object->getSelect()[$name]) ? $object->column($name)->expression : throw $this->tree->error($node, sprintf('The query selects no "%s".', $name)),
             default => throw $this->tree->error($node, 'This object has no columns.'),
         };
+    }
+
+    /** (FROM users UNION ALL FROM archive) x: without lists x.id is the id of each part. */
+    private function ofEach(Union $union, string $name, Node|Token $node): Expression
+    {
+        // of UNION and the others the columns say which rows are equal: not those that happen to be read
+        if ($union->distinct || $union->getOperator() !== SetOperator::Union) {
+            throw $this->tree->error($node, 'Which columns the parts have is not known, and rows are equal by all of them: name them, SELECT a, b FROM …, or describe the tables.');
+        }
+
+        foreach ($union->parts as $part) {
+            $source = $part->getJoins()[0]->source ?? null;
+
+            if ($source === null || count($part->getJoins()) !== 1) {
+                throw $this->tree->error($node, 'The parts of the union have no list of columns, and one is of several tables: name them, SELECT a, b FROM ….');
+            }
+
+            $part->select([$name => AbstractType::of($this->property($source, $name, $node))]);
+        }
+
+        $this->asked[$union] = true;
+
+        return $union->all()[$name]->expression;
     }
 
     /** alias.column, or column alone when the query has one table */

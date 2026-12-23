@@ -108,7 +108,7 @@ final class CallBuilder
     {
         $query = $scope->query ?? throw $this->tree->error($node, 'A window function needs a query to run over.');
         $name = strtoupper($this->tree->token($node, 'function')->value);
-        $parts = $this->tree->nodes($node);
+        $parts = array_values(array_filter($this->tree->nodes($node), static fn (Node $n): bool => $n->name !== 'rowsOf'));
         $over = $parts[count($parts) - 1];
         $filter = $this->tree->first($node, 'filter', false);
         $arguments = array_slice($parts, 0, $filter === null ? -1 : -2);
@@ -128,6 +128,15 @@ final class CallBuilder
         $window = $over->name === 'windowSpec'
             ? $this->over($over, $query, $scope)
             : $this->named($over, $this->tree->unquote($this->tree->token($over, 'name')->value), $scope);
+
+        if (($of = $this->tree->first($node, 'rowsOf', false)) !== null) {
+            $rows = $this->tree->unquote($this->tree->token($of, 'name')->value);
+            $source = $this->builder->names->sourceNamed($node, $rows, $scope);
+            $window = $source instanceof SelectQuery
+                ? new Window($source, $window->partition, $window->order, $window->frame)
+                : throw $this->tree->error($node, sprintf('"%s" is a table of this query, its windows are over the rows of the query: %s(…) OVER (…). x.row_number() is of a query x of FROM: (FROM orders o WHERE …) x.', $rows, $name));
+        }
+
         $values = $this->builder->comparisons->each($arguments, $scope);
         $integer = function (int $i, int $default) use ($arguments, $values, $name): int {
             if (!isset($values[$i])) {
@@ -240,7 +249,7 @@ final class CallBuilder
     /** COUNT(*), SUM(x)… without an object: an aggregate of the query being written. */
     public function call(Node $node, Scope $scope): Expression
     {
-        $query = $scope->query ?? throw $this->tree->error($node, 'An aggregate without a query here: write {$query}.count(), {$query}.sum(…).');
+        $query = $scope->query ?? throw $this->tree->error($node, 'Whose rows are counted? Write x.count(), x.sum(x.total) of a source x: CORRELATE orders x ON …, or in UPDATE … FROM orders x.');
         $function = strtolower($this->tree->token($node, 'function')->value);
         $argument = array_values(array_filter($this->tree->nodes($node), static fn (Node $n): bool => !in_array($n->name, ['separator', 'order', 'filter', 'withinGroup'], true)))[0] ?? null;
         $filter = $this->tree->first($node, 'filter', false);

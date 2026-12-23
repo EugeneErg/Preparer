@@ -180,6 +180,8 @@ final class SelectQuery implements Source, Statement
             $source instanceof View => new View($source->getName(), $source->getQuery(), $source->getSchema(), $source->isMaterialized(), $source->getColumns()),
             $source instanceof Values => new Values(...$source->rows),
             $source instanceof Union => $source->twin(),
+            $source instanceof \EugeneErg\Preparer\Source\Unnest => $source->named($source->names),
+            $source instanceof \EugeneErg\Preparer\Source\Series => $source->named($source->name),
             $source instanceof Recursive => $source->reuse(),
             $source instanceof self => self::handleOf($source),
             default => throw new InvalidArgumentException('of() does not know ' . $source::class . '.'),
@@ -232,10 +234,19 @@ final class SelectQuery implements Source, Statement
      */
     public function correlate(Source $source, ?BooleanType $on = null): self
     {
-        $rows = $source instanceof self ? $source : (new self())->from($source);
+        $rows = self::attached($source, $on);
         $this->from($rows, $on, JoinType::Correlate);
 
         return $rows;
+    }
+
+    /**
+     * @internal the rows a source is attached with: a query itself — but one of a number of rows is taken whole, and the
+     * condition is asked of what it gives, not before it is counted off
+     */
+    public static function attached(Source $source, ?BooleanType $on): self
+    {
+        return $source instanceof self && ($on === null || !Walk::counted($source)) ? $source : (new self())->from($source);
     }
 
     /** A condition on an aggregate of this query goes to HAVING by itself (П5). */

@@ -127,7 +127,7 @@ final class QueryBuilder
             $queries[] = $query->select($select);
         }
 
-        $queries = $this->aligned($queries, $parts);
+        $queries = $this->aligned($queries, $parts, array_values(array_filter($operators, static fn (array $o): bool => $o[0] !== 'UNION' || $o[1]))[0][0] ?? 'UNION', array_filter($operators, static fn (array $o): bool => $o[1]) !== []);
         $union = $this->joined($queries, $operators);
 
         return $tail === null ? $union : $this->ordered($union, $tail, $outer);
@@ -201,9 +201,25 @@ final class QueryBuilder
      * @param non-empty-list<Node> $parts
      * @return non-empty-list<SelectQuery>
      */
-    private function aligned(array $queries, array $parts): array
+    private function aligned(array $queries, array $parts, string $operator, bool $distinct): array
     {
+        // FROM users UNION FROM archive: the columns of the tables, where they are known
+        foreach ($queries as $query) {
+            $source = count($query->getJoins()) === 1 ? $query->getJoins()[0]->source : null;
+
+            if ($source !== null && $query->getSelect() === []) {
+                foreach ($this->builder->names->known($source) ?? [] as $name) {
+                    $query->select([$name => AbstractType::of($this->builder->names->property($source, $name, $parts[0]))]);
+                }
+            }
+        }
+
         $names = array_keys($queries[0]->getSelect());
+
+        // each would be of its own count of columns
+        if ($names === [] && ($operator !== 'UNION' || $distinct)) {
+            throw $this->tree->error($parts[0], sprintf('%s compares whole rows, and which columns they have is not known: name them, SELECT a, b FROM …, or describe the tables.', $operator));
+        }
 
         foreach ($queries as $i => $query) {
             $select = $query->getSelect();
