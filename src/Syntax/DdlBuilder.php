@@ -119,7 +119,8 @@ final class DdlBuilder
 
         foreach ($this->tree->all($definition, 'columnDef') as $columnNode) {
             [$column, $check] = $this->column($columnNode, null);
-            $columns[$this->name($columnNode)] = $column;
+            $columnName = $this->name($columnNode);
+            $columns[$columnName] = isset($columns[$columnName]) ? throw $this->tree->twice($columnNode, $columnName) : $column;
 
             if ($check !== null) {
                 $checks[] = $check;
@@ -379,7 +380,7 @@ final class DdlBuilder
     private function namedQuery(Node $node): SelectQuery
     {
         $list = $this->tree->first($node, 'nameList', false);
-        $names = $list === null ? null : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($list, 'name'));
+        $names = $list === null ? null : $this->tree->differentNames($this->tree->tokens($list, 'name'));
 
         return $this->builder->with->columnsNamed($this->tree->first($node, 'query'), $names, null);
     }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: in the string syntax a column given twice silently kept one of the two — `CREATE TABLE t (a integer NOT NULL, a text NULL)`, `INSERT INTO t (a, a) …`, `UPDATE t SET a = 1, a = 2`, the names of a view, WITH and a subquery. It is an error, as in the databases.
+- Fixed: `SET a[1] = x, a[2] = y` changed the last element only; `ON CONFLICT … DO UPDATE SET a[1] = x` put the number of the element into the column.
+
 - **One thing of a column changed, of a table that is not described**: `ALTER TABLE orders ALTER COLUMN total SET NOT NULL` (`DROP NOT NULL`, `SET DATA TYPE`, `SET DEFAULT`, `DROP DEFAULT`), `Column::keep()->notNull()` and others. In MySQL `Connection` reads the column first and writes it anew as it is — its comment, collation and ON UPDATE too (docs/ddl.md).
 - **Changed: `AlterTable` takes its columns as an array**, as `Table` does: `new AlterTable($users, ['phone' => Column::varchar(20), 'email' => Column::varchar(100)->change(), 'total' => Column::keep()->notNull(), 'name' => Column::rename('full_name'), 'fax' => Column::drop()])`. `addColumn()`, `dropColumn()`, `renameColumn()`, `alterColumn()`, `setType()` and others are gone (docs/ddl.md).
 - `Column::…->after('email')`, `->first()`: the columns of a new table are put in order; of a table that is there in MySQL only, `ADD COLUMN … AFTER c` in strings too (E15 in PostgreSQL).
