@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\ValueQuery;
 use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
@@ -59,7 +60,7 @@ final class NameBuilder
 
     private function namesOf(SelectQuery $query): ?Scope
     {
-        return $this->inside[$query] ?? $this->inside[$query->getOrigin() ?? $query] ?? null;
+        return $this->inside[$query] ?? $this->inside[$query->rows()] ?? null;
     }
 
     /**
@@ -145,7 +146,7 @@ final class NameBuilder
         $query = $this->builder->queries->asQuery($this->builder->queries->query($written, $scope));
 
         try {
-            return $query->value()->expression;
+            return new ValueQuery($query);
         } catch (\LogicException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
@@ -224,7 +225,7 @@ final class NameBuilder
                 throw $this->tree->error($node, 'The parts of the union have no list of columns, and one is of several tables: name them, SELECT a, b FROM ….');
             }
 
-            $part->select([$name => AbstractType::of($this->property($source, $name, $node))]);
+            $part->list($name, AbstractType::of($this->property($source, $name, $node)));
         }
 
         $this->asked[$union] = true;

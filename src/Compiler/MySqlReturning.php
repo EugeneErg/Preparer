@@ -342,7 +342,7 @@ final class MySqlReturning
             yield from $this->found($query, $fields, $rows, $before, $known); // every one of them
         }
 
-        $plain = (new Unwind($this->made))->statement($this->reading($query, $fields, $rows, $before));
+        $plain = (new Unwind($this->made))->statement($this->reading($query, $fields, $rows, $before)->select($query->getReturning()));
 
         return $plain->body instanceof Plain\Select && $plain->with === [] ? $plain->body : throw self::refused('A change in WITH that returns values of a WITH of its own.');
     }
@@ -354,10 +354,10 @@ final class MySqlReturning
      */
     private function reading(InsertQuery $query, array $fields, array $rows, array $before): SelectQuery
     {
-        $select = (new SelectQuery())->from($query->into)->select($query->getReturning())
+        $made = (new SelectQuery())->from($query->into)
             ->where(new BooleanType($rows === [] ? new Literal(false) : self::anyOf($fields, $rows)));
 
-        return $before === [] ? $select : $select->where(new BooleanType(new Not(self::anyOf($fields, $before))));
+        return $before === [] ? $made : $made->where(new BooleanType(new Not(self::anyOf($fields, $before))));
     }
 
     /**
@@ -375,7 +375,7 @@ final class MySqlReturning
 
         foreach (array_chunk($rows, self::PORTION) as $portion) {
             $reading = $this->reading($query, $fields, $portion, $before);
-            $found[] = yield from $this->read($this->compile(count($fields) === 1 ? $reading->orderBy($order) : $reading));
+            $found[] = yield from $this->read($this->compile((count($fields) === 1 ? $reading->orderBy($order) : $reading)->select($query->getReturning())));
         }
 
         return $all === null ? $found : self::all($found, count($rows), $all);
@@ -447,7 +447,7 @@ final class MySqlReturning
                     $select[self::KEY . $i] = \EugeneErg\Preparer\Type\AbstractType::of($field);
                 }
 
-                [, $there] = yield from $this->read($this->compile((new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->select($select)->lock()));
+                [, $there] = yield from $this->read($this->compile((new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->lock()->select($select)));
 
                 foreach ($there as $row) {
                     $before[] = array_map(static fn (mixed $v): Literal => self::literal($v), array_values($row));

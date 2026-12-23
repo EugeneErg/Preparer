@@ -178,8 +178,8 @@ JOIN refunds r USING (id)       -- слева общий id: он один
 ### C8 — два агрегата без размножения
 
 ```php
-$ordersQ   = Sql::select("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
-$paymentsQ = Sql::select("FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
+$ordersQ   = Sql::query("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+$paymentsQ = Sql::query("FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
 
 $q = Sql::select("
     SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments

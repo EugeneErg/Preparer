@@ -221,11 +221,13 @@ final class SourceBuilder
         $query = new SelectQuery();
         $values = $this->rowsNamed($rows, array_map(static fn (int $i): string => 'column' . ($i + 1), array_keys($this->tree->nodes($rows[0]))), new Scope($query, $outer));
 
+        $list = [];
+
         foreach ($values->columns as $name) {
-            $query->select([$name => AbstractType::of($this->builder->names->property($values, $name, $node))]);
+            $list[$name] = AbstractType::of($this->builder->names->property($values, $name, $node));
         }
 
-        return $query->from($values);
+        return $query->from($values)->listed($list);
     }
 
     private function rows(Node $node, Scope $scope): Values

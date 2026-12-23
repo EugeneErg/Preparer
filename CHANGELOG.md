@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Changed: a query has no list of its own.** `SelectQuery` is rows, a source as a table is; `select([…])` changes nothing in it and returns the query to run, a `Selection`. Two different lists may be taken of one query, and a list cannot get into `from()` (docs/queries.md, §0). Write `$db->fetchAll($q->select([…]))`; `orderBy()`, `lock()` and the rest go before `select()`; `value()` and `array()` are of a `Selection`; `Union`, `Recursive`, `View`, `in()`, `CreateTableAs`, `InsertQuery` take one.
+- **`Sql::query("FROM …")`** — rows from a string, for other queries to read; `Sql::select()` needs its list.
+- One query may give several parts of a `Union`, without `copy()`.
+- Fixed: aggregates in `having()` and `where()` of a copy of a query were not seen as its own.
+
 - Fixed: bytes written into `bytea` of PostgreSQL were cut at a NUL byte, and a text like `\x41` became one byte. A string next to a column of bytes is bytes now, in both databases (docs/bytes.md).
 - **Bytes said by hand**: `X'00ff'`, `Sql::bytes($body)`. A value of `bytea` is read as a string, not as a stream; a default of bytes is written and read exactly.
 - **Changed:** bytes inside JSON are refused (E15): the databases write them differently.

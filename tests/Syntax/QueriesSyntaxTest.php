@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Recursive;
@@ -72,7 +73,7 @@ final class QueriesSyntaxTest extends TestCase
             $tree = Recursive::of(
                 (new SelectQuery())->from($staff)->where($staff->getInteger('boss_id')->isNull())
                     ->select(['id' => $staff->getInteger('id'), 'depth' => Sql::value(0)]),
-                static function (Recursive $tree): SelectQuery {
+                static function (Recursive $tree): Selection {
                     $staff = new Table('staff');
 
                     return (new SelectQuery())->from($staff)->from($tree, $staff->getInteger('boss_id')->equals($tree->getInteger('id')))
@@ -115,8 +116,8 @@ final class QueriesSyntaxTest extends TestCase
                 $jobs = new Table('jobs');
 
                 return (new SelectQuery(limit: 10))->from($jobs)->where($jobs->getString('state')->equals('new'))
-                    ->orderBy(Sql::random())->select(['id' => $jobs->getInteger('id')])
-                    ->lock(LockMode::Update, LockWait::SkipLocked, $jobs);
+                    ->orderBy(Sql::random())
+                    ->lock(LockMode::Update, LockWait::SkipLocked, $jobs)->select(['id' => $jobs->getInteger('id')]);
             },
             static fn (): Statement => Sql::statement("SELECT j.id FROM jobs j WHERE j.state = 'new' ORDER BY random() FETCH FIRST 10 ROWS ONLY FOR UPDATE OF j SKIP LOCKED"),
         );
@@ -124,7 +125,7 @@ final class QueriesSyntaxTest extends TestCase
             static function (): Statement {
                 $jobs = new Table('jobs');
 
-                return (new SelectQuery())->from($jobs)->select(['id' => $jobs->getInteger('id')])->lock(LockMode::Share, LockWait::NoWait);
+                return (new SelectQuery())->from($jobs)->lock(LockMode::Share, LockWait::NoWait)->select(['id' => $jobs->getInteger('id')]);
             },
             static fn (): Statement => Sql::statement('SELECT j.id FROM jobs j FOR SHARE NOWAIT'),
         );
@@ -168,7 +169,7 @@ final class QueriesSyntaxTest extends TestCase
                 $orders = new Table('orders');
                 $x = (new SelectQuery())->from($orders);
                 $copy = new SelectQuery();
-                $copy->from($x)->select(['id' => $orders->getInteger('id')]);
+                $copy = $copy->from($x)->select(['id' => $orders->getInteger('id')]);
 
                 return new InsertQuery(new Table('archive'), $copy);
             },

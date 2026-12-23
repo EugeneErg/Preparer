@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -90,8 +91,8 @@ final class MySqlTest extends TestCase
         $a = new Table('a');
         $b = new Table('b');
         $q = (new SelectQuery())->from($a)
-            ->from($b, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full)
-            ->select(['id' => $a->getInteger('id')])->lock();
+            ->from($b, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full)->lock()
+            ->select(['id' => $a->getInteger('id')]);
         $this->assertRefuses(PlacementError::FeatureNotSupported, $q, new MySqlCompiler());
     }
 
@@ -107,14 +108,14 @@ final class MySqlTest extends TestCase
         );
     }
 
-    private function valuesQuery(): SelectQuery
+    private function valuesQuery(): Selection
     {
         $v = new Values(['id' => 1, 'is_new' => false], ['id' => 2, 'is_new' => true]);
 
         return (new SelectQuery())->from($v)->where($v->getBoolean('is_new'))->select(['id' => $v->getInteger('id')]);
     }
 
-    private function assertRefuses(PlacementError $expected, SelectQuery $query, MySqlCompiler $compiler): void
+    private function assertRefuses(PlacementError $expected, Selection $query, MySqlCompiler $compiler): void
     {
         try {
             $compiler->compile($query);

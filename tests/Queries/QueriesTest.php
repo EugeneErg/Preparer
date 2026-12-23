@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Recursive;
@@ -29,8 +30,8 @@ final class QueriesTest extends TestCase
     public function testCte(): void
     {
         $this->assertBoth(
-            'WITH "w1" AS NOT MATERIALIZED (SELECT "t6"."user_id" AS "user_id", "t6"."total" AS "total", "t6"."status" AS "c1" FROM "orders" AS "t6" WHERE "t6"."status" = $1) SELECT "t1"."name" AS "name", "t2"."total" AS "paid", "t4"."total" AS "again", "t4"."c1" AS "status", COALESCE("t7"."c1", 0) AS "n" FROM "users" AS "t1" INNER JOIN "w1" AS "t2" ON "t2"."user_id" = "t1"."id" LEFT JOIN "w1" AS "t4" ON "t4"."user_id" = "t1"."id" LEFT JOIN (SELECT COUNT(*) AS "c1", "t8"."user_id" AS "c2" FROM "orders" AS "t8" WHERE "t8"."status" = $2 GROUP BY "t8"."user_id") AS "t7" ON "t7"."c2" = "t1"."id"',
-            'WITH `w1` AS (SELECT `t6`.`user_id` AS `user_id`, `t6`.`total` AS `total`, `t6`.`status` AS `c1` FROM `orders` AS `t6` WHERE `t6`.`status` = ?) SELECT `t1`.`name` AS `name`, `t2`.`total` AS `paid`, `t4`.`total` AS `again`, `t4`.`c1` AS `status`, COALESCE(`t7`.`c1`, 0) AS `n` FROM `users` AS `t1` INNER JOIN `w1` AS `t2` ON `t2`.`user_id` = `t1`.`id` LEFT JOIN `w1` AS `t4` ON `t4`.`user_id` = `t1`.`id` LEFT JOIN (SELECT COUNT(*) AS `c1`, `t8`.`user_id` AS `c2` FROM `orders` AS `t8` WHERE `t8`.`status` = ? GROUP BY `t8`.`user_id`) AS `t7` ON `t7`.`c2` = `t1`.`id`',
+            'WITH "w1" AS NOT MATERIALIZED (SELECT "t6"."total" AS "c1", "t6"."status" AS "c2", "t6"."user_id" AS "c3" FROM "orders" AS "t6" WHERE "t6"."status" = $1) SELECT "t1"."name" AS "name", "t2"."c1" AS "paid", "t4"."c1" AS "again", "t4"."c2" AS "status", COALESCE("t7"."c1", 0) AS "n" FROM "users" AS "t1" INNER JOIN "w1" AS "t2" ON "t2"."c3" = "t1"."id" LEFT JOIN "w1" AS "t4" ON "t4"."c3" = "t1"."id" LEFT JOIN (SELECT COUNT(*) AS "c1", "t8"."user_id" AS "c2" FROM "orders" AS "t8" WHERE "t8"."status" = $2 GROUP BY "t8"."user_id") AS "t7" ON "t7"."c2" = "t1"."id"',
+            'WITH `w1` AS (SELECT `t6`.`total` AS `c1`, `t6`.`status` AS `c2`, `t6`.`user_id` AS `c3` FROM `orders` AS `t6` WHERE `t6`.`status` = ?) SELECT `t1`.`name` AS `name`, `t2`.`c1` AS `paid`, `t4`.`c1` AS `again`, `t4`.`c2` AS `status`, COALESCE(`t7`.`c1`, 0) AS `n` FROM `users` AS `t1` INNER JOIN `w1` AS `t2` ON `t2`.`c3` = `t1`.`id` LEFT JOIN `w1` AS `t4` ON `t4`.`c3` = `t1`.`id` LEFT JOIN (SELECT COUNT(*) AS `c1`, `t8`.`user_id` AS `c2` FROM `orders` AS `t8` WHERE `t8`.`status` = ? GROUP BY `t8`.`user_id`) AS `t7` ON `t7`.`c2` = `t1`.`id`',
             ['paid', 'paid'],
             Cases::cte(...),
         );
@@ -62,8 +63,8 @@ final class QueriesTest extends TestCase
     public function testWindow(): void
     {
         $this->assertBoth(
-            'SELECT "t1"."id" AS "id", "t1"."c1" AS "previous", "t1"."c2" AS "average" FROM (SELECT "t2"."id" AS "id", LAG("t2"."total", 1, $1) OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC) AS "c1", AVG("t2"."total") OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS "c2", ROW_NUMBER() OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC) AS "c3" FROM "orders" AS "t2") AS "t1" WHERE "t1"."c3" <= $2',
-            'SELECT `t1`.`id` AS `id`, `t1`.`c1` AS `previous`, `t1`.`c2` AS `average` FROM (SELECT `t2`.`id` AS `id`, LAG(`t2`.`total`, 1, ?) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC) AS `c1`, AVG(`t2`.`total`) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS `c2`, ROW_NUMBER() OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC) AS `c3` FROM `orders` AS `t2`) AS `t1` WHERE `t1`.`c3` <= ?',
+            'SELECT "t1"."c1" AS "id", "t1"."c2" AS "previous", "t1"."c3" AS "average" FROM (SELECT "t2"."id" AS "c1", LAG("t2"."total", 1, $1) OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC) AS "c2", AVG("t2"."total") OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS "c3", ROW_NUMBER() OVER (PARTITION BY "t2"."user_id" ORDER BY "t2"."total" DESC) AS "c4" FROM "orders" AS "t2") AS "t1" WHERE "t1"."c4" <= $2',
+            'SELECT `t1`.`c1` AS `id`, `t1`.`c2` AS `previous`, `t1`.`c3` AS `average` FROM (SELECT `t2`.`id` AS `c1`, LAG(`t2`.`total`, 1, ?) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC) AS `c2`, AVG(`t2`.`total`) OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS `c3`, ROW_NUMBER() OVER (PARTITION BY `t2`.`user_id` ORDER BY `t2`.`total` IS NULL DESC, `t2`.`total` DESC) AS `c4` FROM `orders` AS `t2`) AS `t1` WHERE `t1`.`c4` <= ?',
             [0, 3],
             Cases::window(...),
         );
@@ -122,9 +123,9 @@ final class QueriesTest extends TestCase
             $postgres->compile(Cases::once())->sql,
         );
         self::assertSame(
-            'SELECT "t2"."id" AS "a", "t4"."id" AS "b" FROM "users" AS "t1" '
-                . 'INNER JOIN (SELECT "t3"."id" AS "id", "t3"."user_id" AS "c1" FROM "orders" AS "t3") AS "t2" ON "t2"."c1" = "t1"."id" '
-                . 'INNER JOIN (SELECT "t5"."id" AS "id", "t5"."user_id" AS "c1" FROM "orders" AS "t5") AS "t4" ON "t4"."c1" = "t1"."id"',
+            'SELECT "t2"."c1" AS "a", "t4"."c1" AS "b" FROM "users" AS "t1" '
+                . 'INNER JOIN (SELECT "t3"."id" AS "c1", "t3"."user_id" AS "c2" FROM "orders" AS "t3") AS "t2" ON "t2"."c2" = "t1"."id" '
+                . 'INNER JOIN (SELECT "t5"."id" AS "c1", "t5"."user_id" AS "c2" FROM "orders" AS "t5") AS "t4" ON "t4"."c2" = "t1"."id"',
             $postgres->compile(Cases::correlated())->sql,
         );
     }
@@ -132,8 +133,8 @@ final class QueriesTest extends TestCase
     #[TestDox('copy() and reuse() of a random pick: computed twice in place, or once in WITH MATERIALIZED')]
     public function testRandomCopies(): void
     {
-        $this->assertBoth('SELECT "t1"."id" AS "a", "t3"."id" AS "b" FROM (SELECT "t2"."id" AS "id" FROM "prizes" AS "t2" ORDER BY random() LIMIT 1) AS "t1" CROSS JOIN (SELECT "t4"."id" AS "id" FROM "prizes" AS "t4" ORDER BY random() LIMIT 1) AS "t3"', 'SELECT `t1`.`id` AS `a`, `t3`.`id` AS `b` FROM (SELECT `t2`.`id` AS `id` FROM `prizes` AS `t2` ORDER BY RAND() LIMIT 1) AS `t1` CROSS JOIN (SELECT `t4`.`id` AS `id` FROM `prizes` AS `t4` ORDER BY RAND() LIMIT 1) AS `t3`', [], static fn (): Statement => Cases::draw(false));
-        $this->assertBoth('WITH "w1" AS MATERIALIZED (SELECT "t5"."id" AS "id" FROM "prizes" AS "t5" ORDER BY random() LIMIT 1) SELECT "t1"."id" AS "a", "t3"."id" AS "b" FROM "w1" AS "t1" CROSS JOIN "w1" AS "t3"', 'WITH `w1` AS (SELECT `t5`.`id` AS `id` FROM `prizes` AS `t5` ORDER BY RAND() LIMIT 1) SELECT `t1`.`id` AS `a`, `t3`.`id` AS `b` FROM `w1` AS `t1` CROSS JOIN `w1` AS `t3`', [], static fn (): Statement => Cases::draw(true));
+        $this->assertBoth('SELECT "t1"."c1" AS "a", "t3"."c1" AS "b" FROM (SELECT "t2"."id" AS "c1" FROM "prizes" AS "t2" ORDER BY random() LIMIT 1) AS "t1" CROSS JOIN (SELECT "t4"."id" AS "c1" FROM "prizes" AS "t4" ORDER BY random() LIMIT 1) AS "t3"', 'SELECT `t1`.`c1` AS `a`, `t3`.`c1` AS `b` FROM (SELECT `t2`.`id` AS `c1` FROM `prizes` AS `t2` ORDER BY RAND() LIMIT 1) AS `t1` CROSS JOIN (SELECT `t4`.`id` AS `c1` FROM `prizes` AS `t4` ORDER BY RAND() LIMIT 1) AS `t3`', [], static fn (): Statement => Cases::draw(false));
+        $this->assertBoth('WITH "w1" AS MATERIALIZED (SELECT "t5"."id" AS "c1" FROM "prizes" AS "t5" ORDER BY random() LIMIT 1) SELECT "t1"."c1" AS "a", "t3"."c1" AS "b" FROM "w1" AS "t1" CROSS JOIN "w1" AS "t3"', 'WITH `w1` AS (SELECT `t5`.`id` AS `c1` FROM `prizes` AS `t5` ORDER BY RAND() LIMIT 1) SELECT `t1`.`c1` AS `a`, `t3`.`c1` AS `b` FROM `w1` AS `t1` CROSS JOIN `w1` AS `t3`', [], static fn (): Statement => Cases::draw(true));
     }
 
     #[TestDox('MySQL before 8.0.31: EXCEPT by NOT EXISTS; before 8.0.19: VALUES(col) for the new row')]
@@ -167,20 +168,20 @@ final class QueriesTest extends TestCase
         $b = new Table('b');
         $all = Union::intersect(false, (new SelectQuery())->from($a)->select(['x' => $a->getInteger('x')]), (new SelectQuery())->from($b)->select(['x' => $b->getInteger('x')]));
         self::assertRefused(PlacementError::FeatureNotSupported, $old, (new SelectQuery())->from($all)->select(['x' => $all->getInteger('x')]));
-        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new SelectQuery())->from($a)->select(['x' => $a->getInteger('x')])->lock(LockMode::NoKeyUpdate));
+        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new SelectQuery())->from($a)->lock(LockMode::NoKeyUpdate)->select(['x' => $a->getInteger('x')]));
 
         // a window does not exist yet in the WHERE of its own query
         $orders = new Table('orders');
-        $query = (new SelectQuery())->from($orders)->select(['id' => $orders->getInteger('id')]);
+        $query = (new SelectQuery())->from($orders);
         $query->where($query->window()->rowNumber()->equals(1));
-        self::assertRefused(PlacementError::WindowInFilter, $postgres, $query);
+        self::assertRefused(PlacementError::WindowInFilter, $postgres, $query->select(['id' => $orders->getInteger('id')]));
 
         // a recursive query cannot see the query that reads it
         $users = new Table('users');
         $staff = new Table('staff');
         $tree = Recursive::of(
             (new SelectQuery())->from($staff)->where($staff->getInteger('id')->equals($users->getInteger('boss')))->select(['id' => $staff->getInteger('id')]),
-            static fn (Recursive $t): SelectQuery => (new SelectQuery())->from($t)->select(['id' => $t->getInteger('id')]),
+            static fn (Recursive $t): Selection => (new SelectQuery())->from($t)->select(['id' => $t->getInteger('id')]),
         );
         self::assertRefused(PlacementError::SourceNotInQuery, $postgres, (new SelectQuery())->from($users)->from($tree)->select(['id' => $tree->getInteger('id')]));
 
@@ -196,7 +197,7 @@ final class QueriesTest extends TestCase
         self::assertRefused(PlacementError::FeatureNotSupported, $postgres, (new SelectQuery())->from($users)->from($pick)->from($pick->reuse())->select(['id' => $orders->getInteger('id')]));
         // and not on a MySQL version where computing WITH once was not checked
         $prizes = new Table('prizes');
-        $draw = (new SelectQuery(limit: 1))->from($prizes)->orderBy(Sql::random())->select(['id' => $prizes->getInteger('id')]);
+        $draw = (new SelectQuery(limit: 1))->from($prizes)->orderBy(Sql::random());
         $again = $draw->reuse();
         self::assertRefused(PlacementError::FeatureNotSupported, new MySqlCompiler('8.0.36'), (new SelectQuery())->from($draw)->from($again)->select(['a' => $prizes->getInteger('id'), 'b' => $again->of($prizes)->getInteger('id')]));
         // an aggregate of a random subquery would count another evaluation
@@ -207,7 +208,7 @@ final class QueriesTest extends TestCase
         // FOR UPDATE OF: only sources of the locking query's own from()
         $inner = new Table('inner');
         $sub = (new SelectQuery())->from($inner);
-        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, (new SelectQuery())->from($sub)->select(['x' => $inner->getInteger('x')])->lock(LockMode::Update, of: $inner));
+        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, (new SelectQuery())->from($sub)->lock(LockMode::Update, of: $inner)->select(['x' => $inner->getInteger('x')]));
     }
 
     #[TestDox('Shapes refused when built: recursive parts and compared parts select the same columns')]
@@ -215,13 +216,13 @@ final class QueriesTest extends TestCase
     {
         $a = new Table('a');
         $b = new Table('b');
-        $x = static fn (Table $t): SelectQuery => (new SelectQuery())->from($t)->select(['x' => $t->getInteger('x')]);
+        $x = static fn (Table $t): Selection => (new SelectQuery())->from($t)->select(['x' => $t->getInteger('x')]);
         $intersect = Union::intersect(true, $x($a), $x($b));
 
         foreach ([
             static fn () => Union::except(true, $x(new Table('c')), (new SelectQuery())->from($b)->select(['y' => $b->getInteger('y')])),
-            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): SelectQuery => (new SelectQuery())->from($c)->select(['y' => $c->getInteger('x')])),
-            static fn () => $x(new Table('e'))->copy()->of(new Table('elsewhere')),
+            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): Selection => (new SelectQuery())->from($c)->select(['y' => $c->getInteger('x')])),
+            static fn () => (new SelectQuery())->from(new Table('e'))->copy()->of(new Table('elsewhere')),
             static fn () => $intersect->part(1),
             static fn () => $intersect->getString('nope'),
             static fn () => (new SelectQuery())->window()->ntile(0),

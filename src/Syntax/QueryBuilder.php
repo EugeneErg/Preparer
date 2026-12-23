@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -38,9 +39,19 @@ final class QueryBuilder
     {
     }
 
-    public function topQuery(Node $node): SelectQuery
+    /** A query to run, and any other that has its own list. */
+    public function topQuery(Node $node): Selection
     {
-        return $this->asQuery($this->query($node, null));
+        return $this->selection($this->asQuery($this->query($node, null)), $node);
+    }
+
+    /** What is read of the rows is said: a query to run, a view, a loop. */
+    public function selection(SelectQuery $query, Node $at): Selection
+    {
+        return $query->getSelect() !== [] ? new Selection($query) : throw $this->tree->error(
+            $at,
+            'Which columns? Write SELECT …. Rows without a list are read by another query: Sql::query(\'FROM orders o WHERE …\').',
+        );
     }
 
     public function query(Node $node, ?Scope $outer): SelectQuery|Union
@@ -60,7 +71,7 @@ final class QueryBuilder
     /** Where a query is needed and a union is given: SELECT * FROM (… UNION …). */
     public function asQuery(SelectQuery|Union $source): SelectQuery
     {
-        return $source instanceof SelectQuery ? $source : (new SelectQuery())->from($source)->select($source->all());
+        return $source instanceof SelectQuery ? $source : (new SelectQuery())->from($source)->listed($source->all());
     }
 
     private function setOf(Node $node, ?Scope $outer): SelectQuery|Union
@@ -134,7 +145,7 @@ final class QueryBuilder
                 $select[$names[$n] ?? 'c' . $n] = $value; // one too many: aligned() says so
             }
 
-            $queries[] = $query->select($select);
+            $queries[] = $query->listed($select);
         }
 
         $queries = $this->aligned($queries, $parts, array_values(array_filter($operators, static fn (array $o): bool => $o[0] !== 'UNION' || $o[1]))[0][0] ?? 'UNION', array_filter($operators, static fn (array $o): bool => $o[1]) !== []);
@@ -195,11 +206,12 @@ final class QueryBuilder
     private function together(array $queries, array $operator): Union
     {
         [$name, $distinct] = $operator;
+        $parts = array_map(static fn (SelectQuery $q): Selection => new Selection($q), $queries);
 
         return match ($name) {
-            'INTERSECT' => Union::intersect($distinct, ...$queries),
-            'EXCEPT' => Union::except($distinct, ...$queries),
-            default => new Union($distinct, ...$queries),
+            'INTERSECT' => Union::intersect($distinct, ...$parts),
+            'EXCEPT' => Union::except($distinct, ...$parts),
+            default => new Union($distinct, ...$parts),
         };
     }
 
@@ -214,13 +226,17 @@ final class QueryBuilder
     private function aligned(array $queries, array $parts, string $operator, bool $distinct): array
     {
         // FROM users UNION FROM archive: the columns of the tables, where they are known
-        foreach ($queries as $query) {
+        foreach ($queries as $i => $query) {
             $source = count($query->getJoins()) === 1 ? $query->getJoins()[0]->source : null;
 
             if ($source !== null && $query->getSelect() === []) {
+                $list = [];
+
                 foreach ($this->builder->names->known($source) ?? [] as $name) {
-                    $query->select([$name => AbstractType::of($this->builder->names->property($source, $name, $parts[0]))]);
+                    $list[$name] = AbstractType::of($this->builder->names->property($source, $name, $parts[0]));
                 }
+
+                $queries[$i] = $query->listed($list);
             }
         }
 
@@ -256,7 +272,6 @@ final class QueryBuilder
         $this->paging($tail);
         $query = $this->empty($tail)->from($source);
         $all = $source instanceof Union ? $source->all() : $source->getSelect();
-        $query->select($all);
         $scope = new Scope($query, $outer);
         $this->builder->names->written($query, $scope);
         $scope->add($source, null);
@@ -268,7 +283,7 @@ final class QueryBuilder
 
         $this->orderBy($tail, $query, $scope);
 
-        return $query;
+        return $query->listed($all);
     }
 
     private function empty(Node $node, bool $unordered = false): SelectQuery
@@ -331,7 +346,7 @@ final class QueryBuilder
     }
 
     /**
-     * @param list<array{AbstractType, ?string}>|null $items receives the select list instead of select() (INSERT … SELECT)
+     * @param list<array{AbstractType, ?string}>|null $items receives the select list, for the caller to give it (INSERT … SELECT)
      * @param-out list<array{AbstractType, ?string}>|null $items
      * @param bool $unordered its ORDER BY and LIMIT are of the union it ends
      */
@@ -364,7 +379,7 @@ final class QueryBuilder
         if ($items !== null) {
             $items = $list;
         } else {
-            $query->select($this->selected($list, $node));
+            $selected = $this->selected($list, $node);
         }
 
         // the names of the list, for WHERE, GROUP BY, HAVING and ORDER BY
@@ -432,7 +447,7 @@ final class QueryBuilder
             }
         }
 
-        return $query;
+        return ($selected ?? []) === [] ? $query : $query->listed($selected);
     }
 
     /**

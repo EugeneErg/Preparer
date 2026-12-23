@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\Body;
@@ -86,7 +87,7 @@ abstract class RoutinesResultsTestCase extends TestCase
     public function testQuery(): void
     {
         $goods = $this->goods();
-        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::bigInt(), body: static function (Arguments $a) use ($goods): SelectQuery {
+        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::bigInt(), body: static function (Arguments $a) use ($goods): Selection {
             $query = (new SelectQuery())->from($goods);
 
             return $query->where($goods->id->equals($a->id))->select(['s' => $query->sum($goods->amount)]);
@@ -156,7 +157,7 @@ abstract class RoutinesResultsTestCase extends TestCase
         $goods = $this->goods();
         $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::text(), body: static function (Arguments $a, Body $b) use ($goods): void {
             $t = $b->variable(Column::text(), '');
-            $rows = (new SelectQuery())->from($goods)->select(['id' => $goods->id, 'twice' => $goods->amount->times(2)])->orderBy($goods->id)->orderBy($goods->amount);
+            $rows = (new SelectQuery())->from($goods)->orderBy($goods->id)->orderBy($goods->amount)->select(['id' => $goods->id, 'twice' => $goods->amount->times(2)]);
             $b->forEach($rows, static function (NumericType $of, NumericType $twice) use ($a, $b, $t): void {
                 $b->if($twice->equals(0), static fn () => $b->continue());
                 $b->if($of->greater($a->getNumeric('id')), static fn () => $b->break());

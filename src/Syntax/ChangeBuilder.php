@@ -109,8 +109,7 @@ final class ChangeBuilder
             }
 
             // INSERT INTO t (cols) SELECT …: the select is the body, its columns named after the target's.
-            $source->select(array_combine($columns, $expressions));
-            $insert = new InsertQuery($table, $source);
+            $insert = new InsertQuery($table, $source->select(array_combine($columns, $expressions)));
         }
 
         if ($insert->source === null) {

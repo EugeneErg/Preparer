@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
@@ -201,7 +202,7 @@ abstract class SearchResultsTestCase extends TestCase
     public function testLanguage(): void
     {
         $t = $this->docs();
-        $search = static fn (string $text): SelectQuery => (new SelectQuery())->from($t)->where($t->getString('body')->search($text, 'russian'))->orderBy($t->id)->select(['id' => $t->id]);
+        $search = static fn (string $text): Selection => (new SelectQuery())->from($t)->where($t->getString('body')->search($text, 'russian'))->orderBy($t->id)->select(['id' => $t->id]);
 
         if ($this->driver === 'mysql') {
             $this->expectException(PlacementException::class);

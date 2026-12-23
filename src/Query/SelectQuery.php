@@ -48,13 +48,14 @@ use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
 
 /**
- * A SELECT being described. Also a source: put it into another query's from().
+ * Rows being described: FROM, WHERE, GROUP BY… A source, as a table is: put it into another query's from(). What is
+ * taken of them is said last and apart from them, by select(): that is a query to run, a Selection.
  *
  * It is a builder compared by instance: fields and aggregates point at it, so it is changed in place
  * rather than copied. Nothing here decides aliases or where values are computed — the compiler does,
  * by the rules of docs/placement.md.
  */
-final class SelectQuery implements Source, Statement
+final class SelectQuery implements Source
 {
     use Embeddable;
 
@@ -86,7 +87,7 @@ final class SelectQuery implements Source, Statement
     /** @var list<Order> */
     private array $orderBy = [];
 
-    /** @var array<string, AbstractType> */
+    /** @var array<string, AbstractType> of a query with a list: what is taken of the rows of $listed */
     private array $select = [];
 
     /** @var array{LockMode, LockWait, list<Source>}|null */
@@ -96,6 +97,9 @@ final class SelectQuery implements Source, Statement
     private ?self $origin = null;
 
     private ?string $role = null;
+
+    /** For a query with a list: the rows it is taken of. Fields, aggregates and windows point at them. */
+    private ?self $listed = null;
 
     /** @var array<int, Source> for an occurrence: source id inside the origin => its handle here */
     private array $handles = [];
@@ -191,13 +195,13 @@ final class SelectQuery implements Source, Statement
     /** @internal the query an occurrence or a handle stands for */
     public function getOrigin(): ?self
     {
-        return $this->origin;
+        return $this->origin ?? $this->listed?->origin;
     }
 
     /** @internal */
     public function isReuse(): bool
     {
-        return $this->role === self::REUSE;
+        return ($this->listed ?? $this)->role === self::REUSE;
     }
 
     /** @internal a handle from of(): it stands for its origin inside an occurrence, it is not one itself */
@@ -212,7 +216,7 @@ final class SelectQuery implements Source, Statement
      */
     public function getHandles(): array
     {
-        return $this->handles;
+        return ($this->listed ?? $this)->handles;
     }
 
     public function from(Source $source, ?BooleanType $on = null, JoinType $joinType = JoinType::Inner): self
@@ -311,8 +315,8 @@ final class SelectQuery implements Source, Statement
     /** @return array{string, list<list<AbstractType>>}|null */
     public function getGrouping(): ?array
     {
-        if ($this->origin !== null) {
-            return $this->origin->getGrouping();
+        if ($this->definition() !== null) {
+            return $this->definition()->getGrouping();
         }
 
         return match (count($this->groupings)) {
@@ -362,7 +366,7 @@ final class SelectQuery implements Source, Statement
     /** @return list<AbstractType> */
     public function getDistinctOn(): array
     {
-        return $this->origin?->getDistinctOn() ?? $this->distinctOn;
+        return $this->definition()?->getDistinctOn() ?? $this->distinctOn;
     }
 
     /**
@@ -391,22 +395,53 @@ final class SelectQuery implements Source, Statement
         return array_slice($order, count($by));
     }
 
-    /** @param array<string, AbstractType> $values alias => value */
-    public function select(array $values): self
+    /**
+     * What is taken of these rows: a query to run, a part of a Union, a View… This one stays as it is and may be asked
+     * for something else.
+     *
+     * @param array<string, AbstractType> $values alias => value
+     */
+    #[\NoDiscard('select() changes nothing here: it returns the query to run.')]
+    public function select(array $values): Selection
     {
-        $this->assertOwn();
-        $this->select = array_merge($this->select, $values);
-
-        return $this;
+        return new Selection($this->listed($values));
     }
 
     /**
-     * (SELECT x …): this query as a value — the one column it selects, of its one row; NULL when there is no row,
-     * the database's error when there are more. The rows of each row are asked shorter: correlate().
+     * These rows with a list, as one object: what a Selection is made of, and a subquery of SQL that a database wrote.
+     *
+     * @internal
+     * @param array<string, AbstractType> $values alias => value
      */
-    public function value(): AbstractType
+    public function listed(array $values): self
     {
-        return AbstractType::of(new \EugeneErg\Preparer\Expression\ValueQuery($this));
+        $listed = new self($this->distinct, $this->limit, $this->offset, $this->ties);
+        $listed->listed = $this->listed ?? $this;
+        $listed->select = $values;
+
+        return $listed;
+    }
+
+    /**
+     * One more column of a query with a list.
+     *
+     * @internal
+     */
+    public function list(string $name, AbstractType $value): void
+    {
+        $this->select[$name] = $value;
+    }
+
+    /** @internal the query its fields, aggregates and windows point at: itself, but for one with a list and for a copy */
+    public function rows(): self
+    {
+        return $this->listed?->rows() ?? ($this->role === self::HANDLE ? $this : $this->origin?->rows() ?? $this);
+    }
+
+    /** @internal what a list is taken of: a query or a copy of one; else the query itself */
+    public function getListed(): self
+    {
+        return $this->listed ?? $this;
     }
 
     /**
@@ -417,19 +452,13 @@ final class SelectQuery implements Source, Statement
      */
     public function renamed(array $names): self
     {
-        $this->assertOwn();
-        $values = array_values($this->select);
-        $this->select = [];
-
-        foreach ($names as $i => $name) {
-            $this->select[$name] = $values[$i];
-        }
-
-        return $this;
+        return $this->listed(array_combine($names, array_values($this->select)));
     }
 
     /**
-     * A column of this query, by its name in select(), for the query that reads it: x.total. A computed one is the
+     * @internal
+     *
+     * A column of a query with a list, by its name, for the query that reads it: x.total. A computed one is the
      * column itself, not the computation again — NULL where a LEFT JOIN finds no row, also for COALESCE(…, 0) and 1.
      */
     public function column(string $name): AbstractType
@@ -579,28 +608,6 @@ final class SelectQuery implements Source, Statement
         return new \EugeneErg\Preparer\Type\MultiRangeType(new \EugeneErg\Preparer\Expression\Aggregate\RangeAgg($this, $value->expression, $value->ends(), $filter?->expression));
     }
 
-    /**
-     * ARRAY(SELECT …) of the standard: the one value this query selects, of each of its rows, in its order;
-     * an empty array when there are none. Like exists(), it may refer to the query that uses it.
-     *
-     * @return \EugeneErg\Preparer\Type\ArrayType<AbstractType>
-     */
-    public function array(): \EugeneErg\Preparer\Type\ArrayType
-    {
-        if (count($this->select) !== 1) {
-            throw new \InvalidArgumentException('ARRAY(SELECT …) selects one value.');
-        }
-
-        $outer = (new self())->from($this);
-        $order = array_map(
-            static fn (Order $o): array => $o->nulls === null ? [AbstractType::of($o->value), $o->descending] : [AbstractType::of($o->value), $o->descending, $o->nulls],
-            $this->getOrderBy(),
-        );
-        $array = $outer->arrayAgg(array_values($this->select)[0], $order);
-
-        return new \EugeneErg\Preparer\Type\ArrayType(new \EugeneErg\Preparer\Expression\ArrayQuery($outer->select(['a' => $array]), $array->elements()));
-    }
-
     /** TRUE when the condition holds in every row; NULL over no rows. */
     public function boolAnd(BooleanType $value, ?BooleanType $filter = null): BooleanType
     {
@@ -689,7 +696,7 @@ final class SelectQuery implements Source, Statement
     /** @return array{LockMode, LockWait, list<Source>}|null */
     public function getLock(): ?array
     {
-        return $this->origin?->getLock() ?? $this->lock;
+        return $this->definition()?->getLock() ?? $this->lock;
     }
 
     /** A window over the rows of this query, for row numbers, ranks, running totals (docs/queries.md, §3). */
@@ -701,31 +708,31 @@ final class SelectQuery implements Source, Statement
     /** @return list<Join> */
     public function getJoins(): array
     {
-        return $this->origin?->getJoins() ?? $this->joins;
+        return $this->definition()?->getJoins() ?? $this->joins;
     }
 
     /** @return list<BooleanType> */
     public function getWhere(): array
     {
-        return $this->origin?->getWhere() ?? $this->where;
+        return $this->definition()?->getWhere() ?? $this->where;
     }
 
     /** @return list<BooleanType> */
     public function getHaving(): array
     {
-        return $this->origin?->getHaving() ?? $this->having;
+        return $this->definition()?->getHaving() ?? $this->having;
     }
 
     /** @return list<AbstractType> */
     public function getGroupBy(): array
     {
-        return $this->origin?->getGroupBy() ?? $this->groupBy;
+        return $this->definition()?->getGroupBy() ?? $this->groupBy;
     }
 
     /** @return list<Order> */
     public function getOrderBy(): array
     {
-        return $this->origin?->getOrderBy() ?? $this->orderBy;
+        return $this->definition()?->getOrderBy() ?? $this->orderBy;
     }
 
     /** @return array<string, AbstractType> */
@@ -744,6 +751,12 @@ final class SelectQuery implements Source, Statement
         $this->groupBy = GroupingSets::once([...$this->groupBy, ...array_merge([], ...$grouping->steps)]);
 
         return $this;
+    }
+
+    /** What says what this query is, when another does. */
+    private function definition(): ?self
+    {
+        return $this->listed ?? $this->origin;
     }
 
     private function occurrence(string $role): self
@@ -770,6 +783,10 @@ final class SelectQuery implements Source, Statement
 
     private function assertOwn(): void
     {
+        if ($this->listed !== null) {
+            throw new LogicException('A list is said last: change the query it is taken of.');
+        }
+
         if ($this->origin !== null) {
             throw new LogicException('A copy follows its query and is not changed itself: change the query.');
         }

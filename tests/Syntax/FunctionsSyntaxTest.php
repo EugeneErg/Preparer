@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
@@ -21,7 +22,7 @@ final class FunctionsSyntaxTest extends TestCase
     public function testScalars(): void
     {
         $this->assertSame2(
-            static function (): SelectQuery {
+            static function (): Selection {
                 $t = new Table('t');
 
                 return (new SelectQuery())->from($t)->where($t->getString('s')->ilike('%a%'))->select([
@@ -29,7 +30,7 @@ final class FunctionsSyntaxTest extends TestCase
                     'p' => $t->getString('s')->position('c'), 'sub' => $t->getString('s')->substring(2, 3), 'l' => $t->getString('s')->padLeft(5, '0'),
                 ]);
             },
-            static fn (): SelectQuery => Sql::select("SELECT round(n, 1) AS r, mod(id, 2) AS m, CAST(n AS integer) AS i, position('c' IN s) AS p,
+            static fn (): Selection => Sql::select("SELECT round(n, 1) AS r, mod(id, 2) AS m, CAST(n AS integer) AS i, position('c' IN s) AS p,
                 substring(s FROM 2 FOR 3) AS sub, lpad(s, 5, '0') AS l FROM t WHERE s ILIKE '%a%'"),
         );
     }
@@ -38,7 +39,7 @@ final class FunctionsSyntaxTest extends TestCase
     public function testDates(): void
     {
         $this->assertSame2(
-            static function (): SelectQuery {
+            static function (): Selection {
                 $t = new Table('t');
                 $d = $t->getDateTime('d');
 
@@ -47,7 +48,7 @@ final class FunctionsSyntaxTest extends TestCase
                     'dd' => $d->calendarDiff($t->getDateTime('e'), TimeUnit::Day), 'h' => $d->diff($t->getDateTime('e'), TimeUnit::Hour), 'dow' => $d->dayOfWeek(),
                 ]);
             },
-            static fn (): SelectQuery => Sql::select("SELECT d + INTERVAL '1' MONTH AS a, d - INTERVAL '2' DAY AS b, date_trunc('week', d) AS w,
+            static fn (): Selection => Sql::select("SELECT d + INTERVAL '1' MONTH AS a, d - INTERVAL '2' DAY AS b, date_trunc('week', d) AS w,
                 date_diff('day', date_trunc('day', e), date_trunc('day', d)) AS dd, date_diff('hour', e, d) AS h, extract(isodow from d) AS dow FROM t"),
         );
     }
@@ -56,7 +57,7 @@ final class FunctionsSyntaxTest extends TestCase
     public function testAggregates(): void
     {
         $this->assertSame2(
-            static function (): SelectQuery {
+            static function (): Selection {
                 $t = new Table('t');
                 $q = (new SelectQuery())->from($t);
 
@@ -69,7 +70,7 @@ final class FunctionsSyntaxTest extends TestCase
                     'sd' => $q->stdDev($t->getNumeric('n')),
                 ]);
             },
-            static fn (): SelectQuery => Sql::select("SELECT g, LISTAGG(s, '|') WITHIN GROUP (ORDER BY id DESC) AS a, LISTAGG(s, ';') WITHIN GROUP (ORDER BY id) AS b,
+            static fn (): Selection => Sql::select("SELECT g, LISTAGG(s, '|') WITHIN GROUP (ORDER BY id DESC) AS a, LISTAGG(s, ';') WITHIN GROUP (ORDER BY id) AS b,
                 count(*) FILTER (WHERE n > 0) AS c, EVERY(b) AS ok, STDDEV_SAMP(n) AS sd FROM t GROUP BY g"),
         );
     }
@@ -77,14 +78,14 @@ final class FunctionsSyntaxTest extends TestCase
     #[TestDox('GROUP BY ROLLUP (…) and … WITH ROLLUP are one thing; CUBE and GROUPING SETS are written by hand in MySQL')]
     public function testGrouping(): void
     {
-        $rollup = static function (): SelectQuery {
+        $rollup = static function (): Selection {
             $t = new Table('t');
             $q = (new SelectQuery())->from($t);
 
             return $q->groupByRollup($t->getString('g'))->select(['g' => $t->getString('g'), 't' => $q->grouping($t->getString('g')), 'n' => $q->count()]);
         };
-        $this->assertSame2($rollup, static fn (): SelectQuery => Sql::select('SELECT g, grouping(g) AS t, count(*) AS n FROM t GROUP BY ROLLUP (g)'));
-        $this->assertSame2($rollup, static fn (): SelectQuery => Sql::select('SELECT g, grouping(g) AS t, count(*) AS n FROM t GROUP BY g WITH ROLLUP'));
+        $this->assertSame2($rollup, static fn (): Selection => Sql::select('SELECT g, grouping(g) AS t, count(*) AS n FROM t GROUP BY ROLLUP (g)'));
+        $this->assertSame2($rollup, static fn (): Selection => Sql::select('SELECT g, grouping(g) AS t, count(*) AS n FROM t GROUP BY g WITH ROLLUP'));
 
         $sets = Sql::select('SELECT g, id, count(*) AS n FROM t GROUP BY GROUPING SETS ((g, id), g, ())');
         self::assertStringContainsString('GROUPING SETS (("t1"."g", "t1"."id"), ("t1"."g"), ())', (new PostgresCompiler())->compile($sets)->sql);
@@ -99,7 +100,7 @@ final class FunctionsSyntaxTest extends TestCase
     public function testEverySome(): void
     {
         $this->assertSame2(
-            static function (): SelectQuery {
+            static function (): Selection {
                 $t = new Table('t');
                 $u = new Table('u');
                 $ids = (new SelectQuery())->from($u)->where($u->getString('g')->equals('b'));
@@ -108,7 +109,7 @@ final class FunctionsSyntaxTest extends TestCase
                     ->where($ids->every($t->getNumeric('id')->less($u->getNumeric('id'))))
                     ->select(['id' => $t->getNumeric('id')]);
             },
-            static fn (): SelectQuery => Sql::select("SELECT t.id FROM t WHERE (FROM u WHERE u.g = 'b').every(t.id < u.id)"),
+            static fn (): Selection => Sql::select("SELECT t.id FROM t WHERE (FROM u WHERE u.g = 'b').every(t.id < u.id)"),
         );
     }
 
@@ -116,7 +117,7 @@ final class FunctionsSyntaxTest extends TestCase
     public function testRegex(): void
     {
         $this->assertSame2(
-            static function (): SelectQuery {
+            static function (): Selection {
                 $t = new Table('t');
                 $s = $t->getString('s');
 
@@ -124,7 +125,7 @@ final class FunctionsSyntaxTest extends TestCase
                     ->where($s->matches('^a', true)->and($s->matches('z')->not())->and($s->matches('b')))
                     ->select(['r' => $s->replaceMatches('a(\\d)', '<$1>', true), 'f' => $s->firstMatch('\\d+')]);
             },
-            static fn (): SelectQuery => Sql::select("SELECT TRANSLATE_REGEX('a(\\d)' FLAG 'i' IN s WITH '<$1>') AS r, SUBSTRING_REGEX('\\d+' IN s) AS f
+            static fn (): Selection => Sql::select("SELECT TRANSLATE_REGEX('a(\\d)' FLAG 'i' IN s WITH '<$1>') AS r, SUBSTRING_REGEX('\\d+' IN s) AS f
                 FROM t WHERE s LIKE_REGEX '^a' FLAG 'i' AND NOT s LIKE_REGEX 'z' AND s LIKE_REGEX 'b'"),
         );
     }
@@ -135,8 +136,8 @@ final class FunctionsSyntaxTest extends TestCase
         $postgres = Sql::readBack("SELECT t.a::text AS a FROM t WHERE t.a ~ 'x' AND t.b = ANY (ARRAY['1', '2']) ORDER BY t.a LIMIT 5");
         $mysql = Sql::readBack("select `t`.`a` AS `a` from `t` where ((`t`.`a` regexp 'x') and (`t`.`b` != 1)) order by `t`.`a` limit 5");
 
-        self::assertSame(5, $postgres->limit);
-        self::assertSame(5, $mysql->limit);
+        self::assertSame(5, $postgres->query->limit);
+        self::assertSame(5, $mysql->query->limit);
     }
 
     #[TestDox('Mistakes are named: an INTERVAL alone, a unit that is not text, a separator for SUM')]

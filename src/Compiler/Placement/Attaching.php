@@ -23,6 +23,22 @@ final class Attaching
     {
     }
 
+    /** @return array<int, true> the sources inside, by themselves and as a copy names them */
+    private static function inside(Source $source): array
+    {
+        $own = [];
+
+        foreach (Walk::subtreeSources($source) as $one) {
+            $own[spl_object_id($one)] = true;
+
+            foreach ($one instanceof SelectQuery ? [$one->getListed(), ...$one->getHandles()] : [] as $named) {
+                $own[spl_object_id($named)] = true;
+            }
+        }
+
+        return $own;
+    }
+
     /** @return list<Node> children of $q, each after the branches it reads from (П4) */
     public function order(Node $q): array
     {
@@ -31,9 +47,15 @@ final class Attaching
 
         foreach ($fromChildren as $child) {
             $deps[spl_object_id($child)] = [];
+            $own = self::inside($child->source);
 
             foreach ([...Walk::subtreeExpressions($child->source), ...$this->withins($child)] as $expression) {
                 foreach (Walk::sources($expression) as $source) {
+                    // what is of the branch itself is no other one: also when it is there twice, in two parts of a union
+                    if (isset($own[spl_object_id($source)])) {
+                        continue;
+                    }
+
                     $node = $this->unwinding->tree->find($child, $source);
 
                     if ($node === null || !$q->isAncestorOrSelfOf($node) || $node === $q) {

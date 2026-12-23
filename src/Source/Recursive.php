@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Source;
 use Closure;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use InvalidArgumentException;
@@ -38,15 +38,15 @@ final class Recursive implements Source
     /**
      * Both parts select the same columns; the step's are taken by name, in the anchor's order.
      *
-     * @param Closure(self): SelectQuery $step reads the rows found so far through the object it is given
+     * @param Closure(self): Selection $step reads the rows found so far through the object it is given
      * @param bool $distinct UNION instead of UNION ALL: a row found again is dropped (stops cycles)
      * @param string|null $name the name in WITH; w1, w2… otherwise
      */
-    public static function of(SelectQuery $anchor, Closure $step, bool $distinct = false, ?string $name = null): self
+    public static function of(Selection $anchor, Closure $step, bool $distinct = false, ?string $name = null): self
     {
-        $definition = new RecursiveDefinition($anchor, $distinct, $name);
+        $definition = new RecursiveDefinition($anchor->query, $distinct, $name);
         $self = new self($definition);
-        $definition->step = $step($self);
+        $definition->step = $step($self)->query;
         $columns = array_keys($anchor->getSelect());
         $stepColumns = array_keys($definition->step->getSelect());
         sort($columns);

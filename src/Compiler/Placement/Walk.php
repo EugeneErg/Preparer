@@ -134,7 +134,7 @@ final class Walk
     public static function windowsOf(Expression $expression, SelectQuery $context): bool
     {
         return match (true) {
-            $expression instanceof WindowFunction => $expression->window->context === $context
+            $expression instanceof WindowFunction => self::isOf($expression->window->context, $context)
                 || array_filter(self::windowParts($expression), static fn (Expression $e): bool => self::windowsOf($e, $context)) !== [],
             $expression instanceof FunctionCall => $expression->arguments->any(
                 static fn (Expression $a): bool => self::windowsOf($a, $context),
@@ -142,6 +142,12 @@ final class Walk
             $expression instanceof Aggregate => array_filter($expression->parts(), static fn (Expression $e): bool => self::windowsOf($e, $context)) !== [],
             default => false,
         };
+    }
+
+    /** What points at $context is of $query: at it, or at the rows a list or a copy of it is of. */
+    private static function isOf(SelectQuery $context, SelectQuery $query): bool
+    {
+        return $context === $query || $context === $query->rows();
     }
 
     /** @return list<SelectQuery> subqueries that live inside the expression (EXISTS) */
@@ -163,7 +169,7 @@ final class Walk
     public static function countsOf(Expression $expression, SelectQuery $context): bool
     {
         return match (true) {
-            $expression instanceof Aggregate => $expression->context === $context,
+            $expression instanceof Aggregate => self::isOf($expression->context, $context),
             $expression instanceof FunctionCall => $expression->arguments->any(
                 static fn (Expression $a): bool => self::countsOf($a, $context),
             ),

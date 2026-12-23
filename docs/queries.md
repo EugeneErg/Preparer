@@ -2,6 +2,33 @@
 
 Правило то же, что везде: одно API для PostgreSQL и MySQL 8.0; где диалект умеет иначе — повторяем тем, что у него есть, не меняя смысла; где нельзя — отказ с кодом (E15), а не тихая замена.
 
+## 0. Источник и список
+
+`SelectQuery` — это строки: откуда, какие, в каком порядке. Списка колонок у него нет, он такой же источник, как `Table`, `Union` и `Values`. Что из строк взять, говорят последним: `select()` возвращает готовый запрос, `Selection`, а сам `SelectQuery` не меняется.
+
+```php
+$big = (new SelectQuery())->from($orders)->where($orders->total->greater(100));
+
+$db->fetchAll($big->select(['id' => $orders->id]));
+$db->fetchAll($big->select(['n' => $big->count(), 'sum' => $big->sum($orders->total)]));
+
+$q->from($big);                                    // источник для другого запроса
+$q->from($big->select(['id' => $orders->id]));     // нельзя: список внутри не нужен, это видит PHPStan
+```
+
+Список внутри есть только там, где колонки ставят рядом или где это одно значение:
+
+| Где | |
+|---|---|
+| `new Union(false, $big->select(…), $old->select(…))`, `Recursive::of(…)` | части сходятся по колонкам; из одного `$big` можно взять и две части |
+| `$users->id->in($big->select(['id' => $orders->user_id]))` | одна колонка |
+| `$big->select([…])->value()`, `->array()` | запрос как одно значение, как массив |
+| `new InsertQuery($t, $big->select(…))`, `new View('v', $big->select(…))`, тело функции | это и есть весь запрос |
+
+`$q->select([…]);` отдельной строкой ничего не делает: PHPStan и PHP 8.5 об этом скажут. Порядок, предел и блокировку ставят до `select()`: они о строках.
+
+Строкой то же: `Sql::select('SELECT …')` — запрос, `Sql::query("FROM {$orders} o WHERE o.total > 100")` — источник.
+
 ## 1. Запрос, прочитанный дважды, и рекурсия
 
 WITH сам по себе не нужен: запросы — объекты, и вынести ли запрос в WITH, решает компилятор. Пользователь говорит только, что он имеет в виду.
@@ -92,7 +119,7 @@ MySQL умеет их с 8.0.31. Раньше форма DISTINCT пишется
 Окно принадлежит запросу, над строками которого считается, — как агрегат (`$q->count()`):
 
 ```php
-$ranked = (new SelectQuery())->from($orders)->select(['id' => $orders->id]);
+$ranked = (new SelectQuery())->from($orders);
 $w = $ranked->window()->partitionBy($orders->user_id)->orderBy($orders->total, desc: true);
 
 $top3 = (new SelectQuery())->from($ranked)
