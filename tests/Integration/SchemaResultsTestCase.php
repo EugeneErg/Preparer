@@ -66,7 +66,7 @@ abstract class SchemaResultsTestCase extends TestCase
             self::assertSame(1, $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['name' => $value])), $value);
         }
 
-        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
         $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['name' => 'backslash']));
     }
 
@@ -201,7 +201,7 @@ abstract class SchemaResultsTestCase extends TestCase
         self::assertSame(['low', 'mid', 'high'], array_column($db->fetchAll($q), 'level'));
         self::assertSame(['high'], array_column($db->fetchAll(Sql::select("SELECT level FROM {$users} WHERE level < 'l'")), 'level'));
 
-        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class); // not in the list
+        $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class); // not in the list
         $db->execute(Sql::insert("INSERT INTO s_users (email, level) VALUES ('d', 'none')"));
     }
 
@@ -230,7 +230,7 @@ abstract class SchemaResultsTestCase extends TestCase
         self::assertSame(['08:00:2b:ff:fe:01:02:03', '08:00:2b:01:02:03:04:05'], [$rows[0]['mac8'], $rows[1]['mac8']]);
         self::assertNull($rows[1]['mask']);
 
-        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
         $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'c', 'mac' => 'nonsense']));
     }
 

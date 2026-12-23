@@ -24,14 +24,14 @@ use EugeneErg\Preparer\Expression\Function\In;
 use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
+use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\BooleanType;
-use PDO;
-use PDOStatement;
+use Generator;
 use WeakMap;
 
 /**
@@ -48,11 +48,8 @@ final class MySqlReturning
     /** A column of the key in what is read beside the user's own columns. */
     public const KEY = '__k';
 
-    /**
-     * @param Closure(CompiledQuery): PDOStatement $run
-     * @param Closure(): int $lastId the number of the first row just inserted
-     */
-    public function __construct(private readonly Database $database, private readonly Closure $run, private readonly Closure $lastId)
+    /** @param array<string, int|float|string|bool|\DateInterval|null> $bind */
+    public function __construct(private readonly Database $database, private readonly array $bind)
     {
         $this->made = new WeakMap();
     }
@@ -60,7 +57,7 @@ final class MySqlReturning
     /** @var WeakMap<InsertQuery|ModifyingQuery, Plain\Select> changes of WITH that are made: what reads their rows */
     private readonly WeakMap $made;
 
-    /** @var list<Closure(): mixed> deletes put off until the statement has read the rows */
+    /** @var list<Closure(): Generator<int, CompiledQuery, Answer, mixed>> deletes put off until the statement has read the rows */
     private array $after = [];
 
     /**
@@ -70,9 +67,11 @@ final class MySqlReturning
      * In PostgreSQL all of them see the tables as they were before the statement. Where here one would see what another
      * has done, it is refused.
      *
-     * @param Closure(InsertQuery|ModifyingQuery): Table $known the table changed with its columns and keys
+     * @param Closure(InsertQuery|ModifyingQuery): Generator<int, CompiledQuery, Answer, Table> $known the table changed with its columns and keys
+     *
+     * @return Generator<int, CompiledQuery, Answer, void>
      */
-    public function begin(Statement $statement, Closure $known): void
+    public function begin(Statement $statement, Closure $known): Generator
     {
         $plain = (new Unwind())->statement($statement);
         $changes = array_values(array_filter($plain->with, static fn (Plain\With $w): bool => $w->change !== null));
@@ -80,14 +79,16 @@ final class MySqlReturning
 
         foreach ($changes as $entry) {
             $change = $entry->written ?? throw new \LogicException('A change not known.');
-            $this->made[$change] = $change instanceof InsertQuery ? $this->insertedRows($change, $known($change)) : $this->modifiedRows($change, $known($change));
+            $table = yield from $known($change);
+            $this->made[$change] = yield from ($change instanceof InsertQuery ? $this->insertedRows($change, $table) : $this->modifiedRows($change, $table));
         }
     }
 
-    public function finish(): void
+    /** @return Generator<int, CompiledQuery, Answer, void> */
+    public function finish(): Generator
     {
         foreach ($this->after as $change) {
-            $change();
+            yield from $change();
         }
 
         $this->after = [];
@@ -158,17 +159,17 @@ final class MySqlReturning
     /**
      * @param Table $known the table changed with its columns and keys
      *
-     * @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}> what was read last: its rows, their types
+     * @return Generator<int, CompiledQuery, Answer, list<array{Answer, list<array<string, mixed>>, CompiledQuery}>> what was read last: its rows, their types
      */
-    public function rows(InsertQuery|ModifyingQuery $statement, Table $known): array
+    public function rows(InsertQuery|ModifyingQuery $statement, Table $known): Generator
     {
         if ($statement instanceof ModifyingQuery) {
-            return $this->modified($statement, $known);
+            return yield from $this->modified($statement, $known);
         }
 
-        [$fields, $rows, $before, $exact] = $this->inserted($statement, $known);
+        [$fields, $rows, $before, $exact] = yield from $this->inserted($statement, $known);
 
-        return $this->found($statement, $fields, $rows, $before, $exact ? $known : null);
+        return yield from $this->found($statement, $fields, $rows, $before, $exact ? $known : null);
     }
 
     /**
@@ -203,35 +204,47 @@ final class MySqlReturning
 
     // ---------------------------------------------------------------- UPDATE, DELETE
 
-    /** @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}> */
-    private function modified(ModifyingQuery $query, Table $known): array
+    /** @return Generator<int, CompiledQuery, Answer, list<array{Answer, list<array<string, mixed>>, CompiledQuery}>> */
+    private function modified(ModifyingQuery $query, Table $known): Generator
     {
-        [$modify, $columns, $values, $with, $portions, $found] = $this->locked($query, $known, true);
+        [$modify, $columns, $values, $with, $portions, $found] = yield from $this->locked($query, $known, true);
 
         foreach ($values === [] ? [] : $portions as $portion) {
-            ($this->run)($with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], [])));
+            yield $with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], []))->bind($this->bind);
         }
 
-        return $values === [] || $modify->set === null
-            ? [$found]
-            : array_map(fn (array $portion): array => $this->read($with(self::rowsOf($modify, $columns, $portion))), array_chunk($values, self::PORTION));
+        if ($values === [] || $modify->set === null) {
+            return [$found];
+        }
+
+        $rows = [];
+
+        foreach (array_chunk($values, self::PORTION) as $portion) {
+            $rows[] = yield from $this->read($with(self::rowsOf($modify, $columns, $portion)));
+        }
+
+        return $rows;
     }
 
-    /** The same of WITH: what reads the rows. An UPDATE is made now, a DELETE when they are read. */
-    private function modifiedRows(ModifyingQuery $query, Table $known): Plain\Select
+    /**
+     * The same of WITH: what reads the rows. An UPDATE is made now, a DELETE when they are read.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Plain\Select>
+     */
+    private function modifiedRows(ModifyingQuery $query, Table $known): Generator
     {
-        [$modify, $columns, $values, $with, $portions] = $this->locked($query, $known, false);
+        [$modify, $columns, $values, $with, $portions] = yield from $this->locked($query, $known, false);
         self::checkCount(count($values) * count($columns));
-        $change = function () use ($modify, $columns, $values, $with, $portions): void {
+        $change = function () use ($modify, $columns, $values, $with, $portions): Generator {
             foreach ($values === [] ? [] : $portions as $portion) {
-                ($this->run)($with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], [])));
+                yield $with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], []))->bind($this->bind);
             }
         };
 
         if ($modify->set === null) {
             $this->after[] = $change;
         } else {
-            $change();
+            yield from $change();
         }
 
         return self::rowsOf($modify, $columns, $values);
@@ -264,9 +277,9 @@ final class MySqlReturning
      *
      * @param bool $returned with what a DELETE returns, not the key alone
      *
-     * @return array{Plain\Modify, list<Plain\Column>, list<list<Literal>>, Closure(Plain\Select|Plain\Modify): CompiledQuery, list<non-empty-list<list<Literal>>>, array{PDOStatement, list<array<string, mixed>>, CompiledQuery}}
+     * @return Generator<int, CompiledQuery, Answer, array{Plain\Modify, list<Plain\Column>, list<list<Literal>>, Closure(Plain\Select|Plain\Modify): CompiledQuery, list<non-empty-list<list<Literal>>>, array{Answer, list<array<string, mixed>>, CompiledQuery}}>
      */
-    private function locked(ModifyingQuery $query, Table $known, bool $returned): array
+    private function locked(ModifyingQuery $query, Table $known, bool $returned): Generator
     {
         $statement = (new Unwind($this->made))->statement($query);
         $modify = $statement->body;
@@ -297,7 +310,7 @@ final class MySqlReturning
         $select->lock = [LockMode::Update, LockWait::Wait, [$modify->place]];
         $with = fn (Plain\Select|Plain\Modify $body): CompiledQuery => $this->database->write(new Plain\Statement($body, $statement->with, $statement->recursive, $statement->aliases, $statement->columns));
 
-        $found = $this->read($with($select));
+        $found = yield from $this->read($with($select));
         $values = array_map(static fn (array $row): array => array_map(static fn (string $name): Literal => self::literal($row[$name] ?? null), array_keys($keys)), $found[1]);
 
         // each portion would see what the ones before it have changed
@@ -330,14 +343,18 @@ final class MySqlReturning
 
     // ---------------------------------------------------------------- INSERT
 
-    /** The same of WITH: what reads the rows inserted. */
-    private function insertedRows(InsertQuery $query, Table $known): Plain\Select
+    /**
+     * The same of WITH: what reads the rows inserted.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Plain\Select>
+     */
+    private function insertedRows(InsertQuery $query, Table $known): Generator
     {
-        [$fields, $rows, $before, $exact] = $this->inserted($query, $known);
+        [$fields, $rows, $before, $exact] = yield from $this->inserted($query, $known);
         self::checkCount((count($rows) + count($before)) * count($fields));
 
         if ($exact) {
-            $this->found($query, $fields, $rows, $before, $known); // every one of them
+            yield from $this->found($query, $fields, $rows, $before, $known); // every one of them
         }
 
         $plain = (new Unwind($this->made))->statement($this->reading($query, $fields, $rows, $before));
@@ -364,15 +381,17 @@ final class MySqlReturning
      * @param list<list<Literal>> $before
      * @param Table|null $all of this table every row is to be found
      *
-     * @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}>
+     * @return Generator<int, CompiledQuery, Answer, list<array{Answer, list<array<string, mixed>>, CompiledQuery}>>
      */
-    private function found(InsertQuery $query, array $fields, array $rows, array $before, ?Table $all): array
+    private function found(InsertQuery $query, array $fields, array $rows, array $before, ?Table $all): Generator
     {
         $order = \EugeneErg\Preparer\Type\AbstractType::of($fields[0]);
-        $found = array_map(
-            fn (array $portion): array => $this->read($this->compile(count($fields) === 1 ? $this->reading($query, $fields, $portion, $before)->orderBy($order) : $this->reading($query, $fields, $portion, $before))),
-            array_chunk($rows, self::PORTION),
-        );
+        $found = [];
+
+        foreach (array_chunk($rows, self::PORTION) as $portion) {
+            $reading = $this->reading($query, $fields, $portion, $before);
+            $found[] = yield from $this->read($this->compile(count($fields) === 1 ? $reading->orderBy($order) : $reading));
+        }
 
         return $all === null ? $found : self::all($found, count($rows), $all);
     }
@@ -380,9 +399,9 @@ final class MySqlReturning
     /**
      * Inserts, and says how to find the rows: a key, its values, those that were there before, whether each is to be found.
      *
-     * @return array{list<Field>, list<list<Expression>>, list<list<Literal>>, bool}
+     * @return Generator<int, CompiledQuery, Answer, array{list<Field>, list<list<Expression>>, list<list<Literal>>, bool}>
      */
-    private function inserted(InsertQuery $query, Table $known): array
+    private function inserted(InsertQuery $query, Table $known): Generator
     {
         $statement = (new Unwind($this->made))->statement($query);
         $insert = $statement->body;
@@ -421,11 +440,11 @@ final class MySqlReturning
         $change = $this->compile($query->withoutReturning());
 
         if ($key === null) {
-            return $this->numbered($query, $insert, $known, $change);
+            return yield from $this->numbered($query, $insert, $known, $change);
         }
 
         if ($insert->rows instanceof Plain\Select) {
-            $rows = $this->selected($insert->rows, $statement, $key);
+            $rows = yield from $this->selected($insert->rows, $statement, $key);
         } else {
             $places = array_map(static fn (string $n): int => (int) array_search($n, $insert->columns, true), $key);
             $rows = array_map(static fn (array $row): array => array_map(static fn (int $i): Expression => self::given($row[$i])->of, $places), $insert->rows);
@@ -443,13 +462,15 @@ final class MySqlReturning
                     $select[self::KEY . $i] = \EugeneErg\Preparer\Type\AbstractType::of($field);
                 }
 
-                foreach ($this->read($this->compile((new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->select($select)->lock()))[1] as $row) {
+                [, $there] = yield from $this->read($this->compile((new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->select($select)->lock()));
+
+                foreach ($there as $row) {
                     $before[] = array_map(static fn (mixed $v): Literal => self::literal($v), array_values($row));
                 }
             }
         }
 
-        ($this->run)($change);
+        yield $change->bind($this->bind);
 
         return [$fields, $rows, $before, $conflict === null || $conflict->set !== null];
     }
@@ -458,9 +479,9 @@ final class MySqlReturning
      * Numbered by AUTO_INCREMENT: a statement whose rows are counted beforehand takes its numbers one after another, and
      * the first of them is known.
      *
-     * @return array{list<Field>, list<list<Expression>>, list<list<Literal>>, bool}
+     * @return Generator<int, CompiledQuery, Answer, array{list<Field>, list<list<Expression>>, list<list<Literal>>, bool}>
      */
-    private function numbered(InsertQuery $query, Plain\Insert $insert, Table $known, CompiledQuery $change): array
+    private function numbered(InsertQuery $query, Plain\Insert $insert, Table $known, CompiledQuery $change): Generator
     {
         $numbered = array_keys(array_filter($known->getColumns(), static fn (\EugeneErg\Preparer\Schema\Column $c): bool => $c->identity))[0] ?? null;
         $place = $numbered === null ? false : array_search((string) $numbered, $insert->columns, true);
@@ -474,9 +495,9 @@ final class MySqlReturning
             });
         }
 
-        ($this->run)($change);
-        $first = ($this->lastId)();
-        $step = ($this->run)(new CompiledQuery('SELECT @@auto_increment_increment'))->fetchColumn();
+        $answer = yield $change->bind($this->bind);
+        $first = $answer->lastId();
+        $step = (yield new CompiledQuery('SELECT @@auto_increment_increment AS step'))->rows()[0]['step'] ?? null;
         $step = is_numeric($step) ? (int) $step : 1;
         $rows = array_map(static fn (int $i): array => [new Literal($first + $i * $step)], array_keys($insert->rows));
 
@@ -486,9 +507,9 @@ final class MySqlReturning
     /**
      * Every row inserted is found: a value may be kept otherwise than it is given, 1.234 as 1.23.
      *
-     * @param list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}> $found
+     * @param list<array{Answer, list<array<string, mixed>>, CompiledQuery}> $found
      *
-     * @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}>
+     * @return list<array{Answer, list<array<string, mixed>>, CompiledQuery}>
      */
     private static function all(array $found, int $count, Table $known): array
     {
@@ -504,9 +525,9 @@ final class MySqlReturning
      *
      * @param list<string> $key
      *
-     * @return list<list<Expression>>
+     * @return Generator<int, CompiledQuery, Answer, list<list<Expression>>>
      */
-    private function selected(Plain\Select $rows, Plain\Statement $statement, array $key): array
+    private function selected(Plain\Select $rows, Plain\Statement $statement, array $key): Generator
     {
         // the rows of a change of WITH are held, too
         $made = array_map(static fn (Plain\Select $s): int => spl_object_id($s), iterator_to_array($this->made, false));
@@ -518,10 +539,9 @@ final class MySqlReturning
         $select = clone $rows;
         $select->lock ??= $rows->from === [] ? null : [LockMode::Share, LockWait::Wait, []];
 
-        return array_map(
-            static fn (array $row): array => array_map(static fn (string $n): Literal => self::literal($row[$n] ?? null), $key),
-            $this->read($this->database->write(new Plain\Statement($select, $statement->with, $statement->recursive, $statement->aliases, [])))[1],
-        );
+        [, $found] = yield from $this->read($this->database->write(new Plain\Statement($select, $statement->with, $statement->recursive, $statement->aliases, [])));
+
+        return array_map(static fn (array $row): array => array_map(static fn (string $n): Literal => self::literal($row[$n] ?? null), $key), $found);
     }
 
     /** @param list<string> $names every row says these as values known now */
@@ -555,14 +575,12 @@ final class MySqlReturning
 
     // ---------------------------------------------------------------- both
 
-    /** @return array{PDOStatement, list<array<string, mixed>>, CompiledQuery} */
-    private function read(CompiledQuery $query): array
+    /** @return Generator<int, CompiledQuery, Answer, array{Answer, list<array<string, mixed>>, CompiledQuery}> */
+    private function read(CompiledQuery $query): Generator
     {
-        $result = ($this->run)($query);
-        /** @var list<array<string, mixed>> $rows */
-        $rows = $result->fetchAll(PDO::FETCH_ASSOC);
+        $answer = yield $query->bind($this->bind);
 
-        return [$result, $rows, $query];
+        return [$answer, $answer->rows(), $query];
     }
 
     /**

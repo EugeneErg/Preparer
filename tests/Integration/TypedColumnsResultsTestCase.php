@@ -6,7 +6,7 @@ namespace Tests\Integration;
 
 use EugeneErg\Preparer\Box;
 use EugeneErg\Preparer\Database\Connection;
-use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;

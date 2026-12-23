@@ -39,7 +39,7 @@ final readonly class Literal implements Expression
 
         // an interval is a number in queries: months, or microseconds
         if ($value instanceof \DateInterval) {
-            [$type, $value] = \EugeneErg\Preparer\Database\Intervals::of($value);
+            [$type, $value] = \EugeneErg\Preparer\Value\Intervals::of($value);
         }
 
         $this->type = $type ?? ($value === null ? SqlType::String : SqlType::ofValue($value));

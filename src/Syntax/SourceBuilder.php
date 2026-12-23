@@ -9,7 +9,7 @@ use EugeneErg\Preparer\Type\MonthsType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Source\Series;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Database\Intervals;
+use EugeneErg\Preparer\Value\Intervals;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Compiler\Placement\Walk;

@@ -6,7 +6,7 @@ namespace Tests\Integration;
 
 use DateTimeImmutable;
 use EugeneErg\Preparer\Database\Connection;
-use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -51,7 +51,7 @@ abstract class RoutinesResultsTestCase extends TestCase
 
     protected function tearDown(): void
     {
-        foreach ($this->pdo === null ? [] : ['discount', 'spent', 'late', 'factorial_of', 'dice'] as $name) {
+        foreach ($this->pdo === null ? [] : ['discount', 'spent', 'late', 'factorial_of', 'dice', 'kept'] as $name) {
             $this->db()->execute(new DropFunction($name, ifExists: true));
         }
     }
@@ -261,6 +261,28 @@ abstract class RoutinesResultsTestCase extends TestCase
         self::assertSame(TypeKind::Integer, $read->returns->type->kind);
         self::assertContains($db->fetchAll((new SelectQuery())->select(['x' => $read(6, 'a')]))[0]['x'], range(0, 5));
         self::assertNull($db->schema()->function('nothing'));
+    }
+
+    #[TestDox('A function replaced by one with a mistake stays as it was')]
+    public function testReplacedByMistake(): void
+    {
+        $db = $this->db();
+        $of = static fn (mixed $body): DbFunction => new DbFunction('kept', ['n' => Column::integer()], Column::integer(), $body);
+        $db->execute(new CreateFunction($of(static fn ($a) => $a->n->plus(1)), orReplace: true));
+
+        try {
+            $db->execute(new CreateFunction($of(['postgres' => 'RETURN (((', 'mysql' => 'DETERMINISTIC RETURN (((']), orReplace: true));
+            self::fail('It has a mistake.');
+        } catch (QueryException) {
+        }
+
+        $kept = $of(null);
+        $value = static fn (): mixed => $db->fetchValue(Sql::select("SELECT {$kept}(1) AS x"));
+        self::assertSame(2, $value());
+        $db->execute(new CreateFunction($of(static fn ($a) => $a->n->plus(10)), orReplace: true));
+        self::assertSame(11, $value());
+        self::assertSame([], array_values(array_filter($db->schema()->functions(), static fn (string $n): bool => str_contains($n, 'preparer'))));
+        $db->execute(new DropFunction($kept));
     }
 
     #[TestDox('Refused in PHP: a number of values, a type that does not fit, a name nobody described, a parameter that is a column too')]

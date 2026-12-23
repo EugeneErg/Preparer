@@ -32,7 +32,7 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Database\Intervals;
+use EugeneErg\Preparer\Value\Intervals;
 use EugeneErg\Preparer\Enum\Exclude;
 use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Window;

@@ -7,6 +7,8 @@ namespace EugeneErg\Preparer\Compiler;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlReading;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSpelling;
 use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
+use EugeneErg\Preparer\Compiler\Planning\MySqlPlanner;
+use EugeneErg\Preparer\Plan\Plan;
 use EugeneErg\Preparer\Query\Statement;
 
 /**
@@ -15,6 +17,8 @@ use EugeneErg\Preparer\Query\Statement;
  */
 final class MySqlCompiler implements Compiler
 {
+    private ?MySqlPlanner $planner = null;
+
     /**
      * @param array{int, int} $searchWords the shortest and the longest word the server's full-text indexes keep
      *        (innodb_ft_min_token_size, innodb_ft_max_token_size; docs/search.md)
@@ -39,25 +43,17 @@ final class MySqlCompiler implements Compiler
         return Compilation::compile($statement, new MySqlDatabase($this->version, $this->searchWords, $this->inTransaction));
     }
 
-    /**
-     * @internal RETURNING as a few statements of an open transaction
-     *
-     * @param \Closure(CompiledQuery): \PDOStatement $run
-     * @param \Closure(): int $lastId
-     */
-    public function returning(\Closure $run, \Closure $lastId): MySqlReturning
+    /** Tables that are not described are read from the database once, and remembered: one compiler is of one database. */
+    public function plan(Statement|CompiledQuery $statement): Plan
     {
-        return new MySqlReturning(new MySqlDatabase($this->version, $this->searchWords, true), $run, $lastId);
+        $this->planner ??= new MySqlPlanner($this, new MySqlDatabase($this->version, $this->searchWords, true));
+
+        return $this->planner->plan($statement);
     }
 
-    /**
-     * @internal MERGE as a few statements of an open transaction
-     *
-     * @param \Closure(CompiledQuery): \PDOStatement $run
-     */
-    public function merging(\Closure $run): MySqlMerge
+    public function __clone()
     {
-        return new MySqlMerge(new MySqlDatabase($this->version, $this->searchWords, true), $run);
+        $this->planner = null;
     }
 
     public function schema(): SchemaReading

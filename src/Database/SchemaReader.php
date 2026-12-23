@@ -4,112 +4,49 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Database;
 
+use Closure;
+use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
+use EugeneErg\Preparer\Compiler\Planning\SchemaSteps;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\RawDdl;
-use EugeneErg\Preparer\Expression\Expression;
-use EugeneErg\Preparer\Expression\RawSql;
-use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Schema\Column;
-use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Plan\Answer;
+use EugeneErg\Preparer\Plan\Plan;
 use EugeneErg\Preparer\Schema\DbFunction;
-use EugeneErg\Preparer\Schema\Constraint;
-use EugeneErg\Preparer\Schema\ReferenceAction;
-use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
-use EugeneErg\Preparer\Enum\CheckOption;
-use EugeneErg\Preparer\Sql;
-use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\AbstractType;
-use EugeneErg\Preparer\Type\BooleanType;
-use LogicException;
-use PDO;
 
 /**
  * The schema as the database has it, as Table objects: $db->schema()->table('users').
- * What to ask and how to understand the answer is the dialect's; putting it together is here, the same
- * for every database. A table created from a Table reads back as one that creates the same table.
+ * A table created from a Table reads back as one that creates the same table.
  */
-final class SchemaReader
+final readonly class SchemaReader
 {
-    public function __construct(private readonly PDO $pdo, private readonly SchemaReading $reading)
+    private SchemaSteps $steps;
+
+    /** @param Closure(CompiledQuery): Answer $send who asks the database, as for a plan (docs/plan.md) */
+    public function __construct(private Closure $send, SchemaReading $reading)
     {
+        $this->steps = new SchemaSteps($reading);
     }
 
     /** @return list<string> the schemas (MySQL: databases) besides the system ones */
     public function schemas(): array
     {
-        return $this->names($this->reading->schemasSql(), []);
+        return Plan::through($this->steps->schemas(), $this->send);
     }
 
     /** @return list<string> the base tables of the schema, the current one by default */
     public function tables(?string $schema = null): array
     {
-        return $this->names($this->reading->tablesSql(), [$schema]);
+        return Plan::through($this->steps->tables($schema), $this->send);
     }
 
     /** The table as it is, or null when there is none. */
     public function table(string $name, ?string $schema = null): ?Table
     {
-        $columns = $this->rows($this->reading->columnsSql(), [$schema, $name]);
-
-        if ($columns === []) {
-            return null;
-        }
-
-        $shell = new Table($name, $schema); // what checks and defaults are read over
-        $constraints = $this->rows($this->reading->constraintsSql(), [$schema, $name]);
-        $types = [];
-
-        foreach ($columns as $column) {
-            $types[(string) $column['name']] = $this->reading->readType($column);
-        }
-
-        // a range CHECK of ours is part of its column's type
-        foreach ($constraints as $i => $constraint) {
-            foreach ($types as $column => $type) {
-                if ($constraint['kind'] === 'c' && $constraint['name'] === $name . '_' . $column . '_type') {
-                    $folded = $this->reading->readRange($type, (string) $constraint['check']);
-
-                    if ($folded !== null) {
-                        $types[$column] = $folded;
-                        unset($constraints[$i]);
-                    }
-                }
-            }
-        }
-
-        $definitions = [];
-
-        foreach ($columns as $column) {
-            $definitions[(string) $column['name']] = $this->column($column, $types[(string) $column['name']], $shell);
-        }
-
-        $tableConstraints = [];
-
-        foreach ($constraints as $constraint) {
-            if ($constraint['kind'] !== 'c') {
-                $this->constraint($constraint, $name, $definitions, $tableConstraints);
-            }
-        }
-
-        $table = new Table($name, $schema, $definitions);
-
-        foreach ($tableConstraints as $constraint) {
-            $table->addConstraint($constraint);
-        }
-
-        // checks last: they are read over the table itself
-        foreach ($constraints as $constraint) {
-            if ($constraint['kind'] === 'c') {
-                $condition = $this->reading->readCondition((string) $constraint['check'], $table);
-                $conventional = Constraint::check($condition);
-                $table->addConstraint($constraint['name'] === $conventional->nameIn($name) ? $conventional : Constraint::check($condition, (string) $constraint['name']));
-            }
-        }
-
-        return $table;
+        return Plan::through($this->steps->table($name, $schema), $this->send);
     }
 
     /**
@@ -120,10 +57,7 @@ final class SchemaReader
      */
     public function brokenIndexes(string $table, ?string $schema = null): array
     {
-        return array_values(array_map(
-            static fn (array $row): string => (string) $row['name'],
-            array_filter($this->rows($this->reading->indexesSql(), [$schema, $table]), static fn (array $row): bool => !$row['valid']),
-        ));
+        return Plan::through($this->steps->brokenIndexes($table, $schema), $this->send);
     }
 
     /**
@@ -135,72 +69,13 @@ final class SchemaReader
      */
     public function indexes(string $table, ?string $schema = null): array
     {
-        $source = $this->table($table, $schema) ?? throw new LogicException(sprintf('There is no table "%s".', $table));
-        $quoted = $this->reading->name($table, $schema);
-        $indexes = [];
-
-        foreach ($this->rows($this->reading->indexesSql(), [$schema, $table]) as $row) {
-            if (!$row['valid']) {
-                continue;
-            }
-
-            $fulltext = $this->reading->fulltextColumn($row);
-
-            // GiST / SPATIAL of a figure column (docs/geometry.md)
-            $spatial = $this->reading->spatialColumn($row, array_keys(array_filter($source->getColumns(), static fn (Column $c): bool => $c->type->sqlType()->isPlaneFigure())));
-
-            if ($spatial !== null && ($source->getColumns()[$spatial] ?? null)?->type->sqlType()->isFigure() === true) {
-                $indexes[] = new CreateIndex((string) $row['name'], $source, [$source->__get($spatial)], spatial: true);
-                continue;
-            }
-
-            // GIN of a column: ours only of a tsvector one, in the language it is made in
-            if ($fulltext !== null && $fulltext[1] === '') {
-                $type = ($source->getColumns()[$fulltext[0][0]] ?? null)?->type;
-                $fulltext = $type?->kind === \EugeneErg\Preparer\Schema\TypeKind::TextVector ? [$fulltext[0], $type->language ?? 'simple'] : null;
-            }
-
-            if ($fulltext !== null && array_diff($fulltext[0], array_keys($source->getColumns())) === []) {
-                $indexes[] = new CreateIndex(
-                    (string) $row['name'],
-                    $source,
-                    array_map(static fn (string $c): AbstractType => $source->__get($c), $fulltext[0]),
-                    fulltext: $fulltext[1] === 'simple' ?: $fulltext[1],
-                );
-                continue;
-            }
-
-            $raw = $this->reading->rawIndex($row, $quoted);
-
-            if ($raw !== null) {
-                $indexes[] = new RawDdl($raw, $this->reading->family());
-                continue;
-            }
-
-            $parts = [];
-
-            foreach (self::objects($row['parts']) as $part) {
-                $value = is_string($part['column'] ?? null)
-                    ? $source->__get($part['column'])->expression
-                    : $this->reading->readCondition((string) $part['expr'], $source);
-                $parts[] = (bool) ($part['desc'] ?? false) ? new Order($value, true) : AbstractType::of($value);
-            }
-
-            if ($parts === []) {
-                continue;
-            }
-
-            $where = is_string($row['where']) ? new BooleanType($this->reading->readCondition($row['where'], $source)) : null;
-            $indexes[] = new CreateIndex((string) $row['name'], $source, $parts, (bool) $row['unique'], where: $where);
-        }
-
-        return $indexes;
+        return Plan::through($this->steps->indexes($table, $schema), $this->send);
     }
 
     /** @return list<string> the functions of the schema that return one value, the current one by default */
     public function functions(?string $schema = null): array
     {
-        return $this->names($this->reading->functionsSql(), [$schema]);
+        return Plan::through($this->steps->functions($schema), $this->send);
     }
 
     /**
@@ -210,26 +85,13 @@ final class SchemaReader
      */
     public function function(string $name, ?string $schema = null): ?DbFunction
     {
-        $rows = $this->rows($this->reading->functionSql(), [$schema, $name]);
-
-        if ($rows === []) {
-            return null;
-        }
-
-        if (count(array_unique(array_column($rows, 'of'))) > 1) {
-            throw new LogicException(sprintf('There are several functions "%s", of different parameters: describe the one you call, new DbFunction(…).', $name));
-        }
-
-        $types = array_map(fn (array $row): Column => Column::of($this->reading->readType($row))->nullable(), $rows);
-        $names = array_map(static fn (array $row): string => (string) $row['name'], array_slice($rows, 1));
-
-        return new DbFunction($name, array_combine($names, array_slice($types, 1)), $types[0], schema: $schema, volatile: (bool) $rows[0]['volatile']);
+        return Plan::through($this->steps->function($name, $schema), $this->send);
     }
 
     /** @return list<string> the views of the schema, the current one by default (materialized ones too) */
     public function views(?string $schema = null): array
     {
-        return $this->names($this->reading->viewsSql(), [$schema]);
+        return Plan::through($this->steps->views($schema), $this->send);
     }
 
     /**
@@ -238,154 +100,6 @@ final class SchemaReader
      */
     public function view(string $name, ?string $schema = null): ?View
     {
-        $row = $this->rows($this->reading->viewSql(), [$schema, $name])[0] ?? null;
-
-        if ($row === null) {
-            return null;
-        }
-
-        $columns = [];
-
-        foreach ($this->rows($this->reading->columnsSql(), [$schema, $name]) as $column) {
-            $columns[(string) $column['name']] = $this->reading->readType($column);
-        }
-
-        $text = rtrim(trim($this->reading->viewText($row)), ';');
-
-        try {
-            $query = Sql::readBack($text);
-        } catch (SyntaxException|\InvalidArgumentException) {
-            $query = new RawSql($text, $this->reading->family());
-        }
-
-        return new View($name, $query, $schema, (bool) $row['materialized'], $columns, CheckOption::tryFrom(strtoupper((string) ($row['check_option'] ?? ''))));
-    }
-
-    /** @return list<array<string, mixed>> */
-    private static function objects(mixed $json): array
-    {
-        $list = is_string($json) ? json_decode($json, true) : $json;
-
-        return is_array($list) ? array_values(array_filter($list, 'is_array')) : [];
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @return Column<AbstractType>
-     */
-    private function column(array $row, ColumnType $type, Table $shell): Column
-    {
-        $column = Column::of($type);
-
-        if ((bool) $row['nullable']) {
-            $column = $column->nullable();
-        }
-
-        if ((bool) $row['identity']) {
-            return $column->identity();
-        }
-
-        $generated = $type->kind === TypeKind::TextVector ? null : $this->reading->readGenerated($row, $type); // a tsvector keeps its own
-
-        if ($generated !== null) {
-            [$sql, $stored] = $generated;
-
-            return $column->generated(fn (Table $table): AbstractType => AbstractType::of($this->reading->readCondition($sql, $table)), $stored);
-        }
-
-        $default = $this->reading->readDefault($row, $type, $shell);
-
-        return $default === null ? $column : $column->default(self::value($default));
-    }
-
-    /**
-     * On its column where SQL allows it so and the name is the one it would get there; on the table otherwise.
-     *
-     * @param array<string, mixed> $row
-     * @param array<string, Column<AbstractType>> $columns
-     * @param list<Constraint> $table
-     */
-    private function constraint(array $row, string $tableName, array &$columns, array &$table): void
-    {
-        $names = self::list($row['columns']);
-        $name = is_string($row['name']) ? $row['name'] : null;
-        $single = count($names) === 1 ? $names[0] : null;
-
-        switch ($row['kind']) {
-            case 'p':
-                if ($name === null || $name === Constraint::primaryKey($names)->nameIn($tableName)) {
-                    foreach ($names as $column) {
-                        $columns[$column] = $columns[$column]->primaryKey();
-                    }
-                } else {
-                    $table[] = Constraint::primaryKey($names, $name);
-                }
-
-                return;
-            case 'u':
-                if ($single !== null && $name === Constraint::unique($names)->nameIn($tableName)) {
-                    $columns[$single] = $columns[$single]->unique();
-                } else {
-                    $table[] = Constraint::unique($names, $name === Constraint::unique($names)->nameIn($tableName) ? null : $name);
-                }
-
-                return;
-            default: // 'f'
-                $referenced = new Table((string) $row['ref_table'], is_string($row['ref_schema']) ? $row['ref_schema'] : null);
-                $references = array_map(static fn (string $c): AbstractType => $referenced->__get($c), self::list($row['ref_columns']));
-
-                if ($references === []) {
-                    throw new LogicException(sprintf('Foreign key "%s" of "%s" references no columns.', (string) $name, $tableName));
-                }
-                $onDelete = ReferenceAction::from((string) $row['on_delete']);
-                $onUpdate = ReferenceAction::from((string) $row['on_update']);
-                $conventional = Constraint::foreignKey($names, $references, $onDelete, $onUpdate);
-
-                if ($single !== null && $name === $conventional->nameIn($tableName)) {
-                    $columns[$single] = $columns[$single]->references($references[0], $onDelete, $onUpdate);
-                } else {
-                    $table[] = Constraint::foreignKey($names, $references, $onDelete, $onUpdate, $name === $conventional->nameIn($tableName) ? null : $name);
-                }
-
-                return;
-        }
-    }
-
-    private static function value(Expression $expression): AbstractType
-    {
-        return AbstractType::of($expression);
-    }
-
-    /** @return list<string> */
-    private static function list(mixed $json): array
-    {
-        $list = is_string($json) ? json_decode($json, true) : $json;
-
-        return is_array($list) ? array_values(array_map('strval', $list)) : [];
-    }
-
-    /**
-     * @param list<string|null> $params
-     * @return list<string>
-     */
-    private function names(string $sql, array $params): array
-    {
-        return array_map(static fn (array $row): string => (string) $row['name'], $this->rows($sql, $params));
-    }
-
-    /**
-     * @param list<string|null> $params
-     * @return list<array<string, mixed>>
-     */
-    private function rows(string $sql, array $params): array
-    {
-        $statement = $this->pdo->prepare($sql);
-
-        if ($statement === false || !$statement->execute($params)) {
-            throw new LogicException('The schema could not be read: ' . implode(' ', $this->pdo->errorInfo()));
-        }
-
-        /** @var list<array<string, mixed>> */
-        return $statement->fetchAll(PDO::FETCH_ASSOC);
+        return Plan::through($this->steps->view($name, $schema), $this->send);
     }
 }

@@ -11,7 +11,7 @@ use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Database\Connection;
-use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Database\RowMapper;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Type\BooleanType;

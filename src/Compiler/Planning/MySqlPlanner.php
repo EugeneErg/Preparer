@@ -1,0 +1,250 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler\Planning;
+
+use EugeneErg\Preparer\Access\AccessStatement;
+use EugeneErg\Preparer\Compiler\Access\MySqlAccess;
+use EugeneErg\Preparer\Compiler\CompiledQuery;
+use EugeneErg\Preparer\Compiler\Database;
+use EugeneErg\Preparer\Compiler\Ddl\MySqlDdl;
+use EugeneErg\Preparer\Compiler\MySqlCompiler;
+use EugeneErg\Preparer\Compiler\MySqlMerge;
+use EugeneErg\Preparer\Compiler\MySqlReturning;
+use EugeneErg\Preparer\Ddl\AlterTable;
+use EugeneErg\Preparer\Ddl\CreateFunction;
+use EugeneErg\Preparer\Ddl\DdlStatement;
+use EugeneErg\Preparer\Ddl\DropFunction;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Plan\Answer;
+use EugeneErg\Preparer\Plan\Plan;
+use EugeneErg\Preparer\Plan\Result;
+use EugeneErg\Preparer\Plan\Transaction;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Value\Types;
+use Generator;
+use LogicException;
+
+/**
+ * MySQL: RETURNING, MERGE and changes in WITH are several queries (docs/returning.md, docs/merge.md), a function is
+ * replaced by dropping it, and DDL is in no transaction.
+ *
+ * @internal
+ */
+final class MySqlPlanner extends StandardPlanner
+{
+    /** @var array<string, Table> tables that are not described, as the database has them */
+    private array $known = [];
+
+    /** @param Database $database for queries of an open transaction */
+    public function __construct(private readonly MySqlCompiler $mysql, private readonly Database $database)
+    {
+        parent::__construct($mysql);
+    }
+
+    public function plan(Statement|CompiledQuery $statement): Plan
+    {
+        if ($statement instanceof DdlStatement || $statement instanceof AccessStatement) {
+            return new Plan(Transaction::Outside, $statement, $this);
+        }
+
+        if (self::returns($statement)) {
+            $table = self::changed($statement);
+
+            return new Plan($statement instanceof InsertQuery && $table->getColumns() !== [] && MySqlReturning::onlyNumber($statement, $table) ? Transaction::Any : Transaction::Atomic, $statement, $this);
+        }
+
+        if ($statement instanceof MergeQuery) {
+            return new Plan(Transaction::Atomic, $statement, $this);
+        }
+
+        try {
+            return new Plan(Transaction::Any, $statement, $this, $statement instanceof CompiledQuery ? $statement : $this->mysql->compile($statement));
+        } catch (PlacementException $e) {
+            // a change in WITH: no one statement does it
+            return $e->error === PlacementError::ReturningNotSupported ? new Plan(Transaction::Atomic, $statement, $this) : throw $e;
+        }
+    }
+
+    public function steps(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, array $bind, bool $inTransaction): Generator
+    {
+        if ($statement instanceof DdlStatement || $statement instanceof AccessStatement) {
+            if ($inTransaction) {
+                throw new LogicException(sprintf(
+                    'MySQL commits the open transaction at %s: what was done in it could not be undone any more. Run it outside (docs/ddl.md).',
+                    $statement instanceof DdlStatement ? 'DDL' : 'a statement of rights',
+                ));
+            }
+
+            $this->known = [];
+
+            return $statement instanceof CreateFunction && $statement->orReplace
+                ? yield from $this->replaced($statement)
+                : yield from parent::steps($statement, $compiled, $bind, $inTransaction);
+        }
+
+        return match (true) {
+            self::returns($statement) => yield from $this->returned($statement, $bind),
+            $statement instanceof MergeQuery => new Result([], yield from (new MySqlMerge($this->database, $bind))->merge($statement, yield from $this->known($statement))),
+            $statement instanceof Statement && $compiled === null => yield from $this->changing($statement, $bind),
+            default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
+        };
+    }
+
+    public function text(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, bool $inTransaction): Generator
+    {
+        // a column of MySQL is changed by writing it anew: as SHOW CREATE TABLE has it, that nothing is lost
+        if ($statement instanceof AlterTable && $statement->getColumnChanges() !== []) {
+            $answer = yield new CompiledQuery('SHOW CREATE TABLE ' . $this->mysql->schema()->name($statement->table->getName(), $statement->table->getSchema()));
+            $written = array_values($answer->rows()[0] ?? [])[1] ?? null;
+            $statement = is_string($written) ? $statement->written($written) : $statement;
+        }
+
+        // in an open transaction a full-text search reads the text itself: its index sees only committed rows (docs/search.md)
+        if ($inTransaction && $statement instanceof Statement && ($compiled === null || $compiled->searchSeesUncommitted === false)) {
+            return $this->mysql->inTransaction()->compile($statement);
+        }
+
+        return yield from parent::text($statement, $compiled, $inTransaction);
+    }
+
+    /** One statement of DDL or rights is atomic in MySQL 8.0; several are each by itself, settings of the session around them aside. */
+    public function isAtomic(Statement|CompiledQuery $statement, ?CompiledQuery $compiled): Generator
+    {
+        if (!$statement instanceof DdlStatement && !$statement instanceof AccessStatement) {
+            return true;
+        }
+
+        $query = yield from $this->text($statement, $compiled, false);
+
+        return count(array_filter($query->statements(), static fn (string $sql): bool => !str_starts_with($sql, 'SET '))) === 1;
+    }
+
+    protected function putsBack(string $sql): bool
+    {
+        return in_array($sql, [...MySqlDdl::PUTS_BACK, ...MySqlAccess::PUTS_BACK], true);
+    }
+
+    /**
+     * There is no OR REPLACE for functions, and the old one dropped is not brought back. So the new one is made under
+     * another name first: with a mistake in it, the old one stays. Then both statements are sent as one.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function replaced(CreateFunction $statement): Generator
+    {
+        $of = $statement->function;
+        $trial = new DbFunction(mb_substr($of->name, 0, 55) . '_preparer', $of->parameters, $of->returns, $of->body, $of->schema, $of->volatile);
+        $drop = $this->mysql->compile(new DropFunction($trial, ifExists: true));
+
+        yield $drop; // of a try cut short
+        yield $this->mysql->compile(new CreateFunction($trial));
+        yield $drop;
+
+        return Result::of(yield $query = $this->mysql->compile($statement), $query, $this->mysql->schema());
+    }
+
+    /** @phpstan-assert-if-true InsertQuery|ModifyingQuery $statement */
+    private static function returns(Statement|CompiledQuery $statement): bool
+    {
+        return ($statement instanceof InsertQuery || $statement instanceof ModifyingQuery) && $statement->getReturning() !== [];
+    }
+
+    /**
+     * RETURNING where the database has none: the change and what reads its rows (docs/returning.md).
+     *
+     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function returned(InsertQuery|ModifyingQuery $statement, array $bind): Generator
+    {
+        $known = yield from $this->known($statement);
+
+        if ($statement instanceof InsertQuery && MySqlReturning::onlyNumber($statement, $known)) {
+            $answer = yield $this->mysql->compile($statement->withoutReturning())->bind($bind);
+            $number = $answer->lastId();
+
+            if ($number === 0) {
+                throw new LogicException(sprintf('The database has given no number to the row of "%s": its column is not AUTO_INCREMENT, though it is described so.', $statement->into->getName()));
+            }
+
+            $names = array_keys($statement->getReturning());
+
+            return new Result([Types::row(array_fill_keys($names, $number), array_fill_keys($names, SqlType::Integer))], 1);
+        }
+
+        $returning = yield from $this->begun($statement, $bind);
+        $result = [];
+
+        foreach (yield from $returning->rows($statement, $known) as [$answer, $rows, $query]) {
+            $types = Result::types($answer->columns(), $query->columns, $this->mysql->schema());
+
+            foreach ($rows as $row) {
+                $result[] = Types::row(array_intersect_key($row, $statement->getReturning()), $types);
+            }
+        }
+
+        yield from $returning->finish();
+
+        return new Result($result, count($result));
+    }
+
+    /**
+     * WITH d AS (DELETE … RETURNING …) where the database has none: the changes, then the statement (docs/returning.md).
+     *
+     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function changing(Statement $statement, array $bind): Generator
+    {
+        $returning = yield from $this->begun($statement, $bind);
+        $query = $returning->compile($statement)->bind($bind);
+        $result = Result::of(yield $query, $query, $this->mysql->schema());
+        $result->rows(); // before the rows deleted are gone
+        yield from $returning->finish();
+
+        return $result;
+    }
+
+    /**
+     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     *
+     * @return Generator<int, CompiledQuery, Answer, MySqlReturning>
+     */
+    private function begun(Statement $statement, array $bind): Generator
+    {
+        $returning = new MySqlReturning($this->database, $bind);
+        yield from $returning->begin($statement, $this->known(...));
+
+        return $returning;
+    }
+
+    /**
+     * The table changed; not described — with its keys as the database has them.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Table>
+     */
+    private function known(InsertQuery|ModifyingQuery|MergeQuery $statement): Generator
+    {
+        $table = self::changed($statement);
+
+        return $table->getColumns() !== []
+            ? $table
+            : $this->known[$table->getSchema() . '.' . $table->getName()] ??= (yield from (new SchemaSteps($this->mysql->schema()))->table($table->getName(), $table->getSchema())) ?? $table;
+    }
+
+    private static function changed(InsertQuery|ModifyingQuery|MergeQuery $statement): Table
+    {
+        return $statement instanceof ModifyingQuery ? $statement->target : $statement->into;
+    }
+}

@@ -301,7 +301,7 @@ abstract class GeometryResultsTestCase extends TestCase
                     ? $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point) WHERE id = 2"))
                     : $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point) WHERE id = 4"));
                 self::fail($sql);
-            } catch (\PDOException | \EugeneErg\Preparer\Database\QueryException) {
+            } catch (\PDOException | \EugeneErg\Preparer\Exception\QueryException) {
                 self::addToAssertionCount(1);
             }
         }
@@ -336,7 +336,7 @@ abstract class GeometryResultsTestCase extends TestCase
 
         if ($this->driver === 'mysql') {
             $this->db()->execute(new InsertQuery($t, new Values(['id' => 200, 'at' => Geometry::point(1, 1, 4326), 'shape' => Geometry::of('GEOMETRYCOLLECTION(LINESTRING(0 0, 3 4))')])));
-            $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+            $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
             $this->expectExceptionMessage('no length of a GEOMETRYCOLLECTION');
             $this->db()->fetchAll((new SelectQuery())->from($t)->select(['length' => $shape->length()]));
         }
@@ -526,12 +526,12 @@ abstract class GeometryResultsTestCase extends TestCase
             try {
                 $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point)"));
                 self::fail('the height is lost');
-            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+            } catch (\EugeneErg\Preparer\Exception\QueryException $e) {
                 self::assertStringContainsString('not a point of a plane', $e->getMessage());
             }
         }
 
-        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 2, 'at' => null, 'zero' => Geometry::of('SRID=4326;POLYGON((0 0, 1 0, 1 1, 0 0))'), 'shape' => null])));
     }
 
@@ -610,7 +610,7 @@ abstract class GeometryResultsTestCase extends TestCase
             try {
                 $one($value, $i === 3 ? 1 : 2);
                 self::fail('another dimension #' . $i);
-            } catch (\EugeneErg\Preparer\Database\QueryException $e) {
+            } catch (\EugeneErg\Preparer\Exception\QueryException $e) {
                 self::assertMatchesRegularExpression('/not a (figure XYZ|point of a plane)/', $e->getMessage(), '#' . $i);
             }
         }
@@ -808,7 +808,7 @@ abstract class GeometryResultsTestCase extends TestCase
         }
 
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'at' => null, 'shape' => Geometry::of('POINT EMPTY')])));
-        $this->expectException(\EugeneErg\Preparer\Database\QueryException::class);
+        $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
         $this->expectExceptionMessage('not a point of a plane');
         $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point)"));
     }

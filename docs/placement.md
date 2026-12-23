@@ -369,9 +369,11 @@ JOIN employees b ON b.id = e.boss_id
 | запросы | `Writing\Writer` | `PostgresWriter`, `MySqlWriter` |
 | таблицы | `Ddl\StandardDdl` | `PostgresDdl`, `MySqlDdl` |
 | права | `Access\StandardAccess` | `PostgresAccess`, `MySqlAccess` |
-| выполнение | `Database\Execution\StandardExecution` | `PostgresExecution`, `MySqlExecution` |
+| порядок запросов | `Planning\StandardPlanner` | `PostgresPlanner`, `MySqlPlanner` |
 
-Выполнение — это уже не текст, а то, как его отправить. `Connection` говорит, что нужно: строки, число изменённых, транзакция. `Execution` знает, как это делает база: в MySQL `RETURNING`, `MERGE` и изменения в `WITH` — несколько запросов, курсор и уровень изоляции в базах тоже свои. `Session` помнит, что открыто: транзакцию, точки сохранения, курсор. Какая база на том конце, спрашивают в одном месте — `Connection::executionFor()`.
+Где одного запроса мало, база отдаёт **план** (docs/plan.md): запросы один за другим, следующий — по ответу на предыдущий. В MySQL так сделаны `RETURNING`, `MERGE` и изменения в `WITH`, замена функции; в PostgreSQL — уборка за `CREATE INDEX CONCURRENTLY`, `BrokenIndex`. План сам ничего не отправляет и транзакций не открывает, только говорит, что ему нужно. Внутри это генератор PHP: `$answer = yield $query`. Чтение схемы, `SchemaSteps`, — такие же шаги.
+
+Отправляет `Database`, и PDO знает только она: `Connection` — вход, `Session` помнит, что открыто (транзакцию, точки сохранения, курсор), `Execution` — чем базы отличаются в этом: курсор, уровень изоляции, несколько операторов одним текстом. Какая база на том конце, спрашивают в одном месте — `Connection::of()`.
 
 О вложенном доступе база не знает. Слова её — `protected`: «умеешь ли ты» никто не спрашивает. Чего нет, она заменяет запросом, который поймёт (`FullJoin`, `SpreadGrouping` — `FULL JOIN` и `CUBE` для MySQL), или отказывает (E15). Версия — проверка внутри писателя, а не ещё один класс. Общее для писателей одной базы — имя, версия, кавычки, литерал — в `Dialect\Spelling`. Обратный путь, ответы базы о её схеме, — отдельный интерфейс `Dialect\SchemaReading`.
 

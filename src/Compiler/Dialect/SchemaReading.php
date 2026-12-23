@@ -4,19 +4,27 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Source\Table;
 
 /**
  * The reading half of a dialect: how to ask the database about its schema and how to understand the
- * answer. The questions return rows of one shape for every dialect (see each method); Database\SchemaReader
+ * answer. The questions return rows of one shape for every dialect (see each method); Planning\SchemaSteps
  * puts them together into Table objects and knows no database.
  */
 interface SchemaReading
 {
     /** 'postgres' or 'mysql': whose SQL is what our objects do not hold. */
     public function family(): string;
+
+    /**
+     * A question of this dialect, to be sent: its "?" written as the compiler writes them.
+     *
+     * @param list<string|null> $params
+     */
+    public function asked(string $sql, array $params): CompiledQuery;
 
     /** The table's name as an index is read with it: quoted. */
     public function name(string $table, ?string $schema): string;

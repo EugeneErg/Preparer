@@ -6,11 +6,11 @@ namespace EugeneErg\Preparer\Database;
 
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
-use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Database\Execution\MySqlExecution;
 use EugeneErg\Preparer\Database\Execution\PostgresExecution;
 use EugeneErg\Preparer\Database\Execution\StandardExecution;
 use EugeneErg\Preparer\Enum\IsolationLevel;
+use EugeneErg\Preparer\Plan\Transaction;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
@@ -29,29 +29,31 @@ use PDO;
  */
 final class Connection
 {
+    private readonly Compiler $compiler;
+
     private readonly StandardExecution $execution;
 
     private readonly Session $session;
 
     public function __construct(
-        private readonly PDO $pdo,
+        PDO $pdo,
         ?Compiler $compiler = null,
         private readonly ?RowMapper $mapper = null,
     ) {
-        $this->execution = self::executionFor($pdo, $compiler);
+        [$this->compiler, $this->execution] = self::of($pdo, $compiler);
         $this->session = new Session($pdo, $this->execution);
     }
 
     /** The schema as the database has it: tables(), table('users') as a Table, schemas(). */
     public function schema(): SchemaReader
     {
-        return new SchemaReader($this->pdo, $this->execution->reading());
+        return new SchemaReader($this->session->send(...), $this->compiler->schema());
     }
 
     /** For the state the connection is in now: a query may be written otherwise in an open transaction (docs/search.md). */
     public function compile(Statement $statement): CompiledQuery
     {
-        return $this->execution->compile($this->session, $statement);
+        return $this->compiler->plan($statement)->compile($this->session->send(...), $this->inTransaction());
     }
 
     /**
@@ -62,7 +64,7 @@ final class Connection
      */
     public function fetchAll(Statement|CompiledQuery $statement, array $bind = [], ?string $class = null): array
     {
-        $rows = $this->execution->fetch($this->session, $statement, $bind);
+        $rows = $this->session->perform($this->compiler->plan($statement), $bind)->rows();
 
         return $class === null ? $rows : array_map(fn (array $row): object => $this->map($row, $class), $rows);
     }
@@ -78,13 +80,13 @@ final class Connection
      */
     public function cursor(Statement|CompiledQuery $statement, array $bind = [], ?string $class = null, int $batch = 1000): \Generator
     {
-        $compiled = $this->execution->prepare($this->session, $statement, $bind);
-
         if (!$statement instanceof SelectQuery && !$statement instanceof CompiledQuery) {
             throw new LogicException('A cursor reads a SELECT.');
         }
 
-        foreach ($this->execution->stream($this->session, $compiled, $batch) as $row) {
+        $compiled = ($statement instanceof CompiledQuery ? $statement : $this->compile($statement))->ready($bind, $this->inTransaction());
+
+        foreach ($this->execution->stream($this->session, $compiled, $this->compiler->schema(), $batch) as $row) {
             yield $class === null ? $row : $this->map($row, $class);
         }
     }
@@ -173,7 +175,7 @@ final class Connection
      */
     public function execute(Statement|CompiledQuery $statement, array $bind = []): int
     {
-        return $this->execution->change($this->session, $statement, $bind);
+        return $this->session->perform($this->compiler->plan($statement), $bind)->count;
     }
 
     /**
@@ -216,7 +218,7 @@ final class Connection
     /** Which database it is, as RawDdl and the bodies of CreateFunction name it: 'postgres', 'mysql'. */
     public function family(): string
     {
-        return $this->execution->reading()->family();
+        return $this->compiler->schema()->family();
     }
 
     /**
@@ -225,7 +227,7 @@ final class Connection
      */
     public function isTransactional(Statement $statement): bool
     {
-        return $this->execution->isTransactional($statement);
+        return $this->compiler->plan($statement)->transaction !== Transaction::Outside;
     }
 
     /**
@@ -234,7 +236,7 @@ final class Connection
      */
     public function isAtomic(Statement $statement): bool
     {
-        return $this->execution->isAtomic($this->session, $statement);
+        return $this->compiler->plan($statement)->isAtomic($this->session->send(...));
     }
 
     public function inTransaction(): bool
@@ -257,16 +259,20 @@ final class Connection
         return $this->mapper->map($row, $class);
     }
 
-    /** The one place that asks which database it is. */
-    private static function executionFor(PDO $pdo, ?Compiler $compiler): StandardExecution
+    /**
+     * The one place that asks which database it is.
+     *
+     * @return array{Compiler, StandardExecution}
+     */
+    private static function of(PDO $pdo, ?Compiler $compiler): array
     {
         $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
 
+        // a compiler given remembers what it has read of the database: a copy, as another connection may be to another
         return match (true) {
-            $driver === 'pgsql' => PostgresExecution::of($pdo, $compiler),
-            $driver === 'mysql' && $compiler === null => MySqlExecution::of($pdo),
-            $compiler instanceof MySqlCompiler => new MySqlExecution($compiler),
-            $compiler !== null => new StandardExecution($compiler),
+            $driver === 'pgsql' => [$compiler === null ? PostgresExecution::compiler($pdo) : clone $compiler, new PostgresExecution()],
+            $driver === 'mysql' => [$compiler === null ? MySqlExecution::compiler($pdo) : clone $compiler, new MySqlExecution()],
+            $compiler !== null => [clone $compiler, new StandardExecution()],
             default => throw new LogicException(sprintf('No compiler for PDO driver "%s".', is_string($driver) ? $driver : '?')),
         };
     }

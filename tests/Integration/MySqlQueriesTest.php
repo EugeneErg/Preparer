@@ -7,7 +7,7 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Database\Connection;
-use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;

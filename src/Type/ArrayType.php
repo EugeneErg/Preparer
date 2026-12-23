@@ -143,9 +143,9 @@ final readonly class ArrayType extends AbstractType
     /** An interval as an element of an array of $family: months into a mixed one, and so on (Intervals::convert). */
     private static function interval(\DateInterval $value, SqlType $family): Literal
     {
-        [$from, $number] = \EugeneErg\Preparer\Database\Intervals::of($value);
+        [$from, $number] = \EugeneErg\Preparer\Value\Intervals::of($value);
 
-        return new Literal(\EugeneErg\Preparer\Database\Intervals::convert($number, $from, $family), $family);
+        return new Literal(\EugeneErg\Preparer\Value\Intervals::convert($number, $from, $family), $family);
     }
 
     /**

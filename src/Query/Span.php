@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Query;
 
 use DateInterval;
-use EugeneErg\Preparer\Database\Intervals;
+use EugeneErg\Preparer\Value\Intervals;
 use EugeneErg\Preparer\Enum\SqlType;
 use InvalidArgumentException;
 

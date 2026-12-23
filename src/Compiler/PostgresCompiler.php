@@ -6,7 +6,8 @@ namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Compiler\Dialect\PostgresReading;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
-use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
+use EugeneErg\Preparer\Compiler\Planning\PostgresPlanner;
+use EugeneErg\Preparer\Plan\Plan;
 use EugeneErg\Preparer\Query\Statement;
 
 /** PostgreSQL. The rules it follows are in docs/placement.md; tests/Placement is its specification. */
@@ -25,8 +26,13 @@ final class PostgresCompiler implements Compiler
         return Compilation::compile($statement, new PostgresDatabase($this->questionMarks, $this->version));
     }
 
-    public function schema(): SchemaReading
+    public function plan(Statement|CompiledQuery $statement): Plan
     {
-        return new PostgresReading(new PostgresSpelling($this->version));
+        return (new PostgresPlanner($this, $this->schema()))->plan($statement);
+    }
+
+    public function schema(): PostgresReading
+    {
+        return new PostgresReading(new PostgresSpelling($this->version), $this->questionMarks);
     }
 }
