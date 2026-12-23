@@ -180,7 +180,7 @@ final class WithBuilder
         }
 
         // A union in WITH: read through a query over it, so that it can be read again.
-        $this->builder->queries->namelessSelect = $columns === null ? $this->builder->queries->namelessSelect : $select;
+        $this->builder->queries->namelessSelect = $columns === null ? $this->builder->queries->namelessSelect : $this->firstSelect($body);
         $query = $this->builder->queries->asQuery($this->builder->queries->query($body, $outer));
 
         if ($columns === null) {
@@ -192,6 +192,18 @@ final class WithBuilder
         }
 
         return $query->renamed($columns);
+    }
+
+    /** The part that names the columns of a set of queries, in its brackets and after its WITH too. */
+    private function firstSelect(Node $body): Node
+    {
+        foreach ($this->tree->nodes($body) as $part) {
+            if ($part->name !== 'with') {
+                return $part->name === 'part' ? $this->firstSelect($this->tree->nodes($part)[0]) : $part;
+            }
+        }
+
+        return $body;
     }
 
     /** @param list<string>|null $names the columns, in the order of the select list; null — as written */

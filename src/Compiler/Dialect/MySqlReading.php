@@ -138,7 +138,7 @@ final class MySqlReading implements SchemaReading
 
     public function viewSql(): string
     {
-        return 'SELECT VIEW_DEFINITION AS definition, 0 AS materialized, TABLE_SCHEMA AS `schema` FROM information_schema.VIEWS
+        return 'SELECT VIEW_DEFINITION AS definition, 0 AS materialized, TABLE_SCHEMA AS `schema`, CHECK_OPTION AS check_option FROM information_schema.VIEWS
             WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ?';
     }
 

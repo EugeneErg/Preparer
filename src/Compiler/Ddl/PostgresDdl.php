@@ -108,6 +108,16 @@ final class PostgresDdl extends StandardDdl
         return $feature !== DdlFeature::ReplaceMaterializedView && $feature !== DdlFeature::RenameWithOtherChanges;
     }
 
+    protected function like(string $table): string
+    {
+        return '(LIKE ' . $table . ' INCLUDING ALL)';
+    }
+
+    protected function concurrently(array $statements): array
+    {
+        return array_map(static fn (string $s): string => (string) preg_replace('/^(CREATE (?:UNIQUE )?INDEX) /', '$1 CONCURRENTLY ', $s), $statements);
+    }
+
     protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string
     {
         return 'DROP INDEX ' . ($ifExists ? 'IF EXISTS ' : '') . ($schema === null ? '' : $this->spelling->quote($schema) . '.') . $this->spelling->quote($index);

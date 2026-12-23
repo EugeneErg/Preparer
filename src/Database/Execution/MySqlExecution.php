@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Compiler\MySqlReturning;
 use EugeneErg\Preparer\Database\SchemaReader;
 use EugeneErg\Preparer\Database\Session;
 use EugeneErg\Preparer\Database\Types;
+use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -53,7 +54,20 @@ final class MySqlExecution extends StandardExecution
     /** In an open transaction a full-text search reads the text itself: its index sees only committed rows (docs/search.md). */
     public function compile(Session $session, Statement $statement): CompiledQuery
     {
-        return ($session->inTransaction() ? $this->mysql->inTransaction() : $this->mysql)->compile($statement);
+        return ($session->inTransaction() ? $this->mysql->inTransaction() : $this->mysql)->compile($this->known($session, $statement));
+    }
+
+    /** A column of MySQL is changed by writing it anew: as SHOW CREATE TABLE has it, that nothing is lost. */
+    protected function known(Session $session, Statement $statement): Statement
+    {
+        if (!$statement instanceof AlterTable || $statement->getColumnChanges() === []) {
+            return $statement;
+        }
+
+        $created = $session->pdo->query('SHOW CREATE TABLE ' . $this->reading()->name($statement->table->getName(), $statement->table->getSchema()));
+        $row = $created === false ? false : $created->fetch(PDO::FETCH_NUM);
+
+        return is_array($row) && is_string($row[1] ?? null) ? $statement->written($row[1]) : $statement;
     }
 
     public function fetch(Session $session, Statement|CompiledQuery $statement, array $bind): array

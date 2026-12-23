@@ -88,12 +88,17 @@ final class ChangeBuilder
             $queryNode = $this->tree->first($node, 'query');
             $source = $this->builder->queries->simple($queryNode);
 
-            if ($source !== null) {
+            if ($source !== null && $this->tree->first($source, 'items', false) === null) {
+                // INSERT INTO t (a, b) FROM …: without a list, the columns by their names
+                $read = $this->builder->queries->select($source, null);
+                $source = (new SelectQuery())->from($read);
+                $expressions = array_map(fn (string $c): AbstractType => AbstractType::of($this->builder->names->property($read, $c, $queryNode)), $columns);
+            } elseif ($source !== null) {
                 $items = [];
                 $source = $this->builder->queries->select($source, null, $items);
                 $expressions = array_map(static fn (array $item): AbstractType => $item[0], $items ?? []);
             } else {
-                $read = $this->builder->queries->asQuery($this->builder->queries->query($queryNode, null));
+                $read = $this->builder->with->columnsNamed($queryNode, $columns, null);
                 $expressions = array_values($read->getSelect());
                 $source = (new SelectQuery())->from($read);
             }

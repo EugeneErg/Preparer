@@ -30,7 +30,15 @@ final readonly class CreateIndex implements DdlStatement
         public bool|string $fulltext = false,
         /** For figures (docs/geometry.md): PostgreSQL GiST, MySQL SPATIAL — of one NOT NULL column there. */
         public bool $spatial = false,
+        /** Without stopping those who write to the table: CONCURRENTLY, not in a transaction; MySQL's LOCK = NONE. */
+        public bool $concurrently = false,
     ) {
+    }
+
+    /** @internal the same one, made as usual */
+    public function plain(): self
+    {
+        return new self($this->name, $this->table, $this->parts, $this->unique, $this->ifNotExists, $this->where, $this->fulltext, $this->spatial);
     }
 
     /** The language of a full-text index ('simple' for true), null for another index. */
