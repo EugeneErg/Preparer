@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\Preparer\Schema\Index;
+use EugeneErg\Preparer\Schema\IndexChange;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Argument;
@@ -178,8 +179,8 @@ final class DdlBuilder
                 'addConstraint' => $alter->addConstraint($this->constraint($this->tree->first($change, 'tableConstraint'), $table)),
                 'dropConstraint' => $alter->dropConstraint($this->name($change)),
                 'addIndex' => $alter->index($this->name($this->tree->first($change, 'tableIndex')), $this->index($this->tree->first($change, 'tableIndex'))),
-                'dropIndexOf' => $alter->index($this->name($change), Index::drop()),
-                'renameIndex' => $alter->index($this->names($change)[0], Index::rename($this->names($change)[1])),
+                'dropIndexOf' => $alter->index($this->name($change), Index::exact()->drop()),
+                'renameIndex' => $alter->index($this->names($change)[0], new IndexChange(newName: $this->names($change)[1], exact: true, exactNew: true)),
                 default => null,
             };
         }

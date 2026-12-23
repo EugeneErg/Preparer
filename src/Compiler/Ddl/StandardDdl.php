@@ -82,7 +82,7 @@ abstract class StandardDdl
             // the types of its columns first, dropped after it (docs/ddl.md, Т1)
             $statement instanceof CreateTable => $this->createTable($statement),
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
-            $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
+            $statement instanceof RenameTable => $this->renameTable($statement),
             $statement instanceof CreateFunction => $this->createFunction($statement),
             $statement instanceof TruncateTable => $this->truncate(array_map($this->name(...), $statement->tables), $statement->restartIdentity, $statement->cascade),
             $statement instanceof CreateIndex && $statement->concurrently => $this->concurrently($this->statements($statement->plain())),
@@ -142,8 +142,6 @@ abstract class StandardDdl
             $statement instanceof CreateTableLike => 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
                 . $this->name($statement->table) . ' ' . $this->like($this->name($statement->like)),
             $statement instanceof DropTable => $this->dropTable($statement),
-            $statement instanceof RenameTable => 'ALTER TABLE ' . $this->name($statement->table) . ' RENAME TO '
-                . $this->renameTo($statement->newName, $statement->table->getSchema()),
             $statement instanceof CreateIndex => $this->createIndex($statement),
             $statement instanceof DropIndex => $this->dropIndex(
                 $statement->name,
@@ -184,7 +182,7 @@ abstract class StandardDdl
         foreach ($indexes as $name => $index) {
             $made = false;
 
-            foreach ($this->statements($index->of((string) $name, $table)) as $sql) {
+            foreach ($this->statements($index->of(Index::nameOf($table->getName(), (string) $name, $index->exact), $table)) as $sql) {
                 $made = $made || str_starts_with($sql, 'CREATE ');
                 $where = str_starts_with($sql, 'CREATE ') ? 'made' : ($made ? 'after' : 'before');
 
@@ -196,6 +194,32 @@ abstract class StandardDdl
         }
 
         return $result;
+    }
+
+    /**
+     * With what is named after it: the types of its columns and the indexes described with it.
+     *
+     * @return non-empty-list<string>
+     */
+    private function renameTable(RenameTable $statement): array
+    {
+        $table = $statement->table;
+        $sql = 'ALTER TABLE ' . $this->name($table) . ' RENAME TO ' . $this->renameTo($statement->newName, $table->getSchema());
+        $indexes = [];
+
+        foreach ($table->getIndexes() as $key => $index) {
+            if (!$index->exact) {
+                $indexes[] = $this->renameIndex(
+                    $this->spelling->quote(Index::nameOf($table->getName(), (string) $key, false)),
+                    $this->spelling->quote(Index::nameOf($statement->newName, (string) $key, false)),
+                    $table->getSchema(),
+                );
+            }
+        }
+
+        return $this->supports(DdlFeature::IndexesOfTable)
+            ? [implode(', ', [$sql, ...$indexes])]
+            : [$sql, ...$indexes, ...$this->renameTypes($table, $statement->newName, null)];
     }
 
     /** @return non-empty-list<string> */
@@ -507,18 +531,19 @@ abstract class StandardDdl
         [$dropped, $renamed, $made] = [[], [], []];
 
         foreach ($statement->getIndexes() as $name => $index) {
-            $name = (string) $name;
+            $key = (string) $name;
+            $name = Index::nameOf($table->getName(), $key, $index->exact);
 
             if ($index instanceof IndexDrop || $index instanceof IndexChange && $index->index !== null) {
                 $dropped[] = $this->dropIndex($name, $this->name($table), $table->getSchema(), false);
             }
 
             if ($index instanceof IndexChange && $index->newName !== null) {
-                $renamed[] = $this->renameIndex($this->spelling->quote($name), $this->spelling->quote($index->newName), $table->getSchema());
+                $renamed[] = $this->renameIndex($this->spelling->quote($name), $this->spelling->quote(Index::nameOf($table->getName(), $index->newName, $index->exactNew)), $table->getSchema());
             }
 
             $new = $index instanceof IndexChange ? $index->index : $index;
-            $made += $new instanceof Index ? [$name => $new] : [];
+            $made += $new instanceof Index ? [$key => $new] : [];
         }
 
         return [$dropped, $renamed, $this->indexesOf($made, $made === [] ? $table : $statement->changed())];

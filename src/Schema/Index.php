@@ -13,12 +13,14 @@ use EugeneErg\Preparer\Type\BooleanType;
 use InvalidArgumentException;
 
 /**
- * An index of a table, named by its key in the array (docs/ddl.md):
+ * An index of a table. Its key in the array is its name among those of the table; in the database it is <table>_<key>_idx,
+ * as one schema of PostgreSQL has no two indexes of one name (docs/ddl.md):
  *
  *     new Table('users', columns: […], indexes: [
- *         'users_phone' => Index::on('phone', 'created'),
- *         'users_email' => Index::unique(fn (Table $t) => $t->email->lower()),
- *         'users_last' => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
+ *         'phone' => Index::on('phone', 'created'),                   // users_phone_idx
+ *         'email' => Index::unique(fn (Table $t) => $t->email->lower()),
+ *         'ix_old' => Index::exact()->on('bio'),                      // ix_old
+ *         'last' => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
  *     ])
  *
  * In AlterTable besides: ->change() — another under the same name, Index::rename('…'), Index::drop().
@@ -27,7 +29,7 @@ use InvalidArgumentException;
 final readonly class Index
 {
     /** @param Closure(string, Table): CreateIndex $make */
-    private function __construct(private Closure $make)
+    private function __construct(private Closure $make, public bool $exact = false)
     {
     }
 
@@ -72,13 +74,13 @@ final readonly class Index
             $index = $make($name, $table);
 
             return new CreateIndex($index->name, $index->table, $index->parts, $index->unique, $index->ifNotExists, $condition($table), $index->fulltext, $index->spatial);
-        });
+        }, $this->exact);
     }
 
     /** In AlterTable: the index of that name is dropped, this one made. */
     public function change(): IndexChange
     {
-        return new IndexChange($this);
+        return new IndexChange($this, exact: $this->exact);
     }
 
     public static function rename(string $name): IndexChange
@@ -91,13 +93,36 @@ final readonly class Index
         return new IndexDrop();
     }
 
+    /** The key is the name in the database: for an index named otherwise than ours. */
+    public static function exact(): ExactIndex
+    {
+        return new ExactIndex();
+    }
+
+    /** @internal */
+    public function exactly(): self
+    {
+        return new self($this->make, true);
+    }
+
+    /**
+     * @internal the name in the database
+     */
+    public static function nameOf(string $table, string $key, bool $exact): string
+    {
+        $name = $exact ? $key : $table . '_' . $key . '_idx';
+
+        // PostgreSQL would cut it and say nothing, and two that are cut may be one
+        return strlen($name) <= 63 ? $name : throw new InvalidArgumentException(sprintf('The name of the index "%s" is longer than 63 bytes: give it a shorter key, or a name of its own, Index::exact().', $name));
+    }
+
     /**
      * @internal the string syntax has its own
      * @param Closure(string, Table): CreateIndex $make
      */
     public static function made(Closure $make): self
     {
-        return new self($make);
+        return new self($make, true); // SQL: a name is as written
     }
 
     /** @internal */

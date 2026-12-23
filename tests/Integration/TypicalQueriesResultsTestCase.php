@@ -181,39 +181,54 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
             'nick' => Column::varchar(20)->nullable(),
             'bio' => Column::text(),
         ], indexes: [
-            'p_email' => Index::on('email', static fn (Table $t) => new \EugeneErg\Preparer\Query\Order($t->getNumeric('id')->expression, true)),
-            'p_lower' => Index::unique(static fn (Table $t) => $t->getString('email')->lower()),
-            'p_bio' => Index::fulltext('bio'),
+            'email' => Index::on('email', static fn (Table $t) => new \EugeneErg\Preparer\Query\Order($t->getNumeric('id')->expression, true)),
+            'lower' => Index::unique(static fn (Table $t) => $t->getString('email')->lower()),
+            'ix_old' => Index::exact()->fulltext('bio'),
         ]);
         $create = new \EugeneErg\Preparer\Ddl\CreateTable($people);
         $db->execute($create);
         self::assertTrue($db->isAtomic($create));
-        self::assertSame(['p_bio', 'p_email', 'p_lower'], $names());
+        self::assertSame(['ix_old', 'people_email_idx', 'people_lower_idx'], $names());
         $db->execute(Sql::statement("INSERT INTO people (id, email, bio) VALUES (1, 'a', ''), (2, 'b', '')"));
 
         $alter = new \EugeneErg\Preparer\Ddl\AlterTable($people, [
             'age' => Column::integer()->nullable(),
             'nick' => Column::rename('alias'),
         ], [
-            'p_age' => Index::on('age', 'alias'),
-            'p_email' => Index::on('age')->change(),
-            'p_lower' => Index::rename('p_mail'),
-            'p_bio' => Index::drop(),
+            'age' => Index::on('age', 'alias'),
+            'email' => Index::on('age')->change(),
+            'lower' => Index::rename('mail'),
+            'ix_old' => Index::exact()->drop(),
         ]);
         self::assertCount($my ? 1 : 7, $db->compile($alter)->statements());
         $db->execute($alter);
-        self::assertSame(['p_age', 'p_email', 'p_mail'], $names());
+        self::assertSame(['people_age_idx', 'people_email_idx', 'people_mail_idx'], $names());
 
         // 7 in both rows: no unique index, and then no column
-        $failing = Sql::statement('ALTER TABLE people ADD COLUMN level integer NOT NULL DEFAULT 7, ADD UNIQUE INDEX p_level (level), DROP INDEX p_age');
+        $failing = Sql::statement('ALTER TABLE people ADD COLUMN level integer NOT NULL DEFAULT 7, ADD UNIQUE INDEX p_level (level), DROP INDEX people_age_idx');
         self::assertTrue($db->isAtomic($failing));
         $this->assertFails(static fn () => $db->execute($failing));
         self::assertSame(['id', 'email', 'alias', 'bio', 'age'], array_keys($db->schema()->table('people')?->getColumns() ?? []));
-        self::assertSame(['p_age', 'p_email', 'p_mail'], $names());
+        self::assertSame(['people_age_idx', 'people_email_idx', 'people_mail_idx'], $names());
 
-        $db->execute(Sql::statement('ALTER TABLE people DROP INDEX p_age, RENAME INDEX p_email TO p_years'));
-        self::assertSame(['p_mail', 'p_years'], $names());
-        $this->pdo()->exec('DROP TABLE people');
+        $db->execute(Sql::statement('ALTER TABLE people DROP INDEX people_age_idx, RENAME INDEX people_email_idx TO p_years'));
+        self::assertSame(['p_years', 'people_mail_idx'], $names());
+
+        // one from its old name to ours, then all of them with the table
+        $db->execute(new \EugeneErg\Preparer\Ddl\AlterTable($people, [], ['p_years' => Index::exact()->rename('years')]));
+        $described = new Table('people', indexes: ['years' => Index::on('age'), 'mail' => Index::unique('email')]);
+        $db->execute(new \EugeneErg\Preparer\Ddl\RenameTable($described, 'persons'));
+        $renamed = array_map(static fn ($i): string => $i instanceof \EugeneErg\Preparer\Ddl\CreateIndex ? $i->name : '?', $db->schema()->indexes('persons'));
+        self::assertSame(['persons_mail_idx', 'persons_years_idx'], $renamed);
+        $this->pdo()->exec('DROP TABLE persons');
+
+        try {
+            $db->compile(new \EugeneErg\Preparer\Ddl\CreateTable(new Table('people', columns: ['id' => Column::integer()], indexes: [str_repeat('x', 60) => Index::on('id')])));
+            self::fail('Taken.');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('longer than 63 bytes', $e->getMessage());
+        }
+
         $db->execute(Sql::statement("CREATE TABLE people (id integer PRIMARY KEY, bio text NOT NULL, INDEX p_id (id DESC), INDEX p_bio USING gin (to_tsvector('simple', bio)))"));
         self::assertSame(['p_bio', 'p_id'], $names());
         $this->pdo()->exec('DROP TABLE people');

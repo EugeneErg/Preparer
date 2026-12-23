@@ -252,26 +252,35 @@ new AlterTable($users, [
 
 ## Индексы
 
-Массивом, ключ — имя. Вместе с таблицей или её изменением:
+Массивом, вместе с таблицей или её изменением. Ключ — короткое имя, в базе индекс называется `<таблица>_<ключ>_idx`:
 
 ```php
-new Table('users', columns: […], indexes: [
-    'users_phone' => Index::on('phone', 'created'),
-    'users_email' => Index::unique(fn (Table $t) => $t->email->lower()),   // по выражению — функцией
-    'users_last'  => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
-    'users_bio'   => Index::fulltext('bio'),                              // docs/search.md; spatial('at') — docs/geometry.md
-    'users_live'  => Index::on('email')->where(fn (Table $t) => $t->active),   // PostgreSQL
+$users = new Table('users', columns: […], indexes: [
+    'phone'  => Index::on('phone', 'created'),                          // users_phone_idx
+    'email'  => Index::unique(fn (Table $t) => $t->email->lower()),     // по выражению — функцией
+    'last'   => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
+    'bio'    => Index::fulltext('bio'),                                 // docs/search.md; spatial('at') — docs/geometry.md
+    'live'   => Index::on('email')->where(fn (Table $t) => $t->active), // PostgreSQL
+    'ix_old' => Index::exact()->on('fax'),                              // имя как есть: ix_old
 ]);
 
 new AlterTable($users, [], indexes: [
-    'users_age'   => Index::on('age'),               // новый
-    'users_phone' => Index::on('age')->change(),     // другой под тем же именем
-    'users_email' => Index::rename('users_mail'),
-    'users_fax'   => Index::drop(),
+    'age'    => Index::on('age'),               // новый
+    'phone'  => Index::on('age')->change(),     // другой под тем же именем
+    'email'  => Index::rename('mail'),          // users_mail_idx
+    'last'   => Index::drop(),
+    'ix_old' => Index::exact()->rename('fax'),  // из своего имени в наше: users_fax_idx
 ]);
 ```
 
-В строке: `CREATE TABLE t (…, INDEX n (a, b DESC), UNIQUE INDEX n (LOWER(a)))`, `ALTER TABLE t ADD [UNIQUE] INDEX n (a), DROP INDEX n, RENAME INDEX a TO b`.
+**Почему имя дописывается.** В PostgreSQL имя индекса одно на всю схему, вместе с таблицами: `phone` на `users` и на `orders` сразу быть не
+может, а в MySQL может. С таблицей в имени это работает везде одинаково.
+
+- `Index::exact()` — ключ и есть имя в базе: для индексов, которые уже есть и названы иначе.
+- `RenameTable` переименовывает индексы, описанные в таблице, вместе с ней; остальные сохраняют прежние имена.
+- Имя длиннее 63 байт — ошибка: PostgreSQL молча обрезал бы его.
+
+В строке: `CREATE TABLE t (…, INDEX n (a, b DESC), UNIQUE INDEX n (LOWER(a)))`, `ALTER TABLE t ADD [UNIQUE] INDEX n (a), DROP INDEX n, RENAME INDEX a TO b`. Это SQL: имена здесь — как написаны.
 
 - Индексы видят колонки такими, какими они станут: новые и под новыми именами.
 - В MySQL всё это один `CREATE TABLE` или `ALTER TABLE`; в PostgreSQL — несколько операторов, `Connection` выполняет их в одной транзакции.

@@ -23,10 +23,10 @@ use EugeneErg\Preparer\Type\AbstractType;
  *         'fax' => Column::drop(),
  *         'note' => Column::text()->after('email'),         // the place: MySQL's
  *     ], indexes: [
- *         'users_phone' => Index::on('phone'),              // new
- *         'users_total' => Index::unique('total')->change(), // another under the same name
- *         'users_name' => Index::rename('users_full_name'),
- *         'users_fax' => Index::drop(),
+ *         'phone' => Index::on('phone'),                   // new: users_phone_idx
+ *         'total' => Index::unique('total')->change(),     // another under the same name
+ *         'name' => Index::rename('full_name'),
+ *         'ix_old' => Index::exact()->drop(),
  *     ]);
  *
  * Indexes read the columns as they are after the change, by their new names.
