@@ -230,6 +230,8 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'attached and grouped by' => ['SELECT x.count() c, COUNT(*) n FROM users u CORRELATE orders x ON x.user_id = u.id GROUP BY x.count()', [['0', '1'], ['1', '1'], ['2', '1']]];
         yield 'attached inside an aggregate' => ['SELECT SUM(o.total * x.count()) s, x.count() n FROM orders o CORRELATE users x', [['105', '3']]];
         yield 'texts and different ones of each' => ["SELECT u.id, o.listagg(CAST(o.total AS text), ', ') WITHIN GROUP (ORDER BY o.total DESC) a, o.count(DISTINCT o.user_id) b, o.sum(o.total) FILTER (WHERE o.total > 10) c FROM users u CORRELATE orders o ON o.user_id = u.id", [['1', '20, 10', '1', '20'], ['2', '5', '1', null], ['3', null, '0', null]]];
+        yield 'a costly value of groups, once' => ["SELECT x.name, TRANSLATE_REGEX('[ab]' IN x.name WITH 'z') r, TRANSLATE_REGEX('[ab]' IN x.name WITH 'z') || '!' l FROM (FROM users GROUP BY name) x", [['a', 'z', 'z!'], ['b', 'z', 'z!'], ['c', 'c', 'c!']]];
+        yield 'a costly value multiplied' => ["SELECT TRANSLATE_REGEX('[ab]' IN x.name WITH 'z') r, o.id FROM (FROM users GROUP BY id, name) x LEFT JOIN orders o ON o.user_id = x.id", [['c', null], ['z', '1'], ['z', '2'], ['z', '3']]];
         yield 'like escape' => ["SELECT name FROM users WHERE name LIKE 'a!%' ESCAPE '!'", []];
         yield 'between' => ['SELECT id FROM orders WHERE total BETWEEN 1 AND 10', [['1'], ['3']]];
         yield 'is distinct' => ['SELECT id FROM orders WHERE total IS DISTINCT FROM 5', [['1'], ['2']]];

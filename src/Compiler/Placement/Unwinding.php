@@ -24,6 +24,8 @@ final class Unwinding
 
     public readonly Lifting $lifting;
 
+    public readonly Computing $computing;
+
     public readonly Queries $queries;
 
     public readonly Changes $changes;
@@ -36,6 +38,7 @@ final class Unwinding
         $this->attaching = new Attaching($this);
         $this->values = new Placing($this);
         $this->lifting = new Lifting($this);
+        $this->computing = new Computing($this);
         $this->queries = new Queries($this);
         $this->changes = new Changes($this);
     }
