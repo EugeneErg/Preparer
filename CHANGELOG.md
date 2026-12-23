@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Changed:** `isAtomic()` of `CREATE INDEX CONCURRENTLY` in PostgreSQL and of a function replaced in MySQL is true: after an error nothing is left of them, they can be run again.
+
 - Inside: DDL is written by a class for each kind of it — tables, their changes, columns, constraints, indexes, functions, views (docs/placement.md, §5a). Its text is the same.
 
 - **Changed: `Connection` is in a package of its own, [eugeneerg/preparer-pdo](https://github.com/EugeneErg/preparer-pdo)**, as `EugeneErg\PreparerPdo\Connection`, and `RowMapper` with it. This one builds queries and knows no driver. `$db->schema()` gives `EugeneErg\Preparer\Schema\SchemaReader`.

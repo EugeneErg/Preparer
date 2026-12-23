@@ -123,6 +123,11 @@ final class MySqlPlanner extends StandardPlanner
             return true;
         }
 
+        // a mistake is found before the old one is dropped
+        if ($statement instanceof CreateFunction && $statement->orReplace) {
+            return true;
+        }
+
         $query = yield from $this->text($statement, $compiled, false);
 
         return count(array_filter($query->statements(), static fn (string $sql): bool => !str_starts_with($sql, 'SET '))) === 1;

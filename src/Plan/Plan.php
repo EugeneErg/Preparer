@@ -74,8 +74,9 @@ final readonly class Plan
     }
 
     /**
-     * Whether it is done as a whole or not at all, run as $transaction says. Not so where it can stop halfway: DDL that
-     * takes several statements in MySQL.
+     * Whether after an error nothing of it is left, run as $transaction says: the same can be tried again. Not so where it
+     * can stop halfway, DDL that takes several statements in MySQL. What the plan cleans up by itself is not left: the
+     * broken index of CREATE INDEX CONCURRENTLY.
      *
      * @param Closure(CompiledQuery): Answer $send
      */
