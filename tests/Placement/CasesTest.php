@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
+use EugeneErg\Preparer\Sql;
 use PHPUnit\Framework\Attributes\TestDox;
 
 /** The cases of docs/placement.md, §5, one test each. */
@@ -123,7 +124,7 @@ final class CasesTest extends PlacementTestCase
     {
         $orders = new Table('orders');
         $q = (new SelectQuery())->from($orders)->groupBy($orders->getInteger('user_id'));
-        $q->where($q->count()->greater(5))
+        $q = $q->where($q->count()->greater(5))
             ->select(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()]);
 
         $this->assertCompiles(
@@ -196,9 +197,7 @@ final class CasesTest extends PlacementTestCase
     #[TestDox('C11. A grouped value may be lifted through DISTINCT; the existing column is reused')]
     public function testC11LiftGroupedThroughDistinct(): void
     {
-        $orders = new Table('orders');
-        $d = (new SelectQuery(distinct: true))->from($orders)->select(['user' => $orders->getInteger('user_id')]);
-        $q = (new SelectQuery())->from($d)->select(['user' => $orders->getInteger('user_id')]);
+        $q = Sql::readBack('SELECT d.user AS user FROM (SELECT DISTINCT o.user_id AS user FROM orders o) d'); // of a view: ours has no list inside
 
         $this->assertCompiles(
             'SELECT "t1"."user" AS "user"

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Query\SelectQuery;
@@ -133,12 +134,12 @@ final class WithBuilder
             $step = $parts[1];
 
             return Recursive::of(
-                $anchor,
-                function (Recursive $self) use ($entry, $step, $names): SelectQuery {
+                new Selection($anchor),
+                function (Recursive $self) use ($entry, $step, $names): Selection {
                     $entry->self = $self;
 
                     try {
-                        return $this->named($step, $names);
+                        return new Selection($this->named($step, $names));
                     } finally {
                         $entry->self = null;
                     }
@@ -220,9 +221,7 @@ final class WithBuilder
             throw $this->tree->error($select, sprintf('%d column names for %d columns.', count($names), count($items ?? [])));
         }
 
-        $query->select(array_combine($names, array_map(static fn (array $item): AbstractType => $item[0], $items ?? [])));
-
-        return $query;
+        return $query->listed(array_combine($names, array_map(static fn (array $item): AbstractType => $item[0], $items ?? [])));
     }
 
     /** The name is read somewhere in the node (a recursive step reads its own query). */

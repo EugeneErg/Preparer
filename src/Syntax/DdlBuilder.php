@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
@@ -419,12 +420,14 @@ final class DdlBuilder
     }
 
     /** (a, b) AS query: the query, its columns named by the list where there is one. */
-    private function namedQuery(Node $node): SelectQuery
+    private function namedQuery(Node $node): Selection
     {
         $list = $this->tree->first($node, 'nameList', false);
         $names = $list === null ? null : $this->tree->differentNames($this->tree->tokens($list, 'name'));
 
-        return $this->builder->with->columnsNamed($this->tree->first($node, 'query'), $names, null);
+        $query = $this->tree->first($node, 'query');
+
+        return $this->builder->queries->selection($this->builder->with->columnsNamed($query, $names, null), $query);
     }
 
     // ------------------------------------------------------------ names and types
@@ -618,11 +621,11 @@ final class DdlBuilder
     /**
      * RETURN value
      *
-     * @return \Closure(Arguments): (AbstractType|SelectQuery)
+     * @return \Closure(Arguments): (AbstractType|Selection)
      */
     private function body(Node $value): \Closure
     {
-        return fn (Arguments $arguments): AbstractType|SelectQuery => $this->withArguments($arguments, fn (): AbstractType|SelectQuery => $this->routine()->value($value));
+        return fn (Arguments $arguments): AbstractType|Selection => $this->withArguments($arguments, fn (): AbstractType|Selection => $this->routine()->value($value));
     }
 
     /**
@@ -781,7 +784,7 @@ final class DdlBuilder
 
         [$name, $schema] = $this->tableName($target);
 
-        return new View($name, new SelectQuery(), $schema, $materialized);
+        return new View($name, (new SelectQuery())->select([]), $schema, $materialized);
     }
 
     /** @return array{string, ?string} name, schema */

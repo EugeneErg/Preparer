@@ -12,7 +12,7 @@ use EugeneErg\Preparer\Expression\Function\AnyOf;
 use EugeneErg\Preparer\Expression\Function\RowOrder;
 use EugeneErg\Preparer\Expression\Function\RowValue;
 use EugeneErg\Preparer\Expression\InQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use InvalidArgumentException;
 
 /**
@@ -88,9 +88,9 @@ final readonly class Row
     /**
      * One of these rows, or a row of a query that selects as many columns.
      *
-     * @param Side|SelectQuery ...$rows
+     * @param Side|Selection ...$rows
      */
-    public function in(self|array|SelectQuery ...$rows): BooleanType
+    public function in(self|array|Selection ...$rows): BooleanType
     {
         $rows = array_values($rows);
 
@@ -98,11 +98,11 @@ final readonly class Row
             throw new InvalidArgumentException('IN needs at least one value.');
         }
 
-        if (count($rows) === 1 && $rows[0] instanceof SelectQuery) {
-            return new BooleanType(new InQuery(new RowValue(...array_map(static fn (AbstractType $v): Expression => $v->expression, $this->values)), $rows[0]));
+        if (count($rows) === 1 && $rows[0] instanceof Selection) {
+            return new BooleanType(new InQuery(new RowValue(...array_map(static fn (AbstractType $v): Expression => $v->expression, $this->values)), $rows[0]->query));
         }
 
-        $equals = array_map(fn (self|array|SelectQuery $row): Expression => $row instanceof SelectQuery
+        $equals = array_map(fn (self|array|Selection $row): Expression => $row instanceof Selection
             ? throw new InvalidArgumentException('IN takes either one query or values.')
             : $this->equals($row)->expression, $rows);
 

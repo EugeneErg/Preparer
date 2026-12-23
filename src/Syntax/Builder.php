@@ -97,6 +97,17 @@ final class Builder
         return $result;
     }
 
+    /** FROM … WHERE …: rows, a source */
+    public function source(Node $root): SelectQuery
+    {
+        $node = $this->tree->first($root, 'query', false) ?? throw $this->tree->error($root, 'A source is written FROM orders o WHERE ….');
+        $this->tree->withoutList($node);
+        $query = $this->queries->asQuery($this->queries->query($node, null));
+        $this->tree->checkBindings($root);
+
+        return $query;
+    }
+
     /** INSERT, UPDATE or DELETE inside a function */
     public function change(Node $node): InsertQuery|ModifyingQuery
     {

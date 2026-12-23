@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -138,7 +139,7 @@ final class FunctionsTest extends TestCase
     }
 
     /** @param list<int|float|string|bool|null> $params */
-    private function assertBoth(string $postgres, string $mysql, array $params, SelectQuery $query): void
+    private function assertBoth(string $postgres, string $mysql, array $params, Selection $query): void
     {
         foreach ([[$postgres, new PostgresCompiler()], [$mysql, new MySqlCompiler()]] as [$expected, $compiler]) {
             $compiled = $compiler->compile($query);
@@ -147,7 +148,7 @@ final class FunctionsTest extends TestCase
         }
     }
 
-    private function assertSameAs(SelectQuery $objects, SelectQuery $string): void
+    private function assertSameAs(Selection $objects, Selection $string): void
     {
         $a = (new PostgresCompiler())->compile($objects);
         $b = (new PostgresCompiler())->compile($string);

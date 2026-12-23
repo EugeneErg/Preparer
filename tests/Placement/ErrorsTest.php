@@ -48,7 +48,7 @@ final class ErrorsTest extends PlacementTestCase
     public function testE4LiftThroughDistinct(): void
     {
         $orders = new Table('orders');
-        $d = (new SelectQuery(distinct: true))->from($orders)->select(['user' => $orders->getInteger('user_id')]);
+        $d = (new SelectQuery(distinct: true))->from($orders);
         $q = (new SelectQuery())->from($d)->select(['total' => $orders->getNumeric('total')]);
 
         $this->assertRefuses(PlacementError::LiftThroughDistinctOrGroup, $q);
@@ -59,7 +59,7 @@ final class ErrorsTest extends PlacementTestCase
     {
         $orders = new Table('orders');
         $q = (new SelectQuery())->from($orders);
-        $q->select(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()]);
+        $q = $q->select(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()]);
 
         $this->assertRefuses(PlacementError::UngroupedNextToAggregate, $q);
     }
@@ -71,7 +71,7 @@ final class ErrorsTest extends PlacementTestCase
         $items = new Table('order_items');
         $q = (new SelectQuery())->from($orders);
         $sub = (new SelectQuery())->from($items)->where($q->count()->greater(1));
-        $q->from($sub)->select(['id' => $orders->getInteger('id')]);
+        $q = $q->from($sub)->select(['id' => $orders->getInteger('id')]);
 
         $this->assertRefuses(PlacementError::AggregateInsideOwnContext, $q);
     }

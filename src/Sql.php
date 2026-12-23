@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer;
 
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\PegParser\Exceptions\ParseException;
 use EugeneErg\PegParser\Parser;
 use EugeneErg\Preparer\Expression\Function\Now;
@@ -312,9 +313,20 @@ final class Sql
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function select(string $sql, array $bindings = []): SelectQuery
+    public static function select(string $sql, array $bindings = []): Selection
     {
-        return self::expect(self::statement($sql, $bindings), SelectQuery::class);
+        return self::expect(self::statement($sql, $bindings), Selection::class);
+    }
+
+    /**
+     * Rows for other queries to read, a source as a table is: Sql::query("FROM {$orders} o WHERE o.total > 100"). What is
+     * taken of them is said there, or by its select().
+     *
+     * @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as ***
+     */
+    public static function query(string $sql, array $bindings = []): SelectQuery
+    {
+        return (new Builder($sql, $bindings))->source(self::parse($sql, SqlGrammar::statement()));
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
@@ -367,9 +379,9 @@ final class Sql
      *
      * @internal
      */
-    public static function readBack(string $sql): SelectQuery
+    public static function readBack(string $sql): Selection
     {
-        return self::expect((new Builder($sql, [], native: true))->statement(self::parse($sql, SqlGrammar::statement())), SelectQuery::class);
+        return self::expect((new Builder($sql, [], native: true))->statement(self::parse($sql, SqlGrammar::statement())), Selection::class);
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Enum\LockMode;
@@ -135,7 +136,7 @@ final class MySqlMerge
      *
      * @param list<Field> $fields
      */
-    private function pairs(MergeQuery $merge, array $fields, ?BooleanType $when): SelectQuery
+    private function pairs(MergeQuery $merge, array $fields, ?BooleanType $when): Selection
     {
         $select = [];
 
@@ -143,9 +144,9 @@ final class MySqlMerge
             $select[MySqlReturning::KEY . $i] = AbstractType::of($field);
         }
 
-        $query = (new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->select($select)->lock(LockMode::Update, LockWait::Wait, $merge->into);
+        $query = (new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->lock(LockMode::Update, LockWait::Wait, $merge->into);
 
-        return $when === null ? $query : $query->where($when);
+        return ($when === null ? $query : $query->where($when))->select($select);
     }
 
     /** @return Generator<int, CompiledQuery, Answer, int> */

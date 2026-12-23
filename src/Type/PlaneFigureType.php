@@ -15,7 +15,7 @@ use EugeneErg\Preparer\Line;
 use EugeneErg\Preparer\Path;
 use EugeneErg\Preparer\PlaneFigure;
 use EugeneErg\Preparer\Point;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Segment;
 use EugeneErg\Preparer\SolidPolygon;
 
@@ -94,9 +94,9 @@ abstract readonly class PlaneFigureType extends AbstractType
         return parent::nullIf($this->alike($value));
     }
 
-    public function in(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|SelectQuery ...$values): BooleanType
+    public function in(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|Selection ...$values): BooleanType
     {
-        return parent::in(...array_map(fn (mixed $v): AbstractType|SelectQuery => $v instanceof SelectQuery ? $v : $this->alike($v), array_values($values)));
+        return parent::in(...array_map(fn (mixed $v): AbstractType|Selection => $v instanceof Selection ? $v : $this->alike($v), array_values($values)));
     }
 
     /** Whether the other is inside: a boundary is not, as the standard has it. */

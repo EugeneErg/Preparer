@@ -134,7 +134,7 @@ abstract class TypedColumnsResultsTestCase extends TestCase
         self::assertEqualsWithDelta(71695, $this->read($t, $t->column('place', Column::geometry('Point', 4326))->distance(Geometry::point(31, 50, 4326))), 1);
         self::assertEquals(['v' => 1], $this->db()->fetchOne(Sql::select("SELECT ST_X({$at}) AS v FROM {$t} WHERE {$at} = {$at}")));
 
-        $inner = (new SelectQuery())->from($t)->select(['at' => $at]);
+        $inner = (new SelectQuery())->from($t);
         self::assertEquals(['v' => 2], $this->db()->fetchOne((new SelectQuery())->from($inner)->select(['v' => $at->y()])));
     }
 

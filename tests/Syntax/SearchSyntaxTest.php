@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\TextSearch;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
@@ -133,11 +134,11 @@ final class SearchSyntaxTest extends TestCase
         $t = new Table('docs');
 
         foreach ([
-            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector(body) @@ websearch_to_tsquery('simple', 'кот')"),
-            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('english', body) @@ websearch_to_tsquery('simple', 'кот')"),
-            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('кот')"),
-            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE body @@ websearch_to_tsquery('simple', 'кот')"),
-            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"),
+            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector(body) @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('english', body) @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('кот')"),
+            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE body @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"),
         ] as $i => $build) {
             try {
                 $build();

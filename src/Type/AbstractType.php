@@ -17,7 +17,7 @@ use EugeneErg\Preparer\Expression\Function\IsNull;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use InvalidArgumentException;
 
@@ -49,12 +49,12 @@ abstract readonly class AbstractType
     }
 
     /** IN (a, b, …), or IN (SELECT one column …) when given a query. NOT IN: ->in(…)->not(). */
-    public function in(self|int|float|string|bool|DateTimeInterface|SelectQuery ...$values): BooleanType
+    public function in(self|int|float|string|bool|DateTimeInterface|Selection ...$values): BooleanType
     {
         $values = array_values($values);
 
-        if (count($values) === 1 && $values[0] instanceof SelectQuery) {
-            return new BooleanType(new InQuery($this->expression, $values[0]));
+        if (count($values) === 1 && $values[0] instanceof Selection) {
+            return new BooleanType(new InQuery($this->expression, $values[0]->query));
         }
 
         if ($values === []) {
@@ -62,7 +62,7 @@ abstract readonly class AbstractType
         }
 
         return new BooleanType(new In($this->expression, ...array_map(function ($v): Expression {
-            return $v instanceof SelectQuery
+            return $v instanceof Selection
                 ? throw new InvalidArgumentException('IN takes either one query or values.')
                 : $this->operand($v);
         }, $values)));

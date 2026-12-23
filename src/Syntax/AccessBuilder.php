@@ -336,7 +336,7 @@ final class AccessBuilder
         $what = match ($kind) {
             'schema' => $name,
             'table' => $object instanceof Table ? $object : new Table($name, $schema),
-            default => $object instanceof View ? $object : new View($name, new \EugeneErg\Preparer\Query\SelectQuery(), $schema, $kind === 'materialized view'),
+            default => $object instanceof View ? $object : new View($name, (new \EugeneErg\Preparer\Query\SelectQuery())->select([]), $schema, $kind === 'materialized view'),
         };
 
         return new ChangeOwner($what, $owner);

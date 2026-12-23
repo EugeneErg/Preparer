@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use Closure;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Expression\Expression;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Routine\Steps;
 use EugeneErg\Preparer\Schema\Column;
@@ -82,11 +82,11 @@ final class RoutineBuilder
     }
 
     /** RETURN (SELECT …), or an expression */
-    public function value(Node $value): AbstractType|SelectQuery
+    public function value(Node $value): AbstractType|Selection
     {
         $of = $this->tree->nodes($value)[0];
 
-        return $of->name === 'query' ? $this->builder->with->columnsNamed($of, ['value'], null) : AbstractType::of($this->expression($of));
+        return $of->name === 'query' ? new Selection($this->builder->with->columnsNamed($of, ['value'], null)) : AbstractType::of($this->expression($of));
     }
 
     private function expression(Node $node): Expression

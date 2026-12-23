@@ -75,10 +75,10 @@ abstract class FramesResultsTestCase extends TestCase
                         'DAYS' => $w->range($days($start), $days($end), $exclude),
                     };
                     $v = $f->getInteger('v');
-                    $q->select(['id' => $f->getInteger('id'), 'n' => $w->count(), 'c' => $w->count($v), 's' => $w->sum($v), 'a' => $w->avg($v), 'lo' => $w->min($v), 'hi' => $w->max($v), 'big' => $w->sum($v, $v->greater(9))]);
+                    $q = $q->orderBy($f->getInteger('id'))->select(['id' => $f->getInteger('id'), 'n' => $w->count(), 'c' => $w->count($v), 's' => $w->sum($v), 'a' => $w->avg($v), 'lo' => $w->min($v), 'hi' => $w->max($v), 'big' => $w->sum($v, $v->greater(9))]);
 
                     try {
-                        $rows = $this->db()->fetchAll($q->orderBy($f->getInteger('id')));
+                        $rows = $this->db()->fetchAll($q);
                     } catch (PlacementException $e) {
                         // MySQL: said, not given otherwise
                         self::assertStringContainsString('EXCLUDE', $e->getMessage());
@@ -117,14 +117,14 @@ abstract class FramesResultsTestCase extends TestCase
                     'GROUPS' => $w->groups($start, $end),
                     'RANGE' => $w->range($start, $end),
                 };
-                $q->select([
+                $q = $q->orderBy($id)->select([
                     'id' => $id,
                     'first' => $w->firstValue($v, ignoreNulls: true),
                     'last' => $w->lastValue($v, ignoreNulls: true),
                     'second' => $w->nthValue($v, 2, ignoreNulls: true),
                     'before' => $w->lag($v, ignoreNulls: true),
                     'after' => $w->lead($v, 2, -1, ignoreNulls: true),
-                ])->orderBy($id);
+                ]);
                 $expected = [];
 
                 foreach (array_keys($values) as $i) {
@@ -153,13 +153,13 @@ abstract class FramesResultsTestCase extends TestCase
         $f = $this->table();
         $q = (new SelectQuery())->from($f)->where($f->getInteger('id')->lessOrEquals(4));
         $w = $q->window()->orderBy($f->getInteger('id'))->rows(-1, 1, Exclude::CurrentRow);
-        $q->select(['id' => $f->getInteger('id'), 'a' => $w->firstValue($f->getInteger('id')), 'b' => $w->lastValue($f->getInteger('id'))])->orderBy($f->getInteger('id'));
+        $q = $q->orderBy($f->getInteger('id'))->select(['id' => $f->getInteger('id'), 'a' => $w->firstValue($f->getInteger('id')), 'b' => $w->lastValue($f->getInteger('id'))]);
         self::assertEquals([[1, 2, 2], [2, 1, 3], [3, 2, 4], [4, 3, 3]], array_map('array_values', $this->db()->fetchAll($q)));
 
         $q = (new SelectQuery())->from($f);
         $w = $q->window()->orderBy($f->getInteger('k'), nulls: Nulls::First)->range(null, -1);
         self::assertEquals([[1, 2], [5, 5], [10, 2]], array_map('array_values', array_values(array_filter(
-            $this->db()->fetchAll($q->select(['id' => $f->getInteger('id'), 'n' => $w->count()])->orderBy($f->getInteger('id'))),
+            $this->db()->fetchAll($q->orderBy($f->getInteger('id'))->select(['id' => $f->getInteger('id'), 'n' => $w->count()])),
             static fn (array $row): bool => in_array($row['id'], [1, 5, 10], true),
         ))));
 

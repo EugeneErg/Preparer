@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\PHPStan;
 
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Schema\SessionVariable;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\UnionPart;
 use EugeneErg\Preparer\Sql;
@@ -31,7 +32,7 @@ use PHPStan\Type\ObjectType;
  */
 final class InterpolationRule implements Rule
 {
-    private const METHODS = ['statement', 'select', 'insert', 'update', 'delete', 'condition', 'expr'];
+    private const METHODS = ['statement', 'select', 'query', 'insert', 'update', 'delete', 'condition', 'expr'];
 
     public function getNodeType(): string
     {
@@ -88,7 +89,7 @@ final class InterpolationRule implements Rule
     {
         $type = $scope->getType($part);
 
-        foreach ([Source::class, UnionPart::class, AbstractType::class, DbFunction::class, SessionVariable::class] as $class) {
+        foreach ([Source::class, Selection::class, UnionPart::class, AbstractType::class, DbFunction::class, SessionVariable::class] as $class) {
             if ((new ObjectType($class))->isSuperTypeOf($type)->yes()) {
                 return true;
             }

@@ -16,7 +16,7 @@ use EugeneErg\Preparer\Expression\OfColumn;
 use EugeneErg\Preparer\Expression\ValueQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -51,7 +51,7 @@ abstract class Steps
     /** @var list<Expression> */
     private array $expressions = [];
 
-    /** @var list<SelectQuery> */
+    /** @var list<Selection> */
     private array $queries = [];
 
     /** @var list<InsertQuery|ModifyingQuery> */
@@ -122,7 +122,7 @@ abstract class Steps
      *
      * @param Closure $steps given the columns of the row, typed
      */
-    public function forEach(SelectQuery $query, Closure $steps): void
+    public function forEach(Selection $query, Closure $steps): void
     {
         $row = array_values(array_map(fn (AbstractType $column): AbstractType => $this->declare(self::typeOf($column->expression), null), $query->getSelect()));
 
@@ -131,7 +131,7 @@ abstract class Steps
         }
 
         $this->queries[] = $query;
-        array_push($this->expressions, ...Walk::subtreeExpressions($query));
+        array_push($this->expressions, ...Walk::subtreeExpressions($query->query));
         $label = $this->loop();
         $this->steps[] = new RowsLoop(
             $label,
@@ -199,7 +199,7 @@ abstract class Steps
 
     /**
      * @internal
-     * @return list<SelectQuery> those read row by row
+     * @return list<Selection> those read row by row
      */
     public function queries(): array
     {
@@ -269,7 +269,7 @@ abstract class Steps
     protected function value(mixed $value): Expression
     {
         return match (true) {
-            $value instanceof SelectQuery => new ValueQuery($value),
+            $value instanceof Selection => new ValueQuery($value->query),
             $value instanceof AbstractType => $value->expression,
             default => AbstractType::ofValue($value)->expression,
         };

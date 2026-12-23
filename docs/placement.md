@@ -121,7 +121,7 @@
 
 Соглашения в примерах ниже:
 - `$users->id` — сокращение для типизированного доступа (`$users->getInteger('id')`, `getNumeric`, `getString`, `getBoolean`).
-- `->select([...])` — сокращение для `new Returning(new TypeCollection([...]), $query)`.
+- `->select([...])` возвращает `Selection` — готовый запрос; сам `SelectQuery` остаётся источником без списка (docs/queries.md).
 - Альясы в SQL читаемые; реальная схема — детерминированная (`t1, t2…` для источников по обходу дерева, `c1, c2…` для поднятых значений).
 - SQL — для PostgreSQL.
 
@@ -275,10 +275,10 @@ JOIN (SELECT o.user_id AS c1, COUNT(*) AS c2 FROM orders o GROUP BY o.user_id) a
 ### C11. Проброс через DISTINCT (Р4)
 
 ```php
-$d = (new SelectQuery(distinct: true))->from($orders)->select(['user' => $orders->user_id]);
+$d = (new SelectQuery(distinct: true))->from($orders);
 $q = (new SelectQuery())->from($d)->select(['total' => $orders->total]);   // → E4
 ```
-Иначе DISTINCT стал бы по `(user_id, total)` и строк стало бы больше. Проброс `$orders->user_id` — можно, оно уже в DISTINCT.
+Какие строки одинаковы, решал бы список, а у источника его нет. Разные значения — это `groupBy($orders->user_id)`. В представлении, прочитанном из базы, список внутри есть: то, что уже в DISTINCT, пробросить можно.
 
 ### C12. Массив как источник (П8)
 

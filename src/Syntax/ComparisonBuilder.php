@@ -27,7 +27,7 @@ use EugeneErg\Preparer\Expression\Function\RowOrder;
 use EugeneErg\Preparer\Expression\Function\RowValue;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\GeometryType;
@@ -436,7 +436,7 @@ final class ComparisonBuilder
         if ($object instanceof Token) {
             $query = $this->tree->object($object);
 
-            return $query instanceof SelectQuery ? new InQuery($left, $query) : throw $this->tree->error($node, 'IN takes a query or a list.');
+            return $query instanceof Selection ? new InQuery($left, $query->query) : throw $this->tree->error($node, 'IN takes a query with its list, $query->select([…]), or a list.');
         }
 
         $query = $this->tree->first($node, 'query', false);

@@ -22,6 +22,7 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -254,7 +255,7 @@ final class DdlSyntaxTest extends TestCase
     public function testFromOthers(): void
     {
         $users = static fn (): Table => new Table('users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()]);
-        $all = static function (?array $names = null) use ($users): SelectQuery {
+        $all = static function (?array $names = null) use ($users): Selection {
             $u = $users();
 
             return (new SelectQuery())->from($u)->select(array_combine($names ?? ['id', 'name'], [$u->id, $u->name]));

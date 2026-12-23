@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use InvalidArgumentException;
+use LogicException;
 
 /**
  * INSERT INTO $into: one row of values, or one row per row of $source
@@ -34,13 +35,17 @@ final class InsertQuery implements Statement
 
     public function __construct(
         public readonly Table $into,
-        public readonly ?Source $source = null,
+        public readonly Source|Selection|null $source = null,
     ) {
     }
 
     /** @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value */
     public function set(array $values): self
     {
+        if ($this->source instanceof Selection) {
+            throw new LogicException('What is inserted is said once: by the select() of the query, or by set() over its rows, new InsertQuery($table, $query).');
+        }
+
         foreach ($values as $column => $value) {
             $this->set[(string) $column] = $value instanceof AbstractType ? $value : AbstractType::ofValue($value);
         }

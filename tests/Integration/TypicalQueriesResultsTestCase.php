@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Tests\Connection;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\Index;
@@ -433,7 +434,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         $this->pdo?->exec('DROP TABLE IF EXISTS days');
         $this->pdo?->exec('CREATE TABLE days (id int PRIMARY KEY, d date, t timestamp(6))');
         $this->pdo?->exec("INSERT INTO days VALUES (1, '2026-01-01', '2026-01-01 10:00:00'), (2, '2026-01-02', '2026-01-02 10:00:00.5'), (3, '2026-02-01', '2026-02-01 00:00:00')");
-        $ids = fn (SelectQuery $q): array => array_column(self::sorted($this->db()->fetchAll($q)), 0);
+        $ids = fn (Selection $q): array => array_column(self::sorted($this->db()->fetchAll($q)), 0);
 
         self::assertSame(['2', '3'], $ids(Sql::select("SELECT id FROM days WHERE d >= DATE '2026-01-02'")));
         self::assertSame(['1'], $ids(Sql::select("SELECT id FROM days WHERE d = DATE '2026-01-31' - INTERVAL '30' DAY")));

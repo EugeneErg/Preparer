@@ -50,7 +50,7 @@ final class Tree
         }
 
         $rootNode = new Node($root, null, null);
-        $this->nodes[spl_object_id($root)] = $rootNode;
+        $this->nodes[spl_object_id($root)] = $this->nodes[spl_object_id($root->getListed())] = $this->nodes[spl_object_id($root->rows())] = $rootNode;
 
         if ($root->getOrigin() !== null) {
             $rootNode->occurrence = true;
@@ -72,7 +72,7 @@ final class Tree
     /** Somewhere in the statement an aggregate over its rows is taken. */
     public function isAggregated(Source $source): bool
     {
-        return isset($this->aggregated[spl_object_id($source)]);
+        return isset($this->aggregated[spl_object_id($source instanceof SelectQuery ? $source->rows() : $source)]) || isset($this->aggregated[spl_object_id($source)]);
     }
 
     /** @return list<Node> */
@@ -101,8 +101,19 @@ final class Tree
             }
 
             foreach ($source->parts as $part) {
-                $node->children[] = $child = $this->register(new Node($part, $node, $this->nextAlias()), $scope);
-                $this->buildChildren($child, $scope);
+                $child = new Node($part, $node, $this->nextAlias());
+                $known = $scope === null ? $this->nodes : $scope->copyNodes;
+
+                // rows taken twice, a list from each: nothing outside reads what is inside a part, so each has its own
+                if (array_filter(Walk::allSources($part), static fn (Source $s): bool => isset($known[spl_object_id($s)])) !== []) {
+                    $child->occurrence = true;
+                    $child->copyNodes[spl_object_id($part)] = $child->copyNodes[spl_object_id($part->getListed())] = $child->copyNodes[spl_object_id($part->rows())] = $child;
+                } else {
+                    $this->register($child, $scope);
+                }
+
+                $node->children[] = $child;
+                $this->buildChildren($child, $child->occurrence ? $child : $scope);
             }
 
             return;
@@ -216,6 +227,7 @@ final class Tree
         if ($node->source instanceof SelectQuery && $node->source->getOrigin() !== null) {
             $node->occurrence = true;
             $node->copyNodes[spl_object_id($node->source->getOrigin())] = $node; // its own aggregates and windows
+            $node->copyNodes[spl_object_id($node->source->getListed())] = $node;
             $this->occurrences[] = $node;
         }
 
@@ -225,10 +237,16 @@ final class Tree
             throw new PlacementException(PlacementError::SourceUsedTwice, 'A source object occurs twice in the query.');
         }
 
+        // the rows of a query with a list are what its values point at
+        $rows = $node->source instanceof SelectQuery ? spl_object_id($node->source->rows()) : $id;
+
         if ($scope === null) {
+            $this->nodes[$rows] ??= $node;
+
             return $this->nodes[$id] = $node;
         }
 
+        $scope->copyNodes[$rows] ??= $node;
         $scope->copyNodes[$id] = $node;
         $handle = $scope->isQuery() ? ($scope->query()->getHandles()[$id] ?? null) : null;
 

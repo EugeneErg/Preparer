@@ -7,6 +7,7 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
@@ -155,7 +156,7 @@ abstract class ResultsTestCase extends TestCase
     {
         $orders = new Table('orders');
         $q = (new SelectQuery())->from($orders)->groupBy($orders->getInteger('user_id'));
-        $q->where($q->count()->greater(1))
+        $q = $q->where($q->count()->greater(1))
             ->select(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()]);
 
         self::assertSame([['1', '3']], $this->rows($q));
@@ -273,8 +274,8 @@ abstract class ResultsTestCase extends TestCase
                     $orders = new Table('orders');
                     $link = $orders->getInteger('user_id')->equals($users->getInteger('id'));
                     $link = $more ? $link->and($orders->getNumeric('total')->greater(5)) : $link;
-                    // its own select list and order are of its rows: they do not get into the way of the aggregates
-                    $sub = (new SelectQuery(...$options))->from($orders)->orderBy($orders->getInteger('id'), true)->select(['id' => $orders->getInteger('id')]);
+                    // its own order is of its rows: it does not get into the way of the aggregates
+                    $sub = (new SelectQuery(...$options))->from($orders)->orderBy($orders->getInteger('id'), true);
                     $sub = $place === 'where' ? $sub->where($link) : $sub;
                     $q = (new SelectQuery())->from($users)->from($sub, $place === 'from' ? $link : null, JoinType::Correlate)->orderBy($users->getInteger('id'))
                         ->select(['id' => $users->getInteger('id'), 'count' => $sub->count(), 'sum' => $sub->sum($orders->getNumeric('total'))]);
@@ -284,14 +285,10 @@ abstract class ResultsTestCase extends TestCase
         }
     }
 
-    #[TestDox('C18b. DISTINCT, GROUP BY and a value of a Correlate query linked in from()')]
+    #[TestDox('C18b. GROUP BY and a value of a Correlate query linked in from()')]
     public function testCorrelateLinkOutside(): void
     {
         foreach ([
-            'distinct' => [
-                static fn (Table $o) => (new SelectQuery(distinct: true))->from($o)->select(['user_id' => $o->getInteger('user_id')]),
-                static fn (SelectQuery $s, Table $o) => ['n' => $s->count(), 'v' => $o->getInteger('user_id')], [['1', '1'], ['1', '2'], ['0', null]],
-            ],
             'grouped' => [
                 static fn (Table $o) => (new SelectQuery())->from($o)->groupBy($o->getInteger('user_id')),
                 static fn (SelectQuery $s, Table $o) => ['n' => $s->count(), 'm' => $s->max($o->getNumeric('total'))], [['3', '9'], ['1', '4'], ['0', null]],
@@ -318,7 +315,7 @@ abstract class ResultsTestCase extends TestCase
         foreach ($refused as $message => [$sub, $type]) {
             $users = new Table('users');
             $orders = new Table('orders');
-            $sub->from($orders)->select(['user_id' => $orders->getInteger('user_id')]);
+            $sub = $sub->from($orders);
             $sub = $message === 'not grouped by' ? $sub->groupBy($orders->getString('status')) : $sub;
 
             try {
@@ -404,13 +401,9 @@ abstract class ResultsTestCase extends TestCase
             self::assertSame($expected, $this->rows(Sql::select($sql)), $sql);
         }
 
-        $users = new Table('users');
-        $orders = new Table('orders');
-        $x = (new SelectQuery())->from($orders)->select(['user_id' => $orders->getInteger('user_id'), 't' => $orders->getNumeric('total')->coalesce(0)]);
-        self::assertSame([['Cid', null]], $this->rows((new SelectQuery())->from($users)
-            ->from($x, $orders->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Left)
-            ->where($x->column('t')->isNull())
-            ->select(['name' => $users->getString('name'), 't' => $x->column('t')])));
+        // a list inside is written by a database only: a view read back
+        self::assertSame([['Cid', null]], $this->rows(Sql::readBack('SELECT u.name AS name, x.t AS t FROM users u'
+            . ' LEFT JOIN (SELECT o.user_id AS user_id, COALESCE(o.total, 0) AS t FROM orders o) x ON x.user_id = u.id WHERE x.t IS NULL')));
     }
 
     #[TestDox('Values of CORRELATE, CORRELATE (FROM …) asked by the name inside, IS DISTINCT FROM, LIKE … ESCAPE')]
@@ -441,7 +434,7 @@ abstract class ResultsTestCase extends TestCase
         $users = new Table('users');
         $orders = new Table('orders');
         $most = (new SelectQuery())->from($orders)->where($orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $most->select(['m' => $most->max($orders->getNumeric('total'))]);
+        $most = $most->select(['m' => $most->max($orders->getNumeric('total'))]);
         self::assertSame([['Ann', '9'], ['Bob', '4'], ['Cid', null]], $this->rows(
             (new SelectQuery())->from($users)->select(['name' => $users->getString('name'), 'm' => $most->value()]),
         ));
@@ -473,7 +466,7 @@ abstract class ResultsTestCase extends TestCase
         $orders = new Table('orders');
         $last = (new SelectQuery(limit: 1))->from($orders)->orderBy($orders->getInteger('id'), desc: true)->select(['id' => $orders->getInteger('id')]);
         $union = new Union(false, (new SelectQuery())->from($users)->select(['id' => $users->getInteger('id')]), $last);
-        self::assertSame([['20']], $this->rows((new SelectQuery(limit: 1))->from($union)->select($union->all())->orderBy($union->getInteger('id'), desc: true)));
+        self::assertSame([['20']], $this->rows((new SelectQuery(limit: 1))->from($union)->orderBy($union->getInteger('id'), desc: true)->select($union->all())));
     }
 
     #[TestDox('DISTINCT ON (a) … ORDER BY a, b: the first row of each a, whole; the same in both databases')]
@@ -497,11 +490,11 @@ abstract class ResultsTestCase extends TestCase
 
         $orders = new Table('orders');
         [$id, $user, $total] = [$orders->getInteger('id'), $orders->getInteger('user_id'), $orders->getNumeric('total')];
-        $dearest = (new SelectQuery())->from($orders)->orderBy($user)->orderBy($total, desc: true)->select(['id' => $id])->distinctOn($user);
+        $dearest = (new SelectQuery())->from($orders)->orderBy($user)->orderBy($total, desc: true)->distinctOn($user)->select(['id' => $id]);
         self::assertSame([['12'], ['20']], $this->rows($dearest));
 
         $this->expectExceptionMessage('ORDER BY begins with what DISTINCT ON names');
-        $this->rows((new SelectQuery())->from($orders)->orderBy($total)->select(['id' => $id])->distinctOn($user));
+        $this->rows((new SelectQuery())->from($orders)->orderBy($total)->distinctOn($user)->select(['id' => $id]));
     }
 
     #[TestDox('A fraction next to a whole-number column: compared, counted and chosen as a number, exactly')]
@@ -578,7 +571,7 @@ abstract class ResultsTestCase extends TestCase
         $orders = new Table('orders');
         $q = (new SelectQuery())->from($users);
         $rows = $q->correlate($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $q->where($rows->exists())->where($rows->some($orders->getNumeric('total')->greater(5)))
+        $q = $q->where($rows->exists())->where($rows->some($orders->getNumeric('total')->greater(5)))
             ->select(['name' => $users->getString('name'), 'n' => $rows->count(), 's' => $rows->sum($orders->getNumeric('total'))]);
         self::assertSame([['Ann', '3', '21']], $this->rows($q));
     }
@@ -612,8 +605,8 @@ abstract class ResultsTestCase extends TestCase
     public function testStringSyntax(): void
     {
         [$users, $orders, $payments, $oi] = [new Table('users'), new Table('orders'), new Table('payments'), new Table('order_items')];
-        $ordersQ = Sql::select("SELECT FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
-        $paymentsQ = Sql::select("SELECT FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
+        $ordersQ = Sql::query("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+        $paymentsQ = Sql::query("FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
 
         self::assertSame([['Ann', '3', '2'], ['Bob', '1', '0'], ['Cid', '0', '0']], $this->rows(Sql::select("
             SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
@@ -739,13 +732,11 @@ abstract class ResultsTestCase extends TestCase
         $emp = new Table('employees');
         $other = new Table('employees');
         $q = (new SelectQuery())->from($emp);
-        $q->select(['name' => $emp->getString('name'), 'sum' => $emp->getInteger('id')->plus($emp->getInteger('boss_id'))]);
-        $sum = $q->column('sum');
-        self::assertInstanceOf(NumericType::class, $sum);
+        $sum = $emp->getInteger('id')->plus($emp->getInteger('boss_id'));
         $q->where((new SelectQuery())->from($other)->where($other->getInteger('id')->times(6)->equals($sum->times(2)))->exists());
 
         // (2 + 1) * 2 = 1 * 6, and not 2 + 1 * 2
-        self::assertSame([['Dev', '3']], $this->rows($q));
+        self::assertSame([['Dev', '3']], $this->rows($q->select(['name' => $emp->getString('name'), 'sum' => $sum])));
     }
 
     #[TestDox('C13–C14. Union: NULL fill and a part column')]
@@ -780,7 +771,7 @@ abstract class ResultsTestCase extends TestCase
     }
 
     /** @return list<list<string|null>> rows sorted, so the check does not depend on the plan's order */
-    private function rows(SelectQuery $query): array
+    private function rows(Selection $query): array
     {
         $compiled = $this->compiler()->compile($query);
         $pdo = self::$connections[static::class] ?? throw new \LogicException('No connection.');

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -51,7 +52,7 @@ final class Changes
         $set = $insert->getSet();
         $rows = $this->valuesRows($insert);
         $source = $insert->source;
-        $selectsItself = $set === [] && $source instanceof SelectQuery && $source->getSelect() !== [];
+        $selectsItself = $set === [] && $source instanceof Selection;
         $names = array_map('strval', match (true) {
             $selectsItself => array_keys($source->getSelect()),
             $set === [] && $source instanceof Values => $source->columns,
@@ -71,7 +72,7 @@ final class Changes
             ), $rows);
         } elseif ($selectsItself) {
             // INSERT INTO t (cols) SELECT …: the query's own select list, named after the columns.
-            $body = $this->unwinding->queries->build($this->unwinding->tree->tree($source));
+            $body = $this->unwinding->queries->build($this->unwinding->tree->tree($source->query));
         } else {
             $list = [];
 
@@ -79,7 +80,7 @@ final class Changes
                 $list[$column] = AbstractType::of(Into::into($into, (string) $column, $value->expression));
             }
 
-            $body = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($source ?? throw new LogicException('An insert without rows.'))->select($list)));
+            $body = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($source instanceof Source ? $source : throw new LogicException('An insert without rows.'))->listed($list)));
         }
 
         $returning = [];
@@ -116,7 +117,7 @@ final class Changes
             }
         }
 
-        $select = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->select($list)));
+        $select = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->listed($list)));
 
         if (count($select->from) !== 2 || $select->from[0]->source !== $merge->into || $select->where !== [] || $select->from[1]->lateral) {
             throw new PlacementException(PlacementError::JoinTypeNotSupported, 'MERGE is of two sources: put what it needs into the query of USING.');
@@ -386,6 +387,6 @@ final class Changes
             }
         }
 
-        return $query->select($select);
+        return $query->listed($select);
     }
 }

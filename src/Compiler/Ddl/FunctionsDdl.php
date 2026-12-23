@@ -14,7 +14,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\ValueQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Schema\Column;
@@ -132,11 +132,11 @@ abstract class FunctionsDdl
     {
         $value = $body($this->arguments($function, $among));
 
-        if ($value instanceof SelectQuery) {
+        if ($value instanceof Selection) {
             $select = array_values($value->getSelect());
 
             $value = count($select) === 1
-                ? AbstractType::of(new ValueQuery($value))
+                ? AbstractType::of(new ValueQuery($value->query))
                 : throw new LogicException(sprintf('"%s" returns one value, its query selects %d.', $function->name, count($select)));
         }
 
@@ -157,7 +157,7 @@ abstract class FunctionsDdl
      * Who writes the statements of a function in the language of the database.
      *
      * @param \Closure(Expression): string $expression
-     * @param \Closure(SelectQuery|InsertQuery|ModifyingQuery): string $query
+     * @param \Closure(Selection|InsertQuery|ModifyingQuery): string $query
      * @param \Closure(ColumnType): string $type
      */
     abstract protected function routineWriter(\Closure $expression, \Closure $query, \Closure $type): RoutineWriter;

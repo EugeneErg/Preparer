@@ -21,6 +21,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Schema\Column;
@@ -101,7 +102,7 @@ abstract class FunctionsResultsTestCase extends TestCase
                     }
 
                     $date = Series::dates($from, $to, $step);
-                    $rows = $this->rows((new SelectQuery())->from($date)->select(['d' => $date->value()])->orderBy($date->value(), desc: $back));
+                    $rows = $this->rows((new SelectQuery())->from($date)->orderBy($date->value(), desc: $back)->select(['d' => $date->value()]));
                     self::assertSame($expected, array_map(static fn (array $row): string => is_string($row['d']) ? substr($row['d'], 0, 19) : '', $rows), "$text $days");
                 }
             }
@@ -159,7 +160,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         }
 
         $q = (new SelectQuery())->from($t)->orderBy($t->id);
-        $q->select(['md5' => $t->s->md5(), 'sha224' => $t->s->sha2(224), 'sha256' => $t->s->sha2(), 'sha384' => $t->s->sha2(384), 'sha512' => $t->s->sha2(512)]);
+        $q = $q->select(['md5' => $t->s->md5(), 'sha224' => $t->s->sha2(224), 'sha256' => $t->s->sha2(), 'sha384' => $t->s->sha2(384), 'sha512' => $t->s->sha2(512)]);
         $of = static fn (string $algo): array => array_map(static fn (?string $text): ?string => $text === null ? null : hash($algo, $text), array_values($texts));
         $rows = $this->db->fetchAll($q);
 
@@ -299,7 +300,7 @@ abstract class FunctionsResultsTestCase extends TestCase
     {
         $t = self::table();
         $q = (new SelectQuery())->from($t);
-        $q->groupBy($t->g)->orderBy($t->g)->select([
+        $q = $q->groupBy($t->g)->orderBy($t->g)->select([
             'g' => $t->g, 'agg' => $q->stringAgg($t->s, '|', [[$t->id, true]]), 'all' => $q->boolAnd($t->b), 'any' => $q->boolOr($t->b),
             'pos' => $q->count(filter: $t->n->greater(0)), 'neg' => $q->sum($t->n, filter: $t->n->less(0)),
         ]);
@@ -319,7 +320,7 @@ abstract class FunctionsResultsTestCase extends TestCase
     {
         $t = self::table();
         $q = (new SelectQuery())->from($t);
-        $q->groupByRollup($t->g)->orderBy($q->grouping($t->g))->orderBy($t->g)
+        $q = $q->groupByRollup($t->g)->orderBy($q->grouping($t->g))->orderBy($t->g)
             ->select(['g' => $t->g, 'total' => $q->grouping($t->g), 'n' => $q->count()]);
 
         self::assertSame([
@@ -397,14 +398,14 @@ abstract class FunctionsResultsTestCase extends TestCase
     {
         $t = self::table();
         $q = (new SelectQuery())->from($t);
-        $q->groupByCube($t->g, $t->b)->orderBy($q->grouping($t->g))->orderBy($q->grouping($t->b))->orderBy($q->count(), true)
+        $q = $q->groupByCube($t->g, $t->b)->orderBy($q->grouping($t->g))->orderBy($q->grouping($t->b))->orderBy($q->count(), true)
             ->select(['g' => $t->g, 'b' => $t->b, 'n' => $q->count(), 'total_g' => $q->grouping($t->g)]);
         $rows = $this->rows($q);
         self::assertCount(9, $rows); // 3 pairs, 2 by g, 3 by b (true, false, NULL), the total
         self::assertSame(['g' => null, 'b' => null, 'n' => 3.0, 'total_g' => 1.0], $rows[8]);
 
         $sets = (new SelectQuery())->from($t);
-        $sets->groupingSets([$t->g], [])->orderBy($sets->grouping($t->g))->orderBy($t->g)
+        $sets = $sets->groupingSets([$t->g], [])->orderBy($sets->grouping($t->g))->orderBy($t->g)
             ->select(['g' => $t->g, 'n' => $sets->count()]);
         self::assertSame([['g' => 'a', 'n' => 2.0], ['g' => 'b', 'n' => 1.0], ['g' => null, 'n' => 3.0]], $this->rows($sets));
     }
@@ -437,8 +438,8 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testNullsOrder(): void
     {
         $t = self::table();
-        $ids = fn (SelectQuery $q): array => array_column($this->rows($q), 'id');
-        $order = static fn (bool $desc, ?Nulls $nulls): SelectQuery => (new SelectQuery())->from($t)->orderBy($t->n, $desc, $nulls)->select(['id' => $t->id]);
+        $ids = fn (Selection $q): array => array_column($this->rows($q), 'id');
+        $order = static fn (bool $desc, ?Nulls $nulls): Selection => (new SelectQuery())->from($t)->orderBy($t->n, $desc, $nulls)->select(['id' => $t->id]);
 
         self::assertSame([2.0, 1.0, 3.0], $ids($order(false, null)));
         self::assertSame([3.0, 1.0, 2.0], $ids($order(true, null)));
@@ -449,7 +450,7 @@ abstract class FunctionsResultsTestCase extends TestCase
 
         $q = (new SelectQuery())->from($t);
         $rank = $q->window()->orderBy($t->n, true)->rowNumber();
-        self::assertSame([3.0, 1.0, 2.0], $ids($q->select(['id' => $t->id])->orderBy($rank)));
+        self::assertSame([3.0, 1.0, 2.0], $ids($q->orderBy($rank)->select(['id' => $t->id])));
     }
 
     #[TestDox('Intervals of the standard: months and durations stored, read back as DateInterval, compared, added, multiplied; the schema keeps them')]
@@ -842,7 +843,7 @@ abstract class FunctionsResultsTestCase extends TestCase
     }
 
     /** @return list<array<string, mixed>> numbers as floats and dates as text, so both databases compare alike */
-    private function rows(SelectQuery $q): array
+    private function rows(Selection $q): array
     {
         self::assertNotNull($this->db);
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\ArrayOf;
@@ -64,17 +65,11 @@ final class ArrayBuilder
             throw $this->tree->error($node, 'ARRAY(SELECT …) selects one value.');
         }
 
-        $value = array_values($query->getSelect())[0];
-        $outer = (new SelectQuery())->from($query);
-        $order = array_map(static fn (Order $o): array => $o->nulls === null ? [AbstractType::of($o->value), $o->descending] : [AbstractType::of($o->value), $o->descending, $o->nulls], $query->getOrderBy());
-
         try {
-            $array = $outer->arrayAgg($value, $order);
+            return (new Selection($query))->array()->expression;
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
-
-        return new \EugeneErg\Preparer\Expression\ArrayQuery($outer->select(['a' => $array]), $array->elements());
     }
 
     /** @return list<Node>|null the items of ANY (ARRAY[…]) on the right of a comparison */
