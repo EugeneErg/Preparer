@@ -98,6 +98,21 @@ abstract class MergeResultsTestCase extends TestCase
         self::assertEquals([[1100, 1101], [1101, 1102], [1102, 1103], [1700, 1700]], $this->table('SELECT id, total FROM orders WHERE id IN (1100, 1101, 1102, 1700) ORDER BY id'));
     }
 
+    #[TestDox('A key of several columns')]
+    public function testKeyOfSeveralColumns(): void
+    {
+        foreach (['PRIMARY KEY', 'UNIQUE'] as $key) {
+            $this->pdo?->exec('DROP TABLE IF EXISTS stock');
+            $this->pdo?->exec("CREATE TABLE stock (shop int NOT NULL, code varchar(5) NOT NULL, amount int, $key (shop, code))");
+            $this->pdo?->exec("INSERT INTO stock VALUES (1, 'a', 10), (1, 'b', 20), (2, 'a', 30), (2, 'b', 40)");
+            self::assertSame(3, $this->db()->execute(Sql::statement("MERGE INTO stock s USING (VALUES (1, 'b', 0), (2, 'a', 5), (3, 'a', 7)) d (shop, code, n) ON d.shop = s.shop AND d.code = s.code
+                WHEN MATCHED AND d.n = 0 THEN DELETE WHEN MATCHED THEN UPDATE SET amount = s.amount + d.n WHEN NOT MATCHED THEN INSERT (shop, code, amount) VALUES (d.shop, d.code, d.n)")));
+            self::assertEquals([[1, 'a', 10], [2, 'a', 35], [2, 'b', 40], [3, 'a', 7]], $this->table('SELECT * FROM stock ORDER BY shop, code'));
+        }
+
+        $this->pdo?->exec('DROP TABLE stock');
+    }
+
     #[TestDox('One statement of it: PostgreSQL from 15, never MySQL')]
     public function testCompiled(): void
     {
