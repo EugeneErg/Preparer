@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -226,6 +227,10 @@ final class NameBuilder
 
         $selected = $scope->reading ? $scope->selected[strtolower($names[0])] ?? null : null;
 
+        if ($scope->columnsFirst && (isset($scope->common[strtolower($names[0])]) || array_filter($scope->sources, fn (Source $s): bool => $this->has($s, $names[0]) !== false) !== [])) {
+            $selected = null;
+        }
+
         if ($selected !== null) {
             $own = $selected instanceof Field && strtolower($selected->name) === strtolower($names[0])
                 || $selected === ($scope->common[strtolower($names[0])] ?? null)?->value;
@@ -235,6 +240,10 @@ final class NameBuilder
                     || array_filter($scope->selected, static fn (Expression $e): bool => in_array($names[0], Walk::columnsOf($e, $source), true)) !== []) {
                     throw $this->tree->error($node, sprintf('"%s" is a column and a name of the select list: write source.%1$s, or name the list\'s otherwise.', $names[0]));
                 }
+            }
+
+            if ($scope->again && Repeat::random($selected)) {
+                throw $this->tree->error($node, sprintf('"%s" is random: read once more it would be another number.', $names[0]));
             }
 
             return $selected;

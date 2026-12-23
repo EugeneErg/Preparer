@@ -357,7 +357,7 @@ final class QueryBuilder
             $query->select($this->selected($list, $node));
         }
 
-        // the names of the list, for GROUP BY, HAVING and ORDER BY
+        // the names of the list, for WHERE, GROUP BY, HAVING and ORDER BY
         foreach ($list as [$value, $alias]) {
             $scope->list[] = $value->expression;
 
@@ -367,7 +367,9 @@ final class QueryBuilder
         }
 
         if (($where = $this->tree->first($node, 'where', false)) !== null) {
+            $scope->reading = $scope->again = $scope->columnsFirst = true;
             $query->where($this->builder->expressions->condition($where, $scope));
+            $scope->reading = $scope->again = $scope->columnsFirst = false;
         }
 
         if (($group = $this->tree->first($node, 'group', false)) !== null) {
@@ -397,9 +399,9 @@ final class QueryBuilder
         }
 
         if (($having = $this->tree->first($node, 'having', false)) !== null) {
-            $scope->reading = true;
+            $scope->reading = $scope->again = true;
             $query->having($this->builder->expressions->condition($having, $scope));
-            $scope->reading = false;
+            $scope->reading = $scope->again = false;
         }
 
         if (!$unordered) {
@@ -435,8 +437,16 @@ final class QueryBuilder
 
         foreach ($items === null ? [] : $this->tree->nodes($items) as $item) {
             if ($item->name !== 'star') {
+                // total * 2 AS d, d + 1 AS e: a name of the list is read by what stands after it
+                $scope->reading = $scope->again = $scope->columnsFirst = true;
                 $value = AbstractType::of($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope));
-                $result[] = [$value, $this->tree->nameOf($item) ?? $this->tree->writtenName($item) ?? ($value->expression instanceof Field ? $value->expression->name : null)];
+                $scope->reading = $scope->again = $scope->columnsFirst = false;
+                $name = $this->tree->nameOf($item) ?? $this->tree->writtenName($item) ?? ($value->expression instanceof Field ? $value->expression->name : null);
+                $result[] = [$value, $name];
+
+                if ($name !== null) {
+                    $scope->selected[strtolower($name)] ??= $value->expression;
+                }
                 continue;
             }
 

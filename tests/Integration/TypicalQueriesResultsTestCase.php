@@ -83,6 +83,25 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         self::assertSame([['1', 'z'], ['2', 'b'], ['3', 'c']], $this->table('users'));
     }
 
+    #[TestDox('A name of the list in WHERE and beside it: a column of that name comes first')]
+    public function testNamesOfTheList(): void
+    {
+        $orders = new Table('orders', columns: ['id' => Column::integer()->primaryKey(), 'user_id' => Column::integer(), 'total' => Column::integer()]);
+
+        foreach ([
+            [Sql::select("SELECT o.id, o.total * 2 AS d, d + 1 AS e FROM {$orders} o WHERE d > 10 AND e < 41"), [['1', '20', '21']]],
+            [Sql::select("SELECT user_id, SUM(total) AS s, s * 2 AS d FROM {$orders} WHERE s > 10 GROUP BY user_id"), [['1', '30', '60']]],
+            [Sql::select("SELECT u.name, o.sum(o.total) AS s FROM (VALUES (1, 'a'), (2, 'b')) u (id, name) CORRELATE {$orders} o ON o.user_id = u.id WHERE s > 10"), [['a', '30']]],
+            [Sql::select("SELECT -total AS id, id AS n FROM {$orders} WHERE id > 1"), [['-20', '2'], ['-5', '3']]],
+            [Sql::select('SELECT 2 AS a, a * 3 AS b'), [['2', '6']]],
+        ] as [$query, $rows]) {
+            self::assertSame($rows, self::sorted($this->db()->fetchAll($query)));
+        }
+
+        $this->expectExceptionMessage('"d" is a name of the select list');
+        $this->db()->fetchAll(Sql::select('SELECT total * 2 AS d FROM orders WHERE d > 10'));
+    }
+
     #[TestDox('A portion of a described table: found by its key')]
     public function testPortion(): void
     {
@@ -281,6 +300,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'a name in two subqueries' => ['SELECT o.id FROM (FROM orders o) a CROSS JOIN (FROM orders o) b', '"o" names a source in several subqueries: write x.o.column'];
         yield 'an order of a sum' => ['SELECT o.sum(o.id ORDER BY o.id) a FROM users u CORRELATE orders o', 'sum takes no ORDER BY'];
         yield 'a filter of every' => ['SELECT o.every(o.id > 1) FILTER (WHERE o.id > 2) a FROM users u CORRELATE orders o', 'every takes no FILTER'];
+        yield 'a random by its name' => ['SELECT RANDOM() AS r, r + 1 AS s', '"r" is random'];
         yield 'a query in IN' => ['SELECT name FROM users WHERE id IN (SELECT user_id FROM orders)', 'A query stands in FROM and JOIN only. Write CORRELATE orders o ON …, then id IN o.user_id'];
         yield 'a query without a list in IN' => ['SELECT name FROM users WHERE id IN (FROM orders)', 'A query stands in FROM and JOIN only'];
         yield 'a query as a value' => ['SELECT u.name, (SELECT MAX(o.total) FROM orders o WHERE o.user_id = u.id) m FROM users u', 'then its value: o.total, o.max(o.total), o.count()'];
