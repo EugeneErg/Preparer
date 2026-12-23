@@ -39,7 +39,7 @@ enum PlacementError: string
             self::AutoColumnInDistinctUnion => 'Select the column in the union parts explicitly, or use UNION ALL.',
             self::JoinTypeNotSupported => 'No such join here: UPDATE/DELETE take Inner and Left (filter, value) and Correlate (value) sources: every row changed is of the target.',
             self::ValueFromFilter => 'A subquery used in exists() only answers yes/no; put it into from() to take values from it.',
-            self::ReturningNotSupported => 'RETURNING exists only in PostgreSQL.',
+            self::ReturningNotSupported => 'MySQL has no RETURNING: Connection reads the rows by their key around the change, in one transaction (docs/returning.md).',
             self::FeatureNotSupported => 'The dialect cannot do this, and it cannot be emulated without changing what it means.',
             self::ParamInDdl => 'DDL takes no parameters: give the value itself, not a :name to bind later.',
             self::WindowInFilter => 'A window function exists only after its query filters and groups: put the query into from() of another and filter there on the value.',

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Plain;
 
+use EugeneErg\Preparer\Source\Table;
+
 /**
  * What a value reads.
  *
@@ -18,7 +20,13 @@ final class Reading
             return $in->place === $place ? [$in->name] : [];
         }
 
-        $parts = match (true) {
+        return array_values(array_unique(array_merge([], ...array_map(static fn (Value|Order|Select|Join|Union|null $p): array => self::columns($p, $place), self::parts($in)))));
+    }
+
+    /** @return list<Value|Order|Select|Join|Union|null> what it is made of */
+    private static function parts(Value|Order|Select|Join|Union|null $in): array
+    {
+        return match (true) {
             $in instanceof Applied => $in->arguments,
             $in instanceof Aggregated => [$in->value, $in->filter, ...$in->order],
             $in instanceof Windowed => [...$in->arguments, $in->default, $in->filter, ...$in->partition, ...$in->order],
@@ -37,7 +45,19 @@ final class Reading
             ],
             default => [],
         };
+    }
 
-        return array_values(array_unique(array_merge([], ...array_map(static fn (Value|Order|Select|Join|Union|null $p): array => self::columns($p, $place), $parts))));
+    /** @return list<Table> the tables read in it, in its subqueries too */
+    public static function tables(Value|Order|Select|Join|Union|null $in): array
+    {
+        $parts = match (true) {
+            $in instanceof Join => [...$in->on, ...($in->source instanceof Select || $in->source instanceof Union ? [$in->source] : [])],
+            default => self::parts($in),
+        };
+
+        return [
+            ...($in instanceof Join && $in->source instanceof Table ? [$in->source] : []),
+            ...array_merge([], ...array_map(static fn (Value|Order|Select|Join|Union|null $p): array => self::tables($p), $parts)),
+        ];
     }
 }
