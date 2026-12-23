@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Triggers**, one writing for both databases: `new CreateTrigger('log', $orders, fn ($new, $old, $b) => $b->execute($insert), after: [Change::Update], when: …)`, `CREATE [OR REPLACE] TRIGGER … FOR EACH ROW …`, `DropTrigger` (docs/triggers.md).
+- `Routine\Body` keeps what is of a function, the rest is of `Routine\Steps`, that triggers write by, too.
+
 - **Variables of the connection**, typed: `$user = new SessionVariable('app.user_id', Column::integer())`, `$db->execute($user->set(5))`, `SET {$user} = 5`; read as `$user()` and `{$user}` by queries and by functions of the database (docs/routines.md).
 - **Functions that change data**: `$b->execute($insert)`, and `INSERT`, `UPDATE`, `DELETE` between `BEGIN` and `END`; described with `volatile: true`.
 - **Changed:** `isAtomic()` of `CREATE INDEX CONCURRENTLY` in PostgreSQL and of a function replaced in MySQL is true: after an error nothing is left of them, they can be run again.

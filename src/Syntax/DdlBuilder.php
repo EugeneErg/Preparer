@@ -8,8 +8,11 @@ use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Routine\Body;
+use EugeneErg\Preparer\Routine\Row;
+use EugeneErg\Preparer\Routine\TriggerBody;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Ddl\CreateFunction;
@@ -25,12 +28,15 @@ use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateDatabase;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
 use EugeneErg\Preparer\Ddl\DropDatabase;
+use EugeneErg\Preparer\Enum\Change;
 use EugeneErg\Preparer\Enum\CheckOption;
+use EugeneErg\Preparer\Ddl\CreateTrigger;
 use EugeneErg\Preparer\Ddl\CreateView;
 use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Ddl\DropIndex;
 use EugeneErg\Preparer\Ddl\DropSchema;
 use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Ddl\DropTrigger;
 use EugeneErg\Preparer\Ddl\DropView;
 use EugeneErg\Preparer\Ddl\RefreshMaterializedView;
 use EugeneErg\Preparer\Ddl\RenameTable;
@@ -82,6 +88,8 @@ final class DdlBuilder
             'refresh' => new RefreshMaterializedView($this->view($this->tree->first($node, 'ddlTarget'), true)),
             'createFunction' => $this->createFunction($node),
             'dropFunction' => $this->dropFunction($node),
+            'createTrigger' => $this->createTrigger($node),
+            'dropTrigger' => new DropTrigger($this->name($node), $this->table($this->tree->first($node, 'ddlTarget')), $node->get('ifExists') !== null),
             'createDatabase' => new CreateDatabase($this->name($node)),
             'dropDatabase' => new DropDatabase($this->name($node), $node->get('ifExists') !== null),
             'createSchema' => new CreateSchema($this->name($node), $node->get('ifNotExists') !== null),
@@ -604,7 +612,7 @@ final class DdlBuilder
         $written = new Body($function, $arguments);
         $value = $body($arguments, $written); // read now, that a mistake is told here
 
-        return $value instanceof AbstractType && Repeat::random($value->expression) || $written->changesTables() || array_filter($written->expressions(), Repeat::random(...)) !== [];
+        return $value instanceof AbstractType && Repeat::random($value->expression) || $written->changes() !== [] || array_filter($written->expressions(), Repeat::random(...)) !== [];
     }
 
     /**
@@ -630,6 +638,70 @@ final class DdlBuilder
                 $this->routine()->steps($written, $steps);
             });
         };
+    }
+
+    private function createTrigger(Node $node): CreateTrigger
+    {
+        $changes = $of = [];
+
+        foreach ($this->tree->all($node, 'change') as $change) {
+            $changes[] = Change::from(strtoupper(trim($this->tree->token($change, 'word')->value)));
+            array_push($of, ...array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($change, 'name')));
+        }
+
+        $before = strtolower(trim($this->tree->token($node, 'time')->value)) === 'before';
+        $when = $this->tree->first($node, 'when', false);
+        $begin = $this->tree->first($node, 'begin');
+
+        try {
+            $trigger = new CreateTrigger(
+                $this->name($node),
+                $this->table($this->tree->first($node, 'ddlTarget')),
+                function (Row $new, Row $old, TriggerBody $b) use ($begin): void {
+                    $this->withRows($new, $old, $b, function () use ($b, $begin): void {
+                        $this->routine()->steps($b, $this->tree->nodes($begin));
+                    });
+                },
+                before: $before ? $changes : [],
+                after: $before ? [] : $changes,
+                when: $when === null ? null : fn (Row $new, Row $old): BooleanType => $this->withRows($new, $old, null, fn (): BooleanType => new BooleanType($this->builder->expressions->expr($this->tree->nodes($when)[0], new Scope()))),
+                of: $of,
+                orReplace: $node->get('orReplace') !== null,
+            );
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+
+        // read now, that a mistake is told here
+        $row = static fn (string $word, Change $without): Row => new Row($trigger->table, $word, $trigger->changes() === [$without] ? null : true);
+        [$new, $old] = [$row('new', Change::Delete), $row('old', Change::Insert)];
+        ($trigger->body)($new, $old, new TriggerBody($trigger->table, $before, new Literal('INSERT')));
+
+        if ($trigger->when !== null) {
+            ($trigger->when)($new, $old);
+        }
+
+        return $trigger;
+    }
+
+    /**
+     * NEW.total, OLD.total and TG_OP
+     *
+     * @template T
+     * @param \Closure(): T $read
+     * @return T
+     */
+    private function withRows(Row $new, Row $old, ?TriggerBody $body, \Closure $read): mixed
+    {
+        $names = $this->builder->names;
+        $names->rows = ['new' => $new, 'old' => $old];
+        $names->arguments = $body === null ? [] : ['tg_op' => $body->event()->expression];
+
+        try {
+            return $read();
+        } finally {
+            $names->rows = $names->arguments = [];
+        }
     }
 
     private function routine(): RoutineBuilder

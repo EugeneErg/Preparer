@@ -123,13 +123,13 @@ final class MySqlReturning
                 continue;
             }
 
-            $read = [...($body instanceof Plain\Merge || $body instanceof Plain\SetVariable ? [] : self::tablesOf($body)), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
+            $read = [...($body instanceof Plain\Merge || $body instanceof Plain\SetVariable ? [] : Plain\Reading::ofBody($body)), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
                 ? [...Plain\Reading::tables($w->body), ...Plain\Reading::tables($w->step)]
                 : [], $statement->with))];
 
             foreach ($changes as $j => $other) {
                 $change = $other->change;
-                array_push($read, ...($j > $i && $change !== null ? self::tablesOf($change) : []));
+                array_push($read, ...($j > $i && $change !== null ? Plain\Reading::ofBody($change) : []));
                 array_push($read, ...($j < $i && $change instanceof Plain\Modify && $change->set === null ? array_merge([], ...array_map(Plain\Reading::tables(...), array_values($change->returning))) : []));
             }
 
@@ -139,21 +139,6 @@ final class MySqlReturning
                 throw self::refused(sprintf('"%s" is changed in WITH and read beside it: it would be read as it is after the change, not before.', $of->getName()));
             }
         }
-    }
-
-    /** @return list<Table> what it reads, its own rows apart */
-    private static function tablesOf(Plain\Select|Plain\Insert|Plain\Modify|Plain\Value $in): array
-    {
-        $values = match (true) {
-            $in instanceof Plain\Insert => [
-                ...($in->rows instanceof Plain\Select ? [$in->rows] : array_merge([], ...$in->rows)), ...array_values($in->returning),
-                ...array_values($in->conflict->set ?? []), ...($in->conflict?->where === null ? [] : [$in->conflict->where]),
-            ],
-            $in instanceof Plain\Modify => [...array_values($in->set ?? []), ...$in->where, ...array_values($in->returning), ...$in->orderBy],
-            default => [$in],
-        };
-
-        return array_merge([], ...array_map(Plain\Reading::tables(...), $values));
     }
 
     /**

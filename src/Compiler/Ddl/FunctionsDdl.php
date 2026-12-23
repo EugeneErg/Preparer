@@ -55,7 +55,7 @@ abstract class FunctionsDdl
             $written = new Body($function, $arguments);
             ($function->body)($arguments, $written);
             $steps = $written->steps();
-            $body = $this->traits($this->factsOf($function, $written->expressions(), $written->readsTables(), $written->changesTables())) . ' '
+            $body = $this->traits($this->factsOf($function, $written->expressions(), $written->queries() !== [], $written->changes() !== [])) . ' '
                 . $this->routineWriter($this->text->expression(...), $this->text->select(...), $this->columns->parameter(...))->body($written->variables(), $steps);
         } else {
             $value = $this->bodyOf($function, $function->body, false);

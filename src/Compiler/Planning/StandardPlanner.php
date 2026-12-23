@@ -99,7 +99,7 @@ abstract class StandardPlanner
      *
      * @return Generator<int, CompiledQuery, Answer, void>
      */
-    protected static function quietly(CompiledQuery ...$queries): Generator
+    public static function quietly(CompiledQuery ...$queries): Generator
     {
         try {
             foreach (array_values($queries) as $query) {

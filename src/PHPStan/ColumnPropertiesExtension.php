@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\PHPStan;
 
 use EugeneErg\Preparer\Routine\Arguments;
+use EugeneErg\Preparer\Routine\Row;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
@@ -37,7 +38,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
             return true;
         }
 
-        if (!in_array($classReflection->getName(), [Table::class, Arguments::class], true)) {
+        if (!in_array($classReflection->getName(), [Table::class, Arguments::class, Row::class], true)) {
             return false;
         }
 
@@ -50,7 +51,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
     {
         $type = new ObjectType(AbstractType::class);
 
-        if (in_array($classReflection->getName(), [Table::class, Arguments::class], true)) {
+        if (in_array($classReflection->getName(), [Table::class, Arguments::class, Row::class], true)) {
             $columns = $this->columns($classReflection);
             $type = $columns === null
                 ? ($classReflection->getName() === Table::class ? new ObjectType(MixedType::class) : new \PHPStan\Type\MixedType()) // fn (Arguments $a): not said which
@@ -136,7 +137,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
     /** The literal columns array the table was built with, or null when it is not known: none given, or not a literal. */
     private function columns(ClassReflection $classReflection): ?Type
     {
-        $columns = $classReflection->getActiveTemplateTypeMap()->getType($classReflection->getName() === Table::class ? 'TColumns' : 'TParameters');
+        $columns = $classReflection->getActiveTemplateTypeMap()->getType($classReflection->getName() === Arguments::class ? 'TParameters' : 'TColumns');
 
         return $columns !== null && $columns->getConstantArrays() !== [] && !$columns->isIterableAtLeastOnce()->no() ? $columns : null;
     }

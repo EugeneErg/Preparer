@@ -60,4 +60,19 @@ final class Reading
             ...array_merge([], ...array_map(static fn (Value|Order|Select|Join|Union|null $p): array => self::tables($p), $parts)),
         ];
     }
+
+    /** @return list<Table> what it reads, its own rows apart */
+    public static function ofBody(Select|Insert|Modify|Value $in): array
+    {
+        $values = match (true) {
+            $in instanceof Insert => [
+                ...($in->rows instanceof Select ? [$in->rows] : array_merge([], ...$in->rows)), ...array_values($in->returning),
+                ...array_values($in->conflict->set ?? []), ...($in->conflict?->where === null ? [] : [$in->conflict->where]),
+            ],
+            $in instanceof Modify => [...array_values($in->set ?? []), ...$in->where, ...array_values($in->returning), ...$in->orderBy],
+            default => [$in],
+        };
+
+        return array_merge([], ...array_map(self::tables(...), $values));
+    }
 }

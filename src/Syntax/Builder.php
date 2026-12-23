@@ -85,7 +85,7 @@ final class Builder
             'merge' => $this->changes->merge($node),
             'update', 'delete' => $this->changes->modifying($node),
             'createTable', 'alterTable', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
-            'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction' => (new DdlBuilder($this, $this->tree))->statement($node),
+            'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction', 'createTrigger', 'dropTrigger' => (new DdlBuilder($this, $this->tree))->statement($node),
             'setVariable' => $this->setVariable($node),
             'createUser', 'alterUser', 'dropUser', 'renameUser', 'grant', 'revoke', 'changeOwner' => (new AccessBuilder($this->tree))->statement($node),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
