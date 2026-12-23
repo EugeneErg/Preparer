@@ -67,7 +67,7 @@ final class Placing
                 static fn (): array => [],
                 true,
             )),
-            $e instanceof FunctionCall => new Plain\Applied($this->checked($e), $this->all($q, $e->arguments->toArray())),
+            $e instanceof FunctionCall => $this->unwinding->computing->inside($q, $e) ?? new Plain\Applied($this->checked($e), $this->all($q, $e->arguments->toArray())),
             $e instanceof WindowFunction => $this->window($q, $e),
             default => throw new LogicException('Unknown expression ' . $e::class),
         };
