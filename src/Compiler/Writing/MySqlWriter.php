@@ -443,9 +443,14 @@ final class MySqlWriter extends Writer
         return MySqlArrays::value($elements, MySqlRefusal::noMatrix($of));
     }
 
-    protected function divide(string $left, string $right): string
+    protected function divide(string $left, string $right, bool $known): string
     {
-        return "$left / $right";
+        return MySqlNumbers::divide($left, $right, $known || $this->inTable); // a row it is not divided for is not written
+    }
+
+    protected function averaged(string $value): string
+    {
+        return MySqlNumbers::averaged($value);
     }
 
     /** LENGTH counts bytes in MySQL. */
@@ -656,6 +661,7 @@ final class MySqlWriter extends Writer
         return match ($fn) {
             // MySQL's LIKE follows the column's collation; lower case on both sides is case-insensitive in any
             Func::Round, Func::Floor, Func::Ceil, Func::Sqrt, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => MySqlNumbers::call($fn, $option, $args, $types[0] ?? null),
+            Func::Mod => MySqlNumbers::remainder($a, $b, $this->inTable),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "(LOWER($a) LIKE LOWER($b))",

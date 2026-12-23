@@ -146,7 +146,7 @@ final class PostgresWriter extends Writer
         return PostgresArrays::value($elements, $of);
     }
 
-    protected function divide(string $left, string $right): string
+    protected function divide(string $left, string $right, bool $known): string
     {
         return "CAST($left AS numeric) / $right";
     }

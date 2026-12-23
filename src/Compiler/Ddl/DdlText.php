@@ -93,6 +93,8 @@ final readonly class DdlText
 
     public function expression(Expression $expression, ?Table $table = null): string
     {
-        return ($this->queries)()->write((new Unwind())->expression($expression, $table))->sql;
+        $writer = ($this->queries)();
+
+        return ($table === null ? $writer : $writer->inTable())->write((new Unwind())->expression($expression, $table))->sql;
     }
 }
