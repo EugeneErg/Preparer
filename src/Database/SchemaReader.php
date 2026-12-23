@@ -223,7 +223,7 @@ final class SchemaReader
         $types = array_map(fn (array $row): Column => Column::of($this->reading->readType($row))->nullable(), $rows);
         $names = array_map(static fn (array $row): string => (string) $row['name'], array_slice($rows, 1));
 
-        return new DbFunction($name, array_combine($names, array_slice($types, 1)), $types[0], $schema, (bool) $rows[0]['volatile']);
+        return new DbFunction($name, array_combine($names, array_slice($types, 1)), $types[0], schema: $schema, volatile: (bool) $rows[0]['volatile']);
     }
 
     /** @return list<string> the views of the schema, the current one by default (materialized ones too) */

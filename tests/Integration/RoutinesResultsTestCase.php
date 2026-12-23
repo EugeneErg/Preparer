@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
@@ -18,9 +19,7 @@ use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
-use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
-use EugeneErg\Preparer\Type\StringType;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -60,12 +59,11 @@ abstract class RoutinesResultsTestCase extends TestCase
     #[TestDox('A value of its parameters: rounded as it says, called in the list, in WHERE and in ORDER BY, by objects and in a string')]
     public function testExpression(): void
     {
-        $discount = new DbFunction('discount', ['price' => Column::decimal(12, 2), 'percent' => Column::integer()], returns: Column::decimal(12, 2));
+        $discount = new DbFunction('discount', ['price' => Column::decimal(12, 2), 'percent' => Column::integer()], returns: Column::decimal(12, 2), body: static fn (Arguments $a) => $a->getNumeric('price')->minus($a->getNumeric('price')->times($a->getNumeric('percent'))->divide(100)));
         $goods = $this->goods();
 
         foreach ([
-            new CreateFunction($discount, static fn (NumericType $price, NumericType $percent) => $price->minus($price->times($percent)->divide(100))),
-            Sql::statement("CREATE OR REPLACE FUNCTION {$discount} RETURN price - price * percent / 100"),
+            new CreateFunction($discount),
             Sql::statement('CREATE OR REPLACE FUNCTION discount (price numeric(12, 2), percent integer) RETURNS numeric(12, 2) RETURN price - price * percent / 100'),
         ] as $create) {
             $this->db()->execute($create);
@@ -84,14 +82,13 @@ abstract class RoutinesResultsTestCase extends TestCase
     public function testQuery(): void
     {
         $goods = $this->goods();
-        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::bigInt());
-        $body = static function (NumericType $id) use ($goods): SelectQuery {
+        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::bigInt(), body: static function (Arguments $a) use ($goods): SelectQuery {
             $query = (new SelectQuery())->from($goods);
 
-            return $query->where($goods->id->equals($id))->select(['s' => $query->sum($goods->amount)]);
-        };
+            return $query->where($goods->id->equals($a->id))->select(['s' => $query->sum($goods->amount)]);
+        });
 
-        foreach ([new CreateFunction($spent, $body), Sql::statement('CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(g.amount) FROM goods g WHERE g.id = u)')] as $create) {
+        foreach ([new CreateFunction($spent), Sql::statement('CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(g.amount) FROM goods g WHERE g.id = u)')] as $create) {
             $this->db()->execute(new DropFunction($spent, ifExists: true));
             $this->db()->execute($create);
             self::assertSame([['a' => 13, 'b' => null]], $this->db()->fetchAll(Sql::select("SELECT {$spent}(1) AS a, {$spent}(9) AS b")));
@@ -101,9 +98,9 @@ abstract class RoutinesResultsTestCase extends TestCase
     #[TestDox('Parameters of other types: a moment, a uuid, a string')]
     public function testTypes(): void
     {
-        $late = new DbFunction('late', ['at' => Column::timestampTz(), 'code' => Column::uuid(), 'name' => Column::varchar(5)], returns: Column::boolean());
-        $this->db()->execute(new CreateFunction($late, static fn (DateTimeType $at, StringType $code, StringType $name) => $at->less(new DateTimeImmutable('2026-01-01T00:00:00Z'))
-            ->and($code->equals('11111111-1111-1111-1111-111111111111'), $name->equals('ab'))));
+        $late = new DbFunction('late', ['at' => Column::timestampTz(), 'code' => Column::uuid(), 'name' => Column::varchar(5)], returns: Column::boolean(), body: static fn (Arguments $a) => $a->getDateTime('at')->less(new DateTimeImmutable('2026-01-01T00:00:00Z'))
+            ->and($a->code->equals('11111111-1111-1111-1111-111111111111'), $a->name->equals('ab')));
+        $this->db()->execute(new CreateFunction($late));
         $q = static fn (string $at, string $name) => $late(new DateTimeImmutable($at), '11111111-1111-1111-1111-111111111111', $name);
         self::assertSame([['before' => true, 'zone' => false, 'case' => false]], $this->db()->fetchAll((new SelectQuery())->select([
             'before' => $q('2026-01-01T02:00:00+03:00', 'ab'),
@@ -116,19 +113,20 @@ abstract class RoutinesResultsTestCase extends TestCase
     public function testLoops(): void
     {
         $db = $this->db();
-        $factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt());
+        $factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt(), body: static function (Arguments $a, Body $b): void {
+            $n = $a->getNumeric('n');
+            $b->if($n->less(0), static fn () => $b->fail($n->to(Column::text())->concat(' is negative')));
+            $r = $b->variable(Column::bigInt(), 1);
+            $b->while($n->greater(1), static function () use ($b, $r, $n): void {
+                $b->set($r, $r->times($n));
+                $b->set($n, $n->minus(1));
+            });
+            $b->return($r);
+        });
 
         foreach ([
-            new CreateFunction($factorial, static function (Body $b, NumericType $n): void {
-                $b->if($n->less(0), static fn () => $b->fail($n->to(Column::text())->concat(' is negative')));
-                $r = $b->variable(Column::bigInt(), 1);
-                $b->while($n->greater(1), static function () use ($b, $r, $n): void {
-                    $b->set($r, $r->times($n));
-                    $b->set($n, $n->minus(1));
-                });
-                $b->return($r);
-            }, orReplace: true),
-            Sql::statement("CREATE OR REPLACE FUNCTION {$factorial} BEGIN
+            new CreateFunction($factorial, orReplace: true),
+            Sql::statement("CREATE OR REPLACE FUNCTION factorial_of (n integer) RETURNS bigint BEGIN
                 DECLARE r bigint DEFAULT 1;
                 IF n < 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = CONCAT(CAST(n AS text), ' is negative'); END IF;
                 WHILE n > 1 DO SET r = r * n; SET n = n - 1; END WHILE;
@@ -152,20 +150,20 @@ abstract class RoutinesResultsTestCase extends TestCase
     {
         $db = $this->db();
         $goods = $this->goods();
-        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::text());
+        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::text(), body: static function (Arguments $a, Body $b) use ($goods): void {
+            $t = $b->variable(Column::text(), '');
+            $rows = (new SelectQuery())->from($goods)->select(['id' => $goods->id, 'twice' => $goods->amount->times(2)])->orderBy($goods->id)->orderBy($goods->amount);
+            $b->forEach($rows, static function (NumericType $of, NumericType $twice) use ($a, $b, $t): void {
+                $b->if($twice->equals(0), static fn () => $b->continue());
+                $b->if($of->greater($a->getNumeric('id')), static fn () => $b->break());
+                $b->set($t, $t->concat($twice->to(Column::text()), '/'));
+            });
+            $b->return($t);
+        });
 
         foreach ([
-            new CreateFunction($spent, static function (Body $b, NumericType $id) use ($goods): void {
-                $t = $b->variable(Column::text(), '');
-                $rows = (new SelectQuery())->from($goods)->select(['id' => $goods->id, 'twice' => $goods->amount->times(2)])->orderBy($goods->id)->orderBy($goods->amount);
-                $b->forEach($rows, static function (NumericType $of, NumericType $twice) use ($b, $t, $id): void {
-                    $b->if($twice->equals(0), static fn () => $b->continue());
-                    $b->if($of->greater($id), static fn () => $b->break());
-                    $b->set($t, $t->concat($twice->to(Column::text()), '/'));
-                });
-                $b->return($t);
-            }, orReplace: true),
-            Sql::statement("CREATE OR REPLACE FUNCTION {$spent} BEGIN
+            new CreateFunction($spent, orReplace: true),
+            Sql::statement("CREATE OR REPLACE FUNCTION spent (id integer) RETURNS text BEGIN
                 DECLARE t text DEFAULT '';
                 each: FOR g AS SELECT o.id, o.amount * 2 AS twice FROM {$goods} o ORDER BY o.id, o.amount DO
                     IF g.twice = 0 THEN ITERATE each; ELSEIF g.id > id THEN LEAVE each; ELSE SET t = CONCAT(t, CAST(g.twice AS text), '/'); END IF;
@@ -181,9 +179,9 @@ abstract class RoutinesResultsTestCase extends TestCase
     #[TestDox('Loops in loops: both left at once, a variable new each turn, a value of a query')]
     public function testNested(): void
     {
-        $f = new DbFunction('late', ['n' => Column::integer()], returns: Column::integer());
         $goods = $this->goods();
-        $this->db()->execute(new CreateFunction($f, static function (Body $b, NumericType $n) use ($goods): void {
+        $f = new DbFunction('late', ['n' => Column::integer()], returns: Column::integer(), body: static function (Arguments $a, Body $b) use ($goods): void {
+            $n = $a->getNumeric('n');
             $query = (new SelectQuery())->from($goods);
             $sum = $b->variable(Column::integer(), $query->select(['m' => $query->max($goods->amount)])); // 10
             $i = $b->variable(Column::integer(), 0);
@@ -198,7 +196,8 @@ abstract class RoutinesResultsTestCase extends TestCase
                 });
             });
             $b->return($sum);
-        }));
+        });
+        $this->db()->execute(new CreateFunction($f));
         self::assertSame([['a' => 19, 'b' => 100]], $this->db()->fetchAll((new SelectQuery())->select(['a' => $f(3), 'b' => $f(50)])));
     }
 
@@ -220,40 +219,40 @@ abstract class RoutinesResultsTestCase extends TestCase
         }
 
         $this->expectExceptionMessage('There is no such loop around');
-        $this->db()->execute(new CreateFunction(new DbFunction('f', [], Column::integer()), static function (Body $b): void {
+        $this->db()->execute(new CreateFunction(new DbFunction('f', [], Column::integer(), static function (Arguments $a, Body $b): void {
             $b->break();
             $b->return(1);
-        }));
+        })));
     }
 
     #[TestDox('A body only one database has is its text; one not written for it is refused')]
     public function testText(): void
     {
-        $factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt());
-        $this->db()->execute(new CreateFunction($factorial, [
+        $factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt(), body: [
             'postgres' => 'LANGUAGE plpgsql IMMUTABLE AS $$ DECLARE r bigint := 1; BEGIN FOR i IN 1..n LOOP r := r * i; END LOOP; RETURN r; END $$',
             'mysql' => 'DETERMINISTIC BEGIN DECLARE r BIGINT DEFAULT 1; WHILE n > 1 DO SET r = r * n; SET n = n - 1; END WHILE; RETURN r; END',
-        ]));
+        ]);
+        $this->db()->execute(new CreateFunction($factorial));
         self::assertSame([['f' => 120]], $this->db()->fetchAll((new SelectQuery())->select(['f' => $factorial(5)])));
         $this->expectException(PlacementException::class);
-        $this->db()->execute(new CreateFunction($factorial, ['oracle' => '…']));
+        $this->db()->execute(new CreateFunction(new DbFunction('factorial_of', [], Column::integer(), ['oracle' => '…'])));
     }
 
     #[TestDox('Read back: its parameters, their types, whether it is random; a random one has to be described so')]
     public function testRead(): void
     {
         $db = $this->db();
-        $dice = new DbFunction('dice', ['sides' => Column::integer(), 'name' => Column::varchar(9)], returns: Column::bigInt());
-        $random = static fn (NumericType $sides) => Sql::random()->times($sides)->floor()->to(Column::bigInt());
+        $random = static fn (Arguments $a) => Sql::random()->times($a->getNumeric('sides'))->floor()->to(Column::bigInt());
+        $dice = new DbFunction('dice', ['sides' => Column::integer(), 'name' => Column::varchar(9)], returns: Column::bigInt(), body: $random);
 
         try {
-            $db->execute(new CreateFunction($dice, $random));
+            $db->execute(new CreateFunction($dice));
             self::fail('Taken as the same each time.');
         } catch (\LogicException $e) {
             self::assertStringContainsString('volatile: true', $e->getMessage());
         }
 
-        $db->execute(new CreateFunction(new DbFunction('dice', $dice->parameters, $dice->returns, volatile: true), $random));
+        $db->execute(new CreateFunction(new DbFunction('dice', $dice->parameters, $dice->returns, $random, volatile: true)));
         self::assertContains('dice', $db->schema()->functions());
         $read = $db->schema()->function('dice');
         self::assertNotNull($read);
@@ -284,10 +283,25 @@ abstract class RoutinesResultsTestCase extends TestCase
         }
 
         foreach ([
+            'is described without its body' => $f,
+            'no argument "m": it has n' => new DbFunction('g', $f->parameters, $f->returns, static fn (Arguments $a) => $a->m),
+            'The argument "n" is integer' => new DbFunction('g', $f->parameters, $f->returns, static fn (Arguments $a) => $a->getString('n')),
+        ] as $message => $function) {
+            try {
+                $this->db()->compile(new CreateFunction($function));
+                self::fail($message);
+            } catch (\LogicException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        foreach ([
             'There is no cuont(…) of 1 values here' => 'SELECT cuont(id) AS a FROM goods',
             'f(n) takes 1 values, 0 given' => "SELECT {$f}() AS a",
             'Only a DbFunction is called' => "SELECT {$goods}(1) AS a",
             '"id" is a parameter and a column' => "CREATE FUNCTION g (id integer) RETURNS bigint RETURN (SELECT SUM(g.amount) FROM {$goods} g WHERE g.id = id)",
+            'says its name and types itself' => "CREATE FUNCTION {$f} RETURN n",
+            'CREATE FUNCTION f (a integer) RETURNS bigint' => 'CREATE FUNCTION g RETURN 1',
             'The parameter "a" is given twice' => 'CREATE FUNCTION g (a integer, a integer) RETURNS integer RETURN a',
         ] as $message => $sql) {
             try {

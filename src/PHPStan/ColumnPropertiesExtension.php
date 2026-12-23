@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\PHPStan;
 
+use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
@@ -22,7 +23,7 @@ use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
 
 /**
- * $table->column and $view->column: read-only values of the column.
+ * $table->column and $view->column: read-only values of the column; $arguments->price in the body of a function, too.
  *
  * For a table built with a literal columns array, the type comes from it — Column::varchar() is
  * Column<StringType>, so $users->email is StringType — and a column not in it is an undefined property.
@@ -36,7 +37,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
             return true;
         }
 
-        if ($classReflection->getName() !== Table::class) {
+        if (!in_array($classReflection->getName(), [Table::class, Arguments::class], true)) {
             return false;
         }
 
@@ -49,10 +50,10 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
     {
         $type = new ObjectType(AbstractType::class);
 
-        if ($classReflection->getName() === Table::class) {
+        if (in_array($classReflection->getName(), [Table::class, Arguments::class], true)) {
             $columns = $this->columns($classReflection);
             $type = $columns === null
-                ? new ObjectType(MixedType::class)
+                ? ($classReflection->getName() === Table::class ? new ObjectType(MixedType::class) : new \PHPStan\Type\MixedType()) // fn (Arguments $a): not said which
                 : ($columns->getOffsetValueType(new ConstantStringType($propertyName))->getTemplateType(Column::class, 'T'));
 
             if ($type instanceof ErrorType || $type instanceof NeverType) {
@@ -135,7 +136,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
     /** The literal columns array the table was built with, or null when it is not known: none given, or not a literal. */
     private function columns(ClassReflection $classReflection): ?Type
     {
-        $columns = $classReflection->getActiveTemplateTypeMap()->getType('TColumns');
+        $columns = $classReflection->getActiveTemplateTypeMap()->getType($classReflection->getName() === Table::class ? 'TColumns' : 'TParameters');
 
         return $columns !== null && $columns->getConstantArrays() !== [] && !$columns->isIterableAtLeastOnce()->no() ? $columns : null;
     }

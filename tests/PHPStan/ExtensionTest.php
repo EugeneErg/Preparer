@@ -28,6 +28,7 @@ final class ExtensionTest extends TestCase
             'an address is compared with addresses' => ['inet.php'],
             'a set takes its values as text or a list' => ['set.php'],
             'a column of a table that is not described has the type said' => ['typed.php'],
+            'a function returns what it is described with, its body has its arguments' => ['functions.php'],
         ];
     }
 

@@ -276,7 +276,7 @@ final class SqlGrammar
                 Peg::optional(Peg::token('cascade', self::kw('cascade'))),
             ),
             'refresh' => Peg::node('refresh', self::kw('refresh'), self::kw('materialized'), self::kw('view'), Peg::ref('ddlTarget')),
-            // CREATE FUNCTION f (a integer, …) RETURNS integer RETURN a + 1 | RETURN (SELECT …); {$f} is described already
+            // CREATE FUNCTION f (a integer, …) RETURNS integer RETURN a + 1 | RETURN (SELECT …) | BEGIN … END
             'createFunction' => Peg::node(
                 'createFunction',
                 self::kw('create'),

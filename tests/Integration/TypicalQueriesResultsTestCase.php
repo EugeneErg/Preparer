@@ -272,10 +272,23 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         }
 
         self::assertCount(3, $this->table('orders'));
-        // a unique index of repeated values: PostgreSQL leaves it, broken
+        // a unique index of repeated values: nothing is left of it
         $db->execute(Sql::statement('UPDATE orders SET total = 1'));
         $this->assertFails(static fn () => $db->execute($index(true)));
-        self::assertSame([[], $my ? [] : ['orders_total']], [$db->schema()->indexes('orders'), $db->schema()->brokenIndexes('orders')]);
+        self::assertSame([[], []], [$db->schema()->indexes('orders'), $db->schema()->brokenIndexes('orders')]);
+
+        // PostgreSQL itself leaves it; so does a lost connection. The next try begins with taking it away
+        if (!$my) {
+            $this->assertFails(fn () => (new Connection($this->pdo()))->execute(new \EugeneErg\Preparer\Compiler\CompiledQuery('CREATE UNIQUE INDEX CONCURRENTLY orders_total ON orders (total)')));
+            self::assertSame(['orders_total'], $db->schema()->brokenIndexes('orders'));
+        }
+
+        $db->execute(Sql::statement('UPDATE orders SET total = id'));
+        $db->execute($index(true));
+        self::assertSame([], $db->schema()->brokenIndexes('orders'));
+        // the name is taken by one that serves: it stays
+        $this->assertFails(static fn () => $db->execute($index(true)));
+        $db->execute(Sql::statement('ALTER TABLE orders DROP INDEX orders_total'));
     }
 
     #[TestDox('A view WITH CHECK OPTION takes only rows it shows, and is read back so; a table made LIKE another has its keys')]
