@@ -693,7 +693,7 @@ final class SqlGrammar
             // json -> 'key' -> 0: PostgreSQL's operator, looser than + and - as there; ->>, #>, #>> are refused with a hint
             'access' => Peg::node('access', Peg::ref('sum'), Peg::many(Peg::node('arrow', self::ws(Peg::token('arrow', Peg::pattern('->>|->|#>>|#>'))), Peg::ref('sum')))),
             'sum' => Peg::node('sum', Peg::ref('product'), Peg::many(self::ws(Peg::token('op', Peg::pattern('\|\||[+-]'))), Peg::ref('product'))),
-            'product' => Peg::node('product', Peg::ref('unary'), Peg::many(self::ws(Peg::token('op', Peg::pattern('[*\/]'))), Peg::ref('unary'))),
+            'product' => Peg::node('product', Peg::ref('unary'), Peg::many(self::ws(Peg::token('op', Peg::pattern('[*\/%]'))), Peg::ref('unary'))),
             'unary' => Peg::node(
                 'unary',
                 Peg::optional(Peg::token('minus', self::sym('-'))),

@@ -236,7 +236,7 @@ final class QueriesTest extends TestCase
         }
     }
 
-    #[TestDox('String syntax: INTERSECT and EXCEPT; mixing them with UNION needs a subquery')]
+    #[TestDox('String syntax: INTERSECT and EXCEPT; mixed, INTERSECT is first and the others go from left to right')]
     public function testSyntax(): void
     {
         $a = new Table('a');
@@ -246,8 +246,10 @@ final class QueriesTest extends TestCase
             (new PostgresCompiler())->compile(Sql::select("SELECT d.x FROM (SELECT {$a}.x FROM {$a} INTERSECT ALL SELECT {$b}.x FROM {$b}) AS d"))->sql,
         );
 
-        $this->expectExceptionMessage('EXCEPT and UNION are mixed');
-        Sql::select("SELECT d.x FROM (SELECT {$a}.x FROM {$a} EXCEPT SELECT x FROM b UNION SELECT x FROM c) AS d");
+        $same = static fn (string $short, string $long): bool => (new PostgresCompiler())->compile(Sql::select($short))->sql === (new PostgresCompiler())->compile(Sql::select($long))->sql; // @phpstan-ignore preparer.sqlNotLiteral, preparer.sqlNotLiteral (the test passes strings through)
+        self::assertTrue($same('SELECT x FROM a UNION SELECT x FROM b INTERSECT SELECT x FROM c', 'SELECT x FROM a UNION (SELECT x FROM b INTERSECT SELECT x FROM c)'));
+        self::assertTrue($same('SELECT x FROM a EXCEPT SELECT x FROM b UNION SELECT x FROM c', '(SELECT x FROM a EXCEPT SELECT x FROM b) UNION SELECT x FROM c'));
+        self::assertFalse($same('SELECT x FROM a EXCEPT SELECT x FROM b UNION SELECT x FROM c', 'SELECT x FROM a EXCEPT (SELECT x FROM b UNION SELECT x FROM c)'));
     }
 
     /**

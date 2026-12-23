@@ -63,28 +63,15 @@ final class QueryBuilder
     private function setOf(Node $node, ?Scope $outer): SelectQuery|Union
     {
         $parts = [$this->tree->nodes($node)[$this->tree->first($node, 'with', false) === null ? 0 : 1]];
-        $distinct = null;
-        $operator = null;
+        $operators = [];
 
         foreach ($this->tree->all($node, 'union') as $union) {
             $parts[] = $this->tree->nodes($union)[0];
-            $all = $union->get('all') !== null;
             $op = ($token = $union->get('op')) instanceof Token ? strtoupper(trim($token->value)) : 'UNION';
-            $written = $op . ($all ? ' ALL' : '');
-
-            if ($operator !== null && $operator !== $op) {
-                // INTERSECT binds tighter than the others in SQL; we do not make the reader remember it.
-                throw $this->tree->error($union, sprintf('%s and %s are mixed; put one of them into brackets.', $operator, $op));
-            }
-
-            if ($distinct !== null && $distinct === $all) {
-                throw $this->tree->error($union, sprintf('%s and %s are mixed; write one of them, or put one into brackets.', $op, $written === $op ? $op . ' ALL' : $op));
-            }
-
-            $operator = $op;
-            $distinct = !$all;
+            $operators[] = [$op, $union->get('all') === null];
         }
 
+        $operator = $operators[count($operators) - 1][0] ?? 'UNION';
         $tail = $this->tree->first($node, 'tail', false);
         $tail = $tail !== null && $tail->children !== [] ? $tail : null;
 
@@ -141,14 +128,69 @@ final class QueryBuilder
         }
 
         $queries = $this->aligned($queries, $parts);
-        $distinct = (bool) $distinct;
-        $union = match ($operator) {
+        $union = $this->joined($queries, $operators);
+
+        return $tail === null ? $union : $this->ordered($union, $tail, $outer);
+    }
+
+    /**
+     * a UNION b INTERSECT c: INTERSECT first, then the others from left to right, as the standard has it. Neighbours of
+     * one kind are one union.
+     *
+     * @param non-empty-list<SelectQuery> $queries
+     * @param list<array{string, bool}> $operators what stands between them, and whether it is DISTINCT
+     */
+    private function joined(array $queries, array $operators): SelectQuery|Union
+    {
+        foreach ([['INTERSECT'], ['UNION', 'EXCEPT']] as $now) {
+            $result = [[$queries[0]]];
+            $by = [null];
+            $between = [];
+
+            foreach ($operators as $i => $operator) {
+                $last = count($result) - 1;
+
+                if (!in_array($operator[0], $now, true)) {
+                    $result[] = [$queries[$i + 1]];
+                    $by[] = null;
+                    $between[] = $operator;
+                    continue;
+                }
+
+                if ($by[$last] !== null && $by[$last] !== $operator) {
+                    $result[$last] = [$this->asQuery($this->together($result[$last], $by[$last]))];
+                }
+
+                $result[$last][] = $queries[$i + 1];
+                $by[$last] = $operator;
+            }
+
+            $done = array_map(fn (array $of, ?array $operator): SelectQuery|Union => $operator === null ? $of[0] : $this->together($of, $operator), $result, $by);
+            $operators = $between;
+
+            if (count($done) === 1) {
+                return $done[0];
+            }
+
+            $queries = array_map($this->asQuery(...), $done);
+        }
+
+        return $queries[0];
+    }
+
+    /**
+     * @param list<SelectQuery> $queries
+     * @param array{string, bool} $operator
+     */
+    private function together(array $queries, array $operator): Union
+    {
+        [$name, $distinct] = $operator;
+
+        return match ($name) {
             'INTERSECT' => Union::intersect($distinct, ...$queries),
             'EXCEPT' => Union::except($distinct, ...$queries),
             default => new Union($distinct, ...$queries),
         };
-
-        return $tail === null ? $union : $this->ordered($union, $tail, $outer);
     }
 
     /**

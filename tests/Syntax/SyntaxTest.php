@@ -243,7 +243,7 @@ final class SyntaxTest extends TestCase
             'SELECT name FROM users ORDER BY 2' => 'no column number 2',
             'SELECT id FROM users LIMIT 1 UNION SELECT id FROM orders' => 'are of the whole UNION; for one part put it into brackets',
             'SELECT id FROM users UNION SELECT id, total FROM orders' => 'the same number of columns: 2 here, 1 in the first',
-            'SELECT id FROM users UNION SELECT id FROM orders EXCEPT SELECT id FROM users' => 'put one of them into brackets',
+            'SELECT id % 2 m FROM users' => 'Write MOD(a, b)',
             'SELECT id FROM users UNION SELECT id FROM orders FOR UPDATE' => 'are not locked',
         ] as $sql => $message) {
             try {

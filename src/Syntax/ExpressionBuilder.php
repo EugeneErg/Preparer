@@ -173,6 +173,11 @@ final class ExpressionBuilder
         foreach ($node->children as $child) {
             if ($child instanceof Token) {
                 $op = $child->value;
+
+                if ($op === '%') {
+                    $this->tree->canonical($child, 'MOD(a, b)');
+                }
+
                 continue;
             }
 
@@ -239,6 +244,7 @@ final class ExpressionBuilder
                 '+' => new Plus($result, $value),
                 '-' => new Minus($result, $value),
                 '*' => new Times($result, $value),
+                '%' => new Call(Func::Mod, SqlType::Numeric, null, $result, $value),
                 default => new Divide($result, $value),
             };
         }
