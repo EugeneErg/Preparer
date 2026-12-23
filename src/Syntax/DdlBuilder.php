@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Argument;
@@ -136,7 +137,8 @@ final class DdlBuilder
             }
         }
 
-        $table = new Table($name, $schema, $columns);
+        $table = new Table($name, $schema, $columns, $this->indexes($definition));
+        array_map(static fn (string $n, Index $i): CreateIndex => $i->of($n, $table), array_map('strval', array_keys($table->getIndexes())), $table->getIndexes());
 
         // read now, that a mistake is told here
         foreach ($columns as $column) {
@@ -175,6 +177,9 @@ final class DdlBuilder
                 'alterColumn' => $this->alterColumn($alter, $change),
                 'addConstraint' => $alter->addConstraint($this->constraint($this->tree->first($change, 'tableConstraint'), $table)),
                 'dropConstraint' => $alter->dropConstraint($this->name($change)),
+                'addIndex' => $alter->index($this->name($this->tree->first($change, 'tableIndex')), $this->index($this->tree->first($change, 'tableIndex'))),
+                'dropIndexOf' => $alter->index($this->name($change), Index::drop()->exact()),
+                'renameIndex' => $alter->index($this->names($change)[0], Index::rename($this->names($change)[1], exact: true)->exact()),
                 default => null,
             };
         }
@@ -332,9 +337,28 @@ final class DdlBuilder
         return [$actions['delete'], $actions['update']];
     }
 
-    private function createIndex(Node $node): CreateIndex
+    /** @return array<string, Index> */
+    private function indexes(Node $definition): array
     {
-        $table = $this->table($this->tree->first($node, 'ddlTarget'));
+        $indexes = [];
+
+        foreach ($this->tree->all($definition, 'tableIndex') as $node) {
+            $name = $this->name($node);
+            $indexes[$name] = isset($indexes[$name]) ? throw $this->tree->error($node, sprintf('The index "%s" is given twice.', $name)) : $this->index($node);
+        }
+
+        return $indexes;
+    }
+
+    /** INDEX name (a, b DESC) of CREATE and ALTER TABLE */
+    private function index(Node $node): Index
+    {
+        return Index::made(fn (string $name, Table $table): CreateIndex => $this->createIndex($node, $table));
+    }
+
+    private function createIndex(Node $node, ?Table $table = null): CreateIndex
+    {
+        $table ??= $this->table($this->tree->first($node, 'ddlTarget'));
         $scope = new Scope(new SelectQuery());
         $scope->add($table, $table->getName());
         $parts = [];

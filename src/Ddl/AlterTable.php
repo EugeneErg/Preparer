@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Ddl;
 
+use EugeneErg\Preparer\Schema\IndexDrop;
+use EugeneErg\Preparer\Schema\IndexChange;
+use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Source\Table;
@@ -19,7 +22,14 @@ use EugeneErg\Preparer\Type\AbstractType;
  *         'name' => Column::rename('full_name'),
  *         'fax' => Column::drop(),
  *         'note' => Column::text()->after('email'),         // the place: MySQL's
+ *     ], indexes: [
+ *         'phone' => Index::on('phone'),                   // new: users_phone_idx
+ *         'total' => Index::on('total')->unique()->change(), // another under the same name
+ *         'name' => Index::rename('full_name'),
+ *         'ix_old' => Index::drop()->exact(),
  *     ]);
+ *
+ * Indexes read the columns as they are after the change, by their new names.
  */
 final class AlterTable implements DdlStatement
 {
@@ -29,9 +39,17 @@ final class AlterTable implements DdlStatement
     /** What the database itself says of the table, for a dialect that writes a column anew (MySQL's SHOW CREATE TABLE). */
     private ?string $written = null;
 
-    /** @param array<string, Column<AbstractType>|ColumnChange|ColumnDrop> $columns */
-    public function __construct(public readonly Table $table, array $columns = [])
+    /** @var array<string, Index|IndexChange|IndexDrop> */
+    private array $indexes = [];
+
+    /**
+     * @param array<string, Column<AbstractType>|ColumnChange|ColumnDrop> $columns
+     * @param array<string, Index|IndexChange|IndexDrop> $indexes
+     */
+    public function __construct(public readonly Table $table, array $columns = [], array $indexes = [])
     {
+        $this->indexes = $indexes;
+
         foreach ($columns as $name => $column) {
             $this->column((string) $name, $column);
         }
@@ -77,11 +95,58 @@ final class AlterTable implements DdlStatement
         return $this;
     }
 
+    /**
+     * @internal for the string syntax
+     */
+    public function index(string $name, Index|IndexChange|IndexDrop $index): self
+    {
+        $this->indexes[$name] = isset($this->indexes[$name]) ? throw new \InvalidArgumentException(sprintf('The index "%s" is given twice.', $name)) : $index;
+
+        return $this;
+    }
+
+    /**
+     * @internal
+     * @return array<string, Index|IndexChange|IndexDrop>
+     */
+    public function getIndexes(): array
+    {
+        return $this->indexes;
+    }
+
+    /** @internal the table with its columns as they are after the change, for its indexes; one not described stays so */
+    public function changed(): Table
+    {
+        $columns = $this->table->getColumns();
+
+        if ($columns === []) {
+            return $this->table;
+        }
+
+        foreach ($this->changes as $change) {
+            $name = (string) (is_scalar($change[1]) ? $change[1] : '');
+
+            if ($change[0] === 'dropColumn') {
+                unset($columns[$name]);
+            } elseif ($change[0] === 'renameColumn' && isset($columns[$name]) && is_string($change[2])) {
+                $columns[$change[2]] = $columns[$name];
+                unset($columns[$name]);
+            } elseif (($change[2] ?? null) instanceof Column) {
+                $columns[$name] = $change[2];
+            } elseif (($change[2] ?? null) instanceof ColumnChange && isset($columns[$name])) {
+                $columns[$name] = $change[2]->applied($columns[$name]);
+            }
+        }
+
+        return new Table($this->table->getName(), $this->table->getSchema(), $columns);
+    }
+
     /** @internal the same changes of a table as the database has it */
     public function of(Table $table): self
     {
         $alter = new self($table);
         $alter->changes = $this->changes;
+        $alter->indexes = $this->indexes;
 
         return $alter;
     }
