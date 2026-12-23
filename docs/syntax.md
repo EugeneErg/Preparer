@@ -129,6 +129,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `CREATE TABLE [IF NOT EXISTS] t (col тип NOT NULL / NULL (обязательно; не нужно у PRIMARY KEY и identity) [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
 | `CREATE TABLE t [(a, b)] AS SELECT … [WITH NO DATA]` — `(a, b)`: имена колонок; `WITH NO DATA`: только колонки, без строк | `new CreateTableAs($t, $query, withData: false)` |
 | `CREATE TABLE t (LIKE users INCLUDING ALL)` — пустая таблица, как `users`: колонки, ключи, проверки, индексы; без внешних ключей | `new CreateTableLike($t, $users)` |
+| `SET {$user} = 5` — переменная соединения; читается `{$user}` (docs/routines.md) | `$user->set(5)`; `$user()` |
 | `CREATE [OR REPLACE] FUNCTION f (a integer, …) RETURNS integer RETURN a + 1 / RETURN (SELECT …)` или `BEGIN … END`, `DROP FUNCTION [IF EXISTS] f`; вызов — `{$f}(o.total, 10)` (docs/routines.md) | `new CreateFunction($f)`, `DropFunction`; `$f($o->total, 10)` |
 | `CREATE DATABASE app`, `DROP DATABASE [IF EXISTS] app` | `CreateDatabase`, `DropDatabase` |
 | `ALTER TABLE t ADD [COLUMN] … [FIRST / AFTER c], DROP [COLUMN] c, RENAME [COLUMN] a TO b, MODIFY [COLUMN] c <всё определение> [FIRST / AFTER c], ADD CONSTRAINT …, DROP CONSTRAINT n, ADD [UNIQUE] INDEX n (a), DROP INDEX n, RENAME INDEX a TO b` — место колонки есть только в MySQL | `new AlterTable($t, ['c' => Column::…])` (docs/ddl.md) |

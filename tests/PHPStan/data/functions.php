@@ -5,6 +5,7 @@ declare(strict_types=1);
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Schema\SessionVariable;
 
 /** Lines PHPStan must report end with an error marker comment. */
 function functions(): void
@@ -16,6 +17,10 @@ function functions(): void
 
     $discount(5, 'a')->greater(100);
     $discount(5, 'a')->lower(); // error
+
+    $user = new SessionVariable('app.user_id', Column::integer());
+    $user()->greater(1);
+    $user()->lower(); // error
 
     new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn (Arguments $a) => $a->price->times(2));
     new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn ($a) => $a->prise); // error

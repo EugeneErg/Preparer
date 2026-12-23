@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Placement;
 
 use EugeneErg\Preparer\Expression\Function\UserCall;
 use EugeneErg\Preparer\Expression\Argument;
+use EugeneErg\Preparer\Expression\SessionValue;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -57,7 +58,7 @@ final class Placing
     public function at(Node $q, Expression $e): Plain\Value
     {
         return match (true) {
-            $e instanceof Literal, $e instanceof Param, $e instanceof Argument, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
+            $e instanceof Literal, $e instanceof Param, $e instanceof Argument, $e instanceof SessionValue, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
             $e instanceof Field => $this->field($q, $e),
             $e instanceof Aggregate => $this->aggregate($q, $e),
             $e instanceof InQuery => $this->in($q, $e),

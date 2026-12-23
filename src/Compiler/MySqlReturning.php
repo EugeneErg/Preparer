@@ -123,7 +123,7 @@ final class MySqlReturning
                 continue;
             }
 
-            $read = [...($body instanceof Plain\Merge ? [] : self::tablesOf($body)), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
+            $read = [...($body instanceof Plain\Merge || $body instanceof Plain\SetVariable ? [] : self::tablesOf($body)), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
                 ? [...Plain\Reading::tables($w->body), ...Plain\Reading::tables($w->step)]
                 : [], $statement->with))];
 

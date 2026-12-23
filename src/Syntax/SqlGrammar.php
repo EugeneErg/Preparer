@@ -63,6 +63,7 @@ final class SqlGrammar
                     Peg::ref('grant'),
                     Peg::ref('revoke'),
                     Peg::ref('changeOwner'),
+                    Peg::ref('setVariable'),
                     Peg::seq(Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'))),
                     Peg::ref('query'),
                 ),
@@ -298,7 +299,10 @@ final class SqlGrammar
             ),
             'value' => Peg::node('value', Peg::choice(Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('expr'))),
             // the statements of SQL/PSM (docs/routines.md)
+            // SET {$user} = 5: a variable of the connection (docs/routines.md)
+            'setVariable' => Peg::node('setVariable', self::kw('set'), Peg::ref('object'), self::sym('='), Peg::ref('expr')),
             'routineStep' => Peg::seq(Peg::choice(
+                Peg::node('change', Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'))),
                 Peg::node('declare', self::kw('declare'), Peg::ref('name'), Peg::ref('type'), Peg::optional(self::kw('default'), Peg::ref('value'))),
                 Peg::node('assignVariable', self::kw('set'), Peg::ref('name'), self::sym('='), Peg::ref('value')),
                 Peg::node(

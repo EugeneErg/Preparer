@@ -10,11 +10,15 @@ use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Schema\SessionVariable;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -283,6 +287,78 @@ abstract class RoutinesResultsTestCase extends TestCase
         self::assertSame(11, $value());
         self::assertSame([], array_values(array_filter($db->schema()->functions(), static fn (string $n): bool => str_contains($n, 'preparer'))));
         $db->execute(new DropFunction($kept));
+    }
+
+    #[TestDox('A function that changes data, with a variable of the connection: by objects and in a string')]
+    public function testChanges(): void
+    {
+        $db = $this->db();
+        $user = new SessionVariable('app.user_id', Column::integer());
+        $log = new Table('goods', columns: ['id' => Column::integer(), 'amount' => Column::integer()]);
+        $kept = new DbFunction('kept', ['n' => Column::integer()], Column::integer(), static function (Arguments $a, Body $b) use ($log, $user): void {
+            $b->execute((new InsertQuery($log))->set(['id' => $a->getNumeric('n'), 'amount' => $user()]));
+            $b->execute((new UpdateQuery($log))->set(['amount' => $log->amount->plus(1)])->where($log->id->equals($a->getNumeric('n'))));
+            $b->execute((new DeleteQuery($log))->where($log->id->less($a->getNumeric('n'))));
+            $b->return($a->getNumeric('n'));
+        }, volatile: true);
+
+        foreach ([
+            new CreateFunction($kept, orReplace: true),
+            Sql::statement("CREATE OR REPLACE FUNCTION kept (n integer) RETURNS integer BEGIN
+                INSERT INTO goods (id, amount) VALUES (n, {$user});
+                UPDATE goods SET amount = goods.amount + 1 WHERE goods.id = n;
+                DELETE FROM goods WHERE goods.id < n;
+                RETURN n;
+            END"),
+        ] as $i => $create) {
+            $db->execute($create);
+            $db->execute($user->set(40 + $i));
+            self::assertSame(100 + $i, $db->fetchValue((new SelectQuery())->select(['x' => $kept(100 + $i)])));
+            self::assertSame([['id' => 100 + $i, 'amount' => 41 + $i]], $db->fetchAll(Sql::select('SELECT id, amount FROM goods')));
+        }
+
+        // told where it is described
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('changes data: describe it so');
+        $db->execute(new CreateFunction(new DbFunction('kept', [], Column::integer(), static function (Arguments $a, Body $b) use ($log): void {
+            $b->execute(new DeleteQuery($log));
+            $b->return(1);
+        })));
+    }
+
+    #[TestDox('Variables of the connection keep their types; NULL before they are set, and an empty text')]
+    public function testSessionVariables(): void
+    {
+        $db = $this->db();
+
+        foreach ([
+            'number' => [Column::integer(), 5], 'money' => [Column::decimal(12, 2), '2.50'], 'double' => [Column::double(), 1.25],
+            'text' => [Column::text(), "Ёж 'x'"], 'no' => [Column::boolean(), false],
+            'at' => [Column::timestamp(), new DateTimeImmutable('2026-01-02 03:04:05.123456')], 'day' => [Column::date(), new DateTimeImmutable('2026-01-02')],
+        ] as $name => [$type, $value]) {
+            $variable = new SessionVariable('app.' . $name, $type);
+            $read = static fn (): mixed => $db->fetchValue((new SelectQuery())->select(['x' => $variable()]));
+            $db->execute($variable->set(null));
+            self::assertNull($read(), $name);
+            $db->execute($variable->set($value));
+            self::assertEquals($value, $read(), $name);
+        }
+
+        $text = new SessionVariable('app.text', Column::text());
+        $db->execute($text->set(''));
+        self::assertNull($db->fetchValue(Sql::select("SELECT {$text} AS x")));
+
+        $user = new SessionVariable('app.number', Column::integer());
+        $db->execute(Sql::statement("SET {$user} = :id + 1", ['id' => 2]));
+        self::assertSame([['id' => 3, 'next' => 4]], $db->fetchAll(Sql::select("SELECT g.id, {$user} + 1 AS next FROM goods g WHERE g.id = {$user}")));
+
+        foreach ([static fn () => $user->set('abc'), static fn () => $user->set(true), static fn () => new SessionVariable('user', Column::integer()), static fn () => new SessionVariable('app.x', Column::json())] as $wrong) {
+            try {
+                $wrong();
+                self::fail('It is refused.');
+            } catch (\InvalidArgumentException) {
+            }
+        }
     }
 
     #[TestDox('Refused in PHP: a number of values, a type that does not fit, a name nobody described, a parameter that is a column too')]

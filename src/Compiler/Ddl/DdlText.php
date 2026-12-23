@@ -10,6 +10,8 @@ use EugeneErg\Preparer\Compiler\Writing\Writer;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
@@ -66,7 +68,7 @@ final readonly class DdlText
         return implode(', ', array_map(fn (string $c): string => $this->quote($c), $columns));
     }
 
-    public function select(SelectQuery $query): string
+    public function select(SelectQuery|InsertQuery|ModifyingQuery $query): string
     {
         return ($this->queries)()->write((new Unwind())->statement($query))->sql;
     }

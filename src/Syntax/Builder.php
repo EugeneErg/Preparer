@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\PegParser\Nodes\Node;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\SetVariable;
+use EugeneErg\Preparer\Schema\SessionVariable;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -82,6 +86,7 @@ final class Builder
             'update', 'delete' => $this->changes->modifying($node),
             'createTable', 'alterTable', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
             'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction' => (new DdlBuilder($this, $this->tree))->statement($node),
+            'setVariable' => $this->setVariable($node),
             'createUser', 'alterUser', 'dropUser', 'renameUser', 'grant', 'revoke', 'changeOwner' => (new AccessBuilder($this->tree))->statement($node),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
         };
@@ -90,6 +95,33 @@ final class Builder
         $this->tree->checkBindings($root);
 
         return $result;
+    }
+
+    /** INSERT, UPDATE or DELETE inside a function */
+    public function change(Node $node): InsertQuery|ModifyingQuery
+    {
+        $nodes = $this->tree->nodes($node);
+        $pushed = $this->with->pushWith($nodes[0]->name === 'with' ? array_shift($nodes) : null);
+        $change = $nodes[0]->name === 'insert' ? $this->changes->insert($nodes[0]) : $this->changes->modifying($nodes[0]);
+        $this->with->checkRead($pushed);
+        $this->with->popWith($pushed);
+
+        return $change;
+    }
+
+    private function setVariable(Node $node): SetVariable
+    {
+        $variable = $this->tree->object($this->tree->token($node, 'object'));
+
+        if (!$variable instanceof SessionVariable) {
+            throw $this->tree->error($node, 'SET is of a variable of the connection: new SessionVariable(\'app.user_id\', …) (docs/routines.md).');
+        }
+
+        try {
+            return $variable->set(AbstractType::of($this->expressions->expr($this->tree->nodes($node)[0], new Scope())));
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     /** An expression alone; with $table, bare names are its columns (a CHECK or DEFAULT read from the database). */

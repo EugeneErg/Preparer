@@ -12,6 +12,8 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\ValueQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\Body;
@@ -53,7 +55,7 @@ abstract class FunctionsDdl
             $written = new Body($function, $arguments);
             ($function->body)($arguments, $written);
             $steps = $written->steps();
-            $body = $this->traits($this->factsOf($function, $written->expressions(), $written->readsTables())) . ' '
+            $body = $this->traits($this->factsOf($function, $written->expressions(), $written->readsTables(), $written->changesTables())) . ' '
                 . $this->routineWriter($this->text->expression(...), $this->text->select(...), $this->columns->parameter(...))->body($written->variables(), $steps);
         } else {
             $value = $this->bodyOf($function, $function->body, false);
@@ -113,12 +115,12 @@ abstract class FunctionsDdl
      * @param DbFunction<AbstractType> $function
      * @param list<Expression> $values
      */
-    private function factsOf(DbFunction $function, array $values, bool $reads): FunctionBody
+    private function factsOf(DbFunction $function, array $values, bool $reads, bool $changes = false): FunctionBody
     {
-        $facts = FunctionBody::of($values, $reads);
+        $facts = FunctionBody::of($values, $reads, $changes);
 
-        return $facts->random && !$function->volatile
-            ? throw new LogicException(sprintf('"%s" returns another value each time: describe it so, new DbFunction(…, volatile: true).', $function->name))
+        return ($facts->random || $facts->changes) && !$function->volatile
+            ? throw new LogicException(sprintf('"%s" %s: describe it so, new DbFunction(…, volatile: true).', $function->name, $facts->changes ? 'changes data' : 'returns another value each time'))
             : $facts;
     }
 
@@ -155,7 +157,7 @@ abstract class FunctionsDdl
      * Who writes the statements of a function in the language of the database.
      *
      * @param \Closure(Expression): string $expression
-     * @param \Closure(SelectQuery): string $query
+     * @param \Closure(SelectQuery|InsertQuery|ModifyingQuery): string $query
      * @param \Closure(ColumnType): string $type
      */
     abstract protected function routineWriter(\Closure $expression, \Closure $query, \Closure $type): RoutineWriter;

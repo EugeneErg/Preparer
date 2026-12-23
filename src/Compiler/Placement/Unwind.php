@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\SetVariable;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
 use LogicException;
@@ -28,6 +29,18 @@ final class Unwind
 
     public function statement(Statement $statement): Plain\Statement
     {
+        if ($statement instanceof SetVariable) {
+            $value = $this->expression($statement->value);
+
+            return new Plain\Statement(
+                new Plain\SetVariable($statement->variable->name, $statement->variable->type->type, $value->body instanceof Plain\Value ? $value->body : throw new LogicException('Not a value.')),
+                $value->with,
+                $value->recursive,
+                $value->aliases,
+                [],
+            );
+        }
+
         $unwinding = $this->begin();
         $body = match (true) {
             $statement instanceof SelectQuery => $unwinding->queries->build($unwinding->tree->tree($statement)),
