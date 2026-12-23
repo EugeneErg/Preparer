@@ -6,7 +6,7 @@ namespace Tests\Integration;
 
 use DateTimeImmutable;
 use DateTimeInterface;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;

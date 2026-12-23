@@ -8,7 +8,7 @@ use EugeneErg\Preparer\Source\Series;
 use DateInterval;
 use DateTimeImmutable;
 use DateTimeInterface;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Value\Intervals;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;

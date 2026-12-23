@@ -125,7 +125,7 @@ final class PlanTest extends TestCase
         self::assertSame([], $this->sent);
     }
 
-    #[TestDox('Only Database knows PDO')]
+    #[TestDox('The package knows no driver')]
     public function testNoPdo(): void
     {
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(__DIR__ . '/../../src', \FilesystemIterator::SKIP_DOTS));
@@ -135,7 +135,7 @@ final class PlanTest extends TestCase
             assert($file instanceof \SplFileInfo);
             $path = $file->getPathname();
 
-            if (!str_contains($path, '/src/Database/') && preg_match('/^use PDO|\\\\PDO|\bPDO::|\bPDO(Statement|Exception)? \$|Preparer\\\\Database\\\\/m', (string) file_get_contents($path)) === 1) {
+            if (preg_match('/^use PDO|\\\\PDO|\bPDO::|\bPDO(Statement|Exception)? \$|Preparer\\\\Database\\\\/m', (string) file_get_contents($path)) === 1) {
                 $found[] = $path;
             }
         }

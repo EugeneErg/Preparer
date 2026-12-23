@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateIndex;

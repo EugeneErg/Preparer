@@ -17,7 +17,7 @@ use EugeneErg\Preparer\Access\RevokeRole;
 use EugeneErg\Preparer\Access\Role;
 use EugeneErg\Preparer\Access\TablesOf;
 use EugeneErg\Preparer\Access\User;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Secret;

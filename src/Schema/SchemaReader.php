@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Database;
+namespace EugeneErg\Preparer\Schema;
 
 use Closure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
@@ -12,13 +12,15 @@ use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\RawDdl;
 use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Plan\Plan;
-use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 use EugeneErg\Preparer\Type\AbstractType;
 
 /**
- * The schema as the database has it, as Table objects: $db->schema()->table('users').
+ * The schema as the database has it, as Table objects:
+ *
+ *     (new SchemaReader($send, $compiler->schema()))->table('users')
+ *
  * A table created from a Table reads back as one that creates the same table.
  */
 final readonly class SchemaReader

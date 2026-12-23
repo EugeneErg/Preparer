@@ -24,11 +24,7 @@ final class Result
     /** The answer to one query; its rows are read when they are asked for. */
     public static function of(Answer $answer, CompiledQuery $query, SchemaReading $reading): self
     {
-        return new self(static function () use ($answer, $query, $reading): array {
-            $types = self::types($answer->columns(), $query->columns, $reading);
-
-            return array_map(static fn (array $row): array => Types::row($row, $types), $answer->rows());
-        }, $answer->count());
+        return new self(static fn (): array => array_map(self::typed($answer, $query, $reading), $answer->rows()), $answer->count());
     }
 
     /** @return list<array<string, mixed>> */
@@ -38,8 +34,22 @@ final class Result
     }
 
     /**
+     * What makes a row of the driver one of PHP types: for who reads an answer by itself, row after row (a cursor).
+     *
+     * @return Closure(array<string, mixed>): array<string, mixed>
+     */
+    public static function typed(Answer $answer, CompiledQuery $query, SchemaReading $reading): Closure
+    {
+        $types = self::types($answer->columns(), $query->columns, $reading);
+
+        return static fn (array $row): array => Types::row($row, $types);
+    }
+
+    /**
      * The types of the columns: ours where the query knows them, otherwise the type the database names in its answer
      * (a column of a table not described: new Table('users')). No query is made for it.
+     *
+     * @internal
      *
      * @param array<string, array<string, mixed>> $columns see Answer::columns()
      * @param array<string, SqlType|ArrayOf|RangeOf|ColumnType> $known

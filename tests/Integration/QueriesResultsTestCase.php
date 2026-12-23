@@ -5,14 +5,10 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use EugeneErg\Preparer\Enum\JoinType;
-use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Compiler\Compiler;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
-use EugeneErg\Preparer\Enum\IsolationLevel;
-use EugeneErg\Preparer\Enum\LockMode;
-use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
@@ -24,7 +20,6 @@ use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
-use RuntimeException;
 
 /** WITH, INTERSECT/EXCEPT, windows, upserts, locks and transactions on a real database: docs/queries.md. */
 abstract class QueriesResultsTestCase extends TestCase
@@ -453,121 +448,6 @@ abstract class QueriesResultsTestCase extends TestCase
             $this->db()->fetchAll((new SelectQuery())->from($staff)->where($staff->name->in('A', 'B', 'C', 'D', 'Dev', 'E', 'F'))
                 ->select(['name' => $staff->name, 'salary' => $staff->salary])->orderBy($staff->name)),
         );
-    }
-
-    #[TestDox('cursor(): rows one by one from one snapshot; leaving the loop frees the connection; a query inside is an error')]
-    public function testCursor(): void
-    {
-        $staff = self::staff();
-        $q = (new SelectQuery())->from($staff)->where($staff->salary->greater(\EugeneErg\Preparer\Sql::param('min', SqlType::Integer)))
-            ->select(['name' => $staff->name, 'salary' => $staff->salary])->orderBy($staff->id);
-        $rows = iterator_to_array($this->db()->cursor($q, ['min' => 15], batch: 2), false);
-        self::assertSame([['name' => 'Boss', 'salary' => 50], ['name' => 'Dev', 'salary' => 30], ['name' => 'Ops', 'salary' => 30], ['name' => 'QA', 'salary' => 20]], $rows);
-
-        foreach ($this->db()->cursor($q, ['min' => 0], batch: 2) as $row) {
-            break;
-        }
-
-        self::assertFalse($this->db()->inTransaction());
-        self::assertCount(5, $this->db()->fetchAll($q, ['min' => 0]));
-
-        // inside a transaction of one's own the cursor reads in it
-        $this->db()->transaction(function () use ($q): void {
-            self::assertCount(5, iterator_to_array($this->db()->cursor($q, ['min' => 0], batch: 3), false));
-            self::assertTrue($this->db()->inTransaction());
-        });
-
-        $this->expectException(\LogicException::class);
-        $this->expectExceptionMessage('not read to its end');
-
-        foreach ($this->db()->cursor($q, ['min' => 0]) as $row) {
-            $this->db()->fetchAll($q, ['min' => 0]);
-        }
-    }
-
-    #[TestDox('cursor() keeps memory flat where fetchAll() holds every row')]
-    public function testCursorMemory(): void
-    {
-        $staff = self::staff();
-        $rows = new \EugeneErg\Preparer\Source\Values(...array_map(
-            static fn (int $i): array => ['name' => 'p' . $i, 'team' => str_repeat('x', 5), 'salary' => $i],
-            range(1, 3000),
-        ));
-        $this->db()->execute(new InsertQuery($staff, $rows));
-        $q = (new SelectQuery())->from($staff)->select(['name' => $staff->name, 'salary' => $staff->salary, 'id' => $staff->id]);
-        gc_collect_cycles();
-        $base = memory_get_usage();
-        $most = 0;
-        $count = 0;
-
-        foreach ($this->db()->cursor($q, batch: 100) as $row) {
-            $most = max($most, memory_get_usage() - $base);
-            $count++;
-        }
-
-        $all = $this->db()->fetchAll($q);
-        $held = memory_get_usage() - $base;
-        self::assertSame(3005, $count);
-        self::assertCount(3005, $all);
-        self::assertLessThan($held / 4, $most);
-    }
-
-    #[TestDox('chunks(): portions by a unique key, no long transaction; any other column is refused')]
-    public function testChunks(): void
-    {
-        $staff = self::staff();
-        $q = (new SelectQuery())->from($staff)->where($staff->team->equals(\EugeneErg\Preparer\Sql::param('team')))
-            ->select(['name' => $staff->name, 'salary' => $staff->salary]);
-        $seen = [];
-
-        foreach ($this->db()->chunks($q, $staff->id, 1, ['team' => 'a']) as $row) {
-            self::assertFalse($this->db()->inTransaction());
-            $this->db()->fetchAll($q, ['team' => 'b']); // the connection is free between portions
-            $seen[] = $row;
-        }
-
-        self::assertSame([['name' => 'Boss', 'salary' => 50], ['name' => 'Dev', 'salary' => 30], ['name' => 'Jr', 'salary' => 10]], $seen);
-
-        $this->expectException(\LogicException::class);
-        iterator_to_array($this->db()->chunks($q, $staff->salary, 2, ['team' => 'a']));
-    }
-
-    #[TestDox('Transactions: a failed inner one rolls back only itself; FOR UPDATE SKIP LOCKED')]
-    public function testTransactions(): void
-    {
-        $staff = self::staff();
-        $hire = static fn (int $id): InsertQuery => (new InsertQuery($staff))->set(['id' => $id, 'name' => 'n' . $id, 'team' => 't', 'salary' => 1]);
-
-        $this->db()->transaction(function (Connection $db) use ($hire): void {
-            $db->execute($hire(20));
-
-            try {
-                $db->transaction(static function (Connection $db) use ($hire): void {
-                    $db->execute($hire(21));
-
-                    throw new RuntimeException('inner');
-                });
-            } catch (RuntimeException) {
-            }
-
-            $db->transaction(static fn (Connection $db): int => $db->execute($hire(22)));
-        }, IsolationLevel::RepeatableRead);
-
-        try {
-            $this->db()->transaction(static function (Connection $db) use ($hire): void {
-                $db->execute($hire(23));
-
-                throw new RuntimeException('outer');
-            });
-        } catch (RuntimeException) {
-        }
-
-        $staff = self::staff();
-        $queue = (new SelectQuery())->from($staff)->where($staff->team->equals('t'))->select(['id' => $staff->id])
-            ->orderBy($staff->id)->lock(LockMode::Update, LockWait::SkipLocked, $staff);
-
-        self::assertSame([['id' => 20], ['id' => 22]], $this->db()->transaction(static fn (Connection $db): array => $db->fetchAll($queue)));
-        self::assertFalse($this->db()->inTransaction());
     }
 
     #[TestDox('FULL JOIN, native or made of two readings; NULLs after an outer join go where they are asked')]
