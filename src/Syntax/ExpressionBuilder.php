@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\DatePart;
@@ -146,6 +147,11 @@ final class ExpressionBuilder
         $value = $this->expr($parts[0], $scope);
 
         foreach (array_slice($parts, 1) as $cast) {
+            if ($cast->name === 'atTimeZone') {
+                $value = $this->atTimeZone($cast, $value, $this->expr($this->tree->nodes($cast)[0], $scope));
+                continue;
+            }
+
             if ($cast->name === 'subscript') {
                 $value = $this->builder->arrays->array($cast, $value)->at(new NumericType($this->expr($this->tree->nodes($cast)[0], $scope)))->expression;
                 continue;
@@ -157,6 +163,19 @@ final class ExpressionBuilder
         }
 
         return $node->get('minus') !== null ? self::negate($value) : $value;
+    }
+
+    private function atTimeZone(Node $node, Expression $value, Expression $zone): Expression
+    {
+        if ($value->sqlType() !== SqlType::DateTime && $value->sqlType() !== SqlType::Unknown) {
+            throw $this->tree->error($node, 'AT TIME ZONE is of a date and time.');
+        }
+
+        try {
+            return AtTimeZone::of($value, $zone);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     private static function negate(Expression $value): Expression

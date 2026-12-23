@@ -117,6 +117,7 @@ $q = Sql::select("
 | `random()` | случайное число | `Sql::random()` |
 | `X'00ff'` | байты (docs/bytes.md) | `Sql::bytes($s)` |
 | `MD5(x)`, `SHA2(x, 256)`, `SHA1(x)` | хеш, шестнадцатеричными цифрами; `SHA1` — только MySQL | `$x->md5()`, `$x->sha2(256)`, `$x->sha1()` |
+| `at AT TIME ZONE 'Europe/Moscow'`, `CAST(at AS text FORMAT 'DD.MM.YYYY')` | время в поясе, дата текстом (docs/functions.md); `TO_CHAR`, `DATE_FORMAT`, `CONVERT_TZ` — отказ с подсказкой | `->atTimeZone('Europe/Moscow')`, `->format('d.m.Y')` |
 | `LN(x)`, `EXP(x)`, `LOG(10, x)`, `SIN(phi)`…, `DEGREES(x)`, `RADIANS(x)`, `TRUNC(x, 2)`; наши: `FLOOR(x, 2)`, `CEIL(x, 2)`, `ROOT(x, 3)` | математика (docs/functions.md); `LOG(x)`, `LOG10(x)` — отказ с подсказкой | `->ln()`, `->log(10)`, `->degrees()->sin()`, `->floor(2)`, `->root(3)` |
 | `GEN_RANDOM_UUID()`, `UUIDV7()` | новый uuid версии 4 и версии 7 (docs/functions.md) | `Sql::randomUuid()`, `Sql::uuidV7()` |
 | `to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -собака')` | полнотекстовый поиск (docs/search.md); конфигурация обязательна: `'simple'` или язык PostgreSQL (`'russian'`) | `$t->body->search('…'[, 'russian'])` |

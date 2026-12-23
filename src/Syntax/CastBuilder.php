@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\DateFormat;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\Func;
@@ -57,6 +58,11 @@ final class CastBuilder
         $this->castName($node);
         $value = $this->builder->expressions->expr($this->tree->nodes($node)[0], $scope);
         $type = $this->castType($node);
+        $format = $this->tree->first($node, 'format', false);
+
+        if ($format !== null) {
+            return $this->format($format, $value, $type);
+        }
 
         if ($node->get('arrayOf') !== null) {
             $element = match (strtolower((string) preg_replace('/\s+/', ' ', trim($this->tree->token($node, 'type')->value)))) {
@@ -89,6 +95,20 @@ final class CastBuilder
         } catch (\EugeneErg\Preparer\Exception\PlacementException $e) {
             throw $e;
         } catch (\LogicException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
+    /** CAST(at AS text FORMAT 'DD.MM.YYYY'), the standard's */
+    private function format(Node $node, Expression $value, SqlType $type): Expression
+    {
+        if ($type !== SqlType::String || !in_array($value->sqlType(), [SqlType::DateTime, SqlType::Unknown], true)) {
+            throw $this->tree->error($node, "FORMAT is of a date made a text: CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI').");
+        }
+
+        try {
+            return new Call(Func::Format, SqlType::String, DateFormat::ofSql(str_replace("''", "'", $this->tree->token($node, 'string')->groups['value'] ?? '')), $value);
+        } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
     }
