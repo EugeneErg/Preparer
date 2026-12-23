@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Compiler\Placement;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
@@ -31,6 +32,7 @@ final class Unwind
         $body = match (true) {
             $statement instanceof SelectQuery => $unwinding->queries->build($unwinding->tree->tree($statement)),
             $statement instanceof InsertQuery => $unwinding->changes->insert($statement),
+            $statement instanceof MergeQuery => $unwinding->changes->merge($statement),
             $statement instanceof ModifyingQuery => $unwinding->changes->modify($statement),
             default => throw new LogicException('Unknown statement ' . $statement::class),
         };

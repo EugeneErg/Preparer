@@ -442,6 +442,11 @@ final class PostgresWriter extends Writer
         return '';
     }
 
+    protected function merge(Plain\Merge $merge, Plain\Statement $statement): string
+    {
+        return $this->spelling->atLeast('15') ? parent::merge($merge, $statement) : throw new PlacementException(PlacementError::FeatureNotSupported, 'MERGE is of PostgreSQL from version 15.');
+    }
+
     protected function adapted(Plain\Select $select): Plain\Select
     {
         return $this->spelling->atLeast('19') ? $select : parent::adapted($select); // IGNORE NULLS of its own

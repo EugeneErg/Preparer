@@ -62,6 +62,7 @@ $q = Sql::select("
 | `x IN o.col`, `x NOT IN o.col` | есть ли такое значение среди связанных строк; NULL — просто не совпадение, ловушки `NOT IN` нет | `$o->some($orders->col->equals($x))` |
 | `(a, b) IN ((1, 10), (2, 5))`, `NOT IN` | несколько значений сравниваются как одно. Среди строк таблицы — `EXISTS (FROM orders o WHERE (o.x, o.y) = (a, b))` | `Sql::row($a, $b)->in([1, 10], [2, 5])`, `->in($query)` |
 | `(a, b) = (x, y)`, `<>`, `<`, `<=`, `>`, `>=` | решает первая отличающаяся пара: «следующая страница» — `(o.total, o.id) > (:total, :id)`. В MySQL раскладывается, чтобы работал индекс | `Sql::row($a, $b)->greater([$total, $id])` |
+| `MERGE INTO stock s USING delivery d ON d.id = s.id WHEN MATCHED THEN UPDATE SET … WHEN NOT MATCHED THEN INSERT (…) VALUES (…)` | свести строки одной таблицы в другую (docs/merge.md) | `new MergeQuery($stock, $delivery, $on)` |
 | `WITH d AS (DELETE FROM orders … RETURNING id) INSERT INTO archive (id) SELECT d.id FROM d` | строки изменения читает другой запрос: перенести, посчитать (docs/returning.md) | `$d = $delete->returning([…])->rows()` |
 | `INSERT / UPDATE / DELETE … RETURNING id, total * 2 AS twice` | строки, которые изменились (docs/returning.md) | `->returning(['id' => $t->id])` |
 | `SELECT *`, `u.*`, `{$u}.*`, `RETURNING *` | все колонки описанной таблицы, представления, подзапроса. `*` — источники `FROM` и `JOIN`, без `CORRELATE`. Таблица не описана или два одинаковых имени — ошибка | `$q->select($users->all())` |

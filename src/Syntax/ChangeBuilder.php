@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
@@ -205,18 +206,7 @@ final class ChangeBuilder
         }
 
         if ($statement instanceof UpdateQuery) {
-            $set = [];
-
-            foreach ($this->tree->all($node, 'assign') as $assign) {
-                [$name, $value] = $this->assignment($assign, $scope, $table);
-                $set[$name] = $value;
-            }
-
-            foreach ($this->tree->all($node, 'assignRow') as $row) {
-                $set += $this->row($row, $scope);
-            }
-
-            $statement->set($set);
+            $statement->set($this->assignments($node, $scope, $table));
         }
 
         $where = $this->tree->first($node, 'where', false);
@@ -246,6 +236,96 @@ final class ChangeBuilder
         $this->returning($node, $scope, $statement->returning(...));
 
         return $statement;
+    }
+
+    public function merge(Node $node): MergeQuery
+    {
+        $scope = new Scope();
+        [$table] = $this->target($this->tree->first($node, 'target'), $scope);
+        $outside = new Scope(); // of a row that has no pair
+        $using = null;
+        $this->builder->sources->sources($node, $scope, static function (Source $s) use (&$using): void {
+            $using = $s;
+        });
+
+        if (!$using instanceof Source) {
+            throw $this->tree->error($node, 'MERGE … USING takes a source.');
+        }
+
+        if (($returning = $this->tree->first($node, 'returning', false)) !== null) {
+            throw $this->tree->error($returning, 'RETURNING of MERGE is not supported yet: read the rows after it.');
+        }
+
+        $outside->add($using, $scope->nameOf($using));
+        $merge = new MergeQuery($table, $using, $this->builder->expressions->condition($this->tree->first($node, 'on'), $scope));
+
+        foreach ($this->tree->all($node, 'mergeWhen') as $clause) {
+            $matched = $clause->get('unmatched') === null;
+            $by = $clause->get('by');
+
+            if ($by instanceof Token && ($matched || stripos($by->value, 'source') !== false)) {
+                throw $this->tree->error($by, 'WHEN NOT MATCHED BY SOURCE is not supported: rows without a pair are deleted by DELETE … WHERE NOT EXISTS (FROM …).');
+            }
+
+            $and = $this->tree->first($clause, 'and also', false);
+
+            try {
+                $when = $and === null ? null : $this->builder->expressions->condition($and, $matched ? $scope : $outside);
+
+                match (true) {
+                    $clause->get('nothing') !== null => $matched ? $merge->whenMatchedNothing($when) : $merge->whenNotMatchedNothing($when),
+                    ($insert = $this->tree->first($clause, 'mergeInsert', false)) !== null => $matched
+                        ? throw $this->tree->error($insert, 'WHEN MATCHED has the row already: UPDATE SET …, DELETE or DO NOTHING.')
+                        : $merge->whenNotMatchedInsert($this->mergeInsert($insert, $table, $outside), $when),
+                    !$matched => throw $this->tree->error($clause, 'WHEN NOT MATCHED has no row to change: INSERT (…) VALUES (…) or DO NOTHING.'),
+                    $clause->get('delete') !== null => $merge->whenMatchedDelete($when),
+                    default => $merge->whenMatchedUpdate($this->assignments($clause, $scope, $table), $when),
+                };
+            } catch (\InvalidArgumentException $e) {
+                throw $this->tree->error($clause, $e->getMessage());
+            }
+        }
+
+        return $merge;
+    }
+
+    /** @return array<string, AbstractType> */
+    private function mergeInsert(Node $node, Table $table, Scope $scope): array
+    {
+        $columns = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name'));
+
+        if (($default = $node->get('defaultValues')) !== null) {
+            return $columns === [] ? [] : throw $this->tree->error($default instanceof Token ? $default : $node, 'DEFAULT VALUES is of every column: no names before it.');
+        }
+
+        $columns = $columns === [] ? array_map('strval', array_keys($table->getColumns())) : $columns;
+
+        if ($columns === []) {
+            throw $this->tree->error($node, 'Name the columns: INSERT (a, b) VALUES …, or describe the table.');
+        }
+
+        $cells = array_map(fn (Node $e): AbstractType => AbstractType::of($this->builder->expressions->expr($e, $scope)), $this->tree->nodes($this->tree->first($node, 'row')));
+
+        return count($cells) === count($columns)
+            ? array_combine($columns, $cells)
+            : throw $this->tree->error($node, sprintf('%d columns, %d values.', count($columns), count($cells)));
+    }
+
+    /** @return array<string, AbstractType> */
+    private function assignments(Node $node, Scope $scope, Table $table): array
+    {
+        $set = [];
+
+        foreach ($this->tree->all($node, 'assign') as $assign) {
+            [$name, $value] = $this->assignment($assign, $scope, $table);
+            $set[$name] = $value;
+        }
+
+        foreach ($this->tree->all($node, 'assignRow') as $row) {
+            $set += $this->row($row, $scope);
+        }
+
+        return $set;
     }
 
     /** The rows of x that WHERE gives to each row changed; one that has none is left as it was, as FROM says. */

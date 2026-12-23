@@ -78,6 +78,7 @@ final class Builder
         $result = match ($node->name) {
             'query' => $this->queries->topQuery($node),
             'insert' => $this->changes->insert($node),
+            'merge' => $this->changes->merge($node),
             'update', 'delete' => $this->changes->modifying($node),
             'createTable', 'alterTable', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
             'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema' => (new DdlBuilder($this, $this->tree))->statement($node),

@@ -59,7 +59,7 @@ final class SqlGrammar
                     Peg::ref('grant'),
                     Peg::ref('revoke'),
                     Peg::ref('changeOwner'),
-                    Peg::seq(Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'))),
+                    Peg::seq(Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'))),
                     Peg::ref('query'),
                 ),
                 self::ws(),
@@ -639,6 +639,42 @@ final class SqlGrammar
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
                 Peg::ref('firstRows'),
                 Peg::optional(Peg::ref('returning')),
+            ),
+            // MERGE of the standard (docs/merge.md)
+            'merge' => Peg::node(
+                'merge',
+                self::kw('merge'),
+                self::kw('into'),
+                Peg::ref('target'),
+                self::kw('using'),
+                Peg::ref('source'),
+                self::kw('on'),
+                Peg::node('on', Peg::ref('expr')),
+                Peg::some(Peg::ref('mergeWhen')),
+                Peg::optional(Peg::ref('returning')),
+            ),
+            'mergeWhen' => Peg::node(
+                'mergeWhen',
+                self::kw('when'),
+                Peg::optional(Peg::token('unmatched', self::kw('not'))),
+                self::kw('matched'),
+                Peg::optional(self::ws(Peg::token('by', Peg::pattern('by\s+(?:target|source)\b', 'i')))),
+                Peg::optional(self::kw('and'), Peg::node('and also', Peg::ref('expr'))),
+                self::kw('then'),
+                Peg::choice(
+                    Peg::seq(self::kw('update'), self::kw('set'), Peg::ref('assignment'), Peg::many(self::sym(','), Peg::ref('assignment'))),
+                    Peg::token('delete', self::kw('delete')),
+                    Peg::token('nothing', Peg::seq(self::kw('do'), self::kw('nothing'))),
+                    Peg::node(
+                        'mergeInsert',
+                        self::kw('insert'),
+                        Peg::optional(self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
+                        Peg::choice(
+                            Peg::token('defaultValues', Peg::seq(self::kw('default'), self::kw('values'))),
+                            Peg::seq(self::kw('values'), Peg::ref('valuesRow')),
+                        ),
+                    ),
+                ),
             ),
             // UPDATE … | DELETE … ORDER BY x LIMIT n of MySQL: the standard has none
             'firstRows' => Peg::seq(

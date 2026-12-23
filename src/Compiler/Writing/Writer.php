@@ -118,6 +118,10 @@ abstract class Writer
             return $this->change($body, $statement);
         }
 
+        if ($body instanceof Plain\Merge) {
+            return $this->merge($body, $statement);
+        }
+
         $sql = $this->select($body);
 
         return $this->with($statement) . $this->hinted($sql);
@@ -168,6 +172,31 @@ abstract class Writer
 
         return $this->inserted('INSERT INTO ' . $this->table($insert->into) . $names, $this->with($statement), $rows)
             . $end . $this->returning($insert->returning);
+    }
+
+    /** MERGE of the standard. */
+    protected function merge(Plain\Merge $merge, Plain\Statement $statement): string
+    {
+        $sql = 'MERGE INTO ' . $this->table($merge->into) . ' AS ' . $this->place($merge->place)
+            . ' USING ' . $this->source($merge->using) . ' ON ' . $this->allOf($merge->using->on);
+
+        foreach ($merge->clauses as $clause) {
+            $sql .= ' WHEN ' . ($clause->matched ? '' : 'NOT ') . 'MATCHED' . ($clause->when === null ? '' : ' AND ' . $this->allOf([$clause->when])) . ' THEN ';
+
+            if ($clause->nothing) {
+                $sql .= 'DO NOTHING';
+            } elseif ($clause->set === null) {
+                $sql .= 'DELETE';
+            } elseif ($clause->matched) {
+                $set = $this->assigned($clause->set);
+                $sql .= 'UPDATE SET ' . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set));
+            } else {
+                $sql .= 'INSERT ' . ($clause->set === [] ? 'DEFAULT VALUES' : '(' . $this->names(array_map('strval', array_keys($clause->set))) . ') VALUES ('
+                    . implode(', ', array_map(fn (Plain\Value $v): string => $this->value($v), $clause->set)) . ')');
+            }
+        }
+
+        return $this->with($statement) . $sql;
     }
 
     protected function overriding(Overriding $whose): string
