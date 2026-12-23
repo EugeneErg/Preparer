@@ -680,4 +680,24 @@ final class SyntaxTest extends TestCase
 
         return (string) preg_replace('/\s*([(),])\s*/', '$1', $sql);
     }
+
+    #[TestDox('Hashes and uuids: one spelling, the bits of SHA2 are a number, UUIDV7 is written by the version')]
+    public function testHashesAndUuids(): void
+    {
+        self::assertSame('SELECT uuidv7() AS "x"', (new \EugeneErg\Preparer\Compiler\PostgresCompiler(version: '18.0'))->compile(Sql::select('SELECT UUIDV7() AS x'))->sql);
+        self::assertStringContainsString('clock_timestamp()', (new \EugeneErg\Preparer\Compiler\PostgresCompiler(version: '17.0'))->compile(Sql::select('SELECT UUIDV7() AS x'))->sql);
+
+        foreach ([
+            'SELECT sha256(s) AS x FROM t' => 'Write SHA2(x, 256)', 'SELECT sha(s) AS x FROM t' => 'Write SHA1(x)',
+            'SELECT uuid() AS x' => 'Write GEN_RANDOM_UUID() or UUIDV7()', 'SELECT SHA2(s, 100) AS x FROM t' => 'not of 100',
+            'SELECT SHA2(s, n) AS x FROM t' => 'written as a number', 'SELECT MD5(5) AS x' => 'MD5 is of a text',
+        ] as $wrong => $message) {
+            try {
+                Sql::select($wrong);
+                self::fail($wrong . ' was read.');
+            } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
 }

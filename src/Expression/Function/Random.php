@@ -10,7 +10,7 @@ use EugeneErg\Preparer\Enum\SqlType;
  * A random number from 0 to 1, new for each row. Every call of Sql::random() is a value of its own:
  * two of them in one query are two different numbers.
  */
-final readonly class Random extends FunctionCall
+final readonly class Random extends FunctionCall implements Drawn
 {
     public function sqlType(): SqlType
     {

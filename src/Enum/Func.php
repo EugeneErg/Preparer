@@ -31,6 +31,10 @@ enum Func: string
     case Lpad = 'lpad';
     case Rpad = 'rpad';
     case Reverse = 'reverse';
+    // in hex digits; the option: the bits of sha2, then b when the value is bytes and not a text
+    case Md5 = 'md5';
+    case Sha1 = 'sha1';
+    case Sha2 = 'sha2';
     case Ilike = 'ilike';
     case RegexMatch = 'regex_match';
     case RegexReplace = 'regex_replace';

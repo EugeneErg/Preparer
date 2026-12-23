@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\Function\TextVector;
@@ -117,8 +119,10 @@ abstract class IndexesDdl
             return $this->text->quote($expression->name);
         }
 
-        // A string-valued expression over a TEXT/BLOB/JSON column is no key in MySQL either.
-        if (in_array($expression->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
+        // A string-valued expression over a TEXT/BLOB/JSON column is no key in MySQL either; its hash is short.
+        $hash = $expression instanceof Call && in_array($expression->fn, [Func::Md5, Func::Sha1, Func::Sha2], true);
+
+        if (!$hash && in_array($expression->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
             foreach ($this->fieldsOf($expression) as $field) {
                 $type = $field->columnType();
 

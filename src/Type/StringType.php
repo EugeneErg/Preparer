@@ -4,15 +4,18 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
-use EugeneErg\Preparer\Expression\Function\Call;
-use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Concat;
 use EugeneErg\Preparer\Expression\Function\Length;
 use EugeneErg\Preparer\Expression\Function\Like;
 use EugeneErg\Preparer\Expression\Function\Lower;
 use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\OfColumn;
+use EugeneErg\Preparer\Schema\TypeKind;
 
 final readonly class StringType extends AbstractType
 {
@@ -177,6 +180,39 @@ final readonly class StringType extends AbstractType
     public function reverse(): self
     {
         return new self(new Call(Func::Reverse, SqlType::String, null, $this->expression));
+    }
+
+    /** MD5, 32 hex digits, of the text in UTF-8 or of the bytes: to tell values apart, not for passwords. */
+    public function md5(): self
+    {
+        return $this->hash(Func::Md5);
+    }
+
+    /** SHA-1, 40 hex digits. MySQL's: PostgreSQL has it in an extension only (E15), sha2() is in both. */
+    public function sha1(): self
+    {
+        return $this->hash(Func::Sha1);
+    }
+
+    /** SHA-2 of 224, 256, 384 or 512 bits, in hex digits. */
+    public function sha2(int $bits = 256): self
+    {
+        if (!in_array($bits, [224, 256, 384, 512], true)) {
+            throw new \InvalidArgumentException(sprintf('SHA-2 is of 224, 256, 384 or 512 bits, not of %d.', $bits));
+        }
+
+        return $this->hash(Func::Sha2, (string) $bits);
+    }
+
+    private function hash(Func $fn, string $bits = ''): self
+    {
+        $type = match (true) {
+            $this->expression instanceof OfColumn => $this->expression->ofColumn(),
+            $this->expression instanceof Field => $this->expression->columnType(),
+            default => null,
+        };
+
+        return new self(new Call($fn, SqlType::String, $bits . ($type?->kind === TypeKind::Bytes ? 'b' : ''), $this->expression));
     }
 
     /** The words PostgreSQL reads: true, yes, on, 1 / false, no, off, 0; another text fails. */

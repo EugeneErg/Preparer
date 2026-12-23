@@ -23,6 +23,7 @@ use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlUuid;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
 use EugeneErg\Preparer\Compiler\Dialect\WholeMonths;
@@ -517,6 +518,16 @@ final class MySqlWriter extends Writer
         return '';
     }
 
+    protected function randomUuid(): string
+    {
+        return MySqlUuid::random();
+    }
+
+    protected function uuidByTime(): string
+    {
+        return MySqlUuid::byTime();
+    }
+
     protected function random(): string
     {
         return 'RAND()';
@@ -691,6 +702,10 @@ final class MySqlWriter extends Writer
                 default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed; MICROSECOND: exact
             },
             Func::DayOfWeek => "(WEEKDAY($a) + 1)",
+            // of a text its bytes in UTF-8, whatever the column keeps
+            Func::Md5, Func::Sha1, Func::Sha2 => strtoupper($fn->value) . '('
+                . (str_ends_with((string) $option, 'b') ? $a : "CONVERT($a USING utf8mb4)")
+                . ($fn === Func::Sha2 ? ', ' . (int) $option : '') . ')',
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
         };
     }

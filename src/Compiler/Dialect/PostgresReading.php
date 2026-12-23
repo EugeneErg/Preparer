@@ -418,7 +418,7 @@ final class PostgresReading implements SchemaReading
         return match (true) {
             in_array(strtolower($text), ['current_timestamp', 'now()', 'localtimestamp'], true) => new Now(),
             str_starts_with($text, 'nextval(') => new RawSql($text, 'postgres', $type->sqlType()), // serial: a sequence of its own
-            default => $this->readCondition($text, $table),
+            default => PostgresUuid::read($text) ?? $this->readCondition($text, $table),
         };
     }
 
