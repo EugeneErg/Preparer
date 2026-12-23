@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
-use EugeneErg\Preparer\Expression\Function\ColumnValue;
 use EugeneErg\Preparer\Expression\Function\RangeCall;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -71,7 +70,7 @@ final readonly class RangeOf
             $expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Unnest => $expression->source->ranges !== null
                 && $expression->name !== $expression->source->names[1] ? $expression->source->ranges->multi(false) : null,
             $expression instanceof ValueQuery => self::of($expression->value),
-            $expression instanceof ColumnValue => self::column($expression->column),
+            $expression instanceof OfColumn => self::column($expression->ofColumn()),
             $expression instanceof Field && $expression->source instanceof Table => self::column($expression->columnType()),
             default => null,
         };

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Expression\Function\Call;
-use EugeneErg\Preparer\Expression\Function\ColumnValue;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use InvalidArgumentException;
@@ -35,7 +34,7 @@ final readonly class SetOf
 
         $type = match (true) {
             $expression instanceof Field => $expression->columnType(),
-            $expression instanceof ColumnValue => $expression->column,
+            $expression instanceof OfColumn => $expression->ofColumn(),
             default => null,
         };
 

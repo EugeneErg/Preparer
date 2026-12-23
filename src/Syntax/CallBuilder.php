@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -245,6 +247,22 @@ final class CallBuilder
     }
 
     /** o.count(), o.sum(o.total), o.some(…): of the rows attached by CORRELATE, or of a subquery named so. */
+    /** {$discount}(o.total, 10) */
+    public function userCall(Node $node, Scope $scope): Expression
+    {
+        $function = $this->tree->object($this->tree->token($node, 'object'));
+
+        if (!$function instanceof DbFunction) {
+            throw $this->tree->error($node, 'Only a DbFunction is called: {$f}(…) (docs/routines.md).');
+        }
+
+        try {
+            return $function(...array_map(fn (Node $a): AbstractType => AbstractType::of($this->builder->expressions->expr($a, $scope)), $this->tree->nodes($node)))->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
     public function rowsCall(Node $node, Scope $scope): Expression
     {
         $name = $this->tree->unquote($this->tree->tokens($node, 'name')[0]->value);

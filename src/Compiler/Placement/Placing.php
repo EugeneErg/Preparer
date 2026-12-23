@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\Function\UserCall;
+use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -55,7 +57,7 @@ final class Placing
     public function at(Node $q, Expression $e): Plain\Value
     {
         return match (true) {
-            $e instanceof Literal, $e instanceof Param, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
+            $e instanceof Literal, $e instanceof Param, $e instanceof Argument, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
             $e instanceof Field => $this->field($q, $e),
             $e instanceof Aggregate => $this->aggregate($q, $e),
             $e instanceof InQuery => $this->in($q, $e),
@@ -67,6 +69,7 @@ final class Placing
                 static fn (): array => [],
                 true,
             )),
+            $e instanceof UserCall => new Plain\Applied($e, $this->all($q, Into::arguments($e))),
             $e instanceof FunctionCall => $this->unwinding->computing->inside($q, $e) ?? new Plain\Applied($this->checked($e), $this->all($q, $e->arguments->toArray())),
             $e instanceof WindowFunction => $this->window($q, $e),
             default => throw new LogicException('Unknown expression ' . $e::class),

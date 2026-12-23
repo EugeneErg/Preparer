@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -175,6 +176,35 @@ final class SchemaReader
         }
 
         return $indexes;
+    }
+
+    /** @return list<string> the functions of the schema that return one value, the current one by default */
+    public function functions(?string $schema = null): array
+    {
+        return $this->names($this->reading->functionsSql(), [$schema]);
+    }
+
+    /**
+     * The function as it is described there, or null; its values are allowed NULL. PostgreSQL keeps no size of numeric(12, 2).
+     *
+     * @return DbFunction<AbstractType>|null
+     */
+    public function function(string $name, ?string $schema = null): ?DbFunction
+    {
+        $rows = $this->rows($this->reading->functionSql(), [$schema, $name]);
+
+        if ($rows === []) {
+            return null;
+        }
+
+        if (count(array_unique(array_column($rows, 'of'))) > 1) {
+            throw new LogicException(sprintf('There are several functions "%s", of different parameters: describe the one you call, new DbFunction(…).', $name));
+        }
+
+        $types = array_map(fn (array $row): Column => Column::of($this->reading->readType($row))->nullable(), $rows);
+        $names = array_map(static fn (array $row): string => (string) $row['name'], array_slice($rows, 1));
+
+        return new DbFunction($name, array_combine($names, array_slice($types, 1)), $types[0], $schema, (bool) $rows[0]['volatile']);
     }
 
     /** @return list<string> the views of the schema, the current one by default (materialized ones too) */

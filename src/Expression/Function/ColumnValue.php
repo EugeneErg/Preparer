@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Expression\Function;
 
+use EugeneErg\Preparer\Expression\OfColumn;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -14,11 +15,16 @@ use EugeneErg\Preparer\Schema\ColumnType;
  *
  * @internal
  */
-final readonly class ColumnValue extends FunctionCall
+final readonly class ColumnValue extends FunctionCall implements OfColumn
 {
     public function __construct(public ColumnType $column, Expression $value)
     {
         parent::__construct($value);
+    }
+
+    public function ofColumn(): ColumnType
+    {
+        return $this->column;
     }
 
     public function sqlType(): SqlType

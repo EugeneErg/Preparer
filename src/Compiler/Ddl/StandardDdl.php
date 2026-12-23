@@ -4,6 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Compiler\Placement\Into;
+use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\ValueQuery;
+use EugeneErg\Preparer\Expression\Argument;
+use EugeneErg\Preparer\Ddl\DropFunction;
+use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
@@ -71,6 +79,7 @@ abstract class StandardDdl
             $statement instanceof CreateTable => [...$this->types($statement->table, 'create'), $this->single($statement)],
             $statement instanceof DropTable => [$this->single($statement), ...array_merge(...array_map(fn (Table $t): array => $this->types($t, 'drop'), $statement->tables))],
             $statement instanceof RenameTable => [$this->single($statement), ...$this->renameTypes($statement->table, $statement->newName, null)],
+            $statement instanceof CreateFunction => $this->createFunction($statement),
             $statement instanceof TruncateTable => $this->truncate(array_map($this->name(...), $statement->tables), $statement->restartIdentity, $statement->cascade),
             $statement instanceof CreateIndex && $statement->concurrently => $this->concurrently($this->statements($statement->plain())),
             $statement instanceof CreateIndex && $statement->searchLanguage() !== null => $this->createFulltextIndex($statement),
@@ -146,6 +155,9 @@ abstract class StandardDdl
             $statement instanceof RawDdl => $statement->family === $this->spelling->family()
                 ? $statement->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('DDL of %s read from the database: %s', $statement->family, $statement->sql)),
+            $statement instanceof DropFunction => 'DROP FUNCTION ' . ($statement->ifExists ? 'IF EXISTS ' : '') . ($statement->function instanceof DbFunction
+                ? $this->qualified($statement->function->schema, $statement->function->name) . $this->overload($statement->function)
+                : $this->qualified($statement->schema, $statement->function)),
             $statement instanceof CreateDatabase => 'CREATE DATABASE ' . $this->spelling->quote($statement->name),
             $statement instanceof DropDatabase => 'DROP DATABASE ' . ($statement->ifExists ? 'IF EXISTS ' : '') . $this->spelling->quote($statement->name),
             $statement instanceof CreateSchema => 'CREATE SCHEMA ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '')
@@ -723,6 +735,78 @@ abstract class StandardDdl
         return '';
     }
 
+    private function qualified(?string $schema, string $name): string
+    {
+        return ($schema === null ? '' : $this->spelling->quote($schema) . '.') . $this->spelling->quote($name);
+    }
+
+    /** @return non-empty-list<string> */
+    private function createFunction(CreateFunction $statement): array
+    {
+        $function = $statement->function;
+        $name = $this->qualified($function->schema, $function->name);
+        $among = false;
+
+        if (is_array($statement->body)) {
+            $body = $statement->body[$this->spelling->family()] ?? throw new PlacementException(
+                PlacementError::FeatureNotSupported,
+                sprintf('The body of "%s" is not written for %s: [\'%2$s\' => \'…\'].', $function->name, $this->spelling->family()),
+            );
+        } else {
+            $value = $this->bodyOf($function, $statement->body, false);
+
+            // beside columns a parameter is not to be taken for one of them
+            if ($among = FunctionBody::readsTables($value)) {
+                $value = $this->bodyOf($function, $statement->body, true);
+            }
+
+            $facts = FunctionBody::of($value);
+
+            if ($facts->random && !$function->volatile) {
+                throw new LogicException(sprintf('"%s" returns another value each time: describe it so, new DbFunction(…, volatile: true).', $function->name));
+            }
+
+            $body = $this->functionTraits($facts) . ' RETURN ' . $this->expression($value);
+        }
+
+        $parameters = array_map(
+            fn (string $parameter, Column $column): string => $this->spelling->quote(array_slice($this->argumentPath($function->name, $parameter, $among), -1)[0]) . ' ' . $this->parameterType($column->type),
+            array_map('strval', array_keys($function->parameters)),
+            $function->parameters,
+        );
+
+        return $this->functionWritten(
+            $name,
+            '(' . implode(', ', $parameters) . ') RETURNS ' . $this->parameterType($function->returns->type) . ' ' . $body,
+            $statement->orReplace,
+        );
+    }
+
+    /**
+     * @param DbFunction<AbstractType> $function
+     * @param bool $among columns of tables are read beside the parameters
+     */
+    private function bodyOf(DbFunction $function, \Closure $body, bool $among): Expression
+    {
+        $arguments = [];
+
+        foreach ($function->parameters as $parameter => $column) {
+            $arguments[] = AbstractType::of(new Argument($this->argumentPath($function->name, (string) $parameter, $among), $column->type));
+        }
+
+        $value = $body(...$arguments);
+
+        if ($value instanceof SelectQuery) {
+            $select = array_values($value->getSelect());
+
+            $value = count($select) === 1
+                ? AbstractType::of(new ValueQuery($value))
+                : throw new LogicException(sprintf('"%s" returns one value, its query selects %d.', $function->name, count($select)));
+        }
+
+        return Into::returned($function, ($value instanceof AbstractType ? $value : AbstractType::ofValue($value))->expression);
+    }
+
     protected function name(Table|View $source): string
     {
         return ($source->getSchema() === null ? '' : $this->spelling->quote($source->getSchema()) . '.')
@@ -751,7 +835,7 @@ abstract class StandardDdl
         return ($this->queries)()->write((new Unwind())->statement($query))->sql;
     }
 
-    protected function expression(\EugeneErg\Preparer\Expression\Expression $expression, Table $table): string
+    protected function expression(\EugeneErg\Preparer\Expression\Expression $expression, ?Table $table = null): string
     {
         return ($this->queries)()->write((new Unwind())->expression($expression, $table))->sql;
     }
@@ -813,6 +897,38 @@ abstract class StandardDdl
     }
 
     // ---------------------------------------------------------------- words each database has its own
+
+    /**
+     * (integer, text): which of the functions of one name.
+     *
+     * @param DbFunction<AbstractType> $function
+     */
+    protected function overload(DbFunction $function): string
+    {
+        return '';
+    }
+
+    /** The type of a parameter of a function, or of its value. */
+    protected function parameterType(ColumnType $type): string
+    {
+        return $this->columnType($type);
+    }
+
+    /** What the function promises of its value: MySQL makes none without, PostgreSQL computes it more often than needed. */
+    abstract protected function functionTraits(FunctionBody $body): string;
+
+    /**
+     * @param string $rest (parameters) RETURNS type …
+     * @return non-empty-list<string>
+     */
+    abstract protected function functionWritten(string $name, string $rest, bool $orReplace): array;
+
+    /**
+     * How the body calls a parameter; $among: columns of tables are read there, too.
+     *
+     * @return non-empty-list<string>
+     */
+    abstract protected function argumentPath(string $function, string $parameter, bool $among): array;
 
     /** What CREATE TABLE copies of another table: all but its rows and foreign keys. */
     abstract protected function like(string $table): string;
