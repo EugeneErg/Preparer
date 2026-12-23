@@ -12,13 +12,13 @@ use LogicException;
 /**
  * The body of a function with variables, conditions and loops, the same for every database (docs/routines.md):
  *
- *     body: function (Arguments $a, Body $b) {
- *         $r = $b->variable(Column::bigInt(), 1);
- *         $b->while($a->n->greater(1), function () use ($a, $b, $r) {
- *             $b->set($r, $r->times($a->n));
- *             $b->set($a->n, $a->n->minus(1));
+ *     body: function (Arguments $args, Body $body) {
+ *         $r = $body->variable(Column::bigInt(), 1);
+ *         $body->while($args->n->greater(1), function () use ($args, $body, $r) {
+ *             $body->set($r, $r->times($args->n));
+ *             $body->set($args->n, $args->n->minus(1));
  *         });
- *         $b->return($r);
+ *         $body->return($r);
  *     }
  *
  * PHP runs once, when the function is made: what stands in while() and if() is written into the database, not computed.

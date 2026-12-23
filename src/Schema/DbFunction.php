@@ -22,16 +22,16 @@ use InvalidArgumentException;
  *     $discount = new DbFunction('discount', [
  *         'price' => Column::decimal(12, 2),
  *         'percent' => Column::integer(),
- *     ], returns: Column::decimal(12, 2), body: fn (Arguments $a) => $a->price->minus($a->price->times($a->percent)->divide(100)));
+ *     ], returns: Column::decimal(12, 2), body: fn (Arguments $args) => $args->price->minus($args->price->times($args->percent)->divide(100)));
  *
  *     $discount($orders->total, 10)->greater(100);          // NumericType
  *     "SELECT {$discount}(o.total, 10) AS t FROM orders o"
  *
  * The body is for CreateFunction; one that is there already needs none to be called. With variables, conditions and loops it is
- * function (Arguments $a, Body $b) { … }. What only one database has is its text, all that stands after RETURNS type:
+ * function (Arguments $args, Body $body) { … }. What only one database has is its text, all that stands after RETURNS type:
  * ['postgres' => 'LANGUAGE plpgsql AS $$ BEGIN … END $$', 'mysql' => 'DETERMINISTIC BEGIN … END'].
  *
- * fn ($a) => … without a type lets PHPStan know the arguments; with Arguments $a it takes any of them.
+ * fn ($args) => … without a type lets PHPStan know the arguments; with Arguments $args it takes any of them.
  *
  * $volatile: it returns another value each time it is called, for the same arguments and the same rows too.
  *

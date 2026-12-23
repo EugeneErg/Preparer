@@ -8,7 +8,7 @@ $discount = new DbFunction('discount', [
     'price'   => Column::decimal(12, 2),
     'percent' => Column::integer(),
 ], returns: Column::decimal(12, 2),
-   body: fn ($a) => $a->price->minus($a->price->times($a->percent)->divide(100)),   // если создаём сами
+   body: fn ($args) => $args->price->minus($args->price->times($args->percent)->divide(100)),   // если создаём сами
 );                                                                                 // schema: 'app' — схема
 ```
 
@@ -38,10 +38,10 @@ CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(o.total) FRO
 `RETURN выражение` — запись стандарта (SQL/PSM), в PostgreSQL с версии 14. В строке — обычный SQL: имя и типы в ней самой. В объектах тело
 лежит в самом описании, как колонки в `Table`, и создаёт функцию `new CreateFunction($discount)`; функции, которая в базе уже есть, тело не нужно.
 
-Тело — функция PHP. Ей дают аргументы, `$a->price`, — как `$t->email` у таблицы; возвращает она значение или запрос из одной колонки.
+Тело — функция PHP. Ей дают аргументы, `$args->price`, — как `$t->email` у таблицы; возвращает она значение или запрос из одной колонки.
 
-- `$a->price` нужного типа; `$a->prise` — ошибка. То же с типом, который видит редактор: `$a->getNumeric('price')`, `getString`, `getBoolean`, `getDateTime`.
-- `fn ($a) => …` — PHPStan знает имена и типы аргументов. С `fn (Arguments $a) => …` подсказывает редактор, но PHPStan не знает, какие они.
+- `$args->price` нужного типа; `$args->prise` — ошибка. То же с типом, который видит редактор: `$args->getNumeric('price')`, `getString`, `getBoolean`, `getDateTime`.
+- `fn ($args) => …` — PHPStan знает имена и типы аргументов. С `fn (Arguments $args) => …` подсказывает редактор, но PHPStan не знает, какие они.
 
 - `orReplace: true`, `CREATE OR REPLACE`: в MySQL такого для функций нет, старая удаляется и создаётся новая.
   Новую сначала создаём под временным именем, `<имя>_preparer`: если в ней ошибка, старая остаётся. На миг между удалением и созданием функции нет. PostgreSQL не даёт заменить имена
@@ -76,30 +76,31 @@ CREATE FUNCTION factorial_of (n integer) RETURNS bigint BEGIN
 END
 ```
 ```php
-$factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt(), body: function (Arguments $a, Body $b) {
-    $r = $b->variable(Column::bigInt(), 1);
-    $b->while($a->n->greater(1), function () use ($a, $b, $r) {
-        $b->set($r, $r->times($a->n));
-        $b->set($a->n, $a->n->minus(1));
+$factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt(), body: function (Arguments $args, Body $body) {
+    $r = $body->variable(Column::bigInt(), 1);
+    $body->while($args->n->greater(1), function () use ($args, $body, $r) {
+        $body->set($r, $r->times($args->n));
+        $body->set($args->n, $args->n->minus(1));
     });
-    $b->return($r);
+    $body->return($r);
 });
 ```
 
-Второй параметр, `$b`, и отличает такое тело от функции, которая просто возвращает значение. PHP выполняется один раз, при создании:
+Второй параметр, `$body`, и отличает такое тело от функции, которая просто возвращает значение. PHP выполняется один раз, при создании:
 то, что стоит в `while()` и `if()`, записывается в базу, а не вычисляется в PHP.
 
 | Строкой | Объектами |
 |---|---|
-| `DECLARE r bigint [DEFAULT 1];` | `$r = $b->variable(Column::bigInt(), 1)` |
-| `SET r = r * n;`, `SET r = (SELECT …);` | `$b->set($r, $r->times($n))`, `$b->set($r, $query)` |
-| `IF … THEN … ELSEIF … THEN … ELSE … END IF;` | `$b->if($условие, fn () => …, fn () => …)` |
-| `WHILE … DO … END WHILE;` | `$b->while($условие, fn () => …)` |
-| `FOR o AS SELECT id, total FROM … DO … o.total … END FOR;` | `$b->forEach($query, function ($id, $total) { … })` |
-| `each: WHILE … LEAVE each; … ITERATE each; …` | `$b->break()`, `$b->continue()`; из двух сразу — `break(2)` |
-| `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '…';` | `$b->fail('…')` — в PHP придёт `QueryException` |
-| `INSERT …;`, `UPDATE …;`, `DELETE …;` | `$b->execute($insert)` |
-| `RETURN …;` | `$b->return(…)` |
+| `DECLARE r bigint [DEFAULT 1];` | `$r = $body->variable(Column::bigInt(), 1)` |
+| `SET r = r * n;`, `SET r = (SELECT …);` | `$body->set($r, $r->times($n))`, `$body->set($r, $query)` |
+| `IF … THEN … ELSEIF … THEN … ELSE … END IF;` | `$body->if($условие, fn () => …, fn () => …)` |
+| `WHILE … DO … END WHILE;` | `$body->while($условие, fn () => …)` |
+| `FOR o AS SELECT id, total FROM … DO … o.total … END FOR;` | `$body->forEach($query, function ($id, $total) { … })` |
+| `each: WHILE … LEAVE each; … ITERATE each; …` | `$body->break()`, `$body->continue()`; из двух сразу — `break(2)` |
+| `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '…';` | `$body->fail('…')` — в PHP придёт `QueryException` |
+| `INSERT …;`, `UPDATE …;`, `DELETE …;` | `$body->execute($insert)` |
+| `CALL {$pay}(id, 100, r);` | `$left = $body->call($pay($args->id, 100))` |
+| `RETURN …;` | `$body->return(…)` |
 
 - Имя без источника — переменная или параметр. Колонку в запросе с таким же именем пишите с источником, `o.id`.
 - Текст ошибки в MySQL — до 128 символов, длиннее обрезается.
@@ -119,10 +120,10 @@ new DbFunction('f', […], returns: …, body: ['postgres' => 'LANGUAGE plpgsql 
 $pay = new DbProcedure('pay',
     in:  ['id' => Column::integer(), 'amount' => Column::decimal(10, 2)],
     out: ['rest' => Column::decimal(10, 2)],
-    body: function ($a, $b) use ($accounts) {
-        $b->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($a->amount)])->where($accounts->id->equals($a->id)));
-        $b->set($a->rest, (new SelectQuery())->from($accounts)->where($accounts->id->equals($a->id))->select(['r' => $accounts->rest]));
-        $b->if($a->rest->less(0), fn () => $b->fail('Не хватает денег'));
+    body: function ($args, $body) use ($accounts) {
+        $body->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($args->amount)])->where($accounts->id->equals($args->id)));
+        $body->set($args->rest, (new SelectQuery())->from($accounts)->where($accounts->id->equals($args->id))->select(['r' => $accounts->rest]));
+        $body->if($args->rest->less(0), fn () => $body->fail('Не хватает денег'));
     },
 );
 
@@ -141,7 +142,7 @@ CALL {$pay}(5, 100)
 
 - При вызове дают только то, что процедура принимает. То, что она возвращает, — строка ответа. Возвращать нечего — строки нет, `fetchOne()` даёт `null`.
 - Одно имя и в `in`, и в `out` — это `INOUT`: значение дают, процедура его меняет и возвращает.
-- В теле `$a->rest` — такая же переменная, как остальные: `$b->set($a->rest, …)`. Пока её не задали, она `NULL`.
+- В теле `$args->rest` — такая же переменная, как остальные: `$body->set($args->rest, …)`. Пока её не задали, она `NULL`.
 - Тело пишется теми же шагами, что у функции, только без `return()`.
 - Порядок параметров в базе — сначала `in`, потом `out`. Если в готовой процедуре он другой: `order: ['rest', 'id', 'amount']`.
 - Ошибка внутри отменяет всё, что процедура успела сделать, в обеих базах: в MySQL вызов для этого идёт в транзакции.
@@ -150,8 +151,25 @@ CALL {$pay}(5, 100)
 | | PostgreSQL | MySQL |
 |---|---|---|
 | что уходит в базу | `CALL pay(5, 100, NULL)` — ответ сразу строкой | ``CALL pay(5, 100, @`preparer_rest`)``, потом ``SELECT @`preparer_rest` `` |
-| запрос как значение, `$pay($query->value(), 100)` | E15: база этого не умеет, прочитайте значение заранее | работает |
+| запрос как значение, `$pay($query, 100)` | E15: база этого не умеет, прочитайте значение заранее | работает |
 | `OR REPLACE` | свой; менять набор и типы того, что возвращается, нельзя — удалите процедуру сначала | как у функций: новая сначала проверяется под временным именем |
+
+**Вызов внутри** функции, триггера или другой процедуры — `$body->call()`. Он вызывает только процедуры; функцию пишут прямо в выражении, она значение.
+
+```php
+$left = $body->call($pay($args->id, 100));
+$body->if($left->rest->less(10), fn () => $body->fail('Мало денег'));
+```
+```sql
+DECLARE r numeric(10, 2);
+CALL {$pay}(id, 100, r);
+IF r < 10 THEN …
+```
+
+- `$left` — то, что процедура вернула, по именам из `out`.
+- В строке здесь пишут все параметры, как в стандарте: на месте `OUT` и `INOUT` — переменная, куда положить ответ. Снаружи `CALL {$pay}(5, 100)` переменных нет, поэтому там `OUT` не пишут.
+- Функция, которая вызывает процедуру, описывается с `volatile: true`: что процедура меняет, неизвестно. Забыли — ошибка при создании.
+- Запрос как значение здесь работает в обеих базах.
 
 `COMMIT` внутри процедуры нашими шагами не пишется. Готовую процедуру с `COMMIT` внутри вызывайте в MySQL сами, без библиотеки: он закончил бы
 транзакцию, в которой идёт вызов. Параметры `OUT` есть в PostgreSQL с версии 14.
@@ -182,4 +200,4 @@ $query->where($orders->user_id->equals($user()));     // WHERE o.user_id = {$use
 
 ## Ещё не сделано
 
-`CALL` внутри функции, триггера или другой процедуры; процедуры, возвращающие строки запроса; перехват ошибок; функции, возвращающие таблицу; свои агрегаты.
+процедуры, возвращающие строки запроса; перехват ошибок; функции, возвращающие таблицу; свои агрегаты.

@@ -18,9 +18,9 @@ use InvalidArgumentException;
  *     $pay = new DbProcedure('pay', in: [
  *         'id' => Column::integer(),
  *         'amount' => Column::decimal(10, 2),
- *     ], out: ['rest' => Column::decimal(10, 2)], body: function ($a, $b) use ($accounts): void {
- *         $b->execute((new UpdateQuery($accounts))->set([…])->where($accounts->id->equals($a->id)));
- *         $b->set($a->rest, $query);
+ *     ], out: ['rest' => Column::decimal(10, 2)], body: function ($args, $body) use ($accounts): void {
+ *         $body->execute((new UpdateQuery($accounts))->set([…])->where($accounts->id->equals($args->id)));
+ *         $body->set($args->rest, $query);
  *     });
  *
  *     $db->fetchOne($pay(5, 100));        // ['rest' => '20.00']
@@ -80,7 +80,11 @@ final readonly class DbProcedure
         }
     }
 
-    /** CALL with these values, in the order of the parameters it takes. Its row is the values given back. */
+    /**
+     * CALL with these values, in the order of the parameters it takes. Its row is the values given back.
+     *
+     * @return CallProcedure<TOut>
+     */
     public function __invoke(mixed ...$values): CallProcedure
     {
         return new CallProcedure($this, $values);

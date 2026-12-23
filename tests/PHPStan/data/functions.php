@@ -35,6 +35,10 @@ function functions(): void
     new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn ($a) => $a->price->lower()); // error
 
     new DbProcedure('p', ['n' => Column::integer()], ['text' => Column::text()], fn ($a, $b) => $b->set($a->text, $a->n->times(2)->toString()));
+    $pay = new DbProcedure('pay', ['id' => Column::integer()], ['rest' => Column::integer()]);
+    new DbProcedure('p', [], ['n' => Column::integer()], fn ($args, $body) => $body->set($args->n, $body->call($pay(1))->rest->times(2)));
+    new DbProcedure('p', [], ['n' => Column::integer()], fn ($args, $body) => $body->set($args->n, $body->call($pay(1))->id)); // error
+    new DbProcedure('p', [], ['n' => Column::integer()], fn ($args, $body) => $body->set($args->n, $body->call($pay(1))->rest->lower())); // error
     new DbProcedure('p', ['n' => Column::integer()], ['text' => Column::text()], fn ($a, $b) => $b->set($a->nope, 1)); // error
     new DbProcedure('p', ['n' => Column::integer()], ['text' => Column::text()], fn ($a, $b) => $b->set($a->text, $a->text->times(2))); // error
 }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\Argument;
+use EugeneErg\Preparer\Schema\DbProcedure;
 use Closure;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Expression\Expression;
@@ -49,6 +51,7 @@ final class RoutineBuilder
             'declare' => $this->declare($body, $step),
             'assignVariable' => $body->set($this->variable($step), $this->value($this->tree->first($step, 'value'))),
             'change' => $body->execute($this->builder->change($step)),
+            'callStep' => $this->call($body, $step),
             'if' => $this->if($body, $step),
             'while' => $body->while($this->condition($this->tree->nodes($step)[0]), $this->loop($body, $step)),
             'forRows' => $this->rows($body, $step),
@@ -57,6 +60,49 @@ final class RoutineBuilder
             'returnValue' => ($body instanceof Body ? $body : throw $this->tree->error($step, 'RETURN is of a function: a trigger returns nothing, nor does a procedure.'))->return($this->value($this->tree->first($step, 'value'))),
             default => throw $this->tree->error($step, 'Unexpected ' . $step->name . '.'),
         };
+    }
+
+    /** CALL {$pay}(id, 100, r): a variable where a value is given back */
+    private function call(Steps $body, Node $step): void
+    {
+        $procedure = $this->tree->object($this->tree->token($step, 'object'));
+
+        if (!$procedure instanceof DbProcedure) {
+            throw $this->tree->error($step, 'CALL is of a procedure: new DbProcedure(\'pay\', …) (docs/routines.md).');
+        }
+
+        $nodes = $this->tree->all($step, 'value');
+
+        if (count($nodes) !== count($procedure->order)) {
+            throw $this->tree->error($step, sprintf(
+                'CALL inside a body gives a value for each parameter, a variable for OUT: %s(%s), %d given.',
+                $procedure->name,
+                implode(', ', array_map(static fn (string $name): string => ($procedure->mode($name) === 'IN' ? '' : $procedure->mode($name) . ' ') . $name, $procedure->order)),
+                count($nodes),
+            ));
+        }
+
+        $given = $taken = [];
+
+        foreach ($procedure->order as $i => $name) {
+            $value = $this->value($nodes[$i]);
+
+            if (isset($procedure->in[$name])) {
+                $given[] = $value;
+            }
+
+            if (isset($procedure->out[$name])) {
+                $taken[$name] = $value instanceof AbstractType && $value->expression instanceof Argument
+                    ? $value
+                    : throw $this->tree->error($nodes[$i], sprintf('"%s" is given back: a variable stands there, DECLARE r type.', $name));
+            }
+        }
+
+        $returned = $body->call($procedure(...$given));
+
+        foreach ($taken as $name => $variable) {
+            $body->set($variable, $returned->__get($name));
+        }
     }
 
     private function declare(Steps $body, Node $step): void

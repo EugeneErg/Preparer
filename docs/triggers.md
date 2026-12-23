@@ -4,7 +4,7 @@
 
 ```php
 new CreateTrigger('log', $orders,
-    body: fn ($new, $old, $b) => $b->execute((new InsertQuery($log))->set([
+    body: fn ($new, $old, $body) => $body->execute((new InsertQuery($log))->set([
         'order_id' => $new->id, 'was' => $old->total, 'became' => $new->total, 'user_id' => $user(),
     ])),
     after: [Change::Update],
@@ -25,11 +25,11 @@ DROP TRIGGER [IF EXISTS] log ON orders
 - **Когда:** `before: […]` или `after: […]`, внутри — `Change::Insert`, `Update`, `Delete`, можно несколько; в строке — через `OR`.
 - **Тело** получает новую строку, старую и того, кто пишет, — `TriggerBody`. Он умеет всё, что тело функции (docs/routines.md): `variable()`, `if()`,
   `while()`, `forEach()`, `execute()`, `fail()`, — кроме `return()`. В строке — один оператор или `BEGIN … END`.
-- **Какое изменение:** `$b->event()`, в строке `TG_OP` — `'INSERT'`, `'UPDATE'`, `'DELETE'`.
+- **Какое изменение:** `$body->event()`, в строке `TG_OP` — `'INSERT'`, `'UPDATE'`, `'DELETE'`.
 - Старой строки при вставке нет, новой при удалении — тоже. Если триггер только на вставку, `$old->total` — ошибка; если на несколько
   изменений — `NULL` там, где строки нет.
-- **Поправить строку до записи** — только в `before`: `$b->set($new->note, $new->note->upper())`, `SET NEW.note = UPPER(NEW.note)`.
-- **Запретить** — `$b->fail('…')`: изменение не состоится, в PHP придёт `QueryException`.
+- **Поправить строку до записи** — только в `before`: `$body->set($new->note, $new->note->upper())`, `SET NEW.note = UPPER(NEW.note)`.
+- **Запретить** — `$body->fail('…')`: изменение не состоится, в PHP придёт `QueryException`.
 - Имя — своё у каждой таблицы, в базе оно `<таблица>_<имя>`. Таблицу переименовали — имя в базе прежнее: удалите триггер до этого и создайте после.
 
 ## Как это в базах
@@ -54,7 +54,7 @@ DROP TRIGGER [IF EXISTS] log ON orders
   триггером родителя:
 
   ```php
-  new CreateTrigger('items', $orders, before: [Change::Delete], body: fn ($new, $old, $b) => $b->execute(
+  new CreateTrigger('items', $orders, before: [Change::Delete], body: fn ($new, $old, $body) => $body->execute(
       (new DeleteQuery($items))->where($items->order_id->equals($old->id)),
   ));
   ```
