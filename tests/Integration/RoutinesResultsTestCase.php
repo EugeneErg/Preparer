@@ -6,10 +6,12 @@ namespace Tests\Integration;
 
 use DateTimeImmutable;
 use EugeneErg\Preparer\Database\Connection;
+use EugeneErg\Preparer\Database\QueryException;
 use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -110,7 +112,121 @@ abstract class RoutinesResultsTestCase extends TestCase
         ])));
     }
 
-    #[TestDox('A body of loops is the text of each database; one not written for it is refused')]
+    #[TestDox('A body of variables, conditions and loops: written in PHP and in a string, the same in both')]
+    public function testLoops(): void
+    {
+        $db = $this->db();
+        $factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt());
+
+        foreach ([
+            new CreateFunction($factorial, static function (Body $b, NumericType $n): void {
+                $b->if($n->less(0), static fn () => $b->fail($n->to(Column::text())->concat(' is negative')));
+                $r = $b->variable(Column::bigInt(), 1);
+                $b->while($n->greater(1), static function () use ($b, $r, $n): void {
+                    $b->set($r, $r->times($n));
+                    $b->set($n, $n->minus(1));
+                });
+                $b->return($r);
+            }, orReplace: true),
+            Sql::statement("CREATE OR REPLACE FUNCTION {$factorial} BEGIN
+                DECLARE r bigint DEFAULT 1;
+                IF n < 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = CONCAT(CAST(n AS text), ' is negative'); END IF;
+                WHILE n > 1 DO SET r = r * n; SET n = n - 1; END WHILE;
+                RETURN r;
+            END"),
+        ] as $create) {
+            $db->execute($create);
+            self::assertSame([['a' => 120, 'b' => 1]], $db->fetchAll(Sql::select("SELECT {$factorial}(5) AS a, {$factorial}(0) AS b")));
+
+            try {
+                $db->fetchAll(Sql::select("SELECT {$factorial}(-2) AS a"));
+                self::fail('No error.');
+            } catch (QueryException $e) {
+                self::assertStringContainsString('-2 is negative', $e->getMessage());
+            }
+        }
+    }
+
+    #[TestDox('Rows read one by one, a turn skipped, a loop left; a parameter named as a column')]
+    public function testRows(): void
+    {
+        $db = $this->db();
+        $goods = $this->goods();
+        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::text());
+
+        foreach ([
+            new CreateFunction($spent, static function (Body $b, NumericType $id) use ($goods): void {
+                $t = $b->variable(Column::text(), '');
+                $rows = (new SelectQuery())->from($goods)->select(['id' => $goods->id, 'twice' => $goods->amount->times(2)])->orderBy($goods->id)->orderBy($goods->amount);
+                $b->forEach($rows, static function (NumericType $of, NumericType $twice) use ($b, $t, $id): void {
+                    $b->if($twice->equals(0), static fn () => $b->continue());
+                    $b->if($of->greater($id), static fn () => $b->break());
+                    $b->set($t, $t->concat($twice->to(Column::text()), '/'));
+                });
+                $b->return($t);
+            }, orReplace: true),
+            Sql::statement("CREATE OR REPLACE FUNCTION {$spent} BEGIN
+                DECLARE t text DEFAULT '';
+                each: FOR g AS SELECT o.id, o.amount * 2 AS twice FROM {$goods} o ORDER BY o.id, o.amount DO
+                    IF g.twice = 0 THEN ITERATE each; ELSEIF g.id > id THEN LEAVE each; ELSE SET t = CONCAT(t, CAST(g.twice AS text), '/'); END IF;
+                END FOR each;
+                RETURN t;
+            END"),
+        ] as $create) {
+            $db->execute($create);
+            self::assertSame([['a' => '6/20/', 'b' => '6/20/4/', 'c' => '']], $db->fetchAll(Sql::select("SELECT {$spent}(1) AS a, {$spent}(9) AS b, {$spent}(0) AS c")));
+        }
+    }
+
+    #[TestDox('Loops in loops: both left at once, a variable new each turn, a value of a query')]
+    public function testNested(): void
+    {
+        $f = new DbFunction('late', ['n' => Column::integer()], returns: Column::integer());
+        $goods = $this->goods();
+        $this->db()->execute(new CreateFunction($f, static function (Body $b, NumericType $n) use ($goods): void {
+            $query = (new SelectQuery())->from($goods);
+            $sum = $b->variable(Column::integer(), $query->select(['m' => $query->max($goods->amount)])); // 10
+            $i = $b->variable(Column::integer(), 0);
+            $b->while($i->less($n), static function () use ($b, $sum, $i, $n): void {
+                $b->set($i, $i->plus(1));
+                $inner = $b->variable(Column::integer());
+                $b->if($inner->isNull(), static fn () => $b->set($inner, 0));
+                $b->while($inner->less($n), static function () use ($b, $sum, $inner): void {
+                    $b->set($inner, $inner->plus(1));
+                    $b->set($sum, $sum->plus(1));
+                    $b->if($sum->greaterOrEquals(100), static fn () => $b->break(2));
+                });
+            });
+            $b->return($sum);
+        }));
+        self::assertSame([['a' => 19, 'b' => 100]], $this->db()->fetchAll((new SelectQuery())->select(['a' => $f(3), 'b' => $f(50)])));
+    }
+
+    #[TestDox('Mistakes of a body are told where they are')]
+    public function testMistakes(): void
+    {
+        foreach ([
+            'There is no variable "m"' => 'BEGIN SET m = 1; RETURN n; END',
+            'There is "n" already' => 'BEGIN DECLARE n integer; RETURN n; END',
+            'There is no loop "x" around' => 'BEGIN LEAVE x; RETURN n; END',
+            '"f" returns nothing' => 'BEGIN SET n = 1; END',
+        ] as $message => $body) {
+            try {
+                $this->db()->execute(Sql::statement('CREATE FUNCTION f (n integer) RETURNS bigint ' . $body));
+                self::fail($message);
+            } catch (\LogicException|SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        $this->expectExceptionMessage('There is no such loop around');
+        $this->db()->execute(new CreateFunction(new DbFunction('f', [], Column::integer()), static function (Body $b): void {
+            $b->break();
+            $b->return(1);
+        }));
+    }
+
+    #[TestDox('A body only one database has is its text; one not written for it is refused')]
     public function testText(): void
     {
         $factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns: Column::bigInt());

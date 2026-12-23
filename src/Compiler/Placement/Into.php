@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Expression\Function\UserCall;
 use EugeneErg\Preparer\Expression\Function\FunctionValue;
@@ -127,6 +129,12 @@ final class Into
     public static function returned(DbFunction $function, Expression $value): Expression
     {
         return self::given(new Table($function->name, columns: ['returns' => $function->returns]), 'returns', $value);
+    }
+
+    /** The value put into a variable of a function (docs/routines.md). */
+    public static function typed(ColumnType $type, Expression $value): Expression
+    {
+        return self::given(new Table('variable', columns: ['value' => Column::of($type)]), 'value', $value);
     }
 
     private static function given(Table $types, string $name, Expression $value): Expression

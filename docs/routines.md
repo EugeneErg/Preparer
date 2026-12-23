@@ -48,25 +48,61 @@ CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(o.total) FRO
 | | PostgreSQL | MySQL | У нас |
 |---|---|---|---|
 | размер ответа, `numeric(12, 2)` | забывает | помнит | приводится в теле |
-| параметр и колонка с одним именем | колонка | колонка | параметр пишется как `spent.id`, в MySQL — с именем `p_id` |
+| параметр и колонка с одним именем | колонка | параметр | побеждает параметр: у наших колонок всегда назван источник |
 | обещания о функции | `IMMUTABLE`, `STABLE`, `VOLATILE` | без них обычно не создаст | выводятся из тела |
 
 Случайная функция (`random()` внутри) описывается так: `new DbFunction(…, volatile: true)`. Тогда её значение не считается второй раз
 там, где нужно одно и то же. Забыли — ошибка при создании.
 
-## Тело с условиями и циклами
+## Переменные, условия и циклы
 
-Языки у баз разные (PL/pgSQL и SQL/PSM), поэтому пока такое тело — текст каждой базы: всё, что стоит после `RETURNS тип`.
+Одна запись на обе базы: в строке — язык стандарта (SQL/PSM), в объектах — `Body`. В PostgreSQL это становится PL/pgSQL.
 
+```sql
+CREATE FUNCTION {$factorial} BEGIN
+    DECLARE r bigint DEFAULT 1;
+    WHILE n > 1 DO
+        SET r = r * n;
+        SET n = n - 1;
+    END WHILE;
+    RETURN r;
+END
+```
 ```php
-new CreateFunction($factorial, [
-    'postgres' => 'LANGUAGE plpgsql IMMUTABLE AS $$ DECLARE r bigint := 1; BEGIN … END $$',
-    'mysql'    => 'DETERMINISTIC BEGIN DECLARE r BIGINT DEFAULT 1; WHILE … END WHILE; RETURN r; END',
-]);
+new CreateFunction($factorial, function (Body $b, NumericType $n) {
+    $r = $b->variable(Column::bigInt(), 1);
+    $b->while($n->greater(1), function () use ($b, $r, $n) {
+        $b->set($r, $r->times($n));
+        $b->set($n, $n->minus(1));
+    });
+    $b->return($r);
+});
 ```
 
-Для базы, текста которой нет, — E15.
+Первый параметр `Body` и отличает такое тело от функции, которая просто возвращает значение. PHP выполняется один раз, при создании:
+то, что стоит в `while()` и `if()`, записывается в базу, а не вычисляется в PHP.
+
+| Строкой | Объектами |
+|---|---|
+| `DECLARE r bigint [DEFAULT 1];` | `$r = $b->variable(Column::bigInt(), 1)` |
+| `SET r = r * n;`, `SET r = (SELECT …);` | `$b->set($r, $r->times($n))`, `$b->set($r, $query)` |
+| `IF … THEN … ELSEIF … THEN … ELSE … END IF;` | `$b->if($условие, fn () => …, fn () => …)` |
+| `WHILE … DO … END WHILE;` | `$b->while($условие, fn () => …)` |
+| `FOR o AS SELECT id, total FROM … DO … o.total … END FOR;` | `$b->forEach($query, function ($id, $total) { … })` |
+| `each: WHILE … LEAVE each; … ITERATE each; …` | `$b->break()`, `$b->continue()`; из двух сразу — `break(2)` |
+| `SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '…';` | `$b->fail('…')` — в PHP придёт `QueryException` |
+| `RETURN …;` | `$b->return(…)` |
+
+- Имя без источника — переменная или параметр. Колонку в запросе с таким же именем пишите с источником, `o.id`.
+- Текст ошибки в MySQL — до 128 символов, длиннее обрезается.
+- Переменные соединения (`@x` MySQL) сюда не относятся.
+
+Чего здесь нет, пишется языком самой базы — всё, что стоит после `RETURNS тип`; для базы, текста которой нет, — E15:
+
+```php
+new CreateFunction($f, ['postgres' => 'LANGUAGE plpgsql AS $$ … $$', 'mysql' => 'DETERMINISTIC BEGIN … END']);
+```
 
 ## Ещё не сделано
 
-Общая запись условий, циклов и переменных; процедуры (`CALL`); функции, возвращающие таблицу; свои агрегаты.
+Изменение данных внутри функции, процедуры (`CALL`), триггеры, переменные соединения; перехват ошибок; функции, возвращающие таблицу; свои агрегаты.

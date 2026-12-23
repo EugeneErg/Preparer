@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Variables, conditions and loops in functions of the database**, one writing for both: `CREATE FUNCTION … BEGIN DECLARE … WHILE … DO … END WHILE; RETURN …; END` of the standard, `new CreateFunction($f, function (Body $b, $n) { … })`; rows one by one, `FOR o AS SELECT … DO … END FOR`; errors, `SIGNAL` (docs/routines.md). `do` needs quotes to be a name, as in PostgreSQL.
+
 - `Connection::isTransactional($statement)` and `isAtomic($statement)`: whether a transaction undoes it, whether it is done as a whole or not at all; `Connection::family()`: `'postgres'` or `'mysql'` (docs/ddl.md).
 - `schema()->brokenIndexes('orders')`: what a failed `CREATE INDEX CONCURRENTLY` left. **Changed:** `indexes()` no longer gives them.
 - **Changed:** in MySQL DDL and rights inside an open transaction are refused by `execute()`: they committed what was done before them, and a rollback undid nothing.

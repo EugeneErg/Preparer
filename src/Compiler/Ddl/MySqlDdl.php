@@ -254,6 +254,11 @@ final class MySqlDdl extends StandardDdl
         return str_replace(' COLLATE ', ' CHARACTER SET utf8mb4 COLLATE ', $this->columnType($type));
     }
 
+    protected function routineWriter(\Closure $expression, \Closure $query, \Closure $type): RoutineWriter
+    {
+        return new MySqlRoutine($this->spelling, $expression, $query, $type);
+    }
+
     protected function functionTraits(FunctionBody $body): string
     {
         return match (true) {
@@ -269,10 +274,10 @@ final class MySqlDdl extends StandardDdl
         return [...($orReplace ? ["DROP FUNCTION IF EXISTS $name"] : []), "CREATE FUNCTION $name $rest"];
     }
 
-    /** A parameter has no name of its function before it, and a column of the same name wins. */
+    /** A parameter wins over a column of its name, and all our columns say their table. */
     protected function argumentPath(string $function, string $parameter, bool $among): array
     {
-        return [$among ? 'p_' . $parameter : $parameter];
+        return [$parameter];
     }
 
     protected function like(string $table): string

@@ -31,13 +31,17 @@ final readonly class FunctionBody
     ) {
     }
 
-    public static function of(Expression $value): self
+    /**
+     * @param list<Expression> $values all that is computed there
+     * @param bool $reads tables are read by it besides
+     */
+    public static function of(array $values, bool $reads = false): self
     {
-        $all = self::all([$value]);
+        $all = self::all($values);
         $some = static fn (callable $is): bool => array_filter($all, $is) !== [];
 
         return new self(
-            self::readsTables($value),
+            $reads || array_filter($values, self::readsTables(...)) !== [],
             $some(Repeat::random(...)),
             $some(static fn (Expression $e): bool => $e instanceof Now),
             $some(static fn (Expression $e): bool => $e->sqlType() === SqlType::DateTime),

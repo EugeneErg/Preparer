@@ -115,6 +115,11 @@ final class PostgresDdl extends StandardDdl
         return '(' . implode(', ', array_map(fn (Column $c): string => $this->columnType($c->type), $function->parameters)) . ')';
     }
 
+    protected function routineWriter(\Closure $expression, \Closure $query, \Closure $type): RoutineWriter
+    {
+        return new PostgresRoutine($this->spelling, $expression, $query, $type);
+    }
+
     protected function functionTraits(FunctionBody $body): string
     {
         return $body->random ? 'VOLATILE' : ($body->reads || $body->moments || $body->calls ? 'STABLE' : 'IMMUTABLE');
