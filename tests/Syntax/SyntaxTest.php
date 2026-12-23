@@ -465,6 +465,21 @@ final class SyntaxTest extends TestCase
         $this->assertSyntaxError('OVERLAPS is of periods of time', 'SELECT (1, 2) OVERLAPS (3, 4) r');
     }
 
+    #[TestDox('OVERRIDING SYSTEM VALUE, USER VALUE; (a, b) = … in an upsert')]
+    public function testOverriding(): void
+    {
+        $system = Sql::insert("INSERT INTO users (id, name) OVERRIDING SYSTEM VALUE VALUES (7, 'o')");
+        $this->assertSql('INSERT INTO "users" ("id", "name") OVERRIDING SYSTEM VALUE VALUES ($1, $2)', $system, [7, 'o']);
+        self::assertSame('INSERT INTO `users` (`id`, `name`) VALUES (?, ?)', (new \EugeneErg\Preparer\Compiler\MySqlCompiler())->compile($system)->sql);
+        $this->assertSql(
+            'INSERT INTO "users" ("id", "name") OVERRIDING USER VALUE VALUES ($1, $2) ON CONFLICT ("id") DO UPDATE SET "name" = EXCLUDED."name", "visits" = $3',
+            Sql::insert("INSERT INTO users (id, name) OVERRIDING USER VALUE VALUES (7, 'o') ON CONFLICT (id) DO UPDATE SET (name, visits) = (excluded.name, 1)"),
+            [7, 'o', 1],
+        );
+        $this->expectExceptionMessage('each column takes a value of its own');
+        Sql::insert('INSERT INTO users (id) VALUES (7) ON CONFLICT (id) DO UPDATE SET (name, visits) = (SELECT a, b FROM c)');
+    }
+
     #[TestDox('Errors: position of a syntax error, unused binding, ambiguous column, unknown name')]
     public function testErrors(): void
     {

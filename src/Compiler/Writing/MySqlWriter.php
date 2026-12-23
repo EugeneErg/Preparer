@@ -36,6 +36,7 @@ use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\SetOperator;
+use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -1156,6 +1157,14 @@ final class MySqlWriter extends Writer
         if (!$this->spelling->atLeast('8.0.46')) {
             throw new PlacementException(PlacementError::FeatureNotSupported, 'The same rows of a query with randomness, read twice: this version is not known to compute WITH once.');
         }
+    }
+
+    /** AUTO_INCREMENT always takes the number given. */
+    protected function overriding(Overriding $whose): string
+    {
+        return $whose === Overriding::System
+            ? ''
+            : throw new PlacementException(PlacementError::FeatureNotSupported, 'OVERRIDING USER VALUE: leave the numbered column out of the insert.');
     }
 
     protected function inserted(string $into, string $with, string $rows): string
