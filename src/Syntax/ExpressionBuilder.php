@@ -96,6 +96,12 @@ final class ExpressionBuilder
             'extract' => strtolower($this->tree->token($node, 'part')->value) === 'isodow'
                 ? new Call(Func::DayOfWeek, SqlType::Integer, null, $this->expr($parts[0], $scope))
                 : new Extract(DatePart::from(strtoupper($this->tree->token($node, 'part')->value)), $this->expr($parts[0], $scope)),
+            'userCall' => $this->builder->calls->userCall($node, $scope),
+            'unknownCall' => throw $this->tree->error($node, sprintf(
+                'There is no %s(…) of %d values here. A function of your database is described, new DbFunction(\'%1$s\', …), and called by the object, {$f}(…) (docs/routines.md).',
+                $this->tree->unquote($this->tree->token($node, 'name')->value),
+                count($parts),
+            )),
             'reference' => $this->builder->names->reference($node, $scope),
             'column' => $this->builder->names->column($node, $scope),
             'param' => $this->tree->param($node),

@@ -6,7 +6,6 @@ namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\Call;
-use EugeneErg\Preparer\Expression\Function\ColumnValue;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
@@ -25,7 +24,7 @@ final class Moment
     {
         return match (true) {
             $expression instanceof Field && $expression->source instanceof Table => self::type($expression->columnType()),
-            $expression instanceof ColumnValue => self::type($expression->column),
+            $expression instanceof OfColumn => self::type($expression->ofColumn()),
             $expression instanceof Call && $expression->fn === Func::ArrayAt && $expression->option !== null
                 => !($of = ArrayOf::parse(explode('|', $expression->option)[0]))->nested() && self::type($of->element),
             $expression instanceof Field && $expression->source instanceof Unnest => self::unnested($expression),

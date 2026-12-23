@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Compiler\Placement\Repeat;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Argument;
+use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Ddl\DropFunction;
+use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
@@ -71,6 +77,8 @@ final class DdlBuilder
             'createView' => $this->createView($node),
             'dropView' => new DropView($this->view($this->tree->first($node, 'ddlTarget'), $node->get('materialized') !== null), $node->get('ifExists') !== null, $node->get('cascade') !== null),
             'refresh' => new RefreshMaterializedView($this->view($this->tree->first($node, 'ddlTarget'), true)),
+            'createFunction' => $this->createFunction($node),
+            'dropFunction' => $this->dropFunction($node),
             'createDatabase' => new CreateDatabase($this->name($node)),
             'dropDatabase' => new DropDatabase($this->name($node), $node->get('ifExists') !== null),
             'createSchema' => new CreateSchema($this->name($node), $node->get('ifNotExists') !== null),
@@ -524,6 +532,79 @@ final class DdlBuilder
         }
 
         return $column->identity();
+    }
+
+    private function createFunction(Node $node): CreateFunction
+    {
+        $target = $this->tree->first($node, 'ddlTarget');
+        $signature = $this->tree->first($node, 'signature', false);
+        $function = $this->isObject($target) ? $this->tree->object($this->tree->token($target, 'object')) : null;
+
+        if ($function !== null && !$function instanceof DbFunction) {
+            throw $this->tree->error($target, 'A function is expected here, new DbFunction(…).');
+        }
+
+        if (($function === null) === ($signature === null)) {
+            throw $this->tree->error($node, 'Write CREATE FUNCTION f (a integer) RETURNS integer RETURN …, or CREATE FUNCTION {$f} RETURN … of a function described by the object.');
+        }
+
+        $body = $this->tree->first($node, 'query', false) ?? array_slice($this->tree->nodes($node), -1)[0];
+
+        if ($signature !== null) {
+            [$name, $schema] = $this->tableName($target);
+            $parameters = [];
+
+            foreach ($this->tree->all($signature, 'parameter') as $parameter) {
+                $of = $this->name($parameter);
+                $parameters[$of] = isset($parameters[$of])
+                    ? throw $this->tree->error($parameter, sprintf('The parameter "%s" is given twice.', $of))
+                    : Column::of($this->type($this->tree->first($parameter, 'type')));
+            }
+
+            $function = new DbFunction($name, $parameters, Column::of($this->type($this->tree->first($signature, 'type'))), $schema);
+            $value = $this->body($body, $function)(...array_map(static fn (string $n, Column $c): AbstractType => AbstractType::of(new Argument([$n], $c->type)), array_map('strval', array_keys($parameters)), $parameters));
+
+            // said by the body itself: there is no other description of it
+            if ($value instanceof AbstractType && Repeat::random($value->expression)) {
+                $function = new DbFunction($name, $parameters, $function->returns, $schema, volatile: true);
+            }
+        }
+
+        \assert($function !== null);
+
+        return new CreateFunction($function, $this->body($body, $function), $node->get('orReplace') !== null);
+    }
+
+    /**
+     * @param DbFunction<AbstractType> $function
+     * @return \Closure(AbstractType...): (AbstractType|SelectQuery)
+     */
+    private function body(Node $body, DbFunction $function): \Closure
+    {
+        return function (AbstractType ...$arguments) use ($body, $function): AbstractType|SelectQuery {
+            $names = array_map(static fn (int|string $n): string => strtolower((string) $n), array_keys($function->parameters));
+            $this->builder->names->arguments = array_combine($names, array_map(static fn (AbstractType $a): Expression => $a->expression, array_values($arguments)));
+
+            try {
+                return $body->name === 'query' ? $this->builder->with->columnsNamed($body, ['value'], null) : AbstractType::of($this->builder->expressions->expr($body, new Scope()));
+            } finally {
+                $this->builder->names->arguments = [];
+            }
+        };
+    }
+
+    private function dropFunction(Node $node): DropFunction
+    {
+        $target = $this->tree->first($node, 'ddlTarget');
+        $function = $this->isObject($target) ? $this->tree->object($this->tree->token($target, 'object')) : null;
+
+        if ($function instanceof DbFunction) {
+            return new DropFunction($function, ifExists: $node->get('ifExists') !== null);
+        }
+
+        [$name, $schema] = $this->tableName($target);
+
+        return new DropFunction($name, $schema, $node->get('ifExists') !== null);
     }
 
     private function truncate(Node $node): TruncateTable

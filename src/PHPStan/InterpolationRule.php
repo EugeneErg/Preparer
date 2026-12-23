@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\PHPStan;
 
+use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\UnionPart;
 use EugeneErg\Preparer\Sql;
@@ -86,7 +87,7 @@ final class InterpolationRule implements Rule
     {
         $type = $scope->getType($part);
 
-        foreach ([Source::class, UnionPart::class, AbstractType::class] as $class) {
+        foreach ([Source::class, UnionPart::class, AbstractType::class, DbFunction::class] as $class) {
             if ((new ObjectType($class))->isSuperTypeOf($type)->yes()) {
                 return true;
             }

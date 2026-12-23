@@ -48,6 +48,28 @@ final class PostgresReading implements SchemaReading
             WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY nspname";
     }
 
+    public function functionsSql(): string
+    {
+        return "SELECT DISTINCT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = COALESCE(?, current_schema()) AND p.prokind = 'f' AND NOT p.proretset AND p.prorettype NOT IN ('trigger'::regtype, 'void'::regtype)
+                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype = 'e') ORDER BY 1";
+    }
+
+    public function functionSql(): string
+    {
+        return "SELECT CASE WHEN a.i > 0 THEN COALESCE(NULLIF(p.proargnames[a.i], ''), 'p' || a.i) END AS name, format_type(a.type, NULL) AS type, NULL AS collation,
+                p.oid AS of, p.provolatile = 'v' AS volatile,
+                (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = COALESCE(NULLIF(t.typelem, 0), t.oid)) AS enum,
+                et.typname AS type_name, NULLIF(tn.nspname, n.nspname) AS type_schema, obj_description(et.oid, 'pg_type') AS type_comment
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            CROSS JOIN LATERAL (SELECT 0 AS i, p.prorettype AS type UNION ALL SELECT u.i, u.type FROM unnest(p.proargtypes) WITH ORDINALITY AS u(type, i)) a
+            JOIN pg_type t ON t.oid = a.type
+            JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid)
+            JOIN pg_namespace tn ON tn.oid = et.typnamespace
+            WHERE n.nspname = COALESCE(?, current_schema()) AND p.proname = ? AND p.prokind = 'f' AND NOT p.proretset
+            ORDER BY p.oid, a.i";
+    }
+
     public function columnsSql(): string
     {
         return "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,

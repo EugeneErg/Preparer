@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Argument;
 use Closure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
@@ -624,6 +625,7 @@ abstract class Writer
             $e instanceof Literal && $e->written !== null => $this->dateOf($this->param($e->value), $e->written === 'date'),
             $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
             $e instanceof Param => $this->param($e),
+            $e instanceof Argument => $this->readColumn($e->type, implode('.', array_map($this->spelling->quote(...), $e->path))),
             $e instanceof RawSql => $e->family === $this->spelling->family()
                 ? $e->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('SQL of %s read from the database: %s', $e->family, $e->sql)),
@@ -852,6 +854,15 @@ abstract class Writer
 
         if ($c instanceof F\RowOrder) {
             return $this->rowsCompared($v, $c);
+        }
+
+        if ($c instanceof F\UserCall) {
+            return ($c->function->schema === null ? '' : $this->spelling->quote($c->function->schema) . '.') . $this->spelling->quote($c->function->name)
+                . '(' . implode(', ', array_map($this->value(...), $v->arguments)) . ')';
+        }
+
+        if ($c instanceof F\FunctionValue) {
+            return $this->givenAs($c->type, $v->arguments[0]);
         }
 
         if ($c instanceof F\ColumnValue) {
@@ -1489,6 +1500,12 @@ abstract class Writer
     protected function rowCell(string $sql, SqlType $type): string
     {
         return 'CAST(' . $sql . ' AS ' . $this->castType($type) . ')';
+    }
+
+    /** A value given to a function of the database, or returned by one, of exactly this type. */
+    protected function givenAs(ColumnType $type, Plain\Value $value): string
+    {
+        return $this->writeColumn($type, $this->value($value));
     }
 
     /** A number or a boolean as a column others read. */

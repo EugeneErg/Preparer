@@ -11,7 +11,9 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\TypeKind;
 
@@ -106,6 +108,26 @@ final class PostgresDdl extends StandardDdl
     protected function supports(DdlFeature $feature): bool
     {
         return $feature !== DdlFeature::ReplaceMaterializedView && $feature !== DdlFeature::RenameWithOtherChanges;
+    }
+
+    protected function overload(DbFunction $function): string
+    {
+        return '(' . implode(', ', array_map(fn (Column $c): string => $this->columnType($c->type), $function->parameters)) . ')';
+    }
+
+    protected function functionTraits(FunctionBody $body): string
+    {
+        return $body->random ? 'VOLATILE' : ($body->reads || $body->moments || $body->calls ? 'STABLE' : 'IMMUTABLE');
+    }
+
+    protected function functionWritten(string $name, string $rest, bool $orReplace): array
+    {
+        return ['CREATE ' . ($orReplace ? 'OR REPLACE ' : '') . "FUNCTION $name $rest"];
+    }
+
+    protected function argumentPath(string $function, string $parameter, bool $among): array
+    {
+        return $among ? [$function, $parameter] : [$parameter];
     }
 
     protected function like(string $table): string
