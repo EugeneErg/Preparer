@@ -32,6 +32,12 @@ final readonly class PostgresSpelling implements Spelling
         return '"' . str_replace('"', '""', $name) . '"';
     }
 
+    /** Bytes as a text PostgreSQL reads them from: a driver passes it as any other. */
+    public static function hex(string $bytes): string
+    {
+        return '\\x' . bin2hex($bytes);
+    }
+
     public function literal(int|float|string|bool|null $value): string
     {
         return Literals::write($value, static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'");

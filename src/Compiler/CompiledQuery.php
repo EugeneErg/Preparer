@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Param;
 use Closure;
@@ -74,6 +75,8 @@ final readonly class CompiledQuery
             return match (true) {
                 isset($secret[$i]) => "'***'",
                 $value instanceof Param => ':' . $value->name,
+                // no text of any database has a NUL byte
+                is_string($value) && str_contains($value, "\0") => "X'" . bin2hex($value) . "'",
                 $this->literal !== null => ($this->literal)($value),
                 default => var_export($value, true),
             };
@@ -165,6 +168,10 @@ final readonly class CompiledQuery
             SqlType::Unknown => true,
             SqlType::Array, SqlType::Range, SqlType::MultiRange => false, // not a parameter: Sql::array() or a PHP list, a Range
         };
+
+        if ($fits && $param->hex && is_string($value)) {
+            return PostgresSpelling::hex($value);
+        }
 
         return $fits ? $value : throw new LogicException(sprintf(
             'Parameter :%s is %s, given %s.',

@@ -33,6 +33,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function as F;
 use EugeneErg\Preparer\Expression\Function\Operator;
+use EugeneErg\Preparer\Expression\Bytes;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Moment;
 use EugeneErg\Preparer\Expression\Param;
@@ -73,7 +74,7 @@ abstract class Writer
     private ?string $excluded = null;
 
     /** @param bool $inline values written into the text instead of parameters (DDL, views) */
-    public function __construct(protected readonly Spelling $spelling, private readonly bool $inline = false)
+    public function __construct(protected readonly Spelling $spelling, protected readonly bool $inline = false)
     {
     }
 
@@ -441,7 +442,7 @@ abstract class Writer
                 array_map(
                     fn (array $row, int $i): array => $i === 0
                         ? array_map(fn (Plain\Value $cell, ?Expression $typical): string => $this->typedCell($cell, $typical), $row, $source->typical)
-                        : array_map(fn (Plain\Value $cell): string => $this->value($cell), $row),
+                        : array_map(fn (Plain\Value $cell, ?Expression $typical): string => $this->value($typical === null ? $cell : MetBytes::next($cell, $typical)), $row, $source->typical),
                     $source->rows,
                     array_keys($source->rows),
                 ),
@@ -500,9 +501,11 @@ abstract class Writer
     private function typedCell(Plain\Value $cell, ?Expression $typical): string
     {
         $type = $typical?->sqlType() ?? SqlType::Unknown;
-        $sql = $this->value($cell);
+        $bytes = $typical !== null && Bytes::of($typical);
+        $sql = $this->value($bytes ? MetBytes::next($cell, $typical) : $cell);
 
         return match (true) {
+            $bytes => $sql,
             $typical === null, $type === SqlType::Unknown => $sql,
             $type === SqlType::Array => 'CAST(' . $sql . ' AS ' . $this->arrayType(ArrayOf::of($typical) ?? throw new LogicException('An array of unknown elements in Values.')) . ')',
             default => $this->rowCell($sql, $type),
@@ -587,7 +590,7 @@ abstract class Writer
 
     // ---------------------------------------------------------------- a value
 
-    private function param(int|float|string|bool|null|Param $value, bool $secret = false): string
+    protected function param(int|float|string|bool|null|Param $value, bool $secret = false): string
     {
         if ($this->inline) {
             if ($value instanceof Param) {
@@ -628,6 +631,7 @@ abstract class Writer
     {
         return match (true) {
             $e instanceof Literal && $e->written !== null => $this->dateOf($this->param($e->value), $e->written === 'date'),
+            ($e instanceof Literal || $e instanceof Param) && $e->bytes => $this->bytes($e),
             $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
             $e instanceof Param => $this->param($e),
             $e instanceof Argument => $this->readColumn($e->type, implode('.', array_map($this->spelling->quote(...), $e->path))),
@@ -721,6 +725,10 @@ abstract class Writer
 
         if ($type === SqlType::Interval || $type === SqlType::Range || $type === SqlType::MultiRange || $type === SqlType::Set || $type === SqlType::TextVector || $type->isFigure()) {
             throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('A %s inside JSON: the databases write it differently; make a text or numbers of it.', $type->value));
+        }
+
+        if (Bytes::of($value->of)) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'Bytes inside JSON: the databases write them differently; make a text of them.');
         }
 
         $sql = $this->value($value);
@@ -851,6 +859,7 @@ abstract class Writer
 
     private function applied(Plain\Applied $v): string
     {
+        $v = MetBytes::call($v);
         $c = $v->call;
         $first = $v->arguments[0]->of ?? null;
 
@@ -872,7 +881,7 @@ abstract class Writer
         }
 
         if ($c instanceof F\ColumnValue) {
-            return $this->writeColumn($c->column, $this->value($v->arguments[0]));
+            return $this->writeColumn($c->column, $this->value(MetBytes::into($c->column, $v->arguments[0])));
         }
 
         if ($c instanceof F\TextMatch || $c instanceof F\TextScore) {
@@ -894,7 +903,7 @@ abstract class Writer
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
         $args = array_map(static fn (Expression $a, string $sql): string => $a instanceof Operator ? '(' . $sql . ')' : $sql, $of, $raw);
         $typed = fn (array $sql): array => array_map(
-            fn (string $sql, Expression $e): string => ($e instanceof Literal && !$e->moment) || $e instanceof Param ? $this->typedValue($sql, $e->sqlType()) : $sql,
+            fn (string $sql, Expression $e): string => !Bytes::of($e) && ($e instanceof Literal && !$e->moment || $e instanceof Param) ? $this->typedValue($sql, $e->sqlType()) : $sql,
             $sql,
             $of,
         );
@@ -1477,6 +1486,9 @@ abstract class Writer
     /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */
     abstract protected function moment(string $sql): string;
 
+    /** A string of PHP that is bytes (docs/bytes.md). */
+    abstract protected function bytes(Literal|Param $value): string;
+
     /**
      * JSON of an object (keys and values one after another) or of an array.
      *
@@ -1524,7 +1536,7 @@ abstract class Writer
     /** A value given to a function of the database, or returned by one, of exactly this type. */
     protected function givenAs(ColumnType $type, Plain\Value $value): string
     {
-        return $this->writeColumn($type, $this->value($value));
+        return $this->writeColumn($type, $this->value(MetBytes::into($type, $value)));
     }
 
     /** A number or a boolean as a column others read. */

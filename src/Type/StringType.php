@@ -6,7 +6,7 @@ namespace EugeneErg\Preparer\Type;
 
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
-use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Bytes;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Concat;
 use EugeneErg\Preparer\Expression\Function\Length;
@@ -14,8 +14,6 @@ use EugeneErg\Preparer\Expression\Function\Like;
 use EugeneErg\Preparer\Expression\Function\Lower;
 use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Expression\OfColumn;
-use EugeneErg\Preparer\Schema\TypeKind;
 
 final readonly class StringType extends AbstractType
 {
@@ -206,13 +204,7 @@ final readonly class StringType extends AbstractType
 
     private function hash(Func $fn, string $bits = ''): self
     {
-        $type = match (true) {
-            $this->expression instanceof OfColumn => $this->expression->ofColumn(),
-            $this->expression instanceof Field => $this->expression->columnType(),
-            default => null,
-        };
-
-        return new self(new Call($fn, SqlType::String, $bits . ($type?->kind === TypeKind::Bytes ? 'b' : ''), $this->expression));
+        return new self(new Call($fn, SqlType::String, $bits . (Bytes::of($this->expression) ? 'b' : ''), $this->expression));
     }
 
     /** The words PostgreSQL reads: true, yes, on, 1 / false, no, off, 0; another text fails. */

@@ -127,7 +127,7 @@ E15. Опции, которые только ограничивают (байт�
 | `interval()` | interval | VARCHAR(48) `'<месяцы> <секунды.микро>'` + CHECK | `DateInterval` из месяцев и времени (docs/intervals.md) |
 | `json()`, `json(verbatim: true)` | jsonb / json | JSON / LONGTEXT + CHECK JSON_VALID | строка; в запросах — JSON (docs/functions.md) |
 | `uuid` | uuid | CHAR(36) …_as_ci | строка |
-| `bytes(n)`, `bytes(n, fixed: true)`, `bytes()`; `binary` | bytea (+ CHECK длины) | VARBINARY(n) / BINARY(n) / LONGBLOB; 255, 65535, 16777215 — TINY/BLOB/MEDIUMBLOB | строка |
+| `bytes(n)`, `bytes(n, fixed: true)`, `bytes()`; `binary` | bytea (+ CHECK длины) | VARBINARY(n) / BINARY(n) / LONGBLOB; 255, 65535, 16777215 — TINY/BLOB/MEDIUMBLOB | строка (docs/bytes.md) |
 | `bits(n ≤ 64)` | bit(n), читается как bigint | BIT(n), читается как число | `int` |
 | `money` | money, читается как numeric (текст money зависит от локали сервера) | DECIMAL(19, 2) | строка |
 | `macaddr` | macaddr | CHAR(17) + CHECK; любая запись PostgreSQL приводится к 08:00:2b:01:02:03 | строка |

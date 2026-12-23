@@ -266,6 +266,11 @@ final class MySqlReading implements SchemaReading
             return null;
         }
 
+        // bytes, shown in hex: 0xFF
+        if ($type->kind === TypeKind::Bytes && preg_match('/^0x((?:[0-9a-f]{2})*)$/iD', $text, $m) === 1) {
+            return new Literal((string) hex2bin($m[1]), SqlType::String, bytes: true);
+        }
+
         if (!str_contains(strtoupper((string) $column['extra']), 'DEFAULT_GENERATED')) {
             // a literal, written without quotes
             return match ($type->kind) {

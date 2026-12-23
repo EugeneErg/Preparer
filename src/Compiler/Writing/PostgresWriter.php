@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresFigures;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresJson;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresRanges;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresUuid;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
@@ -27,6 +28,8 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
@@ -249,7 +252,7 @@ final class PostgresWriter extends Writer
     }
 
     /** The bytes of a text. CONVERT_TO would say it plainer, but it is not IMMUTABLE: no index and no generated column of it. */
-    private static function bytes(string $option, string $value): string
+    private static function bytesOf(string $option, string $value): string
     {
         return str_ends_with($option, 'b') ? $value : "DECODE(REPLACE($value, E'\\\\', E'\\\\\\\\'), 'escape')";
     }
@@ -404,7 +407,7 @@ final class PostgresWriter extends Writer
             },
             Func::DayOfWeek => "CAST(EXTRACT(ISODOW FROM $a) AS integer)",
             // in hex, as MySQL gives it
-            Func::Sha2 => sprintf("ENCODE(SHA%d(%s), 'hex')", (int) $option, self::bytes((string) $option, $args[0])),
+            Func::Sha2 => sprintf("ENCODE(SHA%d(%s), 'hex')", (int) $option, self::bytesOf((string) $option, $args[0])),
             Func::Sha1 => throw new PlacementException(PlacementError::FeatureNotSupported, 'SHA1(): PostgreSQL has it in an extension only, pgcrypto. SHA2(x, 256) is in both.'),
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
         };
@@ -599,6 +602,13 @@ final class PostgresWriter extends Writer
         }
 
         return "CAST($a AS $type)";
+    }
+
+    protected function bytes(Literal|Param $value): string
+    {
+        return 'CAST(' . ($value instanceof Param
+            ? $this->param($value->asHex())
+            : $this->param(is_string($value->value) ? PostgresSpelling::hex($value->value) : $value->value, $value->secret)) . ' AS bytea)';
     }
 
     protected function moment(string $sql): string

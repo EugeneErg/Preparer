@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -413,6 +414,10 @@ final class PostgresReading implements SchemaReading
         // a generated column's expression is no default
         if (!is_string($text) || $column['identity'] === true || ($column['generated'] ?? false) === true) {
             return null;
+        }
+
+        if ($type->kind === TypeKind::Bytes && preg_match('/^\'\\\\x((?:[0-9a-f]{2})*)\'::bytea$/D', $text, $m) === 1) {
+            return new Literal((string) hex2bin($m[1]), SqlType::String, bytes: true);
         }
 
         return match (true) {
