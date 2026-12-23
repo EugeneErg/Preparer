@@ -144,6 +144,65 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         $this->pdo()->exec('DROP TABLE lists');
     }
 
+    #[TestDox('Renamed and changed at once: one statement in MySQL, the rest of the column kept')]
+    public function testRenameAndChange(): void
+    {
+        $db = $this->db();
+        $my = $db->family() === 'mysql';
+        $users = new Table('users');
+
+        foreach ([
+            new \EugeneErg\Preparer\Ddl\AlterTable($users, ['name' => Column::rename('title')->type(\EugeneErg\Preparer\Schema\ColumnType::varchar(50))->default('none')]),
+            new \EugeneErg\Preparer\Ddl\AlterTable($users, ['title' => Column::varchar(60)->nullable()->default('x')->change()->rename('name')]),
+            new \EugeneErg\Preparer\Ddl\AlterTable($users, ['name' => Column::rename('level')->withoutDefault()]),
+        ] as $alter) {
+            self::assertCount($my ? 1 : 2, $db->compile($alter)->statements());
+            self::assertTrue($db->isAtomic($alter));
+            $db->execute($alter);
+        }
+
+        self::assertSame([null, '1', 'a'], [$db->schema()->table('users')?->getColumns()['level']->default, ...$this->table('users')[0]]);
+        $db->execute(Sql::statement('ALTER TABLE users ADD COLUMN age tinyint NOT NULL DEFAULT 2'));
+        $db->execute(new \EugeneErg\Preparer\Ddl\AlterTable($users, ['age' => Column::rename('years')->notNull()->default(1)]));
+        self::assertSame(['id', 'level', 'years'], array_keys($db->schema()->table('users')?->getColumns() ?? []));
+    }
+
+    #[TestDox('What may be in a transaction, and what is done as a whole or not at all')]
+    public function testTransactional(): void
+    {
+        $db = $this->db();
+        $my = $db->family() === 'mysql';
+        $orders = new Table('orders');
+        $index = static fn (bool $concurrently) => new \EugeneErg\Preparer\Ddl\CreateIndex('orders_total', $orders, [$orders->getNumeric('total')], unique: true, concurrently: $concurrently);
+        $truncate = new \EugeneErg\Preparer\Ddl\TruncateTable([$orders, new Table('users')]);
+        self::assertSame([true, true], [$db->isTransactional(new DeleteQuery($orders)), $db->isAtomic(new DeleteQuery($orders))]);
+        self::assertSame([!$my, true], [$db->isTransactional($index(false)), $db->isAtomic($index(false))]);
+        self::assertSame([false, $my], [$db->isTransactional($index(true)), $db->isAtomic($index(true))]);
+        self::assertSame([!$my, !$my], [$db->isTransactional($truncate), $db->isAtomic($truncate)]);
+        self::assertFalse($db->isTransactional(new \EugeneErg\Preparer\Ddl\CreateDatabase('x')));
+
+        // MySQL would commit the deletion: refused before anything is sent
+        try {
+            $db->transaction(static function (Connection $db) use ($orders, $truncate): void {
+                $db->execute(new DeleteQuery($orders));
+                $db->execute($truncate);
+
+                throw new \RuntimeException('undo');
+            });
+        } catch (\LogicException $e) {
+            self::assertTrue($my);
+            self::assertStringContainsString('commits the open transaction', $e->getMessage());
+        } catch (\RuntimeException $e) {
+            self::assertFalse($my);
+        }
+
+        self::assertCount(3, $this->table('orders'));
+        // a unique index of repeated values: PostgreSQL leaves it, broken
+        $db->execute(Sql::statement('UPDATE orders SET total = 1'));
+        $this->assertFails(static fn () => $db->execute($index(true)));
+        self::assertSame([[], $my ? [] : ['orders_total']], [$db->schema()->indexes('orders'), $db->schema()->brokenIndexes('orders')]);
+    }
+
     #[TestDox('A view WITH CHECK OPTION takes only rows it shows, and is read back so; a table made LIKE another has its keys')]
     public function testCheckOption(): void
     {

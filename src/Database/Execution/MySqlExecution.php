@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Database\Execution;
 
 use Closure;
+use EugeneErg\Preparer\Access\AccessStatement;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\MySqlReturning;
@@ -95,6 +96,13 @@ final class MySqlExecution extends StandardExecution
             return $session->transaction(fn (): int => $merge->merge($statement, $this->knownTable($session, $statement)));
         }
 
+        if ($statement instanceof Statement && !$this->isTransactional($statement) && $session->inTransaction()) {
+            throw new LogicException(sprintf(
+                'MySQL commits the open transaction at %s: what was done in it could not be undone any more. Run it outside (Connection::isTransactional(), docs/ddl.md).',
+                $statement instanceof DdlStatement ? 'DDL' : 'a statement of rights',
+            ));
+        }
+
         if ($statement instanceof DdlStatement) {
             $this->known = [];
         }
@@ -119,6 +127,17 @@ final class MySqlExecution extends StandardExecution
         }
 
         yield from $this->streamed($session, $result, $query);
+    }
+
+    public function isTransactional(Statement $statement): bool
+    {
+        return !$statement instanceof DdlStatement && !$statement instanceof AccessStatement;
+    }
+
+    /** One statement of DDL or rights is atomic in MySQL 8.0; several are each by itself. */
+    public function isAtomic(Session $session, Statement $statement): bool
+    {
+        return $this->isTransactional($statement) || count($this->compile($session, $statement)->statements()) === 1;
     }
 
     /** A deadlock. PDO still takes the transaction for open then: the server says so only with its next answer. */

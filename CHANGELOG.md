@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `Connection::isTransactional($statement)` and `isAtomic($statement)`: whether a transaction undoes it, whether it is done as a whole or not at all; `Connection::family()`: `'postgres'` or `'mysql'` (docs/ddl.md).
+- `schema()->brokenIndexes('orders')`: what a failed `CREATE INDEX CONCURRENTLY` left. **Changed:** `indexes()` no longer gives them.
+- **Changed:** in MySQL DDL and rights inside an open transaction are refused by `execute()`: they committed what was done before them, and a rollback undid nothing.
+- A column renamed and changed at once is one statement in MySQL, `CHANGE COLUMN a b …`.
 - **Functions of the database**, described as tables are: `$discount = new DbFunction('discount', ['price' => Column::decimal(12, 2), 'percent' => Column::integer()], returns: Column::decimal(12, 2))`, called as `$discount($orders->total, 10)` and `{$discount}(o.total, 10)`, typed. `CreateFunction` with a body in PHP or `CREATE FUNCTION … RETURN …`, `DropFunction`, `$db->schema()->function('discount')` (docs/routines.md).
 - A function nobody knows, `SELECT cuont(id)`, is told by its name and what to do.
 

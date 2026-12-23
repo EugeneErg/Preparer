@@ -113,8 +113,23 @@ final class SchemaReader
     }
 
     /**
+     * The names of the indexes that are there and serve no query: left by a CREATE INDEX CONCURRENTLY that failed, or still
+     * being built by one. PostgreSQL's; each has to be dropped and made again (docs/ddl.md).
+     *
+     * @return list<string>
+     */
+    public function brokenIndexes(string $table, ?string $schema = null): array
+    {
+        return array_values(array_map(
+            static fn (array $row): string => (string) $row['name'],
+            array_filter($this->rows($this->reading->indexesSql(), [$schema, $table]), static fn (array $row): bool => !$row['valid']),
+        ));
+    }
+
+    /**
      * The table's indexes besides its keys and constraints: CreateIndex where our objects hold them,
-     * the database's own DDL (RawDdl) where not (GIN, FULLTEXT, a prefix…).
+     * the database's own DDL (RawDdl) where not (GIN, FULLTEXT, a prefix…). Those that serve no query are not among
+     * them: brokenIndexes().
      *
      * @return list<CreateIndex|RawDdl>
      */
@@ -125,6 +140,10 @@ final class SchemaReader
         $indexes = [];
 
         foreach ($this->rows($this->reading->indexesSql(), [$schema, $table]) as $row) {
+            if (!$row['valid']) {
+                continue;
+            }
+
             $fulltext = $this->reading->fulltextColumn($row);
 
             // GiST / SPATIAL of a figure column (docs/geometry.md)

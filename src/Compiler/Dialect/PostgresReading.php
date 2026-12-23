@@ -122,7 +122,7 @@ final class PostgresReading implements SchemaReading
                     LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND ix.indkey[k.i - 1] <> 0 AND a.attnum = ix.indkey[k.i - 1]) AS parts,
                 pg_get_expr(ix.indpred, ix.indrelid) AS \"where\",
                 CASE WHEN am.amname <> 'btree' OR ix.indnatts <> ix.indnkeyatts THEN pg_get_indexdef(ix.indexrelid) END AS raw,
-                am.amname AS method
+                am.amname AS method, ix.indisvalid AS valid
             FROM pg_index ix
             JOIN pg_class i ON i.oid = ix.indexrelid
             JOIN pg_class t ON t.oid = ix.indrelid

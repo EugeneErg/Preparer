@@ -99,7 +99,7 @@ final class MySqlReading implements SchemaReading
         return "SELECT s.INDEX_NAME AS name, MAX(s.NON_UNIQUE) = 0 AS `unique`,
                 CONCAT('[', GROUP_CONCAT(JSON_OBJECT('expr', s.EXPRESSION, 'column', s.COLUMN_NAME, 'desc', s.COLLATION = 'D',
                     'prefix', s.SUB_PART) ORDER BY s.SEQ_IN_INDEX), ']') AS parts,
-                NULL AS `where`, MAX(s.INDEX_TYPE) AS method
+                NULL AS `where`, MAX(s.INDEX_TYPE) AS method, 1 AS valid
             FROM information_schema.STATISTICS s
             WHERE s.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND s.TABLE_NAME = ? AND s.INDEX_NAME <> 'PRIMARY'
                 AND (s.INDEX_NAME NOT IN (SELECT tc.CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS tc

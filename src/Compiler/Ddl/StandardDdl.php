@@ -356,7 +356,9 @@ abstract class StandardDdl
                     array_push($after, ...$this->columnTypes($old->type)['drop']);
                 }
 
-                $definition = $this->columnDefinition($table, $name, $column);
+                // renamed by the same clause (MySQL's CHANGE), or as it is
+                $to = (string) ($change[4] ?? $name);
+                $definition = $this->columnDefinition($table, $to, $column);
 
                 if ($kind === 'addColumn') {
                     $clauses[] = 'ADD COLUMN ' . $definition . $place;
@@ -373,7 +375,8 @@ abstract class StandardDdl
                         $before[] = 'ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName());
                     }
 
-                    $newCheck = $this->typeCheck($column->type, $this->spelling->quote($name));
+                    $newName = $table->getName() . '_' . $to . '_type';
+                    $newCheck = $this->typeCheck($column->type, $this->spelling->quote($to));
                     $altered = $this->alterColumn(
                         $this->spelling->quote($name),
                         $definition,
@@ -390,8 +393,8 @@ abstract class StandardDdl
                     );
 
                     // a database that alters by the whole definition (MySQL's MODIFY) has the CHECK in it
-                    if ($newCheck !== null && !str_contains(implode(' ', $altered), 'CONSTRAINT ' . $this->spelling->quote($check))) {
-                        $altered[] = 'ADD CONSTRAINT ' . $this->spelling->quote($check) . ' CHECK (' . $newCheck . ')';
+                    if ($newCheck !== null && !str_contains(implode(' ', $altered), 'CONSTRAINT ' . $this->spelling->quote($newName))) {
+                        $altered[] = 'ADD CONSTRAINT ' . $this->spelling->quote($newName) . ' CHECK (' . $newCheck . ')';
                     }
 
                     $altered[0] .= $place;
@@ -413,7 +416,7 @@ abstract class StandardDdl
                 $rename = 'RENAME COLUMN ' . $this->spelling->quote((string) $change[1]) . ' TO ' . $this->spelling->quote((string) $change[2]);
 
                 // a column of two names in one statement: MySQL finds it by neither
-                if ($this->supports(DdlFeature::RenameWithOtherChanges) && !isset($changed[(string) $change[1]])) {
+                if ($this->supports(DdlFeature::RenameWithOtherChanges) && !isset($changed[(string) $change[1]]) && !isset($changed[(string) $change[2]])) {
                     $clauses[] = $rename;
                 } else {
                     unset($clauses);

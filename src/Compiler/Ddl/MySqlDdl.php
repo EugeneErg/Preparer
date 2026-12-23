@@ -307,22 +307,44 @@ final class MySqlDdl extends StandardDdl
             $changes[$of[$name]] = ['changeColumn', $name, $before instanceof ColumnChange ? $before->with($change[2]) : $change[2]];
         }
 
-        foreach ($of as $name => $i) {
-            assert($changes[$i][2] instanceof ColumnChange);
-            $changes[$i] = $this->rewritten($statement, (string) $name, $changes[$i][2]);
+        $renamed = [];
+
+        foreach ($changes as $i => $change) {
+            if ($change[0] === 'renameColumn') {
+                $renamed[(string) $change[1]] = [$i, (string) $change[2]];
+            }
+        }
+
+        foreach ($changes as $i => $change) {
+            $name = (string) ($change[1] instanceof \EugeneErg\Preparer\Schema\Constraint ? '' : $change[1]);
+            [$at, $to] = $renamed[$name] ?? [null, null];
+
+            if (isset($of[$name]) && $of[$name] === $i) {
+                assert($change[2] instanceof ColumnChange);
+                $changes[$i] = $this->rewritten($statement, $name, $change[2], $to);
+            } elseif ($change[0] === 'alterColumn' && $to !== null) {
+                $changes[$i][4] = $to;
+            } else {
+                continue;
+            }
+
+            // a new name goes with the new definition, CHANGE COLUMN a b …: one statement, done as a whole or not at all
+            if ($at !== null && $changes[$i][0] !== 'changeColumn') {
+                unset($changes[$at]);
+            }
         }
 
         return array_values($changes);
     }
 
     /** @return non-empty-list<mixed> */
-    private function rewritten(AlterTable $statement, string $name, ColumnChange $change): array
+    private function rewritten(AlterTable $statement, string $name, ColumnChange $change, ?string $to): array
     {
         $table = $statement->table;
         $quoted = $this->spelling->quote($name);
         $written = $statement->getWritten() === null ? null : MySqlColumnText::of($statement->getWritten(), $quoted);
 
-        if ($change->onlyDefault() && !($change->default instanceof Literal && $written?->takesNoLiteral() === true)) {
+        if ($change->onlyDefault() && ($to === null || $written === null) && !($change->default instanceof Literal && $written?->takesNoLiteral() === true)) {
             return ['changeColumn', $name, $change];
         }
 
@@ -330,7 +352,7 @@ final class MySqlDdl extends StandardDdl
 
         if ($written === null) {
             return $old !== null
-                ? ['alterColumn', $name, $change->applied($old), $change]
+                ? ['alterColumn', $name, $change->applied($old), $change, $to ?? $name]
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
                     'MySQL writes a column anew to change its type or NOT NULL, and "%s" is not known here: run the statement by Connection, which reads it from the database, or describe the table (docs/ddl.md).',
                     $name,
@@ -338,8 +360,10 @@ final class MySqlDdl extends StandardDdl
         }
 
         $check = $table->getName() . '_' . $name . '_type';
+        $newCheck = $table->getName() . '_' . ($to ?? $name) . '_type';
+        $newName = $this->spelling->quote($to ?? $name);
         $type = $change->type === null ? null : (new Table($table->getName(), $table->getSchema(), [$name => Column::of($change->type)]))->getColumns()[$name]->type;
-        $range = $type === null ? null : $this->typeCheck($type, $quoted);
+        $range = $type === null ? null : $this->typeCheck($type, $newName);
         $before = $type !== null && str_contains((string) $statement->getWritten(), 'CONSTRAINT ' . $this->spelling->quote($check) . ' ')
             ? ['ALTER TABLE ' . $this->name($table) . ' ' . $this->dropConstraint($check, $table->getName())]
             : [];
@@ -347,8 +371,8 @@ final class MySqlDdl extends StandardDdl
             ? 'DEFAULT CURRENT_TIMESTAMP' . $written->fraction($type === null ? null : $this->columnType($type))
             : $this->defaultClause($this->expression($change->default, $table), $change->default instanceof Literal && !$written->takesNoLiteral(), false, $type ?? ColumnType::raw('unknown')));
 
-        return ['written', $name, $before, 'MODIFY COLUMN ' . $written->write($quoted, $type === null ? null : $this->columnType($type), $change->nullable, $default, $change->dropsDefault) . $this->place($change)
-            . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->spelling->quote($check) . ' CHECK (' . $range . ')')];
+        return ['written', $name, $before, ($to === null ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $quoted . ' ') . $written->write($newName, $type === null ? null : $this->columnType($type), $change->nullable, $default, $change->dropsDefault) . $this->place($change)
+            . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->spelling->quote($newCheck) . ' CHECK (' . $range . ')')];
     }
 
     protected function dropIndex(string $index, string $table, ?string $schema, bool $ifExists): string
@@ -393,7 +417,7 @@ final class MySqlDdl extends StandardDdl
     /** MySQL changes a column by writing it anew. */
     protected function alterColumn(string $column, string $definition, string $type, bool $nullable, ?string $default, ?string $generated, ?string $was): array
     {
-        return ['MODIFY COLUMN ' . $definition];
+        return [(str_starts_with($definition, $column . ' ') ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $column . ' ') . $definition];
     }
 
     /** Qualified, or MySQL would move the table into the default database. */

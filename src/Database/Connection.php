@@ -213,6 +213,30 @@ final class Connection
         $this->session->rollBack();
     }
 
+    /** Which database it is, as RawDdl and the bodies of CreateFunction name it: 'postgres', 'mysql'. */
+    public function family(): string
+    {
+        return $this->execution->reading()->family();
+    }
+
+    /**
+     * Whether the statement can be a part of a transaction, undone with it. Not in MySQL for DDL and rights: they commit
+     * what is open, and execute() refuses them there. Not in PostgreSQL for CREATE INDEX CONCURRENTLY and databases.
+     */
+    public function isTransactional(Statement $statement): bool
+    {
+        return $this->execution->isTransactional($statement);
+    }
+
+    /**
+     * Whether the statement, run by itself, is done as a whole or not at all. Not so: CREATE INDEX CONCURRENTLY leaves a
+     * broken index (SchemaReader::brokenIndexes()), and DDL that takes several statements in MySQL may stop halfway.
+     */
+    public function isAtomic(Statement $statement): bool
+    {
+        return $this->execution->isAtomic($this->session, $statement);
+    }
+
     public function inTransaction(): bool
     {
         return $this->session->inTransaction();
