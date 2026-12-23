@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Source;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Bytes;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
@@ -86,7 +87,8 @@ final class Values implements Source
                 ));
             }
 
-            $typical = $typical === null || $type !== $known && $wider > $so ? $cell : $typical;
+            $bytes = Bytes::of($cell) && $typical !== null && !Bytes::of($typical);
+            $typical = $typical === null || $bytes || $type !== $known && $wider > $so ? $cell : $typical;
         }
 
         return $typical;

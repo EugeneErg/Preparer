@@ -115,6 +115,7 @@ $q = Sql::select("
 | `INSERT INTO t (id, …) OVERRIDING SYSTEM VALUE VALUES …` | своё число в колонку `GENERATED ALWAYS AS IDENTITY`; `USER VALUE` — число базы, данное не берётся (в MySQL — E15) | `->overriding(Overriding::System)` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |
+| `X'00ff'` | байты (docs/bytes.md) | `Sql::bytes($s)` |
 | `MD5(x)`, `SHA2(x, 256)`, `SHA1(x)` | хеш, шестнадцатеричными цифрами; `SHA1` — только MySQL | `$x->md5()`, `$x->sha2(256)`, `$x->sha1()` |
 | `GEN_RANDOM_UUID()`, `UUIDV7()` | новый uuid версии 4 и версии 7 (docs/functions.md) | `Sql::randomUuid()`, `Sql::uuidV7()` |
 | `to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -собака')` | полнотекстовый поиск (docs/search.md); конфигурация обязательна: `'simple'` или язык PostgreSQL (`'russian'`) | `$t->body->search('…'[, 'russian'])` |

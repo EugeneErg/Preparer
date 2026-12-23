@@ -35,6 +35,11 @@ final class Types
 
     private static function value(mixed $value, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType $type): mixed
     {
+        // PDO gives the bytes of PostgreSQL as a stream
+        if (is_resource($value)) {
+            $value = stream_get_contents($value);
+        }
+
         if (!is_scalar($value)) {
             return $value;
         }

@@ -75,6 +75,7 @@ final class ExpressionBuilder
             'rowsCall' => $this->builder->calls->rowsCall($node, $scope),
             'window' => $this->builder->calls->window($node, $scope),
             'moment' => $this->moment($node),
+            'bytes' => $this->bytes($node),
             'call' => $this->builder->calls->call($node, $scope),
             'cast' => $this->builder->casts->cast($node, $scope),
             'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->builder->comparisons->each($parts, $scope)),
@@ -304,5 +305,15 @@ final class ExpressionBuilder
         return preg_match('/[+-]\\d\\d:\\d\\d$/D', $value) === 1 && !$date
             ? (new Literal(new \DateTimeImmutable($value)))->asMoment()
             : new Literal($value, SqlType::DateTime, written: $date ? 'date' : 'timestamp');
+    }
+
+    private function bytes(Node $node): Literal
+    {
+        $text = $this->tree->token($node, 'text');
+        $hex = (string) preg_replace('/\s+/', '', $text->groups['hex']);
+
+        return preg_match('/^([0-9a-f]{2})*$/iD', $hex) === 1
+            ? new Literal((string) hex2bin($hex), SqlType::String, bytes: true)
+            : throw $this->tree->error($text, "Bytes are written X'00ff': two digits, 0 to f, for each.");
     }
 }

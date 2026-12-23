@@ -1036,6 +1036,8 @@ final class SqlGrammar
                 // INTERVAL n unit (MySQL) or INTERVAL 'n unit' (PostgreSQL): only next to + or -
                 // DATE '2026-01-02', TIMESTAMP '2026-01-02 10:20:30[.5][+02:00]' of the standard
                 self::ws(Peg::node('moment', Peg::token('text', Peg::pattern("(?<kind>date|timestamp)\\s*'(?<value>[^']*)'", 'i')))),
+                // X'00ff' of the standard: bytes
+                self::ws(Peg::node('bytes', Peg::token('text', Peg::pattern("x'(?<hex>[^']*)'", 'i')))),
                 Peg::ref('interval'),
                 // x = ANY (query), x > ALL (query)
                 Peg::node(

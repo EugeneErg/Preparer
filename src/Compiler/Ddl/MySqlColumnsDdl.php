@@ -123,7 +123,8 @@ final class MySqlColumnsDdl extends ColumnsDdl
             return 'DEFAULT CURRENT_TIMESTAMP' . ((int) $type->fraction > 0 ? '(' . $type->fraction . ')' : '');
         }
 
-        $blob = self::isBlob($type);
+        // bytes too: of a plain default information_schema keeps only what is before a NUL
+        $blob = self::isBlob($type) || $type->kind === TypeKind::Bytes;
 
         return 'DEFAULT ' . ($isLiteral && !$blob ? $value : '(' . $value . ')');
     }

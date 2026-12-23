@@ -33,6 +33,8 @@ final readonly class Literal implements Expression
     public function __construct(int|float|string|bool|\DateTimeInterface|\DateInterval|Secret|null $value, ?SqlType $type = null, ?string $instant = null, bool $moment = false,
         /** DATE '…' or TIMESTAMP '…' of the string syntax: 'date' or 'timestamp', the type it is written with, whatever it meets. */
         public ?string $written = null,
+        /** A string of bytes, not a text: next to a column of them, or said to be (docs/bytes.md). */
+        public bool $bytes = false,
     ) {
         $this->secret = $value instanceof Secret;
         $value = $value instanceof Secret ? $value->reveal() : $value;
@@ -61,7 +63,12 @@ final readonly class Literal implements Expression
     /** The same value as another type, its offset kept. */
     public function retyped(SqlType $type): self
     {
-        return new self($this->value, $type, $this->instant, $this->moment, $this->written);
+        return new self($this->value, $type, $this->instant, $this->moment, $this->written, $this->bytes);
+    }
+
+    public function asBytes(): self
+    {
+        return $this->bytes ? $this : new self($this->secret && $this->value !== null ? Secret::of((string) $this->value) : $this->value, SqlType::String, bytes: true);
     }
 
     public function sqlType(): SqlType
@@ -75,6 +82,6 @@ final readonly class Literal implements Expression
             return 'secret#' . spl_object_id($this); // never part of a text that could be printed
         }
 
-        return 'literal#' . $this->type->value . ($this->moment ? '@' : ':') . $this->written . var_export($this->value, true);
+        return 'literal#' . $this->type->value . ($this->bytes ? '#' : '') . ($this->moment ? '@' : ':') . $this->written . var_export($this->value, true);
     }
 }

@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 
 /**
@@ -85,7 +86,7 @@ abstract class ColumnsDdl
 
         if ($column->default !== null) {
             $parts[] = $this->default(
-                $this->text->expression($column->default, $table),
+                $this->text->expression($column->default instanceof Literal && $column->type->kind === TypeKind::Bytes ? $column->default->asBytes() : $column->default, $table),
                 $column->default instanceof Literal,
                 $column->default instanceof Now,
                 $column->type,

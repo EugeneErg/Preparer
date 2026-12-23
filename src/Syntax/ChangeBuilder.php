@@ -171,7 +171,7 @@ final class ChangeBuilder
     /** A cell of Values: a PHP value where it is one. */
     public static function cell(AbstractType $cell): mixed
     {
-        return $cell->expression instanceof Literal && !$cell->expression->secret
+        return $cell->expression instanceof Literal && !$cell->expression->secret && !$cell->expression->bytes
             && ($cell->expression->value === null || $cell->expression->type === SqlType::ofValue($cell->expression->value))
             ? $cell->expression->value
             : $cell;

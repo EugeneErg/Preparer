@@ -245,6 +245,15 @@ final class Sql
         return new NumericType(new Random());
     }
 
+    /**
+     * A string of PHP that is bytes, not a text: X'00ff'. Next to a column described as Column::bytes() any string is,
+     * here it is said for the rest (docs/bytes.md).
+     */
+    public static function bytes(string|\EugeneErg\Preparer\Secret $bytes): StringType
+    {
+        return new StringType(new Literal($bytes, SqlType::String, bytes: true));
+    }
+
     /** A new uuid of random numbers for each row (version 4): GEN_RANDOM_UUID(). */
     public static function randomUuid(): StringType
     {

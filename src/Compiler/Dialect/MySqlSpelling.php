@@ -27,8 +27,19 @@ final readonly class MySqlSpelling implements Spelling
     }
 
     /** Backslashes are escaped too: MySQL reads them as escapes unless NO_BACKSLASH_ESCAPES. */
+    /** Bytes written into the text of a query. */
+    public static function hex(string $bytes): string
+    {
+        return "X'" . bin2hex($bytes) . "'";
+    }
+
     public function literal(int|float|string|bool|null $value): string
     {
+        // bytes, which are no text in any quotes
+        if (is_string($value) && (str_contains($value, "\0") || !mb_check_encoding($value, 'UTF-8'))) {
+            return self::hex($value);
+        }
+
         return Literals::write($value, static fn (string $s): string => "'" . str_replace(['\\', "'"], ['\\\\', "''"], $s) . "'");
     }
 }

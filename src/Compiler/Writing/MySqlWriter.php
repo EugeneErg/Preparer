@@ -23,6 +23,7 @@ use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlSpelling;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlUuid;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
@@ -44,6 +45,8 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -987,6 +990,16 @@ final class MySqlWriter extends Writer
     protected function dateOf(string $sql, bool $day): string
     {
         return "CAST($sql AS " . ($day ? 'DATE' : 'DATETIME(6)') . ')';
+    }
+
+    protected function bytes(Literal|Param $value): string
+    {
+        if ($value instanceof Literal && $this->inline && is_string($value->value)) {
+            return MySqlSpelling::hex($value->value);
+        }
+
+        // a parameter alone is a text of the connection's letters
+        return 'CAST(' . ($value instanceof Param ? $this->param($value) : $this->param($value->value, $value->secret)) . ' AS BINARY)';
     }
 
     protected function moment(string $sql): string
