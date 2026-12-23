@@ -171,6 +171,36 @@ final class MySqlReturning
         return $this->found($statement, $fields, $rows, $before, $exact ? $known : null);
     }
 
+    /**
+     * One row, and nothing is asked of it but the number the database gives it: MySQL says it with its answer to the
+     * INSERT, so neither a transaction nor a reading is needed.
+     *
+     * @param Table $known the table with its columns
+     */
+    public static function onlyNumber(InsertQuery $query, Table $known): bool
+    {
+        if ($query->source !== null || $query->getOnConflict() !== null || $query->getReturning() === []) {
+            return false;
+        }
+
+        foreach ($query->getReturning() as $value) {
+            $field = $value->expression;
+
+            if (!$field instanceof Field || $field->source !== $query->into || !($known->getColumns()[$field->name] ?? null)?->identity) {
+                return false;
+            }
+
+            $given = ($query->getSet()[$field->name] ?? null)?->expression;
+
+            if ($given !== null && !$given instanceof DefaultValue && !($given instanceof Literal && $given->value === null)) {
+                return false;
+            }
+        }
+
+        // a query in a value may read a change of WITH
+        return array_filter($query->getSet(), static fn (\EugeneErg\Preparer\Type\AbstractType $v): bool => Placement\Walk::subqueries($v->expression) !== []) === [];
+    }
+
     // ---------------------------------------------------------------- UPDATE, DELETE
 
     /** @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}> */
