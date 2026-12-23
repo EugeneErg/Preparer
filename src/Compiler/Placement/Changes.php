@@ -93,7 +93,7 @@ final class Changes
             $returning[$alias] = new Plain\Column($field, new Plain\Place(), $field->name);
         }
 
-        return new Plain\Insert($into, $names, $body, $insert->getOnConflict() === null ? null : $this->conflict($into, $insert->getOnConflict()), $returning);
+        return new Plain\Insert($into, $names, $body, $insert->getOnConflict() === null ? null : $this->conflict($into, $insert->getOnConflict()), $returning, $insert->getOverriding());
     }
 
     private function conflict(Table $into, OnConflict $conflict): Plain\Conflict

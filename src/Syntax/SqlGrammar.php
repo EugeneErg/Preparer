@@ -581,6 +581,7 @@ final class SqlGrammar
                 self::kw('into'),
                 Peg::ref('target'),
                 Peg::optional(self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
+                Peg::optional(self::ws(Peg::token('overriding', Peg::pattern('overriding\s+(?<whose>system|user)\s+value\b', 'i')))),
                 Peg::choice(
                     Peg::token('defaultValues', Peg::seq(self::kw('default'), self::kw('values'))),
                     // VALUES (…)[, (…)…]: several rows are an insert from Values
@@ -607,8 +608,8 @@ final class SqlGrammar
                         'doUpdate',
                         self::kw('update'),
                         self::kw('set'),
-                        Peg::ref('assign'),
-                        Peg::many(self::sym(','), Peg::ref('assign')),
+                        Peg::ref('assignment'),
+                        Peg::many(self::sym(','), Peg::ref('assignment')),
                         Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
                     ),
                 ),
@@ -619,8 +620,8 @@ final class SqlGrammar
                 Peg::ref('target'),
                 Peg::many(Peg::ref('join')),
                 self::kw('set'),
-                Peg::ref('assign'),
-                Peg::many(self::sym(','), Peg::ref('assign')),
+                Peg::ref('assignment'),
+                Peg::many(self::sym(','), Peg::ref('assignment')),
                 Peg::many(Peg::ref('join')), // CORRELATE stands where FROM does, too
                 Peg::optional(self::kw('from'), Peg::node('using', Peg::ref('source'), Peg::many(Peg::ref('join')))),
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
@@ -648,6 +649,16 @@ final class SqlGrammar
             'inSchema' => Peg::node('inSchema', Peg::ref('name'), self::sym('.'), Peg::ref('member name')),
             'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('inSchema'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
             // SET a[i] = x: one element of an array (the standard's; past the end the array grows)
+            // SET (a, b) = (1, o.sum(o.total)) of the standard; its (SELECT x, y …) is refused with what to write
+            'assignment' => Peg::choice(
+                Peg::node(
+                    'assignRow',
+                    Peg::node('columns', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
+                    self::sym('='),
+                    Peg::choice(Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')), Peg::seq(Peg::optional(self::kw('row')), Peg::ref('valuesRow'))),
+                ),
+                Peg::ref('assign'),
+            ),
             'assign' => Peg::node('assign', Peg::ref('column'), Peg::optional(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))), self::sym('='), Peg::ref('written')),
             'returning' => Peg::node('returning', self::kw('returning'), Peg::ref('items')),
 

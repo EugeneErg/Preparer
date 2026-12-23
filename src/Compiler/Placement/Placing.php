@@ -329,7 +329,13 @@ final class Placing
         // More than one row is not guessed around: the database fails with "more than one row".
         $own = $value instanceof Aggregate && ($value->context === $child->source || ($child->children[0] ?? null)?->tally === $child && $value->context === $child->children[0]->source);
 
-        return new Plain\Nested($value, $this->unwinding->queries->build($child, fn (): array => [$own ? $this->aggregated($child, $value) : $this->at($child, $value)], true));
+        return new Plain\Nested($value, $this->unwinding->queries->build($child, fn (): array => [$own ? $this->aggregated($child, $value) : self::typed($this->at($child, $value))], true));
+    }
+
+    /** Alone in a list a parameter is a text for PostgreSQL. */
+    private static function typed(Plain\Value $value): Plain\Value
+    {
+        return $value instanceof Plain\Constant && !in_array($value->of->sqlType(), [SqlType::Unknown, SqlType::String], true) ? new Plain\Typed($value) : $value;
     }
 
     /**
