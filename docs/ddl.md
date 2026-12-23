@@ -294,7 +294,7 @@ new AlterTable($users, [], indexes: [
 
 ```php
 $db->isTransactional($statement)   // можно ли внутри транзакции, и отменит ли она его
-$db->isAtomic($statement)          // сам по себе: сделан целиком или никак
+$db->isAtomic($statement)          // после ошибки ничего не остаётся, можно повторить
 $db->family()                      // 'postgres' или 'mysql'
 ```
 

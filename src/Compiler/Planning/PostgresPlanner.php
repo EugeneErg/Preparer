@@ -66,13 +66,6 @@ final class PostgresPlanner extends StandardPlanner
         return yield from parent::text($statement, $compiled, $inTransaction);
     }
 
-    public function isAtomic(Statement|CompiledQuery $statement, ?CompiledQuery $compiled): Generator
-    {
-        yield from [];
-
-        return !($statement instanceof CreateIndex && $statement->concurrently);
-    }
-
     private static function isOutside(Statement|CompiledQuery $statement): bool
     {
         return $statement instanceof CreateIndex && $statement->concurrently || $statement instanceof CreateDatabase || $statement instanceof DropDatabase;

@@ -242,7 +242,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         $this->pdo()->exec('DROP TABLE people');
     }
 
-    #[TestDox('What may be in a transaction, and what is done as a whole or not at all')]
+    #[TestDox('What may be in a transaction, and what leaves nothing after an error')]
     public function testTransactional(): void
     {
         $db = $this->db();
@@ -252,7 +252,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         $truncate = new \EugeneErg\Preparer\Ddl\TruncateTable([$orders, new Table('users')]);
         self::assertSame([true, true], [$db->isTransactional(new DeleteQuery($orders)), $db->isAtomic(new DeleteQuery($orders))]);
         self::assertSame([!$my, true], [$db->isTransactional($index(false)), $db->isAtomic($index(false))]);
-        self::assertSame([false, $my], [$db->isTransactional($index(true)), $db->isAtomic($index(true))]);
+        self::assertSame([false, true], [$db->isTransactional($index(true)), $db->isAtomic($index(true))]);
         self::assertSame([!$my, !$my], [$db->isTransactional($truncate), $db->isAtomic($truncate)]);
         self::assertFalse($db->isTransactional(new \EugeneErg\Preparer\Ddl\CreateDatabase('x')));
 
