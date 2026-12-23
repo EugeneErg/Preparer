@@ -161,7 +161,7 @@ final class ModifyTest extends PlacementTestCase
 
         self::assertSame('DELETE `t1` FROM `dml_users` AS `t1` WHERE `t1`.`id` = ?', (new MySqlCompiler())->compile($delete)->sql);
 
-        $this->expectExceptionObject(new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING.'));
+        $this->expectExceptionObject(new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING in one statement: run the query itself by fetchAll() of Connection.'));
         (new MySqlCompiler())->compile($delete->returning(['id' => $users->getInteger('id')]));
     }
 }

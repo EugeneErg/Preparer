@@ -81,7 +81,7 @@ abstract class ModifyingQuery implements Statement
     }
 
     /**
-     * PostgreSQL only.
+     * What the rows are now, or were before a DELETE; in MySQL by Connection only (docs/returning.md).
      *
      * @param array<string, AbstractType> $values alias => value
      */

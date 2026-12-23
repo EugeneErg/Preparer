@@ -39,6 +39,17 @@ final class MySqlCompiler implements Compiler
         return Compilation::compile($statement, new MySqlDatabase($this->version, $this->searchWords, $this->inTransaction));
     }
 
+    /**
+     * @internal RETURNING as a few statements of an open transaction
+     *
+     * @param \Closure(CompiledQuery): \PDOStatement $run
+     * @param \Closure(): int $lastId
+     */
+    public function returning(\Closure $run, \Closure $lastId): MySqlReturning
+    {
+        return new MySqlReturning($this->inTransaction(), new MySqlDatabase($this->version, $this->searchWords, true), $run, $lastId);
+    }
+
     public function schema(): SchemaReading
     {
         return new MySqlReading(new MySqlSpelling($this->version));
