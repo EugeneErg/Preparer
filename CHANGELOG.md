@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: in the string syntax a column given twice silently kept one of the two — `CREATE TABLE t (a integer NOT NULL, a text NULL)`, `INSERT INTO t (a, a) …`, `UPDATE t SET a = 1, a = 2`, the names of a view, WITH and a subquery. It is an error, as in the databases.
+- Fixed: `SET a[1] = x, a[2] = y` changed the last element only; `ON CONFLICT … DO UPDATE SET a[1] = x` put the number of the element into the column.
+
 - **One thing of a column changed, of a table that is not described**: `ALTER TABLE orders ALTER COLUMN total SET NOT NULL` (`DROP NOT NULL`, `SET DATA TYPE`, `SET DEFAULT`, `DROP DEFAULT`), `AlterTable::setNotNull()` and others. In MySQL `Connection` reads the column first and writes it anew as it is — its comment, collation and ON UPDATE too (docs/ddl.md).
 - Tables from others: `CREATE TABLE t (a, b) AS …`, `… WITH NO DATA`, `CREATE TABLE t (LIKE users INCLUDING ALL)` (`CreateTableLike`); `CREATE VIEW v (a, b) AS … WITH CHECK OPTION`; `VALUES (1, 'a'), (2, 'b')` as a query; `TRUNCATE TABLE a, b`; `CREATE INDEX CONCURRENTLY`; `CREATE / DROP DATABASE`.
 - `INSERT INTO t (id, name) SELECT 10, 'a' UNION ALL SELECT 11, 'b'` asks for no names; `INSERT INTO t (id, name) FROM (…) x` takes the columns by their names.
