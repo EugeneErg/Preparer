@@ -28,6 +28,7 @@ final class PostgresDdl
             new AlterDdl($text, $columns, $constraints, $indexes),
             $indexes,
             new PostgresFunctionsDdl($text, $columns),
+            new PostgresProceduresDdl($text, $columns),
             new PostgresTriggersDdl($text, $columns),
         );
     }

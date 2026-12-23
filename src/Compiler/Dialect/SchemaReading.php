@@ -99,6 +99,15 @@ interface SchemaReading
      */
     public function functionSql(): string;
 
+    /** Rows {name}: the procedures of a schema, besides those of extensions. */
+    public function proceduresSql(): string;
+
+    /**
+     * Rows of a procedure (schema, name), one for each parameter: {name, mode, type, …}, mode IN, OUT or INOUT; one row of
+     * mode NULL where it has none. of: which procedure it is.
+     */
+    public function procedureSql(): string;
+
     /** Rows {name}: the schemas (MySQL: databases) one may read, without the system ones. */
     public function schemasSql(): string;
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Schema\DbProcedure;
+use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
@@ -85,8 +87,9 @@ final class Builder
             'merge' => $this->changes->merge($node),
             'update', 'delete' => $this->changes->modifying($node),
             'createTable', 'alterTable', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
-            'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction', 'createTrigger', 'dropTrigger' => (new DdlBuilder($this, $this->tree))->statement($node),
+            'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction', 'createProcedure', 'dropProcedure', 'createTrigger', 'dropTrigger' => (new DdlBuilder($this, $this->tree))->statement($node),
             'setVariable' => $this->setVariable($node),
+            'call' => $this->call($node),
             'createUser', 'alterUser', 'dropUser', 'renameUser', 'grant', 'revoke', 'changeOwner' => (new AccessBuilder($this->tree))->statement($node),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
         };
@@ -118,6 +121,21 @@ final class Builder
         $this->with->popWith($pushed);
 
         return $change;
+    }
+
+    private function call(Node $node): CallProcedure
+    {
+        $procedure = $this->tree->object($this->tree->token($node, 'object'));
+
+        if (!$procedure instanceof DbProcedure) {
+            throw $this->tree->error($node, 'CALL is of a procedure: new DbProcedure(\'pay\', …) (docs/routines.md).');
+        }
+
+        try {
+            return $procedure(...array_map(fn (Node $a): AbstractType => AbstractType::of($this->expressions->expr($a, new Scope())), $this->tree->nodes($node)));
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     private function setVariable(Node $node): SetVariable

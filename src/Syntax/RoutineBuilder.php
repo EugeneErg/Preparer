@@ -17,7 +17,7 @@ use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
 
 /**
- * BEGIN … END of CREATE FUNCTION (docs/routines.md): SQL/PSM of the standard into the statements of Body.
+ * BEGIN … END of CREATE FUNCTION, PROCEDURE and TRIGGER (docs/routines.md): SQL/PSM of the standard into the statements of Body.
  *
  * @internal
  */
@@ -54,7 +54,7 @@ final class RoutineBuilder
             'forRows' => $this->rows($body, $step),
             'leave' => $this->leave($body, $step),
             'signal' => $this->signal($body, $step),
-            'returnValue' => ($body instanceof Body ? $body : throw $this->tree->error($step, 'RETURN is of a function: a trigger returns nothing.'))->return($this->value($this->tree->first($step, 'value'))),
+            'returnValue' => ($body instanceof Body ? $body : throw $this->tree->error($step, 'RETURN is of a function: a trigger returns nothing, nor does a procedure.'))->return($this->value($this->tree->first($step, 'value'))),
             default => throw $this->tree->error($step, 'Unexpected ' . $step->name . '.'),
         };
     }

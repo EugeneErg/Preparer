@@ -14,12 +14,13 @@ use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
 
 /**
- * The arguments of a function inside its body, by the names they are described with: $a->price, as $table->price is
+ * The arguments of a function or a procedure inside its body, by the names they are described with: $a->price, as $table->price is
  * (docs/routines.md). $a->getNumeric('price') is the same with its type written out.
  *
  * It has no other properties: an argument may be named as it likes.
  *
  * @template TParameters of array<string, Column<AbstractType>> = array<string, Column<AbstractType>>
+ * @template TReturned of array<string, Column<AbstractType>> = array{} of a procedure: what it gives back
  */
 final readonly class Arguments
 {
@@ -34,7 +35,7 @@ final readonly class Arguments
     public function __get(string $name): AbstractType
     {
         return AbstractType::of($this->argumentsByName[$name] ?? throw new InvalidArgumentException(sprintf(
-            'The function has no argument "%s": %s.',
+            'There is no argument "%s": %s.',
             $name,
             $this->argumentsByName === [] ? 'it has none' : 'it has ' . implode(', ', array_keys($this->argumentsByName)),
         )));

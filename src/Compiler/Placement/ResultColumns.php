@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -27,6 +28,7 @@ final class ResultColumns
         $values = match (true) {
             $statement instanceof Selection => $statement->getSelect(),
             $statement instanceof InsertQuery, $statement instanceof ModifyingQuery => $statement->getReturning(),
+            $statement instanceof CallProcedure => $statement->returned(),
             default => [],
         };
 

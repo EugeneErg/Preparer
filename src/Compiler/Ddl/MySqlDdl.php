@@ -33,6 +33,7 @@ final class MySqlDdl
             new MySqlAlterDdl($text, $columns, $constraints, $indexes),
             $indexes,
             new MySqlFunctionsDdl($text, $columns),
+            new MySqlProceduresDdl($text, $columns),
             new MySqlTriggersDdl($text, $columns),
         );
     }

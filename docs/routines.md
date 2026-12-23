@@ -1,4 +1,4 @@
-# Функции базы
+# Функции и процедуры базы
 
 Функцию, которая есть в базе (своя или из расширения), описывают, как таблицу: параметры массивом и тип ответа. Описание
 одно на всё — вызвать, создать, удалить.
@@ -111,6 +111,51 @@ $factorial = new DbFunction('factorial_of', ['n' => Column::integer()], returns:
 new DbFunction('f', […], returns: …, body: ['postgres' => 'LANGUAGE plpgsql AS $$ … $$', 'mysql' => 'DETERMINISTIC BEGIN … END']);
 ```
 
+## Процедуры
+
+Процедура — это действие: её вызывают отдельным запросом, а не внутри `SELECT`. Вернуть она может сразу несколько значений.
+
+```php
+$pay = new DbProcedure('pay',
+    in:  ['id' => Column::integer(), 'amount' => Column::decimal(10, 2)],
+    out: ['rest' => Column::decimal(10, 2)],
+    body: function ($a, $b) use ($accounts) {
+        $b->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($a->amount)])->where($accounts->id->equals($a->id)));
+        $b->set($a->rest, (new SelectQuery())->from($accounts)->where($accounts->id->equals($a->id))->select(['r' => $accounts->rest]));
+        $b->if($a->rest->less(0), fn () => $b->fail('Не хватает денег'));
+    },
+);
+
+$db->execute(new CreateProcedure($pay));     // orReplace: true — заменить
+$db->fetchOne($pay(5, 100));                 // ['rest' => '20.00']
+$db->execute(new DropProcedure($pay));
+```
+```sql
+CREATE PROCEDURE pay (IN id integer, IN amount numeric(10, 2), OUT rest numeric(10, 2)) BEGIN
+    UPDATE accounts SET rest = accounts.rest - amount WHERE accounts.id = id;
+    SET rest = (SELECT a.rest FROM accounts a WHERE a.id = id);
+END
+
+CALL {$pay}(5, 100)
+```
+
+- При вызове дают только то, что процедура принимает. То, что она возвращает, — строка ответа. Возвращать нечего — строки нет, `fetchOne()` даёт `null`.
+- Одно имя и в `in`, и в `out` — это `INOUT`: значение дают, процедура его меняет и возвращает.
+- В теле `$a->rest` — такая же переменная, как остальные: `$b->set($a->rest, …)`. Пока её не задали, она `NULL`.
+- Тело пишется теми же шагами, что у функции, только без `return()`.
+- Порядок параметров в базе — сначала `in`, потом `out`. Если в готовой процедуре он другой: `order: ['rest', 'id', 'amount']`.
+- Ошибка внутри отменяет всё, что процедура успела сделать, в обеих базах: в MySQL вызов для этого идёт в транзакции.
+- Прочитать: `$db->schema()->procedures()`, `$db->schema()->procedure('pay')`.
+
+| | PostgreSQL | MySQL |
+|---|---|---|
+| что уходит в базу | `CALL pay(5, 100, NULL)` — ответ сразу строкой | ``CALL pay(5, 100, @`preparer_rest`)``, потом ``SELECT @`preparer_rest` `` |
+| запрос как значение, `$pay($query->value(), 100)` | E15: база этого не умеет, прочитайте значение заранее | работает |
+| `OR REPLACE` | свой; менять набор и типы того, что возвращается, нельзя — удалите процедуру сначала | как у функций: новая сначала проверяется под временным именем |
+
+`COMMIT` внутри процедуры нашими шагами не пишется. Готовую процедуру с `COMMIT` внутри вызывайте в MySQL сами, без библиотеки: он закончил бы
+транзакцию, в которой идёт вызов. Параметры `OUT` есть в PostgreSQL с версии 14.
+
 ## Переменные соединения
 
 Значение, которое задают один раз, а читает любой запрос этого соединения и функции, которые он вызывает: кто сейчас работает, язык, арендатор.
@@ -137,4 +182,4 @@ $query->where($orders->user_id->equals($user()));     // WHERE o.user_id = {$use
 
 ## Ещё не сделано
 
-Процедуры (`CALL`); перехват ошибок; функции, возвращающие таблицу; свои агрегаты.
+`CALL` внутри функции, триггера или другой процедуры; процедуры, возвращающие строки запроса; перехват ошибок; функции, возвращающие таблицу; свои агрегаты.

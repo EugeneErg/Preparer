@@ -90,6 +90,18 @@ final readonly class SchemaReader
         return Plan::through($this->steps->function($name, $schema), $this->send);
     }
 
+    /** @return list<string> the procedures of the schema, the current one by default */
+    public function procedures(?string $schema = null): array
+    {
+        return Plan::through($this->steps->procedures($schema), $this->send);
+    }
+
+    /** The procedure as it is described there, or null. PostgreSQL keeps no size of numeric(12, 2). */
+    public function procedure(string $name, ?string $schema = null): ?DbProcedure
+    {
+        return Plan::through($this->steps->procedure($name, $schema), $this->send);
+    }
+
     /** @return list<string> the views of the schema, the current one by default (materialized ones too) */
     public function views(?string $schema = null): array
     {

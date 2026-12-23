@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Compiler\Ddl\ProceduresDdl;
+use EugeneErg\Preparer\Routine\ProcedureBody;
+use EugeneErg\Preparer\Schema\DbProcedure;
+use EugeneErg\Preparer\Ddl\DropProcedure;
+use EugeneErg\Preparer\Ddl\CreateProcedure;
 use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Index;
@@ -89,6 +94,8 @@ final class DdlBuilder
             'refresh' => new RefreshMaterializedView($this->view($this->tree->first($node, 'ddlTarget'), true)),
             'createFunction' => $this->createFunction($node),
             'dropFunction' => $this->dropFunction($node),
+            'createProcedure' => $this->createProcedure($node),
+            'dropProcedure' => $this->dropProcedure($node),
             'createTrigger' => $this->createTrigger($node),
             'dropTrigger' => new DropTrigger($this->name($node), $this->table($this->tree->first($node, 'ddlTarget')), $node->get('ifExists') !== null),
             'createDatabase' => new CreateDatabase($this->name($node)),
@@ -641,6 +648,53 @@ final class DdlBuilder
                 $this->routine()->steps($written, $steps);
             });
         };
+    }
+
+    private function createProcedure(Node $node): CreateProcedure
+    {
+        $target = $this->tree->first($node, 'ddlTarget');
+
+        if ($this->isObject($target)) {
+            throw $this->tree->error($node, 'CREATE PROCEDURE says its name and types itself: CREATE PROCEDURE p (IN a integer, OUT b bigint) BEGIN … END.');
+        }
+
+        [$name, $schema] = $this->tableName($target);
+        $in = $out = $order = [];
+
+        foreach ($this->tree->all($node, 'parameter') as $parameter) {
+            $of = $this->name($parameter);
+            $mode = $parameter->get('mode');
+            $mode = $mode instanceof Token ? strtolower(trim($mode->value)) : 'in';
+            $type = Column::of($this->type($this->tree->first($parameter, 'type')));
+            $order[] = in_array($of, $order, true) ? throw $this->tree->error($parameter, sprintf('The parameter "%s" is given twice.', $of)) : $of;
+            $in += $mode === 'out' ? [] : [$of => $type];
+            $out += $mode === 'in' ? [] : [$of => $type];
+        }
+
+        $steps = $this->tree->nodes($this->tree->first($node, 'begin'));
+        $body = function (Arguments $arguments, ProcedureBody $written) use ($steps): void {
+            $this->withArguments($arguments, function () use ($written, $steps): void {
+                $this->routine()->steps($written, $steps);
+            });
+        };
+        $procedure = new DbProcedure($name, $in, $out, $body, $schema, $order);
+        ProceduresDdl::read($procedure, $body); // now, that a mistake is told here
+
+        return new CreateProcedure($procedure, $node->get('orReplace') !== null);
+    }
+
+    private function dropProcedure(Node $node): DropProcedure
+    {
+        $target = $this->tree->first($node, 'ddlTarget');
+        $procedure = $this->isObject($target) ? $this->tree->object($this->tree->token($target, 'object')) : null;
+
+        if ($procedure instanceof DbProcedure) {
+            return new DropProcedure($procedure, ifExists: $node->get('ifExists') !== null);
+        }
+
+        [$name, $schema] = $this->tableName($target);
+
+        return new DropProcedure($name, $schema, $node->get('ifExists') !== null);
     }
 
     private function createTrigger(Node $node): CreateTrigger

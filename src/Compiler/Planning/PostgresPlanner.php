@@ -4,6 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Plan\Answer;
+use EugeneErg\Preparer\Plan\Result;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresColumns;
+use EugeneErg\Preparer\Value\Types;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Expression\Returned;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresReading;
@@ -48,6 +56,10 @@ final class PostgresPlanner extends StandardPlanner
 
     public function steps(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, array $bind, bool $inTransaction): Generator
     {
+        if ($statement instanceof CallProcedure && $compiled !== null) {
+            return yield from $this->called($statement, $compiled->ready($bind, $inTransaction));
+        }
+
         $steps = parent::steps($statement, $compiled, $bind, $inTransaction);
 
         // in a transaction the database refuses it, and nothing is left
@@ -64,6 +76,33 @@ final class PostgresPlanner extends StandardPlanner
         }
 
         return yield from parent::text($statement, $compiled, $inTransaction);
+    }
+
+    /**
+     * The row of CALL is as the database writes values, nothing in it is asked for otherwise: what queries read in another
+     * form — an interval, a set — is given back to be read so.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function called(CallProcedure $statement, CompiledQuery $query): Generator
+    {
+        $answer = yield $query;
+        $row = $answer->rows()[0] ?? [];
+        $read = [];
+
+        foreach ($statement->returned() as $name => $value) {
+            $of = $value->expression;
+
+            if ($of instanceof Returned && is_string($row[$name] ?? null) && !in_array(PostgresColumns::readColumn($of->type, 'x'), ['x', 'CAST(x AS text)'], true)) {
+                $read[$name] = AbstractType::of(new Returned($name, $of->type, $row[$name]));
+            }
+        }
+
+        if ($read !== []) {
+            $row = [...$row, ...(yield $this->compiler->compile((new SelectQuery())->select($read)))->rows()[0]];
+        }
+
+        return new Result($row === [] ? [] : [Types::row($row, $query->columns)], 0);
     }
 
     private static function isOutside(Statement|CompiledQuery $statement): bool

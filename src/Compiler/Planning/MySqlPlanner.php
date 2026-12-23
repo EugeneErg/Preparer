@@ -4,6 +4,13 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Compiler\Placement\Unwind;
+use EugeneErg\Preparer\Schema\DbProcedure;
+use EugeneErg\Preparer\Ddl\DropProcedure;
+use EugeneErg\Preparer\Ddl\CreateProcedure;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Access\AccessStatement;
 use EugeneErg\Preparer\Compiler\Access\MySqlAccess;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
@@ -64,7 +71,8 @@ final class MySqlPlanner extends StandardPlanner
             return new Plan($statement instanceof InsertQuery && $table->getColumns() !== [] && MySqlReturning::onlyNumber($statement, $table) ? Transaction::Any : Transaction::Atomic, $statement, $this);
         }
 
-        if ($statement instanceof MergeQuery) {
+        // a statement in PostgreSQL, done or not; here each one in it is by itself
+        if ($statement instanceof CallProcedure || $statement instanceof MergeQuery) {
             return new Plan(Transaction::Atomic, $statement, $this);
         }
 
@@ -90,6 +98,7 @@ final class MySqlPlanner extends StandardPlanner
 
             return match (true) {
                 $statement instanceof CreateFunction && $statement->orReplace => yield from $this->replaced($statement),
+                $statement instanceof CreateProcedure && $statement->orReplace => yield from $this->replacedProcedure($statement),
                 $statement instanceof CreateTrigger => yield from ($statement->orReplace ? (new MySqlTriggers($this->mysql))->replaced($statement) : (new MySqlTriggers($this->mysql))->created($statement)),
                 $statement instanceof DropTrigger => yield from (new MySqlTriggers($this->mysql))->dropped($statement),
                 default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
@@ -98,6 +107,7 @@ final class MySqlPlanner extends StandardPlanner
 
         return match (true) {
             self::returns($statement) => yield from $this->returned($statement, $bind),
+            $statement instanceof CallProcedure => yield from $this->called($statement, $bind),
             $statement instanceof MergeQuery => new Result([], yield from (new MySqlMerge($this->database, $bind))->merge($statement, yield from $this->known($statement))),
             $statement instanceof Statement && $compiled === null => yield from $this->changing($statement, $bind),
             default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
@@ -129,7 +139,7 @@ final class MySqlPlanner extends StandardPlanner
         }
 
         // a mistake is found before the old one is dropped; of several triggers all are made or none
-        if ($statement instanceof CreateFunction && $statement->orReplace || $statement instanceof CreateTrigger || $statement instanceof DropTrigger) {
+        if (($statement instanceof CreateFunction || $statement instanceof CreateProcedure) && $statement->orReplace || $statement instanceof CreateTrigger || $statement instanceof DropTrigger) {
             return true;
         }
 
@@ -153,13 +163,57 @@ final class MySqlPlanner extends StandardPlanner
     {
         $of = $statement->function;
         $trial = new DbFunction(mb_substr($of->name, 0, 55) . '_preparer', $of->parameters, $of->returns, $of->body, $of->schema, $of->volatile);
-        $drop = $this->mysql->compile(new DropFunction($trial, ifExists: true));
+
+        return yield from $this->tried(new DropFunction($trial, ifExists: true), new CreateFunction($trial), $statement);
+    }
+
+    /** @return Generator<int, CompiledQuery, Answer, Result> */
+    private function replacedProcedure(CreateProcedure $statement): Generator
+    {
+        $of = $statement->procedure;
+        $trial = new DbProcedure(mb_substr($of->name, 0, 55) . '_preparer', $of->in, $of->out, $of->body, $of->schema, $of->order);
+
+        return yield from $this->tried(new DropProcedure($trial, ifExists: true), new CreateProcedure($trial), $statement);
+    }
+
+    /** @return Generator<int, CompiledQuery, Answer, Result> */
+    private function tried(DropFunction|DropProcedure $drop, CreateFunction|CreateProcedure $trial, CreateFunction|CreateProcedure $statement): Generator
+    {
+        $drop = $this->mysql->compile($drop);
 
         yield $drop; // of a try cut short
-        yield $this->mysql->compile(new CreateFunction($trial));
+        yield $this->mysql->compile($trial);
         yield $drop;
 
         return Result::of(yield $query = $this->mysql->compile($statement), $query, $this->mysql->schema());
+    }
+
+    /**
+     * What a procedure gives back is left in variables of the connection: SET where it takes a value in one, CALL, SELECT.
+     *
+     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function called(CallProcedure $statement, array $bind): Generator
+    {
+        $call = (new Unwind())->statement($statement);
+        $inputs = $call->body instanceof Plain\Call ? array_intersect_key($call->body->values, $statement->procedure->out) : [];
+
+        if ($inputs !== []) {
+            yield $this->database->write(new Plain\Statement(new Plain\Inputs($inputs), $call->with, $call->recursive, $call->aliases, []))->bind($bind);
+        }
+
+        yield $this->database->write($call)->bind($bind);
+        $returned = $statement->returned();
+
+        if ($returned === []) {
+            return new Result([], 0);
+        }
+
+        $query = $this->mysql->compile((new SelectQuery())->select($returned));
+
+        return new Result(Result::of(yield $query, $query, $this->mysql->schema())->rows(), 0);
     }
 
     /** @phpstan-assert-if-true InsertQuery|ModifyingQuery $statement */

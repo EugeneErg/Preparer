@@ -48,6 +48,9 @@ final class SqlGrammar
                     Peg::ref('createDatabase'),
                     Peg::ref('createFunction'),
                     Peg::ref('dropFunction'),
+                    Peg::ref('createProcedure'),
+                    Peg::ref('dropProcedure'),
+                    Peg::ref('call'),
                     Peg::ref('createTrigger'),
                     Peg::ref('dropTrigger'),
                     Peg::ref('dropDatabase'),
@@ -333,6 +336,34 @@ final class SqlGrammar
                 Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
                 Peg::ref('ddlTarget'),
             ),
+            // CREATE PROCEDURE p (IN a integer, OUT b text) BEGIN … END, or one statement without BEGIN
+            'createProcedure' => Peg::node(
+                'createProcedure',
+                self::kw('create'),
+                Peg::optional(Peg::token('orReplace', Peg::seq(self::kw('or'), self::kw('replace')))),
+                self::kw('procedure'),
+                Peg::ref('ddlTarget'),
+                self::sym('('),
+                Peg::optional(Peg::ref('procedureParameter'), Peg::many(self::sym(','), Peg::ref('procedureParameter'))),
+                self::sym(')'),
+                Peg::choice(
+                    Peg::node('begin', self::kw('begin'), Peg::many(Peg::ref('routineStep')), self::kw('end')),
+                    Peg::node('begin', Peg::choice(
+                        Peg::node('change', Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'))),
+                        Peg::node('assignVariable', self::kw('set'), Peg::ref('name'), self::sym('='), Peg::ref('value')),
+                    )),
+                ),
+            ),
+            'procedureParameter' => Peg::node('parameter', Peg::optional(self::ws(Peg::token('mode', Peg::pattern('(?:inout|in|out)\b', 'i')))), Peg::ref('name'), Peg::ref('type')),
+            'dropProcedure' => Peg::node(
+                'dropProcedure',
+                self::kw('drop'),
+                self::kw('procedure'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('ddlTarget'),
+            ),
+            // CALL {$pay}(5, 100): the values it takes, not those it gives back
+            'call' => Peg::node('call', self::kw('call'), Peg::ref('object'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
             // of the standard, with NEW and OLD of both databases (docs/triggers.md)
             'createTrigger' => Peg::node(
                 'createTrigger',

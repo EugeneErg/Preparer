@@ -81,6 +81,28 @@ final class PostgresReading implements SchemaReading
             ORDER BY p.oid, a.i";
     }
 
+    public function proceduresSql(): string
+    {
+        return "SELECT DISTINCT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = COALESCE(?, current_schema()) AND p.prokind = 'p'
+                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype = 'e') ORDER BY 1";
+    }
+
+    public function procedureSql(): string
+    {
+        return "SELECT COALESCE(NULLIF(p.proargnames[a.i], ''), 'p' || a.i) AS name, format_type(a.type, NULL) AS type, NULL AS collation, p.oid AS of,
+                CASE WHEN a.i IS NOT NULL THEN CASE p.proargmodes[a.i] WHEN 'o' THEN 'OUT' WHEN 'b' THEN 'INOUT' ELSE 'IN' END END AS mode,
+                (SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = COALESCE(NULLIF(t.typelem, 0), t.oid)) AS enum,
+                et.typname AS type_name, NULLIF(tn.nspname, n.nspname) AS type_schema, obj_description(et.oid, 'pg_type') AS type_comment
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            LEFT JOIN LATERAL unnest(COALESCE(p.proallargtypes, CAST(p.proargtypes AS oid[]))) WITH ORDINALITY AS a(type, i) ON TRUE
+            LEFT JOIN pg_type t ON t.oid = a.type
+            LEFT JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid)
+            LEFT JOIN pg_namespace tn ON tn.oid = et.typnamespace
+            WHERE n.nspname = COALESCE(?, current_schema()) AND p.proname = ? AND p.prokind = 'p'
+            ORDER BY p.oid, a.i";
+    }
+
     public function columnsSql(): string
     {
         return "SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,

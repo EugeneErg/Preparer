@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
 use EugeneErg\Preparer\Ddl\CreateIndex;
@@ -233,6 +234,43 @@ final readonly class SchemaSteps
         $names = array_map(static fn (array $row): string => (string) $row['name'], array_slice($rows, 1));
 
         return new DbFunction($name, array_combine($names, array_slice($types, 1)), $types[0], schema: $schema, volatile: (bool) $rows[0]['volatile']);
+    }
+
+    /** @return Generator<int, CompiledQuery, Answer, list<string>> the procedures of the schema, the current one by default */
+    public function procedures(?string $schema = null): Generator
+    {
+        return yield from $this->names($this->reading->proceduresSql(), [$schema]);
+    }
+
+    /**
+     * The procedure as it is described there, or null.
+     *
+     * @return Generator<int, CompiledQuery, Answer, DbProcedure|null>
+     */
+    public function procedure(string $name, ?string $schema = null): Generator
+    {
+        $rows = yield from $this->rows($this->reading->procedureSql(), [$schema, $name]);
+
+        if ($rows === []) {
+            return null;
+        }
+
+        if (count(array_unique(array_column($rows, 'of'))) > 1) {
+            throw new LogicException(sprintf('There are several procedures "%s", of different parameters: describe the one you call, new DbProcedure(…).', $name));
+        }
+
+        $in = $out = $order = [];
+
+        foreach ($rows as $row) {
+            if ($row['mode'] !== null) {
+                $order[] = $of = (string) $row['name'];
+                $type = Column::of($this->reading->readType($row))->nullable();
+                $in += $row['mode'] === 'OUT' ? [] : [$of => $type];
+                $out += $row['mode'] === 'IN' ? [] : [$of => $type];
+            }
+        }
+
+        return new DbProcedure($name, $in, $out, schema: $schema, order: $order);
     }
 
     /** @return Generator<int, CompiledQuery, Answer, list<string>> the views of the schema, the current one by default (materialized ones too) */
