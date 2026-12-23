@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\PegParser\Nodes\Node;
@@ -253,7 +254,7 @@ final class CallBuilder
         $function = $this->tree->object($this->tree->token($node, 'object'));
 
         if (!$function instanceof DbFunction) {
-            throw $this->tree->error($node, 'Only a DbFunction is called: {$f}(…) (docs/routines.md).');
+            throw $this->tree->error($node, $function instanceof DbProcedure ? 'A procedure is a statement of its own: CALL {$p}(…) (docs/routines.md).' : 'Only a DbFunction is called: {$f}(…) (docs/routines.md).');
         }
 
         try {

@@ -115,14 +115,26 @@ final class Into
      */
     public static function arguments(UserCall $call): array
     {
-        $parameters = $call->function->parameters;
-        $types = new Table($call->function->name, columns: $parameters);
+        $names = array_map('strval', array_keys($call->function->parameters));
 
-        return array_map(
-            static fn (string $name, Expression $value): Expression => self::given($types, $name, $value),
-            array_map('strval', array_keys($parameters)),
-            $call->arguments->toArray(),
-        );
+        return array_values(self::parameters($call->function->name, $call->function->parameters, array_combine($names, $call->arguments->toArray())));
+    }
+
+    /**
+     * @param array<string, Column<\EugeneErg\Preparer\Type\AbstractType>> $parameters
+     * @param array<string, Expression> $values
+     * @return array<string, Expression>
+     */
+    public static function parameters(string $routine, array $parameters, array $values): array
+    {
+        $types = new Table($routine, columns: $parameters);
+        $given = [];
+
+        foreach ($values as $name => $value) {
+            $given[$name] = self::given($types, (string) $name, $value);
+        }
+
+        return $given;
     }
 
     /** The value a function returns, of the type it says. */

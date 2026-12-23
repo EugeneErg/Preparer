@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Ddl\DropProcedure;
+use EugeneErg\Preparer\Ddl\CreateProcedure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateDatabase;
@@ -51,6 +53,7 @@ final readonly class StandardDdl
         private AlterDdl $alter,
         private IndexesDdl $indexes,
         private FunctionsDdl $functions,
+        private ProceduresDdl $procedures,
         private TriggersDdl $triggers,
     ) {
         $this->views = new ViewsDdl($text);
@@ -79,6 +82,8 @@ final readonly class StandardDdl
             $statement instanceof DropIndex => $this->indexes->drop($statement->name, $this->text->name($statement->table), $statement->table->getSchema(), $statement->ifExists),
             $statement instanceof CreateFunction => $this->functions->create($statement),
             $statement instanceof DropFunction => $this->functions->drop($statement),
+            $statement instanceof CreateProcedure => $this->procedures->create($statement),
+            $statement instanceof DropProcedure => $this->procedures->drop($statement),
             $statement instanceof CreateTrigger => $this->triggers->create($statement),
             $statement instanceof DropTrigger => $this->triggers->drop($statement),
             $statement instanceof CreateView => $this->views->create($statement),

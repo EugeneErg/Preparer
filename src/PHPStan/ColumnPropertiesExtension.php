@@ -42,7 +42,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
             return false;
         }
 
-        $columns = $this->columns($classReflection);
+        $columns = $this->columns($classReflection, $propertyName);
 
         return $columns === null || !$columns->hasOffsetValueType(new ConstantStringType($propertyName))->no();
     }
@@ -52,7 +52,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
         $type = new ObjectType(AbstractType::class);
 
         if (in_array($classReflection->getName(), [Table::class, Arguments::class, Row::class], true)) {
-            $columns = $this->columns($classReflection);
+            $columns = $this->columns($classReflection, $propertyName);
             $type = $columns === null
                 ? ($classReflection->getName() === Table::class ? new ObjectType(MixedType::class) : new \PHPStan\Type\MixedType()) // fn (Arguments $a): not said which
                 : ($columns->getOffsetValueType(new ConstantStringType($propertyName))->getTemplateType(Column::class, 'T'));
@@ -135,9 +135,16 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
     }
 
     /** The literal columns array the table was built with, or null when it is not known: none given, or not a literal. */
-    private function columns(ClassReflection $classReflection): ?Type
+    private function columns(ClassReflection $classReflection, string $property): ?Type
     {
-        $columns = $classReflection->getActiveTemplateTypeMap()->getType($classReflection->getName() === Arguments::class ? 'TParameters' : 'TColumns');
+        $types = $classReflection->getActiveTemplateTypeMap();
+        $columns = $types->getType($classReflection->getName() === Arguments::class ? 'TParameters' : 'TColumns');
+        $returned = $types->getType('TReturned');
+
+        // of a procedure: what it takes, and what it gives back
+        if ($returned !== null && $returned->getConstantArrays() !== [] && !$returned->hasOffsetValueType(new ConstantStringType($property))->no()) {
+            return $returned;
+        }
 
         return $columns !== null && $columns->getConstantArrays() !== [] && !$columns->isIterableAtLeastOnce()->no() ? $columns : null;
     }

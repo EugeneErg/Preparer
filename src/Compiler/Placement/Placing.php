@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Expression\Function\UserCall;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\SessionValue;
@@ -58,7 +59,7 @@ final class Placing
     public function at(Node $q, Expression $e): Plain\Value
     {
         return match (true) {
-            $e instanceof Literal, $e instanceof Param, $e instanceof Argument, $e instanceof SessionValue, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
+            $e instanceof Literal, $e instanceof Param, $e instanceof Argument, $e instanceof SessionValue, $e instanceof Returned, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
             $e instanceof Field => $this->field($q, $e),
             $e instanceof Aggregate => $this->aggregate($q, $e),
             $e instanceof InQuery => $this->in($q, $e),

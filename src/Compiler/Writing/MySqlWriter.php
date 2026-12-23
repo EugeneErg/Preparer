@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSeries;
 use EugeneErg\Preparer\Expression\Field;
 use Closure;
@@ -346,6 +347,27 @@ final class MySqlWriter extends Writer
             TypeKind::String => 'CONVERT(NULLIF(' . $value . ", '') USING utf8mb4) COLLATE utf8mb4_0900_as_cs",
             default => 'CAST(' . $value . ' AS ' . self::sessionType($type) . ')',
         };
+    }
+
+    /** In a variable: SET before it where it takes a value, SELECT after it (MySqlPlanner). */
+    protected function givenBack(string $name, ?Plain\Value $value): string
+    {
+        return $this->callVariable($name);
+    }
+
+    protected function returned(Returned $value): string
+    {
+        return $this->callVariable($value->name);
+    }
+
+    protected function inputs(array $values): string
+    {
+        return 'SET ' . implode(', ', array_map(fn (string $name, Plain\Value $value): string => $this->callVariable($name) . ' = ' . $this->value($value), array_keys($values), $values));
+    }
+
+    private function callVariable(string $name): string
+    {
+        return '@' . $this->spelling->quote('preparer_' . $name);
     }
 
     protected function setVariable(string $name, ColumnType $type, string $value): string

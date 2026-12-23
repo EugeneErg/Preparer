@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\InsertQuery;
@@ -42,6 +44,10 @@ final class Unwind
             );
         }
 
+        if ($statement instanceof CallProcedure) {
+            return $this->call($statement);
+        }
+
         $unwinding = $this->begin();
         $body = match (true) {
             $statement instanceof Selection => $unwinding->queries->build($unwinding->tree->tree($statement->query)),
@@ -65,6 +71,25 @@ final class Unwind
         }
 
         return new Plain\Statement($unwinding->values->at($scope, $expression), $unwinding->entries->entries(), $unwinding->entries->isRecursive(), $unwinding->aliases->taken(), []);
+    }
+
+    private function call(CallProcedure $call): Plain\Statement
+    {
+        $unwinding = $this->begin();
+        $values = Into::parameters($call->procedure->name, $call->procedure->in, $call->values);
+        $scope = $unwinding->tree->tree((new SelectQuery())->listed(array_map(AbstractType::of(...), $values)));
+
+        foreach ($scope->children as $child) {
+            $child->place = new Plain\Place();
+        }
+
+        return new Plain\Statement(
+            new Plain\Call($call->procedure, array_map(static fn (Expression $value): Plain\Value => $unwinding->values->at($scope, $value), $values)),
+            $unwinding->entries->entries(),
+            $unwinding->entries->isRecursive(),
+            $unwinding->aliases->taken(),
+            ResultColumns::of($call),
+        );
     }
 
     private function begin(): Unwinding

@@ -61,15 +61,7 @@ final readonly class DbFunction
         $this->body = $body;
 
         foreach ([...$parameters, 'the result' => $returns] as $parameter => $column) {
-            $type = $column->type;
-
-            if ($column->default !== null || $column->identity || $column->primaryKey || $column->unique || $column->references !== null || $column->generated !== null) {
-                throw new InvalidArgumentException(sprintf('"%s" of the function "%s" has a type only: no DEFAULT, no key, no reference.', $parameter, $name));
-            }
-
-            if (in_array($type->kind, [TypeKind::Enum, TypeKind::Set], true) && !$type->caseInsensitive && $type->raw === null) {
-                throw new InvalidArgumentException(sprintf('"%s" of the function "%s": the values of an ENUM or a SET are a type of some column, take it from there: $table->getColumns()[\'status\'].', $parameter, $name));
-            }
+            Given::checkType((string) $parameter, 'the function "' . $name . '"', $column);
         }
     }
 

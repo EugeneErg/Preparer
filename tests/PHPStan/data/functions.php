@@ -7,6 +7,7 @@ use EugeneErg\Preparer\Enum\Change;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Schema\SessionVariable;
 use EugeneErg\Preparer\Source\Table;
 
@@ -32,4 +33,8 @@ function functions(): void
     new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn (Arguments $a) => $a->price->times(2));
     new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn ($a) => $a->prise); // error
     new DbFunction('f', ['price' => Column::integer()], Column::integer(), fn ($a) => $a->price->lower()); // error
+
+    new DbProcedure('p', ['n' => Column::integer()], ['text' => Column::text()], fn ($a, $b) => $b->set($a->text, $a->n->times(2)->toString()));
+    new DbProcedure('p', ['n' => Column::integer()], ['text' => Column::text()], fn ($a, $b) => $b->set($a->nope, 1)); // error
+    new DbProcedure('p', ['n' => Column::integer()], ['text' => Column::text()], fn ($a, $b) => $b->set($a->text, $a->text->times(2))); // error
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\SessionValue;
 use Closure;
@@ -115,6 +116,21 @@ abstract class Writer
 
         if ($body instanceof Plain\SetVariable) {
             return $this->setVariable($body->name, $body->type, $this->value($body->value));
+        }
+
+        if ($body instanceof Plain\Call) {
+            $procedure = $body->procedure;
+            $values = [];
+
+            foreach ($procedure->order as $name) {
+                $values[] = isset($procedure->out[$name]) ? $this->givenBack($name, $body->values[$name] ?? null) : $this->value($body->values[$name]);
+            }
+
+            return $this->procedure(($procedure->schema === null ? '' : $this->spelling->quote($procedure->schema) . '.') . $this->spelling->quote($procedure->name), $values);
+        }
+
+        if ($body instanceof Plain\Inputs) {
+            return $this->inputs($body->values);
         }
 
         if ($body instanceof Plain\Insert) {
@@ -636,6 +652,7 @@ abstract class Writer
             $e instanceof Param => $this->param($e),
             $e instanceof Argument => $this->readColumn($e->type, implode('.', array_map($this->spelling->quote(...), $e->path))),
             $e instanceof SessionValue => $this->readColumn($e->ofColumn(), $this->sessionValue($e->variable->name, $e->ofColumn())),
+            $e instanceof Returned => $this->readColumn($e->type, $this->returned($e)),
             $e instanceof RawSql => $e->family === $this->spelling->family()
                 ? $e->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('SQL of %s read from the database: %s', $e->family, $e->sql)),
@@ -1385,6 +1402,24 @@ abstract class Writer
     abstract protected function sessionValue(string $name, \EugeneErg\Preparer\Schema\ColumnType $type): string;
 
     /** The statement that sets it. */
+    /** @param list<string> $values */
+    protected function procedure(string $name, array $values): string
+    {
+        return "CALL $name(" . implode(', ', $values) . ')';
+    }
+
+    /** A parameter of CALL that gives a value back; $value: that takes one, too. */
+    abstract protected function givenBack(string $name, ?Plain\Value $value): string;
+
+    /** What it has given back, as a value. */
+    abstract protected function returned(Returned $value): string;
+
+    /** @param non-empty-array<string, Plain\Value> $values */
+    protected function inputs(array $values): string
+    {
+        throw new LogicException('CALL takes values here.');
+    }
+
     abstract protected function setVariable(string $name, \EugeneErg\Preparer\Schema\ColumnType $type, string $value): string;
 
     /** Equal, NULL counting as equal to NULL. */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSeries;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Query\Frame;
@@ -58,6 +59,26 @@ final class PostgresWriter extends Writer
         $value = "NULLIF(current_setting('$name', TRUE), '')";
 
         return $type->kind === TypeKind::String ? $value : 'CAST(' . $value . ' AS ' . PostgresColumns::columnType($type) . ')';
+    }
+
+    protected function procedure(string $name, array $values): string
+    {
+        // of names and texts there may be any; a set, an array of intervals are written by a query, too
+        if (preg_match('/\bSELECT\b/', (string) preg_replace('/"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'/', '', implode(', ', $values))) === 1) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'PostgreSQL takes no query as a value of CALL: read it first, then give what it has found. A set and an array of intervals are written by a query, too.');
+        }
+
+        return parent::procedure($name, $values);
+    }
+
+    protected function givenBack(string $name, ?Plain\Value $value): string
+    {
+        return $value === null ? 'NULL' : $this->value($value);
+    }
+
+    protected function returned(Returned $value): string
+    {
+        return 'CAST(' . $this->param($value->text) . ' AS ' . PostgresColumns::columnType($value->type) . ')';
     }
 
     protected function setVariable(string $name, ColumnType $type, string $value): string

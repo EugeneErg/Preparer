@@ -134,6 +134,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `CREATE TABLE t (LIKE users INCLUDING ALL)` — пустая таблица, как `users`: колонки, ключи, проверки, индексы; без внешних ключей | `new CreateTableLike($t, $users)` |
 | `CREATE [OR REPLACE] TRIGGER log AFTER INSERT OR UPDATE ON orders FOR EACH ROW [WHEN (…)] INSERT …` или `BEGIN … END`, `DROP TRIGGER [IF EXISTS] log ON orders` (docs/triggers.md) | `new CreateTrigger('log', $orders, …)`, `DropTrigger` |
 | `SET {$user} = 5` — переменная соединения; читается `{$user}` (docs/routines.md) | `$user->set(5)`; `$user()` |
+| `CREATE [OR REPLACE] PROCEDURE p (IN a integer, OUT b text) BEGIN … END`, `DROP PROCEDURE [IF EXISTS] p`; вызов — `CALL {$p}(5)` (docs/routines.md) | `new CreateProcedure($p)`, `DropProcedure`; `$p(5)` |
 | `CREATE [OR REPLACE] FUNCTION f (a integer, …) RETURNS integer RETURN a + 1 / RETURN (SELECT …)` или `BEGIN … END`, `DROP FUNCTION [IF EXISTS] f`; вызов — `{$f}(o.total, 10)` (docs/routines.md) | `new CreateFunction($f)`, `DropFunction`; `$f($o->total, 10)` |
 | `CREATE DATABASE app`, `DROP DATABASE [IF EXISTS] app` | `CreateDatabase`, `DropDatabase` |
 | `ALTER TABLE t ADD [COLUMN] … [FIRST / AFTER c], DROP [COLUMN] c, RENAME [COLUMN] a TO b, MODIFY [COLUMN] c <всё определение> [FIRST / AFTER c], ADD CONSTRAINT …, DROP CONSTRAINT n, ADD [UNIQUE] INDEX n (a), DROP INDEX n, RENAME INDEX a TO b` — место колонки есть только в MySQL | `new AlterTable($t, ['c' => Column::…])` (docs/ddl.md) |

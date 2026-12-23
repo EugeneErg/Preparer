@@ -69,6 +69,20 @@ final class MySqlReading implements SchemaReading
             WHERE r.ROUTINE_SCHEMA = COALESCE(?, DATABASE()) AND r.ROUTINE_NAME = ? AND r.ROUTINE_TYPE = 'FUNCTION' ORDER BY p.ORDINAL_POSITION";
     }
 
+    public function proceduresSql(): string
+    {
+        return "SELECT ROUTINE_NAME AS name FROM information_schema.ROUTINES
+            WHERE ROUTINE_SCHEMA = COALESCE(?, DATABASE()) AND ROUTINE_TYPE = 'PROCEDURE' ORDER BY ROUTINE_NAME";
+    }
+
+    public function procedureSql(): string
+    {
+        return "SELECT p.PARAMETER_NAME AS name, p.PARAMETER_MODE AS mode, p.DTD_IDENTIFIER AS type, p.COLLATION_NAME AS collation, 1 AS `of`
+            FROM information_schema.ROUTINES r
+            LEFT JOIN information_schema.PARAMETERS p ON p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME AND p.ROUTINE_TYPE = 'PROCEDURE'
+            WHERE r.ROUTINE_SCHEMA = COALESCE(?, DATABASE()) AND r.ROUTINE_NAME = ? AND r.ROUTINE_TYPE = 'PROCEDURE' ORDER BY p.ORDINAL_POSITION";
+    }
+
     public function columnsSql(): string
     {
         return "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE = 'YES' AS nullable,

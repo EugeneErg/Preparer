@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Plan\Transaction;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\NumericType;
@@ -109,6 +110,23 @@ final class PlanTest extends TestCase
         $this->sent = [];
         $this->assertFails($plan, $this->answers([], new QueryException(new CompiledQuery('x'), 'exists', '42P07')), 'exists');
         self::assertCount(2, $this->sent);
+    }
+
+    #[TestDox('CALL: one query in PostgreSQL and one more for what is written there otherwise, three in MySQL, in a transaction')]
+    public function testCalled(): void
+    {
+        $call = (new DbProcedure('p', ['n' => Column::integer(), 'm' => Column::integer()], ['m' => Column::integer(), 'long' => Column::duration()]))(1, 2);
+        $plan = (new PostgresCompiler())->plan($call);
+        self::assertSame(Transaction::Any, $plan->transaction);
+        self::assertSame(['m' => 4], array_diff_key($plan->run($this->answers([['m' => 4, 'long' => '00:01:00']], [['long' => 60000000]]))->rows()[0], ['long' => 1]));
+        self::assertSame('CALL "p"(CAST($1 AS integer), CAST($2 AS integer), NULL)', $this->sent[0]);
+        self::assertStringContainsString('CAST($1 AS interval', $this->sent[1]);
+
+        $this->sent = [];
+        $plan = (new MySqlCompiler())->plan($call);
+        self::assertSame(Transaction::Atomic, $plan->transaction);
+        $plan->run($this->answers([], [], [['m' => 4, 'long' => null]]));
+        self::assertSame(['SET @`preparer_m` = ?', 'CALL `p`(?, @`preparer_m`, @`preparer_long`)', 'SELECT @`preparer_m` AS `m`, @`preparer_long` AS `long`'], $this->sent);
     }
 
     #[TestDox('A plan left halfway does nothing more')]

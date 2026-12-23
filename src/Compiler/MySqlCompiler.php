@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlReading;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSpelling;
 use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
@@ -40,6 +43,13 @@ final class MySqlCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
+        if ($statement instanceof CallProcedure && $statement->procedure->out !== []) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+                'What "%s" gives back is read by another query in MySQL: plan() has them all, compile() has one (docs/plan.md).',
+                $statement->procedure->name,
+            ));
+        }
+
         return Compilation::compile($statement, new MySqlDatabase($this->version, $this->searchWords, $this->inTransaction));
     }
 

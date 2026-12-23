@@ -17,6 +17,24 @@ use InvalidArgumentException;
  */
 final class Given
 {
+    /**
+     * A parameter says its type and nothing else.
+     *
+     * @param Column<AbstractType> $column
+     */
+    public static function checkType(string $parameter, string $of, Column $column): void
+    {
+        $type = $column->type;
+
+        if ($column->default !== null || $column->identity || $column->primaryKey || $column->unique || $column->references !== null || $column->generated !== null) {
+            throw new InvalidArgumentException(sprintf('"%s" of %s has a type only: no DEFAULT, no key, no reference.', $parameter, $of));
+        }
+
+        if (in_array($type->kind, [TypeKind::Enum, TypeKind::Set], true) && !$type->caseInsensitive && $type->raw === null) {
+            throw new InvalidArgumentException(sprintf('"%s" of %s: the values of an ENUM or a SET are a type of some column, take it from there: $table->getColumns()[\'status\'].', $parameter, $of));
+        }
+    }
+
     /** @param string $where what it is given to, for the message */
     public static function to(string $where, ColumnType $of, mixed $value): Expression
     {
