@@ -167,12 +167,12 @@ $jobs = (new SelectQuery(limit: 10))->from($queue)->where($queue->state->equals(
 - `OF` — источники из собственного `from()` этого запроса (иначе E2); без них блокируются строки всех.
 - Что база не разрешает (FOR UPDATE с GROUP BY, на стороне LEFT JOIN, допускающей NULL), проверяет база.
 
-## 6. Транзакции и потоковое чтение
+## 6–7. Транзакции и потоковое чтение
 
 Это уже выполнение, а не построение запроса: `$db->transaction()`, `cursor()` и `chunks()` — в пакете
 [eugeneerg/preparer-pdo](https://github.com/EugeneErg/preparer-pdo). Что ядро говорит о транзакции — docs/plan.md.
 
-## 7. Порядок NULL
+## 8. Порядок NULL
 
 Куда ставить NULL без `NULLS FIRST / LAST`, стандарт оставляет базе, и базы расходятся: PostgreSQL ставит их в конец при `ASC`, MySQL — в начало. У нас — как в PostgreSQL, в обеих: NULL больше любого значения, в конце при `ASC`, в начале при `DESC`. Иначе — явно:
 
