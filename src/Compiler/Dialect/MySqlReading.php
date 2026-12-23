@@ -322,6 +322,8 @@ final class MySqlReading implements SchemaReading
 
     public function readCondition(string $sql, Table $table): Expression
     {
+        $sql = MySqlNumbers::read($sql);
+
         // information_schema escapes the whole text once more: _utf8mb4\'a\'
         if (preg_match("/_[a-z0-9]+\\\\'/i", $sql) === 1) {
             $sql = (string) preg_replace('/\\\\(.)/s', '$1', $sql);

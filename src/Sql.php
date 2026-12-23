@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer;
 
+use EugeneErg\Preparer\Expression\Function\Widest;
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\PegParser\Exceptions\ParseException;
 use EugeneErg\PegParser\Parser;
@@ -170,7 +172,7 @@ final class Sql
      */
     public static function greatest(AbstractType $first, AbstractType ...$others): AbstractType
     {
-        return new ($first::class)(new Call(Func::Greatest, $first->expression->sqlType(), null, $first->expression, ...array_map(static fn (AbstractType $v) => $v->expression, array_values($others))));
+        return new ($first::class)(new Call(Func::Greatest, Widest::of($first->expression, ...array_map(static fn (AbstractType $v): Expression => $v->expression, array_values($others))), null, $first->expression, ...array_map(static fn (AbstractType $v) => $v->expression, array_values($others))));
     }
 
     /**
@@ -182,7 +184,7 @@ final class Sql
      */
     public static function least(AbstractType $first, AbstractType ...$others): AbstractType
     {
-        return new ($first::class)(new Call(Func::Least, $first->expression->sqlType(), null, $first->expression, ...array_map(static fn (AbstractType $v) => $v->expression, array_values($others))));
+        return new ($first::class)(new Call(Func::Least, Widest::of($first->expression, ...array_map(static fn (AbstractType $v): Expression => $v->expression, array_values($others))), null, $first->expression, ...array_map(static fn (AbstractType $v) => $v->expression, array_values($others))));
     }
 
     /** Today's date (00:00:00). */

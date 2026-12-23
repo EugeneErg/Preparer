@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Expression\Aggregate\Avg;
+use EugeneErg\Preparer\Expression\Function\Divide;
 use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -48,6 +51,11 @@ final class ResultColumns
      */
     private static function unscaled(Expression $value): ?ColumnType
     {
+        // of as many digits as the database counts: 6 / 3 is 2, not 2.0000…
+        if ($value instanceof Divide || $value instanceof Avg || $value instanceof WindowFunction && $value->name === 'AVG') {
+            return ColumnType::numeric();
+        }
+
         // what is counted from one is of no set digits too: 1.5 * 2 is 3.0 in PostgreSQL, 3.000… in MySQL — 3 in both
         if ($value instanceof \EugeneErg\Preparer\Expression\Function\Arithmetic && $value->sqlType() === SqlType::Numeric) {
             foreach ($value->arguments as $argument) {

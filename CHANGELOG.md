@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **Mathematics** (docs/functions.md): `->ln()`, `->exp()`, `->log(10)`, `->root(3)`; angles, `$t->lat->degrees()->sin()`, `$x->asin()->toDegrees()`; rounding to a side, `->floor(2)`, `->ceil(2)`, `->truncate(2)`. In a string `LN(x)`, `LOG(10, x)`, `SIN(RADIANS(lat))`, `FLOOR(x, 2)`, `TRUNC(x, 2)`, `ROOT(x, 3)`.
+- **Changed: division by zero fails in MySQL**, as in PostgreSQL, and `mod()` by zero; it was NULL. Where NULL is wanted: `$a->divide($b->nullIf(0))`.
+- **Fixed: a quotient and `avg()` in MySQL had 4 digits after the point**, and what was counted of them was wrong: `ROUND(2 / 3, 6)` was 0.666700. They have 30.
+- Changed: a quotient and an average are read without zeros at the end, `6 / 3` is `'2'` in both databases.
+- Fixed: `CASE`, `COALESCE`, `GREATEST` and `LEAST` of a whole number first and a fraction after it were read as whole numbers: 0.5 was 0.
 - **Changed:** `sqrt()` of a negative number fails in MySQL too; it was NULL.
 - Fixed: `round()` of a double took a half to the even number, 2.5 to 2.
 

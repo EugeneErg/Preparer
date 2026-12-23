@@ -6,11 +6,11 @@ namespace EugeneErg\Preparer\Expression\Function;
 
 use EugeneErg\Preparer\Enum\SqlType;
 
-/** The first argument that is not NULL. Typed by the first. */
+/** The first argument that is not NULL. Typed by the first, numbers by the widest. */
 final readonly class Coalesce extends FunctionCall
 {
     public function sqlType(): SqlType
     {
-        return $this->arguments->get(0)->sqlType();
+        return Widest::of(...$this->arguments->toArray());
     }
 }

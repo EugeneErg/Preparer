@@ -71,12 +71,22 @@ abstract class Writer
 
     protected bool $longConcat = false;
 
+    protected bool $inTable = false;
+
     /** In an upsert's update: how the new row's column is written (sprintf with the quoted column). */
     private ?string $excluded = null;
 
     /** @param bool $inline values written into the text instead of parameters (DDL, views) */
     public function __construct(protected readonly Spelling $spelling, protected readonly bool $inline = false)
     {
+    }
+
+    /** What it writes is of a table: a CHECK, a DEFAULT, a generated column, an index. */
+    public function inTable(): static
+    {
+        $this->inTable = true;
+
+        return $this;
     }
 
     public function write(Plain\Statement $statement): CompiledQuery
@@ -786,6 +796,7 @@ abstract class Writer
         }
 
         $value = $v->value === null ? null : $this->value($v->value);
+        $value = $aggregate instanceof A\Avg ? $this->averaged((string) $value) : $value;
 
         if ($aggregate instanceof A\RangeAgg) {
             return $this->rangeAgg((string) $value, $aggregate->of, $filter);
@@ -831,6 +842,7 @@ abstract class Writer
         $function = $v->function;
         // the default takes the value's type in both databases
         $arguments = [...array_map(fn (Plain\Value $v): string => $this->value($v), $v->arguments), ...array_map('strval', $function->numbers), ...($v->default === null ? [] : [$this->value($v->default)])];
+        $arguments = $function->name === 'AVG' ? array_map($this->averaged(...), $arguments) : $arguments;
         $over = [];
 
         if ($v->partition !== []) {
@@ -939,7 +951,7 @@ abstract class Writer
             $c instanceof F\Plus => "$args[0] + $args[1]",
             $c instanceof F\Minus => "$args[0] - $args[1]",
             $c instanceof F\Times => "$args[0] * $args[1]",
-            $c instanceof F\Divide => $this->divide($args[0], $args[1]),
+            $c instanceof F\Divide => $this->divide($args[0], $args[1], $of[1] instanceof Literal && is_numeric($of[1]->value) && (float) $of[1]->value !== 0.0),
             $c instanceof F\In => $args[0] . ' IN (' . implode(', ', array_slice($raw, 1)) . ')',
             $c instanceof F\Like => "$args[0] LIKE $args[1]" . (isset($args[2]) ? " ESCAPE $args[2]" : ''),
             $c instanceof F\Between => "$args[0] BETWEEN $args[1] AND $args[2]",
@@ -1349,7 +1361,14 @@ abstract class Writer
      */
     abstract protected function arrayValue(array $elements, \EugeneErg\Preparer\Expression\ArrayOf $of): string;
 
-    abstract protected function divide(string $left, string $right): string;
+    /** @param bool $known the divisor is written in place and is not 0 */
+    abstract protected function divide(string $left, string $right, bool $known): string;
+
+    /** What AVG is of: its answer is to have digits enough. */
+    protected function averaged(string $value): string
+    {
+        return $value;
+    }
 
     /** Length in characters. */
     abstract protected function length(string $value): string;

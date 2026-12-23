@@ -31,6 +31,10 @@ Sql::select("SELECT status, LISTAGG(code, ', ') WITHIN GROUP (ORDER BY id DESC) 
 | `->mod(3)`, `->power(2)` | `mod(x, 3)`, `power(x, 2)` | the remainder has the sign of x |
 | `->toInteger()`, `->toString()` | `CAST(x AS integer)`, `CAST(x AS text)` | a fraction is rounded, halves away from zero |
 
+`$a->divide($b)`, `a / b` is exact, never a whole division: MySQL's own keeps 4 digits, so `round(2 / 3, 6)` was 0.666700 there — it is
+written so that it keeps 30, and `avg()` too. By zero it fails in both, and so does `mod()`; where NULL is wanted, say so:
+`$a->divide($b->nullIf(0))`, `a / nullif(b, 0)`. The last digits differ, 20 in PostgreSQL and 30 in MySQL: round what is shown or compared.
+
 What there is no answer for — `ln(0)`, `sqrt(-1)`, `asin(2)` — fails in both; MySQL's own gives NULL.
 
 ### Angles

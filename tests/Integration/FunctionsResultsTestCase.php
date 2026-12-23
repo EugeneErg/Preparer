@@ -146,6 +146,33 @@ abstract class FunctionsResultsTestCase extends TestCase
         self::assertSame([['a' => 2.56, 'b' => 2.57, 'c' => 2.56, 'd' => 1200.0, 'e' => 2.0]], $this->rows(Sql::select('SELECT FLOOR(2.567, 2) AS a, CEIL(2.567, 2) AS b, TRUNC(2.567, 2) AS c, FLOOR(1234, -2) AS d, TRUNC(2.5) AS e')));
     }
 
+    #[TestDox('Division: digits enough to round them, by zero fails; of whole numbers beside a fraction nothing is cut')]
+    public function testDivision(): void
+    {
+        $rows = static fn (string $list): string => $list . " FROM (SELECT 2 AS a, 3 AS b UNION ALL SELECT 6, 3) x ORDER BY x.a";
+
+        foreach ([
+            'ROUND(x.a / x.b, 6)' => ['0.666667', '2.000000'], 'ROUND(2 / 3, 10)' => ['0.6666666667', '0.6666666667'], 'x.b * 2 / x.a' => ['3', '1'],
+            '(x.a + 1) / 4' => ['0.75', '1.75'], 'x.a / NULLIF(x.b - 3, 0)' => [null, null], 'ROUND(AVG(x.a + x.b) OVER () / 7, 8)' => ['1.00000000', '1.00000000'],
+            'CASE WHEN x.a = 6 THEN 1 ELSE x.a / 4 END' => ['0.5', '1'], 'COALESCE(NULLIF(x.a, 2), 0.5)' => ['0.5', '6'], 'GREATEST(x.a, 2.5)' => ['2.5', '6'],
+            'CASE WHEN x.b = 3 THEN 5 ELSE 1 / (x.b - 3) END' => ['5', '5'],
+        ] as $string => $expected) {
+            $of = $this->rows(Sql::select('SELECT ' . $rows($string . ' AS s'))); // @phpstan-ignore preparer.sqlNotLiteral (the strings are here)
+            self::assertEquals(array_map(static fn (?string $x): ?float => $x === null ? null : (float) $x, $expected), array_column($of, 's'), $string);
+        }
+
+        self::assertEquals([['s' => 0.333333]], $this->rows(Sql::select('SELECT ROUND(AVG(x.a), 6) AS s FROM (SELECT 0 AS a UNION ALL SELECT 0 UNION ALL SELECT 1) x')));
+
+        foreach (['x.a / (x.b - 3)', 'x.a / 0', 'mod(x.a, x.b - 3)', '1 / 0'] as $string) {
+            try {
+                $this->rows(Sql::select('SELECT ' . $rows($string . ' AS s'))); // @phpstan-ignore preparer.sqlNotLiteral (the strings are here)
+                self::fail($string);
+            } catch (QueryException $e) {
+                self::assertStringContainsString('division by zero', $e->getMessage());
+            }
+        }
+    }
+
     #[TestDox('Logarithms, powers, roots, angles; what they have no answer for fails in both')]
     public function testMathematics(): void
     {
