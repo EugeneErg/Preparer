@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Routine\Call;
 use Closure;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Expression\Argument;
@@ -63,9 +64,20 @@ abstract class RoutineWriter
             $step instanceof Leave => $this->leave($this->spelling->quote($step->label), $step->next),
             $step instanceof Fail => $this->fail(($this->expression)($step->message)),
             $step instanceof Execute => ($this->query)($step->statement) . ';',
+            $step instanceof Call => $this->call($step),
             $step instanceof GiveBack => 'RETURN ' . ($this->expression)($step->value) . ';',
             default => throw new LogicException('Unknown step ' . $step::class),
         }, $steps));
+    }
+
+    private function call(Call $call): string
+    {
+        $procedure = $call->procedure;
+
+        return 'CALL ' . ($procedure->schema === null ? '' : $this->spelling->quote($procedure->schema) . '.') . $this->spelling->quote($procedure->name) . '(' . implode(', ', array_map(
+            fn (string $name): string => isset($call->variables[$name]) ? $this->name($call->variables[$name]) : ($this->expression)($call->values[$name]),
+            $procedure->order,
+        )) . ');';
     }
 
     protected function name(Argument $variable): string

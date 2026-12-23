@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Schema\DbFunction;
+use EugeneErg\Preparer\Enum\Change;
+use EugeneErg\Preparer\Ddl\DropFunction;
+use EugeneErg\Preparer\Ddl\CreateTrigger;
+use EugeneErg\Preparer\Ddl\CreateFunction;
 use DateInterval;
 use DateTimeImmutable;
 use EugeneErg\Preparer\Ddl\CreateProcedure;
@@ -53,8 +58,8 @@ abstract class ProceduresResultsTestCase extends TestCase
     protected function tearDown(): void
     {
         if ($this->pdo !== null) {
-            $this->drop();
             $this->pdo->exec('DROP TABLE IF EXISTS accounts');
+            $this->drop();
         }
     }
 
@@ -125,6 +130,106 @@ abstract class ProceduresResultsTestCase extends TestCase
         self::assertSame(TypeKind::Integer, $read->in['n']->type->kind);
         self::assertSame(['text' => 'true 21', 'n' => 21, 'never' => null], $db->fetchOne($read(7, 3)));
         self::assertNull($db->schema()->procedure('nothing'));
+    }
+
+    #[TestDox('Called by a function and by a procedure: what it gives back is read on, by objects and in a string')]
+    public function testCalledInside(): void
+    {
+        $db = $this->db();
+        $accounts = $this->accounts();
+        $pay = new DbProcedure('pay', in: ['id' => Column::integer(), 'amount' => Column::decimal(10, 2)], out: ['rest' => Column::decimal(10, 2), 'amount' => Column::decimal(10, 2)], body: static function ($args, $body) use ($accounts): void {
+            $body->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($args->amount)])->where($accounts->id->equals($args->id)));
+            $body->set($args->rest, (new SelectQuery())->from($accounts)->where($accounts->id->equals($args->id))->select(['r' => $accounts->rest]));
+            $body->set($args->amount, $args->amount->times(2));
+        });
+        $db->execute(new CreateProcedure($pay));
+        $of = static fn (?\Closure $body): DbFunction => new DbFunction('paid', ['id' => Column::integer()], Column::text(), $body, volatile: true);
+        $paid = $of(null);
+
+        foreach ([
+            new CreateFunction($of(static function ($args, $body) use ($pay, $accounts): void {
+                $biggest = (new SelectQuery())->from($accounts);
+                $left = $body->call($pay($biggest->select(['id' => $biggest->max($accounts->id)]), $args->getNumeric('id')->minus(4)));
+                $again = $body->call($pay($args->id, 10));
+                $body->return($left->rest->toString()->concat(' ', $again->rest->toString(), ' ', $again->amount->toString()));
+            }), orReplace: true),
+            Sql::statement("CREATE OR REPLACE FUNCTION paid (id integer) RETURNS text BEGIN
+                DECLARE one numeric(10, 2); DECLARE two numeric(10, 2) DEFAULT id - 4; DECLARE three numeric(10, 2) DEFAULT 10; DECLARE four numeric(10, 2);
+                CALL {$pay}((SELECT MAX(a.id) FROM accounts a), two, one);
+                CALL {$pay}(id, three, four);
+                RETURN CONCAT(CAST(one AS text), ' ', CAST(four AS text), ' ', CAST(three AS text));
+            END"),
+        ] as $i => $create) {
+            $db->execute($create);
+            self::assertSame($i === 0 ? '6.00 110.00 20.00' : '5.00 100.00 20.00', $db->fetchValue((new SelectQuery())->select(['x' => $paid(5)])));
+        }
+
+        // by a procedure, in a loop: a value of each turn
+        $kept = new DbProcedure('kept', out: ['total' => Column::decimal(10, 2)], body: static function ($args, $body) use ($pay, $accounts): void {
+            $body->set($args->total, 0);
+            $body->forEach((new SelectQuery())->from($accounts)->orderBy($accounts->id)->select(['id' => $accounts->id]), static function (NumericType $id) use ($args, $body, $pay): void {
+                $left = $body->call($pay($id, 1));
+                $body->set($args->total, $args->total->plus($left->rest));
+            });
+        });
+        $db->execute(new CreateProcedure($kept));
+        self::assertSame(['total' => '103.00'], $db->fetchOne($kept())); // 99 and 4
+        $db->execute(Sql::statement("CREATE OR REPLACE PROCEDURE kept (OUT total numeric(10, 2)) BEGIN DECLARE one numeric(10, 2) DEFAULT 1; CALL {$pay}(6, one, total); END"));
+        self::assertSame(['total' => '3.00'], $db->fetchOne($kept()));
+
+        // told where it is described
+        try {
+            $db->execute(new CreateFunction(new DbFunction('paid', [], Column::integer(), static function ($args, $body) use ($pay): void {
+                $body->call($pay(1, 1));
+                $body->return(1);
+            })));
+            self::fail('Taken as one that changes nothing.');
+        } catch (\LogicException $e) {
+            self::assertStringContainsString('calls a procedure: describe it so', $e->getMessage());
+        }
+    }
+
+    #[TestDox('Called by a trigger, with the new row: a column of it takes what is given back')]
+    public function testCalledByTrigger(): void
+    {
+        $db = $this->db();
+        $accounts = $this->accounts();
+        $twice = new DbProcedure('twice', in: ['n' => Column::decimal(10, 2)], out: ['m' => Column::decimal(10, 2)], body: static fn ($args, $body) => $body->set($args->m, $args->n->times(2)));
+        $db->execute(new CreateProcedure($twice));
+
+        foreach ([
+            new CreateTrigger('doubled', $accounts, static fn ($new, $old, $body) => $body->set($new->rest, $body->call($twice($new->rest))->m), before: [Change::Insert]),
+            Sql::statement("CREATE OR REPLACE TRIGGER doubled BEFORE INSERT ON {$accounts} FOR EACH ROW CALL {$twice}(NEW.rest, NEW.rest)"),
+        ] as $i => $create) {
+            $db->execute($create);
+            $db->execute((new InsertQuery($accounts))->set(['id' => 10 + $i, 'rest' => 4]));
+            self::assertSame('8.00', $db->fetchValue(Sql::select('SELECT rest FROM accounts WHERE id = :id', ['id' => 10 + $i])));
+        }
+    }
+
+    #[TestDox('Values of types written by a query pass through a variable; mistakes of CALL inside are told')]
+    public function testInsideTypes(): void
+    {
+        $db = $this->db();
+        $list = Column::array(Column::duration());
+        $given = new DbProcedure('given', in: ['a' => $list], out: ['b' => $list], body: static fn ($args, $body) => $body->set($args->b, $args->a));
+        $kept = new DbProcedure('kept', out: ['c' => $list], body: static fn ($args, $body) => $body->set($args->c, $body->call($given([new DateInterval('PT1M')]))->b));
+        $db->execute(new CreateProcedure($given));
+        $db->execute(new CreateProcedure($kept));
+        self::assertEquals(['c' => [new DateInterval('PT1M')]], $db->fetchOne($kept()));
+
+        foreach ([
+            'a variable for OUT: given(a, OUT b), 1 given' => "CREATE PROCEDURE q (IN n integer) BEGIN CALL {$given}(n); END",
+            '"b" is given back: a variable stands there' => "CREATE PROCEDURE q (IN n integer) BEGIN CALL {$given}(NULL, 5); END",
+            'CALL is of a procedure' => "CREATE PROCEDURE q (IN n integer) BEGIN CALL {$this->accounts()}(1); END",
+        ] as $message => $sql) {
+            try {
+                Sql::statement($sql); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+                self::fail($message);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('Without anything given back, and without parameters')]
@@ -246,6 +351,8 @@ abstract class ProceduresResultsTestCase extends TestCase
 
     private function drop(): void
     {
+        $this->db()->execute(new DropFunction('paid', ifExists: true));
+
         foreach (self::NAMES as $name) {
             $this->db()->execute(new DropProcedure($name, ifExists: true));
         }

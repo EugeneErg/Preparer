@@ -307,6 +307,7 @@ final class SqlGrammar
             // SET {$user} = 5: a variable of the connection (docs/routines.md)
             'setVariable' => Peg::node('setVariable', self::kw('set'), Peg::ref('object'), self::sym('='), Peg::ref('expr')),
             'routineStep' => Peg::seq(Peg::choice(
+                Peg::ref('callStep'),
                 Peg::node('change', Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'))),
                 Peg::node('declare', self::kw('declare'), Peg::ref('name'), Peg::ref('type'), Peg::optional(self::kw('default'), Peg::ref('value'))),
                 Peg::node('assignVariable', self::kw('set'), Peg::ref('name'), Peg::optional(Peg::ref('ofRow')), self::sym('='), Peg::ref('value')),
@@ -325,6 +326,8 @@ final class SqlGrammar
                 Peg::node('signal', self::kw('signal'), self::kw('sqlstate'), self::ws(Peg::token('state', Peg::pattern("'[^']*'"))), self::kw('set'), self::kw('message_text'), self::sym('='), Peg::ref('expr')),
                 Peg::node('returnValue', self::kw('return'), Peg::ref('value')),
             ), self::sym(';')),
+            // CALL {$pay}(id, 100, r): all the parameters, a variable for OUT
+            'callStep' => Peg::node('callStep', self::kw('call'), Peg::ref('object'), self::sym('('), Peg::optional(Peg::ref('value'), Peg::many(self::sym(','), Peg::ref('value'))), self::sym(')')),
             'branch' => Peg::node('branch', Peg::ref('expr'), self::kw('then'), Peg::many(Peg::ref('routineStep'))),
             'loopSteps' => Peg::node('steps', Peg::many(Peg::ref('routineStep'))),
             'label' => Peg::node('label', Peg::ref('name'), self::sym(':')),
@@ -351,6 +354,7 @@ final class SqlGrammar
                     Peg::node('begin', Peg::choice(
                         Peg::node('change', Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'))),
                         Peg::node('assignVariable', self::kw('set'), Peg::ref('name'), self::sym('='), Peg::ref('value')),
+                        Peg::ref('callStep'),
                     )),
                 ),
             ),
@@ -386,6 +390,7 @@ final class SqlGrammar
                     Peg::node('begin', Peg::choice(
                         Peg::node('change', Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'))),
                         Peg::node('assignVariable', self::kw('set'), Peg::ref('name'), Peg::ref('ofRow'), self::sym('='), Peg::ref('value')),
+                        Peg::ref('callStep'),
                     )),
                 ),
             ),

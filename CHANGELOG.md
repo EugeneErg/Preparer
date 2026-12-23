@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A procedure called inside** a function, a trigger or another procedure: `$left = $body->call($pay($args->id, 100))`, then `$left->rest`; in a string `CALL {$pay}(id, 100, r)`, a variable where a value is given back (docs/routines.md).
+- A query may be a value of a procedure as it is, `$pay($query, 100)`, without `value()`.
+
 - **Procedures**, one writing for both databases: `$pay = new DbProcedure('pay', in: […], out: […], body: function ($a, $b) { … })`, `new CreateProcedure($pay)`, `DropProcedure`; `$db->fetchOne($pay(5, 100))` is the row of what it gives back. In a string: `CREATE [OR REPLACE] PROCEDURE pay (IN id integer, OUT rest numeric(10, 2)) BEGIN … END`, `CALL {$pay}(5, 100)`. Read back: `$db->schema()->procedures()`, `procedure('pay')` (docs/routines.md).
 
 - **The rows of a query changed**: `$old->update($orders, ['archived' => true])`, `$old->delete($orders)` — the ones that `$old->select([…])` shows (docs/queries.md, §0).

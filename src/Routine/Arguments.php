@@ -14,8 +14,8 @@ use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
 
 /**
- * The arguments of a function or a procedure inside its body, by the names they are described with: $a->price, as $table->price is
- * (docs/routines.md). $a->getNumeric('price') is the same with its type written out.
+ * The arguments of a function or a procedure inside its body, by the names they are described with: $args->price, as $table->price is
+ * (docs/routines.md). $args->getNumeric('price') is the same with its type written out.
  *
  * It has no other properties: an argument may be named as it likes.
  *

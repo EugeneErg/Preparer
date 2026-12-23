@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Routine;
 
+use EugeneErg\Preparer\Query\CallProcedure;
 use Closure;
 use EugeneErg\Preparer\Compiler\Placement\Into;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
@@ -56,6 +57,8 @@ abstract class Steps
 
     /** @var list<InsertQuery|ModifyingQuery> */
     private array $changes = [];
+
+    private bool $calls = false;
 
     /**
      * @internal
@@ -152,6 +155,47 @@ abstract class Steps
         $this->steps[] = new Execute($change);
     }
 
+    /**
+     * CALL of a procedure: $left = $body->call($pay($args->id, 100)), then $left->rest is what it gives back.
+     *
+     * @template TOut of array<string, Column<AbstractType>>
+     * @param CallProcedure<TOut> $call
+     * @return Arguments<TOut>
+     */
+    public function call(CallProcedure $call): Arguments
+    {
+        $procedure = $call->procedure;
+        $values = $variables = $returned = [];
+
+        foreach ($procedure->parameters() as $name => $column) {
+            $value = $call->values[$name] ?? null;
+
+            // PostgreSQL takes no query there, ours or one an operation is written by: its value goes through a variable
+            if (!isset($procedure->out[$name]) && ($value instanceof Literal || $value instanceof Argument) && !in_array($column->type->kind, [TypeKind::Set, TypeKind::Array], true)) {
+                $values[$name] = $this->read(Into::typed($column->type, $value));
+
+                continue;
+            }
+
+            $variable = $this->declare($column->type, null);
+            $variables[$name] = $variable->expression instanceof Argument ? $variable->expression : throw new LogicException('Not a variable.');
+
+            if ($value !== null) {
+                self::set($variable, AbstractType::of($value));
+            }
+
+            if (isset($procedure->out[$name])) {
+                $returned[$name] = $variables[$name];
+            }
+        }
+
+        $this->calls = true;
+        $this->steps[] = new Call($procedure, $values, $variables);
+
+        /** @var Arguments<TOut> */
+        return new Arguments($returned);
+    }
+
     /** Out of the innermost loop; $loops: of that many. */
     public function break(int $loops = 1): void
     {
@@ -213,6 +257,12 @@ abstract class Steps
     public function changes(): array
     {
         return $this->changes;
+    }
+
+    /** @internal whether it calls procedures: what they do is not known */
+    public function calls(): bool
+    {
+        return $this->calls;
     }
 
     private function declare(ColumnType $type, ?string $name): AbstractType

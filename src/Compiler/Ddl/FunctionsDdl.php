@@ -55,7 +55,7 @@ abstract class FunctionsDdl
             $written = new Body($function, $arguments);
             ($function->body)($arguments, $written);
             $steps = $written->steps();
-            $body = $this->traits($this->factsOf($function, $written->expressions(), $written->queries() !== [], $written->changes() !== [])) . ' '
+            $body = $this->traits($this->factsOf($function, $written->expressions(), $written->queries() !== [], $written->changes() !== [], $written->calls())) . ' '
                 . $this->routineWriter($this->text->expression(...), $this->text->select(...), $this->columns->parameter(...))->body($written->variables(), $steps);
         } else {
             $value = $this->bodyOf($function, $function->body, false);
@@ -115,12 +115,16 @@ abstract class FunctionsDdl
      * @param DbFunction<AbstractType> $function
      * @param list<Expression> $values
      */
-    private function factsOf(DbFunction $function, array $values, bool $reads, bool $changes = false): FunctionBody
+    private function factsOf(DbFunction $function, array $values, bool $reads, bool $changes = false, bool $calls = false): FunctionBody
     {
-        $facts = FunctionBody::of($values, $reads, $changes);
+        $facts = FunctionBody::of($values, $reads, $changes || $calls); // what a procedure does is not known
 
         return ($facts->random || $facts->changes) && !$function->volatile
-            ? throw new LogicException(sprintf('"%s" %s: describe it so, new DbFunction(…, volatile: true).', $function->name, $facts->changes ? 'changes data' : 'returns another value each time'))
+            ? throw new LogicException(sprintf('"%s" %s: describe it so, new DbFunction(…, volatile: true).', $function->name, match (true) {
+                $changes => 'changes data',
+                $calls => 'calls a procedure',
+                default => 'returns another value each time',
+            }))
             : $facts;
     }
 
