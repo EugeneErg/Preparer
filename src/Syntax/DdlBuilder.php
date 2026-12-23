@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Argument;
+use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Ddl\CreateFunction;
@@ -548,7 +549,9 @@ final class DdlBuilder
             throw $this->tree->error($node, 'Write CREATE FUNCTION f (a integer) RETURNS integer RETURN …, or CREATE FUNCTION {$f} RETURN … of a function described by the object.');
         }
 
-        $body = $this->tree->first($node, 'query', false) ?? array_slice($this->tree->nodes($node), -1)[0];
+        $value = $this->tree->first($node, 'value', false);
+        $steps = $value === null ? $this->tree->nodes($this->tree->first($node, 'begin')) : [];
+        $body = fn (DbFunction $of): \Closure => $value === null ? $this->written($steps, $of) : $this->body($value, $of);
 
         if ($signature !== null) {
             [$name, $schema] = $this->tableName($target);
@@ -562,35 +565,83 @@ final class DdlBuilder
             }
 
             $function = new DbFunction($name, $parameters, Column::of($this->type($this->tree->first($signature, 'type'))), $schema);
-            $value = $this->body($body, $function)(...array_map(static fn (string $n, Column $c): AbstractType => AbstractType::of(new Argument([$n], $c->type)), array_map('strval', array_keys($parameters)), $parameters));
-
             // said by the body itself: there is no other description of it
-            if ($value instanceof AbstractType && Repeat::random($value->expression)) {
+            if ($this->isRandom($body($function), $function)) {
                 $function = new DbFunction($name, $parameters, $function->returns, $schema, volatile: true);
             }
         }
 
         \assert($function !== null);
 
-        return new CreateFunction($function, $this->body($body, $function), $node->get('orReplace') !== null);
+        return new CreateFunction($function, $body($function), $node->get('orReplace') !== null);
+    }
+
+    /** @param DbFunction<AbstractType> $function */
+    private function isRandom(\Closure $body, DbFunction $function): bool
+    {
+        $written = new Body($function);
+
+        // read now, that a mistake is told here
+        if ((new \ReflectionFunction($body))->getParameters()[0]->isVariadic()) {
+            $value = $body(...$written->parameters());
+
+            return $value instanceof AbstractType && Repeat::random($value->expression);
+        }
+
+        $body($written, ...$written->parameters());
+
+        return array_filter($written->expressions(), Repeat::random(...)) !== [];
     }
 
     /**
+     * RETURN value
+     *
      * @param DbFunction<AbstractType> $function
      * @return \Closure(AbstractType...): (AbstractType|SelectQuery)
      */
-    private function body(Node $body, DbFunction $function): \Closure
+    private function body(Node $value, DbFunction $function): \Closure
     {
-        return function (AbstractType ...$arguments) use ($body, $function): AbstractType|SelectQuery {
-            $names = array_map(static fn (int|string $n): string => strtolower((string) $n), array_keys($function->parameters));
-            $this->builder->names->arguments = array_combine($names, array_map(static fn (AbstractType $a): Expression => $a->expression, array_values($arguments)));
+        return fn (AbstractType ...$arguments): AbstractType|SelectQuery => $this->withArguments($function, array_values($arguments), fn (): AbstractType|SelectQuery => $this->routine()->value($value));
+    }
 
-            try {
-                return $body->name === 'query' ? $this->builder->with->columnsNamed($body, ['value'], null) : AbstractType::of($this->builder->expressions->expr($body, new Scope()));
-            } finally {
-                $this->builder->names->arguments = [];
-            }
+    /**
+     * BEGIN … END
+     *
+     * @param list<Node> $steps
+     * @param DbFunction<AbstractType> $function
+     * @return \Closure(Body, AbstractType...): void
+     */
+    private function written(array $steps, DbFunction $function): \Closure
+    {
+        return function (Body $written, AbstractType ...$arguments) use ($steps, $function): void {
+            $this->withArguments($function, array_values($arguments), function () use ($written, $steps): void {
+                $this->routine()->steps($written, $steps);
+            });
         };
+    }
+
+    private function routine(): RoutineBuilder
+    {
+        return new RoutineBuilder($this->builder, $this->tree, $this->type(...));
+    }
+
+    /**
+     * @template T
+     * @param DbFunction<AbstractType> $function
+     * @param list<AbstractType> $arguments
+     * @param \Closure(): T $read
+     * @return T
+     */
+    private function withArguments(DbFunction $function, array $arguments, \Closure $read): mixed
+    {
+        $names = array_map(static fn (int|string $n): string => strtolower((string) $n), array_keys($function->parameters));
+        $this->builder->names->arguments = array_combine($names, array_map(static fn (AbstractType $a): Expression => $a->expression, $arguments));
+
+        try {
+            return $read();
+        } finally {
+            $this->builder->names->arguments = [];
+        }
     }
 
     private function dropFunction(Node $node): DropFunction

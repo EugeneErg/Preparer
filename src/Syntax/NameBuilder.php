@@ -38,7 +38,7 @@ final class NameBuilder
     /** @var \WeakMap<SelectQuery, Scope> the names inside a query written in a string */
     private \WeakMap $inside;
 
-    /** @var array<string, Expression> the parameters of a function, by their names in lower case */
+    /** @var array<string, Expression> the parameters and variables of a function by their names in lower case, 'o.total' of the row of a loop */
     public array $arguments = [];
 
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
@@ -224,6 +224,11 @@ final class NameBuilder
 
         if (count($names) === 3) {
             return $this->property($this->sourceInside($node, $names[0], $names[1], $scope)[0], $names[2], $node);
+        }
+
+        // a column of the row of a loop: o.total of FOR o AS …
+        if (count($names) === 2 && isset($this->arguments[strtolower($names[0] . '.' . $names[1])]) && $scope->find($names[0]) === []) {
+            return $this->arguments[strtolower($names[0] . '.' . $names[1])];
         }
 
         if (count($names) === 2) {

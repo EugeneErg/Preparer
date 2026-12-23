@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Compiler\Placement\Into;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Query\SelectQuery;
@@ -755,6 +756,12 @@ abstract class StandardDdl
                 PlacementError::FeatureNotSupported,
                 sprintf('The body of "%s" is not written for %s: [\'%2$s\' => \'…\'].', $function->name, $this->spelling->family()),
             );
+        } elseif (self::isWritten($statement->body)) {
+            $written = new Body($function);
+            ($statement->body)($written, ...$written->parameters());
+            $steps = $written->steps();
+            $body = $this->functionTraits($this->factsOf($function, $written->expressions(), $written->readsTables())) . ' '
+                . $this->routineWriter($this->expression(...), $this->select(...), $this->parameterType(...))->body($written->variables(), $steps);
         } else {
             $value = $this->bodyOf($function, $statement->body, false);
 
@@ -763,13 +770,7 @@ abstract class StandardDdl
                 $value = $this->bodyOf($function, $statement->body, true);
             }
 
-            $facts = FunctionBody::of($value);
-
-            if ($facts->random && !$function->volatile) {
-                throw new LogicException(sprintf('"%s" returns another value each time: describe it so, new DbFunction(…, volatile: true).', $function->name));
-            }
-
-            $body = $this->functionTraits($facts) . ' RETURN ' . $this->expression($value);
+            $body = $this->functionTraits($this->factsOf($function, [$value], false)) . ' RETURN ' . $this->expression($value);
         }
 
         $parameters = array_map(
@@ -783,6 +784,27 @@ abstract class StandardDdl
             '(' . implode(', ', $parameters) . ') RETURNS ' . $this->parameterType($function->returns->type) . ' ' . $body,
             $statement->orReplace,
         );
+    }
+
+    /** function (Body $b, …): it writes the statements; without it, it returns the value. */
+    private static function isWritten(\Closure $body): bool
+    {
+        $type = ((new \ReflectionFunction($body))->getParameters()[0] ?? null)?->getType();
+
+        return $type instanceof \ReflectionNamedType && $type->getName() === Body::class;
+    }
+
+    /**
+     * @param DbFunction<AbstractType> $function
+     * @param list<Expression> $values
+     */
+    private function factsOf(DbFunction $function, array $values, bool $reads): FunctionBody
+    {
+        $facts = FunctionBody::of($values, $reads);
+
+        return $facts->random && !$function->volatile
+            ? throw new LogicException(sprintf('"%s" returns another value each time: describe it so, new DbFunction(…, volatile: true).', $function->name))
+            : $facts;
     }
 
     /**
@@ -910,6 +932,15 @@ abstract class StandardDdl
     {
         return '';
     }
+
+    /**
+     * Who writes the statements of a function in the language of the database.
+     *
+     * @param \Closure(Expression): string $expression
+     * @param \Closure(SelectQuery): string $query
+     * @param \Closure(ColumnType): string $type
+     */
+    abstract protected function routineWriter(\Closure $expression, \Closure $query, \Closure $type): RoutineWriter;
 
     /** The type of a parameter of a function, or of its value. */
     protected function parameterType(ColumnType $type): string

@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral|window|default';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral|window|default|do';
 
     private static ?Grammar $statement = null;
 
@@ -283,9 +283,34 @@ final class SqlGrammar
                     self::kw('returns'),
                     Peg::ref('type'),
                 )),
-                self::kw('return'),
-                Peg::choice(Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('expr')),
+                Peg::choice(
+                    Peg::seq(self::kw('return'), Peg::ref('value')),
+                    Peg::node('begin', self::kw('begin'), Peg::many(Peg::ref('routineStep')), self::kw('end')),
+                ),
             ),
+            'value' => Peg::node('value', Peg::choice(Peg::seq(self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('expr'))),
+            // the statements of SQL/PSM (docs/routines.md)
+            'routineStep' => Peg::seq(Peg::choice(
+                Peg::node('declare', self::kw('declare'), Peg::ref('name'), Peg::ref('type'), Peg::optional(self::kw('default'), Peg::ref('value'))),
+                Peg::node('assignVariable', self::kw('set'), Peg::ref('name'), self::sym('='), Peg::ref('value')),
+                Peg::node(
+                    'if',
+                    self::kw('if'),
+                    Peg::ref('branch'),
+                    Peg::many(self::kw('elseif'), Peg::ref('branch')),
+                    Peg::optional(Peg::node('else', self::kw('else'), Peg::many(Peg::ref('routineStep')))),
+                    self::kw('end'),
+                    self::kw('if'),
+                ),
+                Peg::node('while', Peg::optional(Peg::ref('label')), self::kw('while'), Peg::ref('expr'), self::kw('do'), Peg::ref('loopSteps'), self::kw('end'), self::kw('while'), Peg::optional(Peg::node('labelAgain', Peg::ref('name')))),
+                Peg::node('forRows', Peg::optional(Peg::ref('label')), self::kw('for'), Peg::ref('name'), self::kw('as'), Peg::ref('query'), self::kw('do'), Peg::ref('loopSteps'), self::kw('end'), self::kw('for'), Peg::optional(Peg::node('labelAgain', Peg::ref('name')))),
+                Peg::node('leave', Peg::choice(self::kw('leave'), Peg::token('next', self::kw('iterate'))), Peg::ref('name')),
+                Peg::node('signal', self::kw('signal'), self::kw('sqlstate'), self::ws(Peg::token('state', Peg::pattern("'[^']*'"))), self::kw('set'), self::kw('message_text'), self::sym('='), Peg::ref('expr')),
+                Peg::node('returnValue', self::kw('return'), Peg::ref('value')),
+            ), self::sym(';')),
+            'branch' => Peg::node('branch', Peg::ref('expr'), self::kw('then'), Peg::many(Peg::ref('routineStep'))),
+            'loopSteps' => Peg::node('steps', Peg::many(Peg::ref('routineStep'))),
+            'label' => Peg::node('label', Peg::ref('name'), self::sym(':')),
             'parameter' => Peg::node('parameter', Peg::ref('name'), Peg::ref('type')),
             'dropFunction' => Peg::node(
                 'dropFunction',
