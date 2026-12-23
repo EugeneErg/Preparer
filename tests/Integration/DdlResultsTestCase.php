@@ -96,10 +96,11 @@ abstract class DdlResultsTestCase extends TestCase
         self::assertSame(0, $db->fetchValue(Sql::select("SELECT COUNT(*) AS n FROM {$orders}")));
 
         // alter
-        $db->execute((new AlterTable($users))
-            ->addColumn('phone', Column::varchar(20)->nullable()->unique())
-            ->renameColumn('name', 'full_name')
-            ->alterColumn('balance', Column::decimal(14, 2)->notNull()->default(1)));
+        $db->execute(new AlterTable($users, [
+            'phone' => Column::varchar(20)->nullable()->unique(),
+            'name' => Column::rename('full_name'),
+            'balance' => Column::decimal(14, 2)->notNull()->default(1)->change(),
+        ]));
         $altered = new Table('ddl_users', columns: [
             'id' => Column::bigInt(), 'email' => Column::varchar(255), 'full_name' => Column::text()->nullable(),
             'balance' => Column::decimal(14, 2)->nullable(), 'phone' => Column::varchar(20)->nullable(),

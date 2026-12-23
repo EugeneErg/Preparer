@@ -64,7 +64,52 @@ final class Table implements Source
         }
 
         /** @var TColumns $columns */
+        $columns = self::inOrder($columns);
         $this->tableColumns = $columns;
+    }
+
+    /**
+     * Those that say their place, after('email') or first(), put there one by one; the others stand as given.
+     *
+     * @param array<string, Column<AbstractType>> $columns
+     * @return array<string, Column<AbstractType>>
+     */
+    private static function inOrder(array $columns): array
+    {
+        $placed = array_filter($columns, static fn (Column $c): bool => $c->first || $c->after !== null);
+
+        if ($placed === []) {
+            return $columns;
+        }
+
+        $names = array_map('strval', array_keys(array_diff_key($columns, $placed)));
+
+        while ($placed !== []) {
+            $left = count($placed);
+
+            foreach ($placed as $name => $column) {
+                $at = $column->first ? 0 : array_search($column->after, $names, true);
+
+                if ($at !== false) {
+                    array_splice($names, $column->first ? 0 : $at + 1, 0, [(string) $name]);
+                    unset($placed[$name]);
+                }
+            }
+
+            if (count($placed) === $left) {
+                $name = array_key_first($placed);
+
+                throw new InvalidArgumentException(sprintf('"%s" stands after "%s", which %s.', $name, $placed[$name]->after, isset($columns[$placed[$name]->after]) ? 'stands after it itself' : 'the table does not have'));
+            }
+        }
+
+        $ordered = [];
+
+        foreach ($names as $name) {
+            $ordered[$name] = $columns[$name]->placed();
+        }
+
+        return $ordered;
     }
 
     public function getName(): string

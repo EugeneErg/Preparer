@@ -692,7 +692,7 @@ abstract class ArraysResultsTestCase extends TestCase
         $read = $this->db()->schema()->table('a_enums')?->getColumns()['m']->type;
         self::assertSame([TypeKind::Array, TypeKind::Enum, ['sad', 'ok', 'happy']], [$read?->kind, $read?->element?->kind, $read?->element?->values]);
 
-        $this->db()->execute((new \EugeneErg\Preparer\Ddl\AlterTable($t))->alterColumn('m', Column::array(Column::enum(['meh', 'sad', 'ok', 'happy']))->nullable()));
+        $this->db()->execute(new \EugeneErg\Preparer\Ddl\AlterTable($t, ['m' => Column::array(Column::enum(['meh', 'sad', 'ok', 'happy']))->nullable()->change()]));
         $t = $this->db()->schema()->table('a_enums') ?? throw new \LogicException('No table.');
         self::assertSame([['meh', 'sad', 'ok', 'happy'], [['m' => ['happy', 'sad']], ['m' => ['ok']], ['m' => []], ['m' => ['sad', 'happy']]]], [
             $t->getColumns()['m']->type->element?->values, $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['m' => $t->m])),

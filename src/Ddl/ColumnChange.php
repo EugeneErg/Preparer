@@ -4,41 +4,120 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Ddl;
 
+use DateTimeInterface;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Now;
+use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Type\AbstractType;
 
 /**
- * One thing changed in a column, the rest kept: ALTER COLUMN x SET DEFAULT 5 (AlterTable::setDefault() and others).
+ * What ALTER TABLE does with a column (docs/ddl.md), made by Column:
  *
- * @internal
+ *     Column::varchar(100)->change()             the column becomes exactly this
+ *     Column::keep()->notNull()->default(5)      only what is said changes, the rest stays
+ *     Column::rename('full_name')                a new name; ->notNull() and others go on
+ *
+ * ->after('email') and ->first() put it elsewhere: MySQL's, PostgreSQL moves no column (E15).
  */
 final readonly class ColumnChange
 {
+    /**
+     * @internal
+     * @param Column<AbstractType>|null $column the whole of it; null — only what is said changes
+     */
     public function __construct(
+        public ?Column $column = null,
         public ?ColumnType $type = null,
         public ?bool $nullable = null,
         public ?Expression $default = null,
         public bool $dropsDefault = false,
+        public ?string $newName = null,
+        public ?string $after = null,
+        public bool $first = false,
     ) {
     }
 
-    /** Both, in one. */
-    public function then(self $next): self
+    /** Another type, NOT NULL and DEFAULT kept. */
+    public function type(ColumnType $type): self
     {
-        $default = $next->default !== null || $next->dropsDefault ? $next : $this;
-
-        return new self($next->type ?? $this->type, $next->nullable ?? $this->nullable, $default->default, $default->dropsDefault);
+        return $this->with(new self(type: $type));
     }
 
+    public function notNull(): self
+    {
+        return $this->with(new self(nullable: false));
+    }
+
+    public function nullable(): self
+    {
+        return $this->with(new self(nullable: true));
+    }
+
+    /** A literal, or an expression such as Sql::now(). */
+    public function default(AbstractType|int|float|string|bool|DateTimeInterface|null $value): self
+    {
+        return $this->with(new self(default: $value instanceof AbstractType ? $value->expression : new Literal($value)));
+    }
+
+    public function withoutDefault(): self
+    {
+        return $this->with(new self(dropsDefault: true));
+    }
+
+    public function rename(string $name): self
+    {
+        return $this->with(new self(newName: $name));
+    }
+
+    /** Right after that column (MySQL). */
+    public function after(string $column): self
+    {
+        return $this->with(new self(after: $column));
+    }
+
+    /** Before all the others (MySQL). */
+    public function first(): self
+    {
+        return $this->with(new self(first: true));
+    }
+
+    /** @internal both, in one: what $next says goes over */
+    public function with(self $next): self
+    {
+        $default = $next->default !== null || $next->dropsDefault ? $next : $this;
+        $place = $next->hasPlace() ? $next : $this;
+        $said = $this->column === null ? new self(
+            type: $next->type ?? $this->type,
+            nullable: $next->nullable ?? $this->nullable,
+            default: $default->default,
+            dropsDefault: $default->dropsDefault,
+        ) : new self($next->applied($this->column));
+
+        return new self($said->column, $said->type, $said->nullable, $said->default, $said->dropsDefault, $next->newName ?? $this->newName, $place->after, $place->first);
+    }
+
+    /** @internal */
+    public function hasPlace(): bool
+    {
+        return $this->first || $this->after !== null;
+    }
+
+    /** @internal a database's own ALTER COLUMN … SET / DROP DEFAULT does it */
     public function onlyDefault(): bool
     {
-        return $this->type === null && $this->nullable === null && !$this->default instanceof Now;
+        return $this->type === null && $this->nullable === null && !$this->hasPlace() && !$this->default instanceof Now;
+    }
+
+    /** @internal anything besides the name */
+    public function changes(): bool
+    {
+        return $this->type !== null || $this->nullable !== null || $this->default !== null || $this->dropsDefault || $this->hasPlace();
     }
 
     /**
+     * @internal
      * @param Column<AbstractType> $column
      * @return Column<AbstractType>
      */

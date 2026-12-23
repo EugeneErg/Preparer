@@ -70,7 +70,7 @@ final class PostgresEnumTest extends TestCase
 
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'level' => 'high'], ['id' => 2, 'level' => 'low'])));
         // a value between the others, as its place in the list
-        $this->db()->execute((new AlterTable($t))->alterColumn('level', Column::enum(['low', 'mid', 'high'])));
+        $this->db()->execute(new AlterTable($t, ['level' => Column::enum(['low', 'mid', 'high'])->change()]));
         self::assertSame(['e_rows_level:low,mid,high'], $this->types());
 
         $t = $this->db()->schema()->table('e_rows') ?? throw new \LogicException('No table.');
@@ -80,7 +80,7 @@ final class PostgresEnumTest extends TestCase
         self::assertSame([], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->level->equals('none'))->select(['id' => $t->id])));
 
         try {
-            $this->db()->execute((new AlterTable($t))->alterColumn('level', Column::enum(['low', 'high'])));
+            $this->db()->execute(new AlterTable($t, ['level' => Column::enum(['low', 'high'])->change()]));
             self::fail('A value in use went.');
         } catch (QueryException $e) {
             self::assertStringContainsString('invalid input value for enum', $e->getMessage());
@@ -88,7 +88,7 @@ final class PostgresEnumTest extends TestCase
 
         self::assertSame(['e_rows_level:low,mid,high'], $this->types());
 
-        $this->db()->execute((new AlterTable($t))->renameColumn('level', 'grade'));
+        $this->db()->execute(new AlterTable($t, ['level' => Column::rename('grade')]));
         self::assertSame(['e_rows_grade:low,mid,high'], $this->types());
         $t = $this->db()->schema()->table('e_rows') ?? throw new \LogicException('No table.');
         $this->db()->execute(new RenameTable($t, 'e_items'));

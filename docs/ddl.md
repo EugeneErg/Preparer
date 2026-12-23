@@ -208,7 +208,7 @@ total numeric(10, 2) GENERATED ALWAYS AS (price * amount) STORED NOT NULL
 |---|---|
 | `CreateTable($table, ifNotExists)` | колонки, ключи, FK, CHECK |
 | `CreateTableAs($table, $query, ifNotExists)` | таблица из запроса; значения запроса пишутся в текст литералами |
-| `AlterTable($table)` | `addColumn`, `dropColumn`, `renameColumn`, `alterColumn`, `addConstraint`, `dropConstraint` |
+| `AlterTable($table, $columns)` | колонки массивом (ниже); `addConstraint`, `dropConstraint` |
 | `RenameTable`, `TruncateTable`, `DropTable` | `DropTable` берёт несколько таблиц сразу |
 | `CreateIndex($name, $table, [$users->email->lower(), new Order($users->created->expression, true)], unique, where: …)`, `DropIndex` | индекс по колонкам и выражениям, `DESC`; частичный (`where`) — PostgreSQL; `fulltext: true` — полнотекстовый (docs/search.md) |
 | `CreateView(new View('name', $query, materialized: …), orReplace)`, `DropView`, `RefreshMaterializedView`; `RawDdl` — DDL одной базы, прочитанный из неё | представление — источник: `from($view)`, `$view->email` |
@@ -218,12 +218,43 @@ total numeric(10, 2) GENERATED ALWAYS AS (price * amount) STORED NOT NULL
 
 Всё компилируется тем же `compile()` и выполняется `Connection::execute()`.
 
+## Изменение таблицы
+
+Колонки — массивом, как при создании: новая описывается так же, для остальных сказано, что с ними делать.
+
+```php
+new AlterTable($users, [
+    'phone' => Column::varchar(20)->nullable(),       // новая
+    'email' => Column::varchar(100)->change(),        // станет ровно такой: NOT NULL, без DEFAULT
+    'total' => Column::keep()->notNull()->default(5), // меняется только названное, остальное остаётся
+    'name'  => Column::rename('full_name'),           // можно и ->notNull() дальше
+    'fax'   => Column::drop(),
+    'note'  => Column::text()->after('email'),        // место: только MySQL
+]);
+```
+
+- Удаление — `Column::drop()`, а не `null`: `null` в массиве легко получить случайно, а данные не вернуть.
+- `change()`, `keep()`, `rename()`, `drop()` возвращают не `Column`, поэтому в `new Table()` их не поставить.
+- Переименовать колонку и сразу добавить новую с её старым именем — два `AlterTable`: ключ один.
+- Переименование вместе с другим изменением той же колонки в MySQL — два оператора.
+
+**Место колонки.** `->after('email')`, `->first()`.
+
+| | MySQL | PostgreSQL |
+|---|---|---|
+| `new Table()`, создание | по порядку | по порядку |
+| `AlterTable` | `AFTER`, `FIRST` | отказ, E15 |
+
+В PostgreSQL новая колонка всегда последняя, и передвинуть её нельзя: осталось бы создать таблицу заново и переписать все
+строки, закрыв её на это время (миллион строк — около 2 с против 0,6 мс у добавления в конец), вместе с внешними ключами,
+представлениями и правами. Молча так не делаем. На запросы место не влияет: колонки в них названы.
+
 ## Различия диалектов
 
 Повторяется:
 - PG не умеет `RENAME COLUMN` вместе с другими изменениями в одном `ALTER TABLE` — оператор режется на несколько; `CompiledQuery::statements()` отдаёт их списком, `Connection` выполняет в одной транзакции (DDL в PG транзакционный).
-- `alterColumn` в PG — по частям (`TYPE`, `SET/DROP NOT NULL`, `SET/DROP DEFAULT`), в MySQL — `MODIFY COLUMN` целиком. В обоих случаях итог — колонка ровно как описана.
-- Одно изменение колонки, `ALTER COLUMN c SET NOT NULL` (`setNotNull()`, `setType()`, `setDefault()`…). PG меняет его само. MySQL сама меняет только `DEFAULT`, остальное — переписыванием колонки целиком, и всё, что в нём не сказано, пропадает. Поэтому `Connection` сначала читает `SHOW CREATE TABLE` и повторяет колонку как есть — с комментарием, сравнением строк, `ON UPDATE`, — поменяв одно. Без базы, одним `compile()`, нужна описанная таблица, иначе E15.
+- `->change()` в PG — по частям (`TYPE`, `SET/DROP NOT NULL`, `SET/DROP DEFAULT`), в MySQL — `MODIFY COLUMN` целиком. В обоих случаях итог — колонка ровно как описана.
+- Одно изменение колонки, `ALTER COLUMN c SET NOT NULL` (`Column::keep()->notNull()`). PG меняет его само. MySQL сама меняет только `DEFAULT`, остальное — переписыванием колонки целиком, и всё, что в нём не сказано, пропадает. Поэтому `Connection` сначала читает `SHOW CREATE TABLE` и повторяет колонку как есть — с комментарием, сравнением строк, `ON UPDATE`, — поменяв одно. Без базы, одним `compile()`, нужна описанная таблица, иначе E15.
 - Смена типа забирает с собой то, что держало старый: проверку `<таблица>_<колонка>_type`, а в PG и тип-перечисление; таблицу, которая не описана, `Connection` для этого читает из базы.
 - `TRUNCATE` нескольких таблиц: в PG один оператор, в MySQL по одному на таблицу. На таблицу, на которую ссылаются внешним ключом, MySQL ответит ошибкой, даже если ссылающаяся опустошается рядом.
 - `CREATE TABLE … WITH NO DATA` в MySQL — `LIMIT 0`; `LIKE … INCLUDING ALL` — её `LIKE`. Просто `LIKE users` (без ключей и значений по умолчанию) у нас нет: в MySQL такой копии нет.

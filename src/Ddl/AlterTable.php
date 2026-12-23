@@ -4,20 +4,22 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Ddl;
 
-use DateTimeInterface;
-use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Schema\Column;
-use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 
 /**
- * ALTER TABLE with any number of changes, done as one statement.
+ * ALTER TABLE: the columns as in new Table(), a new one as it is, another by what is done with it.
  *
- * alterColumn() takes the whole new definition: PostgreSQL gets ALTER COLUMN … TYPE / SET NOT NULL /
- * SET DEFAULT, MySQL MODIFY COLUMN — the same result. setType(), setNotNull(), dropNotNull(), setDefault() and
- * dropDefault() change one thing and keep the rest, of a table that is not described too (docs/ddl.md).
+ *     new AlterTable($users, [
+ *         'phone' => Column::varchar(20)->nullable(),       // new
+ *         'email' => Column::varchar(100)->change(),        // becomes exactly this
+ *         'total' => Column::keep()->notNull()->default(5), // only this changes, the rest stays
+ *         'name' => Column::rename('full_name'),
+ *         'fax' => Column::drop(),
+ *         'note' => Column::text()->after('email'),         // the place: MySQL's
+ *     ]);
  */
 final class AlterTable implements DdlStatement
 {
@@ -27,68 +29,35 @@ final class AlterTable implements DdlStatement
     /** What the database itself says of the table, for a dialect that writes a column anew (MySQL's SHOW CREATE TABLE). */
     private ?string $written = null;
 
-    public function __construct(public readonly Table $table)
+    /** @param array<string, Column<AbstractType>|ColumnChange|ColumnDrop> $columns */
+    public function __construct(public readonly Table $table, array $columns = [])
     {
+        foreach ($columns as $name => $column) {
+            $this->column((string) $name, $column);
+        }
     }
 
-    public function addColumn(string $name, Column $column): self
+    /**
+     * One more of $columns; the string syntax names a column as often as it likes.
+     *
+     * @internal
+     * @param Column<AbstractType>|ColumnChange|ColumnDrop $column
+     */
+    public function column(string $name, Column|ColumnChange|ColumnDrop $column): self
     {
-        $this->changes[] = ['addColumn', $name, $column];
+        if ($column instanceof Column) {
+            $this->changes[] = ['addColumn', $name, $column->placed(), $column->change()];
+        } elseif ($column instanceof ColumnDrop) {
+            $this->changes[] = ['dropColumn', $name];
+        } elseif ($column->column !== null) {
+            $this->changes[] = ['alterColumn', $name, $column->column, $column];
+        } elseif ($column->changes()) {
+            $this->changes[] = ['changeColumn', $name, $column];
+        }
 
-        return $this;
-    }
-
-    public function dropColumn(string $name): self
-    {
-        $this->changes[] = ['dropColumn', $name];
-
-        return $this;
-    }
-
-    public function renameColumn(string $from, string $to): self
-    {
-        $this->changes[] = ['renameColumn', $from, $to];
-
-        return $this;
-    }
-
-    public function alterColumn(string $name, Column $column): self
-    {
-        $this->changes[] = ['alterColumn', $name, $column];
-
-        return $this;
-    }
-
-    /** ALTER COLUMN … SET DATA TYPE. */
-    public function setType(string $name, ColumnType $type): self
-    {
-        return $this->change($name, new ColumnChange(type: $type));
-    }
-
-    public function setNotNull(string $name): self
-    {
-        return $this->change($name, new ColumnChange(nullable: false));
-    }
-
-    public function dropNotNull(string $name): self
-    {
-        return $this->change($name, new ColumnChange(nullable: true));
-    }
-
-    /** A literal, or an expression such as Sql::now(). */
-    public function setDefault(string $name, AbstractType|int|float|string|bool|DateTimeInterface|null $value): self
-    {
-        return $this->change($name, new ColumnChange(default: $value instanceof AbstractType ? $value->expression : new Literal($value)));
-    }
-
-    public function dropDefault(string $name): self
-    {
-        return $this->change($name, new ColumnChange(dropsDefault: true));
-    }
-
-    private function change(string $name, ColumnChange $change): self
-    {
-        $this->changes[] = ['changeColumn', $name, $change];
+        if ($column instanceof ColumnChange && $column->newName !== null) {
+            $this->changes[] = ['renameColumn', $name, $column->newName];
+        }
 
         return $this;
     }

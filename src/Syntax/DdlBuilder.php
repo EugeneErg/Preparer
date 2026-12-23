@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Query\Order;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Ddl\AlterTable;
+use EugeneErg\Preparer\Ddl\ColumnChange;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -159,9 +160,9 @@ final class DdlBuilder
         foreach ($this->tree->nodes($node) as $change) {
             match ($change->name) {
                 'addColumn' => $this->addColumn($alter, $change, $table),
-                'dropColumn' => $alter->dropColumn($this->name($change)),
-                'renameColumn' => $alter->renameColumn(...$this->names($change)),
-                'modifyColumn' => $alter->alterColumn($this->name($this->tree->first($change, 'columnDef')), $this->column($this->tree->first($change, 'columnDef'), $table)[0]),
+                'dropColumn' => $alter->column($this->name($change), Column::drop()),
+                'renameColumn' => $alter->column($this->names($change)[0], Column::rename($this->names($change)[1])),
+                'modifyColumn' => $alter->column($this->name($this->tree->first($change, 'columnDef')), $this->placed($this->column($this->tree->first($change, 'columnDef'), $table)[0]->change(), $change)),
                 'alterColumn' => $this->alterColumn($alter, $change),
                 'addConstraint' => $alter->addConstraint($this->constraint($this->tree->first($change, 'tableConstraint'), $table)),
                 'dropConstraint' => $alter->dropConstraint($this->name($change)),
@@ -176,11 +177,28 @@ final class DdlBuilder
     {
         $definition = $this->tree->first($change, 'columnDef');
         [$column, $check] = $this->column($definition, $table);
-        $alter->addColumn($this->name($definition), $column);
+        $alter->column($this->name($definition), $this->placed($column, $change));
 
         if ($check !== null) {
             $alter->addConstraint(Constraint::check($this->condition($check, $table)));
         }
+    }
+
+    /**
+     * … FIRST, … AFTER c
+     *
+     * @param Column<AbstractType>|ColumnChange $column
+     * @return ($column is ColumnChange ? ColumnChange : Column<AbstractType>)
+     */
+    private function placed(Column|ColumnChange $column, Node $change): Column|ColumnChange
+    {
+        $place = $this->tree->first($change, 'place', false);
+
+        return match (true) {
+            $place === null => $column,
+            $place->get('first') !== null => $column->first(),
+            default => $column->after($this->name($place)),
+        };
     }
 
     /** ALTER COLUMN … SET DATA TYPE / SET NOT NULL / SET DEFAULT…: one change, the rest of the column kept. */
@@ -193,15 +211,15 @@ final class DdlBuilder
                 $this->tree->canonical($type, 'ALTER COLUMN x SET DATA TYPE t');
             }
 
-            $alter->setType($name, $this->type($this->tree->first($type, 'type')));
+            $alter->column($name, Column::keep()->type($this->type($this->tree->first($type, 'type'))));
         } elseif (($default = $this->tree->first($change, 'setDefault', false)) !== null) {
-            $alter->setDefault($name, AbstractType::of($this->builder->expressions->expr($this->tree->nodes($default)[0], new Scope())));
+            $alter->column($name, Column::keep()->default(AbstractType::of($this->builder->expressions->expr($this->tree->nodes($default)[0], new Scope()))));
         } elseif ($change->get('setNotNull') !== null) {
-            $alter->setNotNull($name);
+            $alter->column($name, Column::keep()->notNull());
         } elseif ($change->get('dropNotNull') !== null) {
-            $alter->dropNotNull($name);
+            $alter->column($name, Column::keep()->nullable());
         } else {
-            $alter->dropDefault($name);
+            $alter->column($name, Column::keep()->withoutDefault());
         }
     }
 
