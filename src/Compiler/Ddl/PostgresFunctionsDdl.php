@@ -22,7 +22,7 @@ final class PostgresFunctionsDdl extends FunctionsDdl
 
     protected function traits(FunctionBody $body): string
     {
-        return $body->random ? 'VOLATILE' : ($body->reads || $body->moments || $body->calls ? 'STABLE' : 'IMMUTABLE');
+        return $body->random || $body->changes ? 'VOLATILE' : ($body->reads || $body->moments || $body->calls || $body->session ? 'STABLE' : 'IMMUTABLE');
     }
 
     protected function written(string $name, string $rest, bool $orReplace): array

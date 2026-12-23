@@ -604,7 +604,7 @@ final class DdlBuilder
         $written = new Body($function, $arguments);
         $value = $body($arguments, $written); // read now, that a mistake is told here
 
-        return $value instanceof AbstractType && Repeat::random($value->expression) || array_filter($written->expressions(), Repeat::random(...)) !== [];
+        return $value instanceof AbstractType && Repeat::random($value->expression) || $written->changesTables() || array_filter($written->expressions(), Repeat::random(...)) !== [];
     }
 
     /**

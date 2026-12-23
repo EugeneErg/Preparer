@@ -48,6 +48,19 @@ final class PostgresWriter extends Writer
         return $this->questionMarks ? '?' : '$' . $number;
     }
 
+    protected function sessionValue(string $name, ColumnType $type): string
+    {
+        // once set, it is '' and not NULL after the transaction that has set it is rolled back
+        $value = "NULLIF(current_setting('$name', TRUE), '')";
+
+        return $type->kind === TypeKind::String ? $value : 'CAST(' . $value . ' AS ' . PostgresColumns::columnType($type) . ')';
+    }
+
+    protected function setVariable(string $name, ColumnType $type, string $value): string
+    {
+        return "SELECT set_config('$name', CAST(" . ($type->kind === TypeKind::String ? $value : "CAST($value AS " . PostgresColumns::columnType($type) . ')') . ' AS text), FALSE)';
+    }
+
     protected function castType(SqlType $type): string
     {
         if ($type === SqlType::Unknown) {

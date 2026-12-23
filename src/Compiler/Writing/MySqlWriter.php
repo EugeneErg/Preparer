@@ -45,6 +45,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\ColumnType;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 
@@ -330,6 +331,37 @@ final class MySqlWriter extends Writer
     protected function placeholder(int $number): string
     {
         return '?';
+    }
+
+    protected function sessionValue(string $name, ColumnType $type): string
+    {
+        $value = '@' . $this->spelling->quote($name);
+
+        return match ($type->kind) {
+            TypeKind::Boolean => "($value = 'true')",
+            TypeKind::String => 'CONVERT(NULLIF(' . $value . ", '') USING utf8mb4) COLLATE utf8mb4_0900_as_cs",
+            default => 'CAST(' . $value . ' AS ' . self::sessionType($type) . ')',
+        };
+    }
+
+    protected function setVariable(string $name, ColumnType $type, string $value): string
+    {
+        return 'SET @' . $this->spelling->quote($name) . ' = ' . match ($type->kind) {
+            TypeKind::Boolean => "CASE WHEN $value THEN 'true' WHEN NOT $value THEN 'false' END",
+            TypeKind::String => "CAST($value AS CHAR)",
+            default => 'CAST(CAST(' . $value . ' AS ' . self::sessionType($type) . ') AS CHAR)',
+        };
+    }
+
+    private static function sessionType(ColumnType $type): string
+    {
+        return match ($type->kind) {
+            TypeKind::Integer => $type->unsigned ? 'UNSIGNED' : 'SIGNED',
+            TypeKind::Decimal => sprintf('DECIMAL(%d, %d)', $type->precision, $type->scale),
+            TypeKind::Float => 'DOUBLE',
+            TypeKind::Date => 'DATE',
+            default => 'DATETIME(6)',
+        };
     }
 
     protected function castType(SqlType $type): string

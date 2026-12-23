@@ -15,8 +15,10 @@ final class MySqlFunctionsDdl extends FunctionsDdl
     protected function traits(FunctionBody $body): string
     {
         return match (true) {
+            // MODIFIES SQL DATA is not taken without a setting of the server (log_bin_trust_function_creators); it is a hint only
+            $body->changes => 'NOT DETERMINISTIC READS SQL DATA',
             $body->reads => 'READS SQL DATA',
-            $body->random, $body->now => 'NOT DETERMINISTIC NO SQL',
+            $body->random, $body->now, $body->session => 'NOT DETERMINISTIC NO SQL',
             default => 'DETERMINISTIC',
         };
     }

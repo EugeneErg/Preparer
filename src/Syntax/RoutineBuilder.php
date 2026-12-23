@@ -47,6 +47,7 @@ final class RoutineBuilder
         match ($step->name) {
             'declare' => $this->declare($body, $step),
             'assignVariable' => $body->set($this->variable($step), $this->value($this->tree->first($step, 'value'))),
+            'change' => $body->execute($this->builder->change($step)),
             'if' => $this->if($body, $step),
             'while' => $body->while($this->condition($this->tree->nodes($step)[0]), $this->loop($body, $step)),
             'forRows' => $this->rows($body, $step),

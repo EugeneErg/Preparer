@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Writing;
 
 use EugeneErg\Preparer\Expression\Argument;
+use EugeneErg\Preparer\Expression\SessionValue;
 use Closure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
@@ -109,6 +110,10 @@ abstract class Writer
 
         if ($body instanceof Plain\Value) {
             return $this->value($body);
+        }
+
+        if ($body instanceof Plain\SetVariable) {
+            return $this->setVariable($body->name, $body->type, $this->value($body->value));
         }
 
         if ($body instanceof Plain\Insert) {
@@ -626,6 +631,7 @@ abstract class Writer
             $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
             $e instanceof Param => $this->param($e),
             $e instanceof Argument => $this->readColumn($e->type, implode('.', array_map($this->spelling->quote(...), $e->path))),
+            $e instanceof SessionValue => $this->readColumn($e->ofColumn(), $this->sessionValue($e->variable->name, $e->ofColumn())),
             $e instanceof RawSql => $e->family === $this->spelling->family()
                 ? $e->sql
                 : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('SQL of %s read from the database: %s', $e->family, $e->sql)),
@@ -1364,6 +1370,12 @@ abstract class Writer
      * @return array{string, string} [body, text after the alias: a column list or ""]
      */
     abstract protected function values(array $rows, array $columns): array;
+
+    /** A variable of the connection, of its type; kept as a text in both databases. */
+    abstract protected function sessionValue(string $name, \EugeneErg\Preparer\Schema\ColumnType $type): string;
+
+    /** The statement that sets it. */
+    abstract protected function setVariable(string $name, \EugeneErg\Preparer\Schema\ColumnType $type, string $value): string;
 
     /** Equal, NULL counting as equal to NULL. */
     abstract protected function nullSafeEquals(string $left, string $right): string;

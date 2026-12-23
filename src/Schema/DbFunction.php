@@ -89,36 +89,10 @@ final readonly class DbFunction
         $arguments = [];
 
         foreach ($values as $i => $value) {
-            $arguments[] = $this->argument($names[$i], $value);
+            $arguments[] = Given::to(sprintf('"%s" of %s()', $names[$i], $this->name), $this->parameters[$names[$i]]->type, $value);
         }
 
         /** @var T */
         return AbstractType::of(new UserCall($this, ...$arguments));
-    }
-
-    private function argument(string $name, mixed $value): Expression
-    {
-        $value = ($value instanceof AbstractType ? $value : AbstractType::ofValue($value))->expression;
-        $type = $this->parameters[$name]->type->sqlType();
-        $is = $value->sqlType();
-
-        if ($value instanceof Literal && ($value->value === null || is_string($value->value) && !in_array($type, [SqlType::Integer, SqlType::Boolean], true))) {
-            return $value;
-        }
-
-        $fits = match ($type) {
-            SqlType::Integer, SqlType::Boolean, SqlType::String, SqlType::DateTime => $is === $type,
-            SqlType::Numeric, SqlType::Float => in_array($is, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true),
-            default => true, // a set as a list, JSON as an array…: said where it is written
-        };
-
-        // PostgreSQL finds no such function, MySQL makes 11 of 10.5 and says nothing
-        return $fits || $is === SqlType::Unknown ? $value : throw new InvalidArgumentException(sprintf(
-            '"%s" of %s() is %s, %s given: convert it, ->to(…).',
-            $name,
-            $this->name,
-            $type->value,
-            $is->value,
-        ));
     }
 }

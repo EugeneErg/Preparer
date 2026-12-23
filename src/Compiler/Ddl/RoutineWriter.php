@@ -8,9 +8,12 @@ use Closure;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Routine\Assign;
 use EugeneErg\Preparer\Routine\Branch;
+use EugeneErg\Preparer\Routine\Execute;
 use EugeneErg\Preparer\Routine\Fail;
 use EugeneErg\Preparer\Routine\GiveBack;
 use EugeneErg\Preparer\Routine\Leave;
@@ -29,7 +32,7 @@ abstract class RoutineWriter
 {
     /**
      * @param Closure(Expression): string $expression
-     * @param Closure(SelectQuery): string $query
+     * @param Closure(SelectQuery|InsertQuery|ModifyingQuery): string $query
      * @param Closure(ColumnType): string $type
      */
     public function __construct(
@@ -59,6 +62,7 @@ abstract class RoutineWriter
             $step instanceof RowsLoop => $this->rows($step, $this->steps($step->steps)),
             $step instanceof Leave => $this->leave($this->spelling->quote($step->label), $step->next),
             $step instanceof Fail => $this->fail(($this->expression)($step->message)),
+            $step instanceof Execute => ($this->query)($step->statement) . ';',
             $step instanceof GiveBack => 'RETURN ' . ($this->expression)($step->value) . ';',
             default => throw new LogicException('Unknown step ' . $step::class),
         }, $steps));

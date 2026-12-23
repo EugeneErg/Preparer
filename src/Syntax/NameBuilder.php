@@ -23,6 +23,7 @@ use EugeneErg\Preparer\Source\UnionPart;
 use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Source\View;
+use EugeneErg\Preparer\Schema\SessionVariable;
 use EugeneErg\Preparer\Type\AbstractType;
 
 /**
@@ -91,6 +92,10 @@ final class NameBuilder
     {
         $object = $this->tree->object($this->tree->token($node, 'object'));
         $members = $this->tree->nodes($node);
+
+        if ($object instanceof SessionVariable) {
+            $object = $object();
+        }
 
         if ($object instanceof AbstractType) {
             return $members === [] ? $object->expression : throw $this->tree->error($node, 'A value has no members.');

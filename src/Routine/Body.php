@@ -13,6 +13,8 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\OfColumn;
 use EugeneErg\Preparer\Expression\ValueQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -60,6 +62,8 @@ final class Body
     private array $expressions = [];
 
     private bool $reads = false;
+
+    private bool $changes = false;
 
     private bool $returns = false;
 
@@ -147,6 +151,17 @@ final class Body
         );
     }
 
+    /** INSERT, UPDATE, DELETE. A function that changes data is described with volatile: true. */
+    public function execute(InsertQuery|ModifyingQuery $change): void
+    {
+        if ($change->getReturning() !== []) {
+            throw new InvalidArgumentException('RETURNING inside a function: nobody takes the rows here.');
+        }
+
+        $this->changes = true;
+        $this->steps[] = new Execute($change);
+    }
+
     /** Out of the innermost loop; $loops: of that many. */
     public function break(int $loops = 1): void
     {
@@ -197,6 +212,12 @@ final class Body
     public function expressions(): array
     {
         return $this->expressions;
+    }
+
+    /** @internal */
+    public function changesTables(): bool
+    {
+        return $this->changes;
     }
 
     /** @internal */

@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\SessionValue;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Function\UserCall;
@@ -28,14 +29,18 @@ final readonly class FunctionBody
         public bool $moments,
         /** other functions of the database, what they do is not known */
         public bool $calls,
+        /** variables of the connection */
+        public bool $session,
+        public bool $changes,
     ) {
     }
 
     /**
      * @param list<Expression> $values all that is computed there
      * @param bool $reads tables are read by it besides
+     * @param bool $changes tables are changed by it
      */
-    public static function of(array $values, bool $reads = false): self
+    public static function of(array $values, bool $reads = false, bool $changes = false): self
     {
         $all = self::all($values);
         $some = static fn (callable $is): bool => array_filter($all, $is) !== [];
@@ -46,6 +51,8 @@ final readonly class FunctionBody
             $some(static fn (Expression $e): bool => $e instanceof Now),
             $some(static fn (Expression $e): bool => $e->sqlType() === SqlType::DateTime),
             $some(static fn (Expression $e): bool => $e instanceof UserCall),
+            $some(static fn (Expression $e): bool => $e instanceof SessionValue),
+            $changes,
         );
     }
 

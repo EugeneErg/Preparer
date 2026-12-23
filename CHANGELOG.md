@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Variables of the connection**, typed: `$user = new SessionVariable('app.user_id', Column::integer())`, `$db->execute($user->set(5))`, `SET {$user} = 5`; read as `$user()` and `{$user}` by queries and by functions of the database (docs/routines.md).
+- **Functions that change data**: `$b->execute($insert)`, and `INSERT`, `UPDATE`, `DELETE` between `BEGIN` and `END`; described with `volatile: true`.
 - **Changed:** `isAtomic()` of `CREATE INDEX CONCURRENTLY` in PostgreSQL and of a function replaced in MySQL is true: after an error nothing is left of them, they can be run again.
 
 - Inside: DDL is written by a class for each kind of it — tables, their changes, columns, constraints, indexes, functions, views (docs/placement.md, §5a). Its text is the same.
