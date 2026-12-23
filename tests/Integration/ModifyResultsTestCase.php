@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use EugeneErg\Preparer\Compiler\Compiler;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;

@@ -12,21 +12,24 @@ $query = Sql::select("
     WHERE u.status = :status
 ", ['status' => $status]);
 
+$compiled = (new PostgresCompiler())->compile($query);   // the SQL and its parameters
+
+// run by eugeneerg/preparer-pdo
 $db = new Connection($pdo);                // PostgreSQL or MySQL, version from the connection
 $rows = $db->fetchAll($query);             // [['name' => 'Ann', 'orders' => 3], …] with PHP types
 $db->execute($update);                     // affected rows
-
-$compiled = (new PostgresCompiler())->compile($query);   // or just the SQL and its parameters
 ```
 
-Values come back by their column type, the same on every database: integer → `int`, numeric → `string` (no float rounding), boolean → `bool`, date-time → `DateTimeImmutable`. Rows as objects: give `Connection` a `RowMapper` (eugeneerg/preparer-assert builds and checks them with Assert).
+The package knows no driver. [eugeneerg/preparer-pdo](https://github.com/EugeneErg/preparer-pdo) runs it on PDO, with nested transactions and cursors; for another driver see [docs/plan.md](docs/plan.md).
+
+Values come back by their column type, the same on every database: integer → `int`, numeric → `string` (no float rounding), boolean → `bool`, date-time → `DateTimeImmutable`.
 
 - Rules and cases: [docs/placement.md](docs/placement.md)
 - String syntax: [docs/syntax.md](docs/syntax.md); PHPStan rule against raw values in it: `extension.neon`
 - DDL and the table schema that also types queries: [docs/ddl.md](docs/ddl.md)
 - Functions, aggregates, ROLLUP / CUBE: [docs/functions.md](docs/functions.md)
-- Query copies and recursion, INTERSECT/EXCEPT, windows, upsert, locks, transactions: [docs/queries.md](docs/queries.md)
-- Running it by another driver than PDO: [docs/plan.md](docs/plan.md)
+- Query copies and recursion, INTERSECT/EXCEPT, windows, upsert, locks: [docs/queries.md](docs/queries.md)
+- How a statement is carried out, by any driver: [docs/plan.md](docs/plan.md)
 - Users, roles, rights; secrets in printed queries: [docs/access.md](docs/access.md)
 - Plan: [docs/roadmap.md](docs/roadmap.md)
 - Executable specification: `tests/Placement`

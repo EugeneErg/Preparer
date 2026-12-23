@@ -6,7 +6,7 @@ namespace Tests\Integration;
 
 use EugeneErg\Preparer\Box;
 use EugeneErg\Preparer\Circle;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;

@@ -30,7 +30,7 @@ use Generator;
 
 /**
  * The schema as the database has it, as Table objects: the queries to ask it by, one after another (Plan\Plan), and
- * what is made of the answers. Database\SchemaReader is what the user has of it.
+ * what is made of the answers. Schema\SchemaReader is what the user has of it.
  * What to ask and how to understand the answer is the dialect's; putting it together is here, the same
  * for every database. A table created from a Table reads back as one that creates the same table.
  *

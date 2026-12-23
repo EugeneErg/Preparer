@@ -28,6 +28,9 @@
         "phpunit/phpunit": "^11.5",
         "phpstan/phpstan": "^2.3.7"
     },
+    "suggest": {
+        "eugeneerg/preparer-pdo": "Runs the queries on PDO, with nested transactions and cursors"
+    },
     "autoload": {
         "psr-4": {
             "EugeneErg\\Preparer\\": "src/"

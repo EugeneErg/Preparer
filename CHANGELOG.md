@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Changed: `Connection` is in a package of its own, [eugeneerg/preparer-pdo](https://github.com/EugeneErg/preparer-pdo)**, as `EugeneErg\PreparerPdo\Connection`, and `RowMapper` with it. This one builds queries and knows no driver. `$db->schema()` gives `EugeneErg\Preparer\Schema\SchemaReader`.
+
 - **Plans** (docs/plan.md): `$compiler->plan($statement)` says how a statement is carried out — the queries one after another, and what they need of a transaction — and sends nothing itself: `$plan->run(fn (CompiledQuery $q): Answer => …)`. `RETURNING` and `MERGE` of MySQL work so without `Connection`, with any driver. Nothing but `Database` knows PDO now.
 - Fixed: in MySQL a function replaced by one with a mistake was gone. The new one is tried under another name first, then both statements are sent as one.
 - Fixed: in MySQL a full-text index that failed left the connection's setting of stop words changed, for the next ones too.

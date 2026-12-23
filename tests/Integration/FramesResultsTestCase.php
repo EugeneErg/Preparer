@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use DateInterval;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Enum\Exclude;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Exception\PlacementException;

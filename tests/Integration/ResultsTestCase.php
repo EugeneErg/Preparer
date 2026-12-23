@@ -10,9 +10,8 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
-use EugeneErg\Preparer\Database\Connection;
+use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
-use EugeneErg\Preparer\Database\RowMapper;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Sql;
@@ -723,25 +722,6 @@ abstract class ResultsTestCase extends TestCase
             self::assertStringContainsString('SQL: SELECT', $e->getMessage());
             self::assertStringContainsString('is written in its ON', $e->getMessage());
         }
-    }
-
-    #[TestDox('Connection: rows as objects through a RowMapper')]
-    public function testConnectionMapper(): void
-    {
-        $pdo = self::$connections[static::class] ?? throw new \LogicException('No connection.');
-        $mapper = new class implements RowMapper {
-            public function map(array $row, string $class): object
-            {
-                return new $class(...$row);
-            }
-        };
-        $users = new Table('users');
-        $q = Sql::select("SELECT {$users->getInteger('id')} AS id, {$users}.name FROM {$users} WHERE {$users}.id = 2");
-
-        self::assertEquals([new UserRow(2, 'Bob')], (new Connection($pdo, mapper: $mapper))->fetchAll($q, [], UserRow::class));
-
-        $this->expectException(\LogicException::class);
-        (new Connection($pdo))->fetchAll($q, [], UserRow::class);
     }
 
     #[TestDox('C12. Values as a source')]
