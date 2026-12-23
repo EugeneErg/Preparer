@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Series;
@@ -145,6 +146,7 @@ final class NameBuilder
     {
         return match (true) {
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
+            $object instanceof Changed => (isset($object->{$name}) ? $object->__get($name) : throw $this->tree->error($node, sprintf('The change returns no "%s": add it to RETURNING.', $name)))->expression,
             $object instanceof Unnest => ($object->column($name) ?? throw $this->tree->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
             $object instanceof Series => (strcasecmp($name, $object->name) === 0 ? $object->value() : throw $this->tree->error($node, sprintf('The series has one column, "%s".', $object->name)))->expression,
             $object instanceof Union && !isset($object->all()[$name]) && ($object->all() === [] || isset($this->asked[$object])) => $this->ofEach($object, $name, $node),
@@ -305,6 +307,7 @@ final class NameBuilder
             // (FROM orders o …) x: without a list its columns are those of its source
             $source instanceof SelectQuery && $source->getSelect() === [] && count($source->getJoins()) === 1 => $this->known($source->getJoins()[0]->source) ?? [],
             $source instanceof SelectQuery => array_keys($source->getSelect()),
+            $source instanceof Changed => array_keys($source->change->getReturning()),
             $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
             $source instanceof Values => $source->columns,
             $source instanceof Union => array_keys($source->all()),

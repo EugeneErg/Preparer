@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\PHPStan;
 
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
@@ -31,7 +32,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
 {
     public function hasProperty(ClassReflection $classReflection, string $propertyName): bool
     {
-        if (in_array($classReflection->getName(), [View::class, Recursive::class], true)) {
+        if (in_array($classReflection->getName(), [View::class, Recursive::class, Changed::class], true)) {
             return true;
         }
 

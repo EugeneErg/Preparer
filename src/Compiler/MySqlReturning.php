@@ -27,10 +27,12 @@ use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\BooleanType;
 use PDO;
 use PDOStatement;
+use WeakMap;
 
 /**
  * RETURNING, which MySQL has not: a few statements of one transaction in its place (docs/returning.md). The rows are
@@ -50,8 +52,107 @@ final class MySqlReturning
      * @param Closure(CompiledQuery): PDOStatement $run
      * @param Closure(): int $lastId the number of the first row just inserted
      */
-    public function __construct(private readonly MySqlCompiler $compiler, private readonly Database $database, private readonly Closure $run, private readonly Closure $lastId)
+    public function __construct(private readonly Database $database, private readonly Closure $run, private readonly Closure $lastId)
     {
+        $this->made = new WeakMap();
+    }
+
+    /** @var WeakMap<InsertQuery|ModifyingQuery, Plain\Select> changes of WITH that are made: what reads their rows */
+    private readonly WeakMap $made;
+
+    /** @var list<Closure(): mixed> deletes put off until the statement has read the rows */
+    private array $after = [];
+
+    /**
+     * WITH d AS (DELETE … RETURNING …) of a statement: its changes made one after another, their rows held for it. A
+     * DELETE waits for finish(): its rows are read by the statement itself.
+     *
+     * In PostgreSQL all of them see the tables as they were before the statement. Where here one would see what another
+     * has done, it is refused.
+     *
+     * @param Closure(InsertQuery|ModifyingQuery): Table $known the table changed with its columns and keys
+     */
+    public function begin(Statement $statement, Closure $known): void
+    {
+        $plain = (new Unwind())->statement($statement);
+        $changes = array_values(array_filter($plain->with, static fn (Plain\With $w): bool => $w->change !== null));
+        $this->checkApart($plain, $changes);
+
+        foreach ($changes as $entry) {
+            $change = $entry->written ?? throw new \LogicException('A change not known.');
+            $this->made[$change] = $change instanceof InsertQuery ? $this->insertedRows($change, $known($change)) : $this->modifiedRows($change, $known($change));
+        }
+    }
+
+    public function finish(): void
+    {
+        foreach ($this->after as $change) {
+            $change();
+        }
+
+        $this->after = [];
+    }
+
+    public function compile(Statement $statement): CompiledQuery
+    {
+        return $this->database->write((new Unwind($this->made))->statement($statement));
+    }
+
+    /** @param list<Plain\With> $changes */
+    private function checkApart(Plain\Statement $statement, array $changes): void
+    {
+        $name = static fn (Table $t): string => $t->getSchema() . '.' . $t->getName();
+        $target = static fn (Plain\Insert|Plain\Modify $c): Table => $c instanceof Plain\Insert ? $c->into : $c->target;
+        $body = $statement->body;
+        $changed = $body instanceof Plain\Insert || $body instanceof Plain\Modify ? [$name($target($body)) => true] : [];
+
+        foreach ($changes as $entry) {
+            $of = $target($entry->change ?? throw new \LogicException('Not a change.'));
+
+            if (isset($changed[$name($of)])) {
+                throw self::refused(sprintf('Two changes of "%s" in one statement: each would have to see it as it was before the other.', $of->getName()));
+            }
+
+            $changed[$name($of)] = true;
+        }
+
+        // an INSERT or UPDATE of WITH is made before the others read; a DELETE after them all
+        foreach ($changes as $i => $entry) {
+            if ($entry->change instanceof Plain\Modify && $entry->change->set === null || $entry->change === null) {
+                continue;
+            }
+
+            $read = [...self::tablesOf($body), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
+                ? [...Plain\Reading::tables($w->body), ...Plain\Reading::tables($w->step)]
+                : [], $statement->with))];
+
+            foreach ($changes as $j => $other) {
+                $change = $other->change;
+                array_push($read, ...($j > $i && $change !== null ? self::tablesOf($change) : []));
+                array_push($read, ...($j < $i && $change instanceof Plain\Modify && $change->set === null ? array_merge([], ...array_map(Plain\Reading::tables(...), array_values($change->returning))) : []));
+            }
+
+            $of = $target($entry->change);
+
+            if (in_array($name($of), array_map($name, $read), true)) {
+                throw self::refused(sprintf('"%s" is changed in WITH and read beside it: it would be read as it is after the change, not before.', $of->getName()));
+            }
+        }
+    }
+
+    /** @return list<Table> what it reads, its own rows apart */
+    private static function tablesOf(Plain\Select|Plain\Insert|Plain\Modify|Plain\Value $in): array
+    {
+        $values = match (true) {
+            $in instanceof Plain\Insert => [
+                ...($in->rows instanceof Plain\Select ? [$in->rows] : array_merge([], ...$in->rows)), ...array_values($in->returning),
+                ...array_values($in->conflict->set ?? []), ...($in->conflict?->where === null ? [] : [$in->conflict->where]),
+            ],
+            $in instanceof Plain\Modify => [...array_values($in->set ?? []), ...$in->where, ...array_values($in->returning), ...$in->orderBy],
+            default => [$in],
+        };
+
+        return array_merge([], ...array_map(Plain\Reading::tables(...), $values));
     }
 
     /**
@@ -61,7 +162,13 @@ final class MySqlReturning
      */
     public function rows(InsertQuery|ModifyingQuery $statement, Table $known): array
     {
-        return $statement instanceof InsertQuery ? $this->inserted($statement, $known) : $this->modified($statement, $known);
+        if ($statement instanceof ModifyingQuery) {
+            return $this->modified($statement, $known);
+        }
+
+        [$fields, $rows, $before, $exact] = $this->inserted($statement, $known);
+
+        return $this->found($statement, $fields, $rows, $before, $exact ? $known : null);
     }
 
     // ---------------------------------------------------------------- UPDATE, DELETE
@@ -69,7 +176,69 @@ final class MySqlReturning
     /** @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}> */
     private function modified(ModifyingQuery $query, Table $known): array
     {
-        $statement = (new Unwind())->statement($query);
+        [$modify, $columns, $values, $with, $portions, $found] = $this->locked($query, $known, true);
+
+        foreach ($values === [] ? [] : $portions as $portion) {
+            ($this->run)($with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], [])));
+        }
+
+        return $values === [] || $modify->set === null
+            ? [$found]
+            : array_map(fn (array $portion): array => $this->read($with(self::rowsOf($modify, $columns, $portion))), array_chunk($values, self::PORTION));
+    }
+
+    /** The same of WITH: what reads the rows. An UPDATE is made now, a DELETE when they are read. */
+    private function modifiedRows(ModifyingQuery $query, Table $known): Plain\Select
+    {
+        [$modify, $columns, $values, $with, $portions] = $this->locked($query, $known, false);
+        self::checkCount(count($values) * count($columns));
+        $change = function () use ($modify, $columns, $values, $with, $portions): void {
+            foreach ($values === [] ? [] : $portions as $portion) {
+                ($this->run)($with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], [])));
+            }
+        };
+
+        if ($modify->set === null) {
+            $this->after[] = $change;
+        } else {
+            $change();
+        }
+
+        return self::rowsOf($modify, $columns, $values);
+    }
+
+    /**
+     * @param list<Plain\Column> $columns
+     * @param list<list<Literal>> $values of the key
+     */
+    private static function rowsOf(Plain\Modify $modify, array $columns, array $values): Plain\Select
+    {
+        $select = new Plain\Select();
+        $select->list = $modify->returning;
+        $select->from = [new Plain\Join($modify->place, $modify->target)];
+        $select->where = [$values === [] ? new Plain\Constant(new Literal(false)) : self::among($columns, $values)];
+
+        return $select;
+    }
+
+    /** One statement takes 65535 parameters, and the rows of WITH are read by one. */
+    private static function checkCount(int $values): void
+    {
+        if ($values > 60000) {
+            throw self::refused(sprintf('%d rows of a change in WITH are too many for one statement of MySQL: take them by portions, DELETE … ORDER BY id LIMIT 10000.', $values));
+        }
+    }
+
+    /**
+     * The rows to be changed, found and locked.
+     *
+     * @param bool $returned with what a DELETE returns, not the key alone
+     *
+     * @return array{Plain\Modify, list<Plain\Column>, list<list<Literal>>, Closure(Plain\Select|Plain\Modify): CompiledQuery, list<non-empty-list<list<Literal>>>, array{PDOStatement, list<array<string, mixed>>, CompiledQuery}}
+     */
+    private function locked(ModifyingQuery $query, Table $known, bool $returned): array
+    {
+        $statement = (new Unwind($this->made))->statement($query);
         $modify = $statement->body;
 
         if (!$modify instanceof Plain\Modify) {
@@ -92,7 +261,7 @@ final class MySqlReturning
         }
 
         $select = new Plain\Select();
-        $select->list = [...($modify->set === null ? $modify->returning : []), ...$keys];
+        $select->list = [...($returned && $modify->set === null ? $modify->returning : []), ...$keys];
         $select->from = [new Plain\Join($modify->place, $modify->target)];
         [$select->where, $select->orderBy, $select->limit] = [$modify->where, $modify->orderBy, $modify->limit];
         $select->lock = [LockMode::Update, LockWait::Wait, [$modify->place]];
@@ -101,29 +270,14 @@ final class MySqlReturning
         $found = $this->read($with($select));
         $values = array_map(static fn (array $row): array => array_map(static fn (string $name): Literal => self::literal($row[$name] ?? null), array_keys($keys)), $found[1]);
 
-        if ($values === []) {
-            return [$found];
-        }
-
         // each portion would see what the ones before it have changed
-        $portions = $modify->set !== null && $own(...array_values($modify->set)) ? [$values] : array_chunk($values, self::PORTION);
+        $portions = $modify->set !== null && $own(...array_values($modify->set)) && $values !== [] ? [$values] : array_chunk($values, self::PORTION);
 
-        foreach ($portions as $portion) {
-            ($this->run)($with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], [])));
+        if (!$returned && $statement->with !== []) {
+            throw self::refused('A change in WITH that has a WITH of its own, or reads one query twice.');
         }
 
-        if ($modify->set === null) {
-            return [$found];
-        }
-
-        return array_map(function (array $portion) use ($modify, $columns, $with): array {
-            $select = new Plain\Select();
-            $select->list = $modify->returning;
-            $select->from = [new Plain\Join($modify->place, $modify->target)];
-            $select->where = [self::among($columns, $portion)];
-
-            return $this->read($with($select));
-        }, array_chunk($values, self::PORTION));
+        return [$modify, $columns, $values, $with, $portions, $found];
     }
 
     /**
@@ -146,10 +300,61 @@ final class MySqlReturning
 
     // ---------------------------------------------------------------- INSERT
 
-    /** @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}> */
+    /** The same of WITH: what reads the rows inserted. */
+    private function insertedRows(InsertQuery $query, Table $known): Plain\Select
+    {
+        [$fields, $rows, $before, $exact] = $this->inserted($query, $known);
+        self::checkCount((count($rows) + count($before)) * count($fields));
+
+        if ($exact) {
+            $this->found($query, $fields, $rows, $before, $known); // every one of them
+        }
+
+        $plain = (new Unwind($this->made))->statement($this->reading($query, $fields, $rows, $before));
+
+        return $plain->body instanceof Plain\Select && $plain->with === [] ? $plain->body : throw self::refused('A change in WITH that returns values of a WITH of its own.');
+    }
+
+    /**
+     * @param list<Field> $fields
+     * @param list<list<Expression>> $rows
+     * @param list<list<Literal>> $before
+     */
+    private function reading(InsertQuery $query, array $fields, array $rows, array $before): SelectQuery
+    {
+        $select = (new SelectQuery())->from($query->into)->select($query->getReturning())
+            ->where(new BooleanType($rows === [] ? new Literal(false) : self::anyOf($fields, $rows)));
+
+        return $before === [] ? $select : $select->where(new BooleanType(new Not(self::anyOf($fields, $before))));
+    }
+
+    /**
+     * @param list<Field> $fields
+     * @param list<list<Expression>> $rows
+     * @param list<list<Literal>> $before
+     * @param Table|null $all of this table every row is to be found
+     *
+     * @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}>
+     */
+    private function found(InsertQuery $query, array $fields, array $rows, array $before, ?Table $all): array
+    {
+        $order = \EugeneErg\Preparer\Type\AbstractType::of($fields[0]);
+        $found = array_map(
+            fn (array $portion): array => $this->read($this->compile(count($fields) === 1 ? $this->reading($query, $fields, $portion, $before)->orderBy($order) : $this->reading($query, $fields, $portion, $before))),
+            array_chunk($rows, self::PORTION),
+        );
+
+        return $all === null ? $found : self::all($found, count($rows), $all);
+    }
+
+    /**
+     * Inserts, and says how to find the rows: a key, its values, those that were there before, whether each is to be found.
+     *
+     * @return array{list<Field>, list<list<Expression>>, list<list<Literal>>, bool}
+     */
     private function inserted(InsertQuery $query, Table $known): array
     {
-        $statement = (new Unwind())->statement($query);
+        $statement = (new Unwind($this->made))->statement($query);
         $insert = $statement->body;
 
         if (!$insert instanceof Plain\Insert) {
@@ -183,7 +388,7 @@ final class MySqlReturning
             throw self::refused('RETURNING of an upsert that changes its key.');
         }
 
-        $change = $this->compiler->compile($query->withoutReturning());
+        $change = $this->compile($query->withoutReturning());
 
         if ($key === null) {
             return $this->numbered($query, $insert, $known, $change);
@@ -208,7 +413,7 @@ final class MySqlReturning
                     $select[self::KEY . $i] = \EugeneErg\Preparer\Type\AbstractType::of($field);
                 }
 
-                foreach ($this->read($this->compiler->compile((new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->select($select)->lock()))[1] as $row) {
+                foreach ($this->read($this->compile((new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->select($select)->lock()))[1] as $row) {
                     $before[] = array_map(static fn (mixed $v): Literal => self::literal($v), array_values($row));
                 }
             }
@@ -216,20 +421,14 @@ final class MySqlReturning
 
         ($this->run)($change);
 
-        $found = array_map(function (array $portion) use ($query, $fields, $before): array {
-            $select = (new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->select($query->getReturning());
-
-            return $this->read($this->compiler->compile($before === [] ? $select : $select->where(new BooleanType(new Not(self::anyOf($fields, $before))))));
-        }, array_chunk($rows, self::PORTION));
-
-        return $conflict !== null && $conflict->set === null ? $found : self::all($found, count($rows), $known);
+        return [$fields, $rows, $before, $conflict === null || $conflict->set !== null];
     }
 
     /**
      * Numbered by AUTO_INCREMENT: a statement whose rows are counted beforehand takes its numbers one after another, and
      * the first of them is known.
      *
-     * @return list<array{PDOStatement, list<array<string, mixed>>, CompiledQuery}>
+     * @return array{list<Field>, list<list<Expression>>, list<list<Literal>>, bool}
      */
     private function numbered(InsertQuery $query, Plain\Insert $insert, Table $known, CompiledQuery $change): array
     {
@@ -250,11 +449,8 @@ final class MySqlReturning
         $step = ($this->run)(new CompiledQuery('SELECT @@auto_increment_increment'))->fetchColumn();
         $step = is_numeric($step) ? (int) $step : 1;
         $rows = array_map(static fn (int $i): array => [new Literal($first + $i * $step)], array_keys($insert->rows));
-        $field = self::field($query->into, $known, (string) $numbered);
 
-        return self::all(array_map(fn (array $portion): array => $this->read($this->compiler->compile(
-            (new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf([$field], $portion)))->select($query->getReturning())->orderBy(\EugeneErg\Preparer\Type\AbstractType::of($field)),
-        )), array_chunk($rows, self::PORTION)), count($rows), $known);
+        return [[self::field($query->into, $known, (string) $numbered)], $rows, [], true];
     }
 
     /**
@@ -282,7 +478,10 @@ final class MySqlReturning
      */
     private function selected(Plain\Select $rows, Plain\Statement $statement, array $key): array
     {
-        if ($rows->differs || array_filter($rows->from, static fn (Plain\Join $j): bool => !$j->source instanceof Table) !== []) {
+        // the rows of a change of WITH are held, too
+        $made = array_map(static fn (Plain\Select $s): int => spl_object_id($s), iterator_to_array($this->made, false));
+
+        if ($rows->differs || array_filter($rows->from, static fn (Plain\Join $j): bool => !$j->source instanceof Table && !in_array(spl_object_id($j->source), $made, true)) !== []) {
             throw self::refused('RETURNING of INSERT … SELECT is for rows read from tables, each time the same: which ones a subquery gives may change between two readings.');
         }
 

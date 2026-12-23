@@ -47,7 +47,7 @@ final class MySqlCompiler implements Compiler
      */
     public function returning(\Closure $run, \Closure $lastId): MySqlReturning
     {
-        return new MySqlReturning($this->inTransaction(), new MySqlDatabase($this->version, $this->searchWords, true), $run, $lastId);
+        return new MySqlReturning(new MySqlDatabase($this->version, $this->searchWords, true), $run, $lastId);
     }
 
     public function schema(): SchemaReading

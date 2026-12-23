@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -134,6 +135,12 @@ final class InsertQuery implements Statement
         $this->returning = array_merge($this->returning, $values);
 
         return $this;
+    }
+
+    /** The rows it returns, for another statement to read: its source (docs/returning.md). */
+    public function rows(): Changed
+    {
+        return new Changed($this);
     }
 
     /** @return array<string, AbstractType> */

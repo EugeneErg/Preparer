@@ -12,6 +12,8 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\IsolationLevel;
 use EugeneErg\Preparer\Ddl\DdlStatement;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\Statement;
@@ -85,8 +87,25 @@ final class Connection
             return $class === null ? $rows : array_map(fn (array $row): object => $this->map($row, $class), $rows);
         }
 
-        $compiled = $this->prepare($statement, $bind);
-        $result = $this->run($compiled);
+        try {
+            $compiled = $this->prepare($statement, $bind);
+        } catch (PlacementException $e) {
+            $this->byParts($e);
+            assert($statement instanceof Statement);
+
+            return $this->changing($statement, $bind, fn (PDOStatement $r, CompiledQuery $c): array => $this->rows($r, $c, $class));
+        }
+
+        return $this->rows($this->run($compiled), $compiled, $class);
+    }
+
+    /**
+     * @template T of object
+     * @param class-string<T>|null $class
+     * @return ($class is null ? list<array<string, mixed>> : list<T>)
+     */
+    private function rows(PDOStatement $result, CompiledQuery $compiled, ?string $class): array
+    {
         $rows = [];
         $columns = $this->resultTypes($result, $compiled->columns);
 
@@ -115,15 +134,12 @@ final class Connection
     private function returned(InsertQuery|ModifyingQuery $statement, array $bind): array
     {
         $compiler = $this->compiler instanceof MySqlCompiler ? $this->compiler : throw new LogicException('MySQL only.');
-        $table = $statement instanceof InsertQuery ? $statement->into : $statement->target;
-        // a table not described: its keys as the database has them
-        $known = $table->getColumns() !== [] ? $table : $this->known[$table->getSchema() . '.' . $table->getName()] ??= $this->schema()->table($table->getName(), $table->getSchema()) ?? $table;
 
-        return $this->transaction(function () use ($compiler, $statement, $known, $bind): array {
-            $plan = $compiler->returning(fn (CompiledQuery $q): PDOStatement => $this->run($q->bind($bind)), fn (): int => (int) $this->pdo->lastInsertId());
+        return $this->transaction(function () use ($compiler, $statement, $bind): array {
+            $plan = $this->plan($compiler, $statement, $bind);
             $result = [];
 
-            foreach ($plan->rows($statement, $known) as [$read, $rows, $compiled]) {
+            foreach ($plan->rows($statement, $this->knownTable($statement)) as [$read, $rows, $compiled]) {
                 $columns = $this->resultTypes($read, $compiled->columns);
 
                 foreach ($rows as $row) {
@@ -131,8 +147,57 @@ final class Connection
                 }
             }
 
+            $plan->finish();
+
             return $result;
         });
+    }
+
+    /**
+     * WITH d AS (DELETE … RETURNING …) where the database has none: the changes, then the statement (docs/returning.md).
+     *
+     * @template T
+     * @param array<string, int|float|string|bool|null> $bind
+     * @param \Closure(PDOStatement, CompiledQuery): T $read before the rows deleted are gone
+     * @return T
+     */
+    private function changing(Statement $statement, array $bind, \Closure $read): mixed
+    {
+        $compiler = $this->compiler instanceof MySqlCompiler ? $this->compiler : throw new LogicException('MySQL only.');
+
+        return $this->transaction(function () use ($compiler, $statement, $bind, $read): mixed {
+            $plan = $this->plan($compiler, $statement, $bind);
+            $compiled = $plan->compile($statement)->bind($bind);
+            $result = $read($this->run($compiled), $compiled);
+            $plan->finish();
+
+            return $result;
+        });
+    }
+
+    /** @param array<string, int|float|string|bool|null> $bind */
+    private function plan(MySqlCompiler $compiler, Statement $statement, array $bind): \EugeneErg\Preparer\Compiler\MySqlReturning
+    {
+        $plan = $compiler->returning(fn (CompiledQuery $q): PDOStatement => $this->run($q->bind($bind)), fn (): int => (int) $this->pdo->lastInsertId());
+        $plan->begin($statement, $this->knownTable(...));
+
+        return $plan;
+    }
+
+    /** The table changed; not described — its keys as the database has them. */
+    private function knownTable(InsertQuery|ModifyingQuery $statement): Table
+    {
+        $table = $statement instanceof InsertQuery ? $statement->into : $statement->target;
+
+        return $table->getColumns() !== [] ? $table : $this->known[$table->getSchema() . '.' . $table->getName()] ??= $this->schema()->table($table->getName(), $table->getSchema()) ?? $table;
+    }
+
+    /** What the database does not take in one statement, though Connection can do it by a few. */
+    private function byParts(PlacementException $e): void
+    {
+        if (!$this->compiler instanceof MySqlCompiler || $e->error !== PlacementError::ReturningNotSupported) {
+            throw $e;
+        }
     }
 
     /**
@@ -271,7 +336,7 @@ final class Connection
     public function chunks(\EugeneErg\Preparer\Query\SelectQuery $query, \EugeneErg\Preparer\Type\AbstractType $by, int $size = 1000, array $bind = [], ?string $class = null): \Generator
     {
         $field = $by->expression;
-        $column = $field instanceof \EugeneErg\Preparer\Expression\Field && $field->source instanceof \EugeneErg\Preparer\Source\Table
+        $column = $field instanceof \EugeneErg\Preparer\Expression\Field && $field->source instanceof Table
             ? ($field->source->getColumns()[$field->name] ?? null)
             : null;
 
@@ -350,7 +415,15 @@ final class Connection
             $this->known = [];
         }
 
-        $compiled = $this->prepare($statement, $bind);
+        try {
+            $compiled = $this->prepare($statement, $bind);
+        } catch (PlacementException $e) {
+            $this->byParts($e);
+            assert($statement instanceof Statement);
+
+            return $this->changing($statement, $bind, static fn (PDOStatement $r): int => $r->rowCount());
+        }
+
         $statements = $compiled->statements();
 
         if (count($statements) === 1) {

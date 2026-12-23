@@ -8,7 +8,10 @@ use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use InvalidArgumentException;
 
@@ -32,8 +35,31 @@ final class Entries
 
     private bool $isRecursive = false;
 
-    public function __construct(private readonly Aliases $aliases)
+    /** @param \WeakMap<InsertQuery|ModifyingQuery, Plain\Select>|null $made changes made already: what reads their rows */
+    public function __construct(private readonly Aliases $aliases, private readonly ?\WeakMap $made = null)
     {
+    }
+
+    /** The rows a change returns: made in WITH, or made before. */
+    public function changed(Changed $source): Plain\With|Plain\Select
+    {
+        $change = $source->change;
+
+        if (isset($this->made[$change])) {
+            return $this->made[$change];
+        }
+
+        $entry = $this->entry(spl_object_id($change), null, array_map('strval', array_keys($change->getReturning())));
+
+        if ($entry->change === null) {
+            $entry->written = $change;
+            $this->writing[] = $entry;
+            $changes = (new Unwinding($this->aliases, $this))->changes;
+            $entry->change = $change instanceof InsertQuery ? $changes->insert($change) : $changes->modify($change);
+            array_pop($this->writing);
+        }
+
+        return $entry;
     }
 
     /** @param list<string> $columns */
@@ -134,7 +160,7 @@ final class Entries
             $missing = false;
 
             foreach ($this->with as ['entry' => $entry, 'leader' => $leader, 'owner' => $owner]) {
-                if ($entry->body === null && $leader !== null && $owner !== null) {
+                if ($entry->body === null && $entry->change === null && $leader !== null && $owner !== null) {
                     $missing = true;
                     $this->writing[] = $entry;
                     $entry->body = $owner->queries->build($leader);

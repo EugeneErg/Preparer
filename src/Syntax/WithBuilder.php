@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Type\AbstractType;
 
@@ -58,11 +59,22 @@ final class WithBuilder
         }
     }
 
+    /** Before popWith(), when all is built. */
+    public function checkRead(bool $pushed): void
+    {
+        foreach ($pushed ? $this->ctes[count($this->ctes) - 1] ?? [] : [] as $name => $entry) {
+            // a query not read is not written; a change left out would be no change
+            if ($entry->uses === 0 && $entry->change() !== null) {
+                throw $this->tree->error($entry->node, sprintf('Nobody reads "%s", and a change is made with what reads it: write FROM %1$s, or run it by itself.', $name));
+            }
+        }
+    }
+
     /**
      * A WITH name read in FROM: the query the first time, its reuse() after — the same rows, as the
      * databases compute a WITH entry read twice (docs/syntax.md). Null when no WITH has the name.
      */
-    public function cte(string $name, Node $at): SelectQuery|Recursive|null
+    public function cte(string $name, Node $at): SelectQuery|Recursive|Changed|null
     {
         $key = strtolower($name);
 
@@ -93,12 +105,17 @@ final class WithBuilder
         return null;
     }
 
-    private function buildCte(CteEntry $entry, string $key): SelectQuery|Recursive
+    private function buildCte(CteEntry $entry, string $key): SelectQuery|Recursive|Changed
     {
         $cte = $entry->node;
         $columns = ($list = $this->tree->first($cte, 'columns', false)) === null
             ? null
             : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($list, 'name'));
+
+        if (($change = $entry->change()) !== null) {
+            return $this->changed($change, $columns, $key);
+        }
+
         $body = $this->tree->first($cte, 'query');
         $this->tree->withoutList($body);
         $parts = [$this->tree->nodes($body)[$this->tree->first($body, 'with', false) === null ? 0 : 1], ...array_map(fn (Node $u): Node => $this->tree->nodes($u)[0], $this->tree->all($body, 'union'))];
@@ -131,6 +148,22 @@ final class WithBuilder
         }
 
         return $this->columnsNamed($body, $columns, null);
+    }
+
+    /** @param list<string>|null $columns */
+    private function changed(Node $node, ?array $columns, string $name): Changed
+    {
+        $change = $node->name === 'insert' ? $this->builder->changes->insert($node) : $this->builder->changes->modifying($node);
+
+        if ($change->getReturning() === []) {
+            throw $this->tree->error($node, sprintf('"%s" is read by what the change returns: add RETURNING id, ….', $name));
+        }
+
+        if ($columns !== null) {
+            throw $this->tree->error($node, sprintf('Name the columns where they are returned: RETURNING id AS %s.', $columns[0]));
+        }
+
+        return $change->rows();
     }
 
     /**

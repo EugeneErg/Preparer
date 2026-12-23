@@ -279,11 +279,17 @@ abstract class Writer
             $items[] = $this->spelling->quote($entry->name)
                 . ($query->recursive ? ' (' . $this->names($entry->columns) . ')' : '')
                 . ' AS' . ($entry->once === null ? '' : $this->withMaterialized($entry->once))
-                . ' (' . $this->select($entry->body ?? throw new LogicException('An empty entry of WITH.'))
+                . ' (' . ($entry->change !== null ? $this->changeWithin($entry->change) : $this->select($entry->body ?? throw new LogicException('An empty entry of WITH.')))
                 . ($entry->step === null ? '' : ($entry->distinct ? ' UNION ' : ' UNION ALL ') . $this->select($entry->step)) . ')';
         }
 
         return $items === [] ? '' : 'WITH ' . ($query->recursive ? 'RECURSIVE ' : '') . implode(', ', $items) . ' ';
+    }
+
+    /** WITH d AS (DELETE … RETURNING …) of PostgreSQL. */
+    private function changeWithin(Plain\Insert|Plain\Modify $change): string
+    {
+        return $change instanceof Plain\Modify ? $this->modify($change) : $this->insert($change, new Plain\Statement($change, [], false, 0, []));
     }
 
     /** @param list<string> $names */

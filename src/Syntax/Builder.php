@@ -84,6 +84,7 @@ final class Builder
             'createUser', 'alterUser', 'dropUser', 'renameUser', 'grant', 'revoke', 'changeOwner' => (new AccessBuilder($this->tree))->statement($node),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
         };
+        $this->with->checkRead($pushed);
         $this->with->popWith($pushed);
         $this->tree->checkBindings($root);
 

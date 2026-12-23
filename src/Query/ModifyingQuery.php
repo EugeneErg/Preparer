@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\Nulls;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -90,6 +91,12 @@ abstract class ModifyingQuery implements Statement
         $this->returning = array_merge($this->returning, $values);
 
         return $this;
+    }
+
+    /** The rows it returns, for another statement to read: its source (docs/returning.md). */
+    public function rows(): Changed
+    {
+        return new Changed($this);
     }
 
     /** @return list<Join> */

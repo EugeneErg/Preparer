@@ -301,6 +301,9 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'an order of a sum' => ['SELECT o.sum(o.id ORDER BY o.id) a FROM users u CORRELATE orders o', 'sum takes no ORDER BY'];
         yield 'a filter of every' => ['SELECT o.every(o.id > 1) FILTER (WHERE o.id > 2) a FROM users u CORRELATE orders o', 'every takes no FILTER'];
         yield 'a random by its name' => ['SELECT RANDOM() AS r, r + 1 AS s', '"r" is random'];
+        yield 'a change nobody reads' => ['WITH d AS (DELETE FROM orders WHERE id = 3 RETURNING id) SELECT u.id FROM users u', 'Nobody reads "d"'];
+        yield 'a change that returns nothing' => ['WITH d AS (DELETE FROM orders WHERE id = 3) SELECT d.id FROM d', 'add RETURNING id'];
+        yield 'what a change does not return' => ['WITH d AS (DELETE FROM orders WHERE id = 3 RETURNING id) SELECT d.total FROM d', 'The change returns no "total"'];
         yield 'a query in IN' => ['SELECT name FROM users WHERE id IN (SELECT user_id FROM orders)', 'A query stands in FROM and JOIN only. Write CORRELATE orders o ON …, then id IN o.user_id'];
         yield 'a query without a list in IN' => ['SELECT name FROM users WHERE id IN (FROM orders)', 'A query stands in FROM and JOIN only'];
         yield 'a query as a value' => ['SELECT u.name, (SELECT MAX(o.total) FROM orders o WHERE o.user_id = u.id) m FROM users u', 'then its value: o.total, o.max(o.total), o.count()'];

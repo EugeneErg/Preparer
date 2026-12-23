@@ -48,7 +48,10 @@ final class QueryBuilder
         $pushed = $this->builder->with->pushWith($this->tree->first($node, 'with', false));
 
         try {
-            return $this->setOf($node, $outer);
+            $query = $this->setOf($node, $outer);
+            $this->builder->with->checkRead($pushed);
+
+            return $query;
         } finally {
             $this->builder->with->popWith($pushed);
         }
