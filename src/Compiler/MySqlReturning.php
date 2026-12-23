@@ -43,7 +43,7 @@ use WeakMap;
 final class MySqlReturning
 {
     /** Rows of one statement: a prepared one takes 65535 parameters. */
-    private const PORTION = 1000;
+    public const PORTION = 1000;
 
     /** A column of the key in what is read beside the user's own columns. */
     public const KEY = '__k';
@@ -122,7 +122,7 @@ final class MySqlReturning
                 continue;
             }
 
-            $read = [...self::tablesOf($body), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
+            $read = [...($body instanceof Plain\Merge ? [] : self::tablesOf($body)), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
                 ? [...Plain\Reading::tables($w->body), ...Plain\Reading::tables($w->step)]
                 : [], $statement->with))];
 
@@ -245,7 +245,7 @@ final class MySqlReturning
             throw new \LogicException('Not a change.');
         }
 
-        $key = $this->keyOf($known, array_map('strval', array_keys($modify->set ?? [])));
+        $key = self::keyOf($known, array_map('strval', array_keys($modify->set ?? [])));
         $own = static fn (Plain\Value ...$values): bool => array_filter($values, static fn (Plain\Value $v): bool => self::reads($v, $modify->target)) !== []
             || array_filter($statement->with, static fn (Plain\With $w): bool => $w->body !== null && self::reads($w->body, $modify->target) || $w->step !== null && self::reads($w->step, $modify->target)) !== [];
 
@@ -285,7 +285,7 @@ final class MySqlReturning
      *
      * @return non-empty-list<string> a key whose values tell a row before the change and after it
      */
-    private function keyOf(Table $known, array $changed): array
+    public static function keyOf(Table $known, array $changed, string $what = 'RETURNING of'): array
     {
         $columns = $known->getColumns();
 
@@ -295,7 +295,7 @@ final class MySqlReturning
             }
         }
 
-        throw self::refused(sprintf('RETURNING of "%s": its rows are found again by a key, and it has none%s.', $known->getName(), $changed === [] ? '' : ' that is not changed here'));
+        throw self::refused(sprintf('%s "%s": its rows are found again by a key, and it has none%s.', $what, $known->getName(), $changed === [] ? '' : ' that is not changed here'));
     }
 
     // ---------------------------------------------------------------- INSERT
@@ -539,7 +539,7 @@ final class MySqlReturning
      * @param list<Field> $fields
      * @param non-empty-list<list<Expression>> $rows
      */
-    private static function anyOf(array $fields, array $rows): FunctionCall
+    public static function anyOf(array $fields, array $rows): FunctionCall
     {
         if (count($fields) === 1) {
             return new In($fields[0], ...array_map(static fn (array $row): Expression => $row[0], $rows));
@@ -579,7 +579,7 @@ final class MySqlReturning
         return new Field($table, $name, ($known->getColumns()[$name] ?? null)?->type->sqlType() ?? SqlType::Unknown);
     }
 
-    private static function literal(mixed $value): Literal
+    public static function literal(mixed $value): Literal
     {
         return new Literal(is_int($value) ? $value : (is_scalar($value) ? (string) $value : throw self::refused('A key that is NULL.')));
     }

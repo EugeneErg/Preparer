@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Ddl\DdlStatement;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
@@ -185,9 +186,9 @@ final class Connection
     }
 
     /** The table changed; not described — its keys as the database has them. */
-    private function knownTable(InsertQuery|ModifyingQuery $statement): Table
+    private function knownTable(InsertQuery|ModifyingQuery|MergeQuery $statement): Table
     {
-        $table = $statement instanceof InsertQuery ? $statement->into : $statement->target;
+        $table = $statement instanceof InsertQuery || $statement instanceof MergeQuery ? $statement->into : $statement->target;
 
         return $table->getColumns() !== [] ? $table : $this->known[$table->getSchema() . '.' . $table->getName()] ??= $this->schema()->table($table->getName(), $table->getSchema()) ?? $table;
     }
@@ -409,6 +410,12 @@ final class Connection
     {
         if ($statement instanceof Statement && $this->returnsByParts($statement)) {
             return count($this->returned($statement, $bind));
+        }
+
+        if ($statement instanceof MergeQuery && $this->compiler instanceof MySqlCompiler) {
+            $compiler = $this->compiler;
+
+            return $this->transaction(fn (): int => $compiler->merging(fn (CompiledQuery $q): PDOStatement => $this->run($q->bind($bind)))->merge($statement, $this->knownTable($statement)));
         }
 
         if ($statement instanceof DdlStatement) {

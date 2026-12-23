@@ -24,6 +24,7 @@ enum PlacementError: string
     case ParamInDdl = 'E16';
     case WindowInFilter = 'E17';
     case AmbiguousCopy = 'E18';
+    case MergeByParts = 'E19';
 
     public function hint(): string
     {
@@ -44,6 +45,7 @@ enum PlacementError: string
             self::ParamInDdl => 'DDL takes no parameters: give the value itself, not a :name to bind later.',
             self::WindowInFilter => 'A window function exists only after its query filters and groups: put the query into from() of another and filter there on the value.',
             self::AmbiguousCopy => 'Several copies of the query are in reach and the query itself is not: take the source through one of them, $copy->of($source).',
+            self::MergeByParts => 'MySQL has no MERGE: run the query itself by execute() of Connection, which does it by a few statements of one transaction (docs/merge.md).',
             self::TypeUnknown => 'The type is needed here: say it where the column is read, $table->column(\'at\', Column::point()), or describe the table (docs/ddl.md).',
         };
     }

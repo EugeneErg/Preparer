@@ -20,6 +20,7 @@ use EugeneErg\Preparer\Expression\Function\LessOrEquals;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\OnConflict;
 use EugeneErg\Preparer\Query\Order;
@@ -91,6 +92,49 @@ final class Changes
         }
 
         return new Plain\Insert($into, $names, $body, $insert->getOnConflict() === null ? null : $this->conflict($into, $insert->getOnConflict()), $returning, $insert->getOverriding());
+    }
+
+    /**
+     * Through the same placement as a SELECT of both tables: its list holds every value of the clauses, so what a
+     * subquery of USING has to give is asked of it.
+     */
+    public function merge(MergeQuery $merge): Plain\Merge
+    {
+        if ($merge->getClauses() === []) {
+            throw new LogicException('A MERGE without WHEN does nothing.');
+        }
+
+        $list = [];
+
+        foreach ($merge->getClauses() as $i => $clause) {
+            if ($clause->when !== null) {
+                $list["w$i"] = $clause->when;
+            }
+
+            foreach ($clause->set ?? [] as $column => $value) {
+                $list["v$i.$column"] = AbstractType::of(Into::into($merge->into, (string) $column, $value->expression));
+            }
+        }
+
+        $select = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->select($list)));
+
+        if (count($select->from) !== 2 || $select->from[0]->source !== $merge->into || $select->where !== [] || $select->from[1]->lateral) {
+            throw new PlacementException(PlacementError::JoinTypeNotSupported, 'MERGE is of two sources: put what it needs into the query of USING.');
+        }
+
+        $clauses = [];
+
+        foreach ($merge->getClauses() as $i => $clause) {
+            $set = $clause->set === null ? null : [];
+
+            foreach ($clause->set ?? [] as $column => $_) {
+                $set[$column] = $select->list["v$i.$column"];
+            }
+
+            $clauses[] = new Plain\MergeWhen($clause->matched, $select->list["w$i"] ?? null, $set, $clause->nothing);
+        }
+
+        return new Plain\Merge($merge->into, $select->from[0]->place, $select->from[1], $clauses);
     }
 
     private function conflict(Table $into, OnConflict $conflict): Plain\Conflict

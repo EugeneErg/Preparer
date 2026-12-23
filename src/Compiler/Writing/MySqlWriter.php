@@ -1260,6 +1260,11 @@ final class MySqlWriter extends Writer
         return $ordered;
     }
 
+    protected function merge(Plain\Merge $merge, Plain\Statement $statement): string
+    {
+        throw new PlacementException(PlacementError::MergeByParts, 'MERGE in one statement.');
+    }
+
     protected function returningClause(array $items): string
     {
         throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING in one statement: run the query itself by fetchAll() of Connection.');

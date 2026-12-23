@@ -19,9 +19,10 @@ final class QueryException extends RuntimeException
             && preg_match('/ AS ["`]' . ($m[2] ?? $m[1]) . '["`]/', $query->sql) === 1;
         $hint = $named
             ? sprintf("\n\"%s\" is a name of the select list: WHERE and the columns beside it read it when the tables are described, new Table('orders', columns: […]); of others it is taken for a column.", $m[2] ?? $m[1])
+            : ($state === '21000' && str_contains($previous->getMessage(), 'MERGE') ? "\nA row is paired with several of USING: make them one, USING (FROM … GROUP BY …) x, or say which in WHEN MATCHED AND …."
             : ($state === '21000' ? "\nSeveral rows are read as one value. Which rows of a source attached by CORRELATE are of each row is written in its ON;"
                 . ' one value of them is o.max(o.x), o.count()…, one row — ORDER BY … LIMIT 1 in CORRELATE (FROM …), whether x is among them — x IN o.x.'
-            : '');
+            : ''));
 
         parent::__construct($previous->getMessage() . $hint . "\nSQL: " . $query->printable(), 0, $previous);
     }

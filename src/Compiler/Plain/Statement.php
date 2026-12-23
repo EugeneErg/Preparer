@@ -24,7 +24,7 @@ final readonly class Statement
      * @param array<string, SqlType|ArrayOf|RangeOf|ColumnType> $columns what it returns
      */
     public function __construct(
-        public Select|Insert|Modify|Value $body,
+        public Select|Insert|Modify|Merge|Value $body,
         public array $with,
         public bool $recursive,
         public int $aliases,

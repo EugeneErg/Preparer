@@ -50,6 +50,16 @@ final class MySqlCompiler implements Compiler
         return new MySqlReturning(new MySqlDatabase($this->version, $this->searchWords, true), $run, $lastId);
     }
 
+    /**
+     * @internal MERGE as a few statements of an open transaction
+     *
+     * @param \Closure(CompiledQuery): \PDOStatement $run
+     */
+    public function merging(\Closure $run): MySqlMerge
+    {
+        return new MySqlMerge(new MySqlDatabase($this->version, $this->searchWords, true), $run);
+    }
+
     public function schema(): SchemaReading
     {
         return new MySqlReading(new MySqlSpelling($this->version));

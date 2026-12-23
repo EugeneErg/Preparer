@@ -1,0 +1,229 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Preparer\Compiler;
+
+use Closure;
+use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Database\QueryException;
+use EugeneErg\Preparer\Enum\LockMode;
+use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\DefaultValue;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\AnyOf;
+use EugeneErg\Preparer\Expression\Function\CaseWhen;
+use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeClause;
+use EugeneErg\Preparer\Query\MergeQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
+use PDO;
+use PDOException;
+use PDOStatement;
+
+/**
+ * MERGE, which MySQL has not: a few statements of one transaction in its place (docs/merge.md). Which row falls to which
+ * clause is decided first, for all of them; then the new rows are inserted, and the others changed by their keys.
+ *
+ * @internal
+ */
+final class MySqlMerge
+{
+    /** @param Closure(CompiledQuery): PDOStatement $run */
+    public function __construct(private readonly Database $database, private readonly Closure $run)
+    {
+    }
+
+    /**
+     * @param Table $known the table merged into with its columns and keys
+     *
+     * @return int how many rows are inserted, updated and deleted
+     */
+    public function merge(MergeQuery $merge, Table $known): int
+    {
+        // read by itself, one portion would see what another has changed
+        $size = $this->ofItself($merge) ? 60000 : MySqlReturning::PORTION;
+        $changed = array_merge([], ...array_map(static fn (MergeClause $c): array => $c->matched ? array_map('strval', array_keys($c->set ?? [])) : [], $merge->getClauses()));
+        $matched = $this->clauses($merge, true);
+        $key = $matched === [] ? [] : MySqlReturning::keyOf($known, $changed, 'MERGE into');
+        $fields = array_map(static fn (string $n): Field => new Field($merge->into, $n, ($known->getColumns()[$n] ?? null)?->type->sqlType() ?? SqlType::Unknown), $key);
+        $rows = [];
+        $seen = [];
+
+        foreach ($matched as $i => [, $when]) {
+            $rows[$i] = $this->keys($merge, $fields, $when);
+
+            foreach ($rows[$i] as $row) {
+                $id = serialize(array_map(static fn (Literal $v): mixed => $v->value, $row));
+
+                if (isset($seen[$id])) {
+                    $twice = new PDOException(sprintf('MERGE command cannot affect a row of "%s" a second time.', $merge->into->getName()));
+                    $twice->errorInfo = ['21000', 0, $twice->getMessage()];
+
+                    throw new QueryException($this->compile($this->pairs($merge, $fields, $when)), $twice);
+                }
+
+                $seen[$id] = true;
+            }
+        }
+
+        $count = $this->insert($merge);
+
+        foreach ($matched as $i => [$clause, $when]) {
+            foreach ($rows[$i] === [] ? [] : array_chunk($rows[$i], $size) as $portion) {
+                $these = new BooleanType(MySqlReturning::anyOf($fields, $portion));
+                $this->write($clause->set === null
+                    ? (new DeleteQuery($merge->into))->where($these)
+                    : (new UpdateQuery($merge->into))->set($clause->set)->from($merge->using, $merge->on)->where($when === null ? $these : $these->and($when)));
+                $count += count($portion);
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * The clauses that do something, each with the whole of its condition: none before it holds.
+     *
+     * @return list<array{MergeClause, ?BooleanType}>
+     */
+    private function clauses(MergeQuery $merge, bool $matched): array
+    {
+        $result = [];
+        $before = null;
+
+        foreach ($merge->getClauses() as $clause) {
+            if ($clause->matched !== $matched) {
+                continue;
+            }
+
+            if (!$clause->nothing) {
+                $result[] = [$clause, $before === null ? $clause->when : ($clause->when === null ? $before : $before->and($clause->when))];
+            }
+
+            // unknown is not met
+            $not = $clause->when?->isTrue()->not();
+            $before = $before === null ? $not : ($not === null ? $before : $before->and($not));
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<Field> $fields
+     *
+     * @return list<list<Literal>>
+     */
+    private function keys(MergeQuery $merge, array $fields, ?BooleanType $when): array
+    {
+        /** @var list<list<mixed>> $rows */
+        $rows = $this->write($this->pairs($merge, $fields, $when))->fetchAll(PDO::FETCH_NUM);
+
+        return array_map(static fn (array $row): array => array_map(MySqlReturning::literal(...), $row), $rows);
+    }
+
+    /**
+     * The rows of a clause by their keys, held until the end of the transaction.
+     *
+     * @param list<Field> $fields
+     */
+    private function pairs(MergeQuery $merge, array $fields, ?BooleanType $when): SelectQuery
+    {
+        $select = [];
+
+        foreach ($fields as $i => $field) {
+            $select[MySqlReturning::KEY . $i] = AbstractType::of($field);
+        }
+
+        $query = (new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->select($select)->lock(LockMode::Update, LockWait::Wait, $merge->into);
+
+        return $when === null ? $query : $query->where($when);
+    }
+
+    private function insert(MergeQuery $merge): int
+    {
+        $clauses = $this->clauses($merge, false);
+
+        if ($clauses === []) {
+            return 0;
+        }
+
+        $rows = (new SelectQuery())->from($merge->using)->where((new SelectQuery())->from($merge->into)->where($merge->on)->exists()->not());
+        $set = $clauses[0][0]->set ?? [];
+
+        if (count($clauses) === 1) {
+            $rows = $clauses[0][1] === null ? $rows : $rows->where($clauses[0][1]);
+            $set = array_filter($set, static fn (AbstractType $v): bool => !$v->expression instanceof DefaultValue); // what is not named is of its default
+
+            if ($set === []) {
+                throw self::refused('MERGE … INSERT DEFAULT VALUES: INSERT … SELECT of no columns is not of MySQL.');
+            }
+        } else {
+            $when = array_map(static fn (array $c): \EugeneErg\Preparer\Expression\Expression => ($c[1] ?? new BooleanType(new Literal(true)))->expression, $clauses);
+            $rows = $rows->where(new BooleanType(new AnyOf(...$when)));
+
+            foreach ($clauses as [$clause]) {
+                $other = $clause->set ?? [];
+
+                if (array_diff_key($set, $other) !== [] || array_diff_key($other, $set) !== [] || array_filter($other, static fn (AbstractType $v): bool => $v->expression instanceof DefaultValue) !== []) {
+                    throw self::refused('Two clauses of MERGE that insert different columns: name the same ones in both, without DEFAULT.');
+                }
+            }
+
+            foreach (array_keys($set) as $name) {
+                $arms = [];
+
+                foreach ($clauses as $i => [$clause]) {
+                    array_push($arms, $when[$i], ($clause->set[$name] ?? throw new \LogicException('No such column.'))->expression);
+                }
+
+                $set[$name] = AbstractType::of(new CaseWhen(...$arms));
+            }
+        }
+
+        return $this->write((new InsertQuery($merge->into->copy(), $rows))->set($set))->rowCount();
+    }
+
+    /** Merged into itself: a statement would see what the ones before it have done. */
+    private function ofItself(MergeQuery $merge): bool
+    {
+        if ($merge->getClauses() === []) {
+            throw new \LogicException('A MERGE without WHEN does nothing.');
+        }
+
+        $sources = $merge->using instanceof SelectQuery ? Walk::allSources($merge->using) : [$merge->using];
+        $itself = array_filter($sources, static fn ($s): bool => $s instanceof Table && $s->getName() === $merge->into->getName() && $s->getSchema() === $merge->into->getSchema());
+        $changes = array_filter($merge->getClauses(), static fn (MergeClause $c): bool => $c->set !== null);
+
+        if ($itself !== [] && count($changes) > 1) {
+            throw self::refused(sprintf('MERGE into "%s" from itself by several clauses: the later would see what the first has done.', $merge->into->getName()));
+        }
+
+        return $itself !== [];
+    }
+
+    private function write(Statement $statement): PDOStatement
+    {
+        return ($this->run)($this->compile($statement));
+    }
+
+    private function compile(Statement $statement): CompiledQuery
+    {
+        return Compilation::compile($statement, $this->database);
+    }
+
+    private static function refused(string $why): PlacementException
+    {
+        return new PlacementException(PlacementError::FeatureNotSupported, $why);
+    }
+}

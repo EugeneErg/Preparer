@@ -74,6 +74,13 @@ final class Scope
         return true;
     }
 
+    public function nameOf(Source $source): ?string
+    {
+        $name = array_search($source, $this->aliases, true);
+
+        return $name === false ? null : (string) $name;
+    }
+
     public function own(string $alias): ?Source
     {
         return $this->aliases[strtolower($alias)] ?? null;
