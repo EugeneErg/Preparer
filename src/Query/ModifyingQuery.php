@@ -55,7 +55,7 @@ abstract class ModifyingQuery implements Statement
      */
     public function correlate(Source $source, ?BooleanType $on = null): SelectQuery
     {
-        $rows = $source instanceof SelectQuery ? $source : (new SelectQuery())->from($source);
+        $rows = SelectQuery::attached($source, $on);
         $this->from($rows, $on, JoinType::Correlate);
 
         return $rows;

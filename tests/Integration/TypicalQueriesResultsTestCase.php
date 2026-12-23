@@ -199,6 +199,11 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'rollups multiplied' => ['SELECT user_id, total, COUNT(*) n FROM orders WHERE id < 3 GROUP BY ROLLUP (user_id), CUBE (total)', [[null, null, '2'], [null, '10', '1'], [null, '20', '1'], ['1', null, '2'], ['1', '10', '1'], ['1', '20', '1']]];
         yield 'rollup by a list' => ['SELECT user_id, id, COUNT(*) n FROM orders GROUP BY ROLLUP ((user_id, id))', [[null, null, '3'], ['1', '1', '1'], ['1', '2', '1'], ['2', '3', '1']]];
         yield 'rollup of an expression' => ['SELECT user_id + 1 u, COUNT(*) n FROM orders GROUP BY ROLLUP (user_id + 1)', [[null, '3'], ['2', '2'], ['3', '1']]];
+        yield 'first of each by a window' => ['SELECT x.id FROM (FROM orders o) x WHERE x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.total DESC) = 1', [['2'], ['3']]];
+        yield 'groups by a window' => ['SELECT x.user_id FROM (FROM orders o GROUP BY o.user_id) x WHERE x.rank() OVER (ORDER BY x.sum(x.total) DESC) = 1', [['1']]];
+        yield 'union all without lists' => ['SELECT x.id, x.name FROM (FROM users UNION ALL FROM users u WHERE u.id > 2) x WHERE x.id > 1', [['2', 'b'], ['3', 'c'], ['3', 'c']]];
+        yield 'with without a list, twice' => ['WITH x AS (FROM orders WHERE total > 5) SELECT a.id, b.id AS next FROM x a JOIN x b ON b.id > a.id', [['1', '2']]];
+        yield 'a condition on a limited query attached' => ['SELECT u.id, x.count() n FROM users u CORRELATE (FROM orders o ORDER BY o.id DESC LIMIT 2) x ON x.user_id = u.id', [['1', '1'], ['2', '1'], ['3', '0']]];
         yield 'like escape' => ["SELECT name FROM users WHERE name LIKE 'a!%' ESCAPE '!'", []];
         yield 'between' => ['SELECT id FROM orders WHERE total BETWEEN 1 AND 10', [['1'], ['3']]];
         yield 'is distinct' => ['SELECT id FROM orders WHERE total IS DISTINCT FROM 5', [['1'], ['2']]];
@@ -220,6 +225,10 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'update by rows of each' => ['UPDATE orders o CORRELATE orders x ON x.user_id = o.user_id SET total = x.sum(x.total), user_id = x.count()', [['1', '2', '30'], ['2', '2', '30'], ['3', '1', '5']]];
         yield 'update a row of values' => ['UPDATE orders SET (user_id, total) = (3, id * 2), id = id + 10 WHERE id > 1', [['1', '1', '10'], ['12', '3', '4'], ['13', '3', '6']]];
         yield 'update join' => ["UPDATE orders SET total = 0 FROM users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20'], ['3', '2', '0']]];
+        yield 'update by its rows, after set' => ['UPDATE orders o SET total = x.sum(x.total), user_id = x.count() CORRELATE orders x ON x.user_id = o.user_id + 1', [['1', '1', '5'], ['2', '1', '5'], ['3', '0', null]]];
+        yield 'update from, by its rows' => ['UPDATE orders o SET total = x.sum(x.total), user_id = x.count() FROM orders x WHERE x.user_id = o.user_id + 1', [['1', '1', '5'], ['2', '1', '5'], ['3', '2', '5']]];
+        yield 'update from, how many' => ['UPDATE orders o SET total = 0 FROM orders x WHERE x.user_id = o.user_id AND x.count() > 1', [['1', '1', '0'], ['2', '1', '0'], ['3', '2', '5']]];
+        yield 'update from the first rows' => ['UPDATE orders o SET total = x.count() FROM (FROM orders z ORDER BY z.id LIMIT 1) x WHERE x.user_id = o.user_id', [['1', '1', '1'], ['2', '1', '1'], ['3', '2', '5']]];
         yield 'update subq' => ['UPDATE orders SET total = (SELECT MAX(id) FROM users) WHERE id = 1', [['1', '1', '3'], ['2', '1', '20'], ['3', '2', '5']]];
         yield 'delete using' => ["DELETE FROM orders USING users u WHERE u.id = orders.user_id AND u.name = 'b'", [['1', '1', '10'], ['2', '1', '20']]];
         yield 'delete in' => ["DELETE FROM orders WHERE user_id IN (SELECT id FROM users WHERE name = 'b')", [['1', '1', '10'], ['2', '1', '20']]];
@@ -249,6 +258,9 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         yield 'an order of a change without a limit' => ['DELETE FROM orders ORDER BY id', 'which rows its LIMIT takes'];
         yield 'is true of a number' => ['SELECT 5 IS TRUE x', 'IS TRUE asks of a condition'];
         yield 'insert without columns' => ["INSERT INTO users VALUES (9, 'q')", 'Name the columns: INSERT INTO users (a, b) …, or describe the table'];
+        yield 'union without columns' => ['SELECT x.id FROM (FROM users UNION FROM orders) x', 'which columns they have is not known'];
+        yield 'window of a table' => ['SELECT o.id FROM orders o WHERE o.rank() OVER (ORDER BY o.id) = 1', 'is of a query x of FROM'];
+        yield 'whose rows of an update' => ['UPDATE orders o SET total = SUM(x.total) FROM orders x WHERE x.id = o.id', 'Write x.count(), x.sum(x.total)'];
         yield 'more columns than values' => ['UPDATE orders SET (user_id, total) = (1, 2, 3)', '2 columns, 3 values'];
         yield 'a row from a query' => ['UPDATE orders SET (user_id, total) = (SELECT id, 7 FROM users)', 'A query stands in FROM and JOIN only'];
         yield 'no such day' => ["SELECT DATE '2026-02-30' d", 'There is no such day: 2026-02-30'];

@@ -78,6 +78,9 @@ $q = Sql::select("
 | `WITH RECURSIVE t (a, b) AS (якорь UNION [ALL] шаг)` | рекурсия; колонки по списку, по позиции | `Recursive::of()` |
 | `f(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS/GROUPS/RANGE … [EXCLUDE …]])` | окно над строками запроса, в котором стоит; `row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, first_value, last_value, nth_value, count, sum, avg, min, max`; рамка `BETWEEN … AND …` или одна граница (`ROWS 2 PRECEDING`) | `$q->window()` |
 | `LAG(x) IGNORE NULLS OVER (…)` | без пустых значений; для `LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE` | `$w->lag($x, ignoreNulls: true)` |
+| `x.row_number() OVER (PARTITION BY x.user_id ORDER BY x.id) = 1` в `WHERE` | окно над строками запроса `x` из `FROM (FROM orders o WHERE …) x`: первый заказ каждого без списка внутри | `$x->window()->…->rowNumber()` |
+| `UPDATE t SET a = x.sum(x.total) FROM orders x WHERE x.user_id = t.id` | значения из строк каждого; у кого их нет, тот не меняется. `CORRELATE orders x ON …` вместо `FROM` меняет всех: `count` 0, `sum` NULL | `$x = $update->correlate($orders, …)` |
+| `FROM (FROM users UNION ALL FROM archive) x` | без списков: берутся те колонки, которые читают. Без `ALL`, `INTERSECT`, `EXCEPT` — если таблицы описаны, иначе нужен список | — |
 | `f(…) OVER w … WINDOW w AS (PARTITION BY …), v AS (w ORDER BY …)` | окно с именем: описано один раз, после `HAVING` и до `ORDER BY`. `OVER (w ORDER BY … ROWS …)` добавляет к нему порядок или рамку, которых у него нет; `PARTITION BY` — только у него самого. Окно может стоять на объявленном раньше | `$w = $q->window()->…` — просто переменная |
 | `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
 | `DELETE FROM t … ORDER BY x LIMIT n`, `UPDATE t SET … ORDER BY x LIMIT n` | изменить порцию: первые `n` строк по порядку (docs/queries.md, §11) | `(new DeleteQuery($t, limit: n))->orderBy($t->x)` |

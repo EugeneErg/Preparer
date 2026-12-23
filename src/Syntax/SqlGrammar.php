@@ -622,6 +622,7 @@ final class SqlGrammar
                 self::kw('set'),
                 Peg::ref('assignment'),
                 Peg::many(self::sym(','), Peg::ref('assignment')),
+                Peg::many(Peg::ref('join')), // CORRELATE stands where FROM does, too
                 Peg::optional(self::kw('from'), Peg::node('using', Peg::ref('source'), Peg::many(Peg::ref('join')))),
                 Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
                 Peg::ref('firstRows'),
@@ -924,6 +925,8 @@ final class SqlGrammar
             // name(…) OVER ([PARTITION BY …] [ORDER BY …] [ROWS|RANGE|GROUPS …]): over the rows of the query it is in
             'window' => Peg::node(
                 'window',
+                // x.row_number() OVER (…): over the rows of a query x of FROM
+                Peg::optional(Peg::node('rowsOf', Peg::ref('name'), self::sym('.'))),
                 self::ws(Peg::token('function', Peg::pattern(
                     '(?:row_number|rank|dense_rank|percent_rank|cume_dist|ntile|lag|lead|first_value|last_value|nth_value|count|sum|avg|min|max)(?=\s*\()',
                     'i',
