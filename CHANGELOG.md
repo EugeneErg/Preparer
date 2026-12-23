@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inside: `Connection` no longer knows how each database carries a statement out. That is of `Database\Execution` — the standard's, PostgreSQL's, MySQL's; what is open on the connection is of `Database\Session` (docs/placement.md, §5a). Nothing changes outside.
+
 - `INSERT … RETURNING id` of one row in MySQL is the INSERT alone, without a transaction and a reading after it, when the database numbers the row.
 
 - **`MERGE`** of the standard: `MERGE INTO stock s USING delivery d ON … WHEN MATCHED AND … THEN DELETE WHEN MATCHED THEN UPDATE SET … WHEN NOT MATCHED THEN INSERT …`, `MergeQuery`. PostgreSQL's own from version 15; in MySQL by `Connection`, in one transaction (docs/merge.md).
