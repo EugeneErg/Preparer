@@ -185,6 +185,58 @@ abstract class QueriesResultsTestCase extends TestCase
         self::assertSame([['name' => 'Jr'], ['name' => 'QA']], $this->db()->fetchAll(Sql::select("SELECT x.name FROM {$rows} x ORDER BY x.id")));
     }
 
+    #[TestDox('The rows of a query are changed: the ones it shows, each once; where a row of it is no one row of the table it is refused')]
+    public function testChangedRows(): void
+    {
+        $team = new Table('query_teams', columns: ['name' => Column::varchar(10)->primaryKey(), 'closed' => Column::boolean()]);
+        $staff = self::staff();
+        $this->db()->execute(new DropTable([$team], ifExists: true));
+        $this->db()->execute(new CreateTable($team));
+        $this->db()->execute(Sql::insert("INSERT INTO {$team} (name, closed) VALUES ('a', false), ('b', true)"));
+        $names = fn (SelectQuery $of): array => array_column($this->db()->fetchAll($of->select(['name' => $staff->name])), 'name');
+
+        $this->db()->begin();
+
+        try {
+            $closed = (new SelectQuery())->from($team)->from($staff, $staff->team->equals($team->name))->where($team->closed)->orderBy($staff->id);
+            self::assertSame(['Ops', 'QA'], $names($closed));
+            self::assertSame(2, $this->db()->execute($closed->update($staff, ['name' => $staff->name->concat('!')])));
+            self::assertSame(['Ops!', 'QA!'], $names($closed));
+
+            $rich = (new SelectQuery(limit: 2))->from($staff)->orderBy($staff->salary, desc: true)->orderBy($staff->id);
+            self::assertSame(['Boss', 'Dev'], $names($rich));
+            self::assertSame(2, $this->db()->execute($rich->delete($staff)));
+            self::assertSame(['Jr', 'Ops!', 'QA!'], $names((new SelectQuery())->from($staff)->orderBy($staff->id)));
+
+            $rows = Sql::query("FROM {$staff} s WHERE s.team = 'b'");
+            self::assertSame(2, $this->db()->execute($rows->delete($staff)));
+            self::assertSame(['Jr'], $names((new SelectQuery())->from($staff)));
+        } finally {
+            $this->db()->rollBack();
+            $this->db()->execute(new DropTable([$team]));
+        }
+
+        $counted = (new SelectQuery())->from($staff);
+
+        foreach ([
+            'it is grouped' => (new SelectQuery())->from($staff)->groupBy($staff->team),
+            'row of it is of several' => $counted->where($counted->count()->greater(1)),
+            'DISTINCT' => (new SelectQuery(distinct: true))->from($staff),
+            'no offset' => (new SelectQuery(offset: 1))->from($staff),
+            'rows of the join' => (new SelectQuery(limit: 1))->from($staff)->from($team),
+            'may have no row' => (new SelectQuery())->from($team)->from($staff, $staff->team->equals($team->name), JoinType::Left),
+            'not in its own from()' => (new SelectQuery())->from((new SelectQuery())->from($staff)),
+            'a copy' => (new SelectQuery())->from($staff)->copy(),
+            'locks its rows by itself' => (new SelectQuery())->from($staff)->lock(),
+        ] as $message => $rows) {
+            try {
+                self::fail($message . ': ' . $rows->delete($staff)::class);
+            } catch (\LogicException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
+
     #[TestDox('What has no list is not run, and what has one is no source: said when it is written')]
     public function testListIsOutside(): void
     {
