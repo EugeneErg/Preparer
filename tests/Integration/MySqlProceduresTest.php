@@ -38,6 +38,6 @@ final class MySqlProceduresTest extends ProceduresResultsTestCase
     {
         $p = new DbProcedure('given', ['a' => Column::integer()], ['b' => Column::integer()], static fn ($a, $b) => $b->set($a->b, $a->a));
         $this->db()->execute(new CreateProcedure($p));
-        self::assertSame(['b' => 6], $this->db()->fetchOne($p(Sql::select("SELECT MAX(a.id) AS m FROM {$this->accounts()} a")->value())));
+        self::assertSame(['b' => 6], $this->db()->fetchOne($p(Sql::select("SELECT MAX(a.id) AS m FROM {$this->accounts()} a"))));
     }
 }

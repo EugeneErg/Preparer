@@ -27,7 +27,6 @@ use EugeneErg\Preparer\Expression\Function\RowOrder;
 use EugeneErg\Preparer\Expression\Function\RowValue;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\GeometryType;
@@ -431,12 +430,8 @@ final class ComparisonBuilder
 
     private function in(Node $node, Expression $left, Scope $scope): Expression
     {
-        $object = $node->get('object');
-
-        if ($object instanceof Token) {
-            $query = $this->tree->object($object);
-
-            return $query instanceof Selection ? new InQuery($left, $query->query) : throw $this->tree->error($node, 'IN takes a query with its list, $query->select([…]), or a list.');
+        if ($node->get('object') instanceof Token) {
+            throw $this->tree->error($node, 'IN takes a list or a column of attached rows: CORRELATE {$query} o ON …, then x IN o.user_id.');
         }
 
         $query = $this->tree->first($node, 'query', false);

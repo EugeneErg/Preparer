@@ -17,22 +17,22 @@ use PHPUnit\Framework\TestCase;
 /** IN, LIKE, BETWEEN, CASE, COALESCE, strings and dates — as objects and as strings, in both dialects. */
 final class FunctionsTest extends TestCase
 {
-    #[TestDox('IN (list), NOT IN (subquery)')]
+    #[TestDox('IN (list); whether rows have a value: some()')]
     public function testIn(): void
     {
         $users = new Table('users');
         $payments = new Table('payments');
-        $payers = (new SelectQuery())->from($payments)->select(['user_id' => $payments->getInteger('user_id')]);
+        $payers = (new SelectQuery())->from($payments);
         $q = (new SelectQuery())->from($users)
             ->where($users->getInteger('id')->in(1, 2))
-            ->where($users->getInteger('id')->in($payers)->not())
+            ->where($payers->some($payments->getInteger('user_id')->equals($users->getInteger('id')))->not())
             ->select(['name' => $users->getString('name')]);
 
         $this->assertBoth(
             'SELECT "t1"."name" AS "name" FROM "users" AS "t1"
-             WHERE "t1"."id" IN ($1, $2) AND NOT ("t1"."id" IN (SELECT "t3"."user_id" AS "user_id" FROM "payments" AS "t3"))',
+             WHERE "t1"."id" IN ($1, $2) AND NOT EXISTS (SELECT 1 FROM (SELECT "t4"."user_id" AS "c1" FROM "payments" AS "t4") AS "t3" WHERE "t3"."c1" = "t1"."id")',
             'SELECT `t1`.`name` AS `name` FROM `users` AS `t1`
-             WHERE `t1`.`id` IN (?, ?) AND NOT (`t1`.`id` IN (SELECT `t3`.`user_id` AS `user_id` FROM `payments` AS `t3`))',
+             WHERE `t1`.`id` IN (?, ?) AND NOT EXISTS (SELECT 1 FROM (SELECT `t4`.`user_id` AS `c1` FROM `payments` AS `t4`) AS `t3` WHERE `t3`.`c1` = `t1`.`id`)',
             [1, 2],
             $q,
         );

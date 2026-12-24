@@ -178,8 +178,7 @@ SQL's `x < ALL (…)` / `= ANY (…)` are not offered: with a NULL among the val
 row disappears without a word. The string syntax names them and points here.
 
 `x IN (1, 2)` stays as in SQL; `x NOT IN o.col` asks the rows attached by CORRELATE, where a NULL is no match.
-The object `->in($query)->not()` is SQL's own: never true when the query gives a NULL. Columns are NOT NULL by
-default, which is where this trap usually ends.
+The object form of it is `$rows->some($o->col->equals($x))`, and `->not()` of that.
 
 ## Dates
 
@@ -292,7 +291,7 @@ For now the elements are integers, decimals, floats, booleans and strings.
 | Object | String | Note |
 |---|---|---|
 | `Sql::array(1, 2)`, `[1, 2]` as a value | `ARRAY[1, 2]` | |
-| `$query->array()` | — (`o.array_agg(o.x)` is NULL when there are no rows) | an empty array when there are no rows |
+| `$own->arrayAgg($o->x)->coalesce([])` | `o.array_agg(o.x)` alone is NULL when there are no rows | an empty array when there are no rows |
 | `->at($i)` | `a[i]` | from 1; outside 1…count() fails |
 | `->count()`, `->maxCount()` | `CARDINALITY(a)`, `ARRAY_MAX_CARDINALITY(a)` | maxCount: the type's limit, NULL without one |
 | `->trim($n)` | `TRIM_ARRAY(a, n)` | without the last n |

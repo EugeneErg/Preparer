@@ -77,6 +77,27 @@ abstract class QueriesResultsTestCase extends TestCase
         ]);
     }
 
+    #[TestDox('A list is of the whole query: attached rows are asked by some() and by aggregates')]
+    public function testRowsHaveValue(): void
+    {
+        [$s, $all] = [self::staff(), self::staff()];
+        $q = (new SelectQuery())->from($s);
+        $rows = $q->correlate($all);
+        $q->where($rows->some($all->boss_id->equals($s->id)->and($all->salary->less(30))))->orderBy($s->id);
+        self::assertSame(['Dev', 'Ops'], array_column($this->db()->fetchAll($q->select(['name' => $s->name])), 'name'));
+
+        [$s, $all] = [self::staff(), self::staff()];
+        $q = (new SelectQuery())->from($s);
+        $rows = $q->correlate($all);
+        self::assertSame([['name' => 'Boss']], $this->db()->fetchAll($q->where($s->salary->greater($rows->avg($all->salary)->plus(10)))->select(['name' => $s->name])));
+
+        [$s, $all] = [self::staff(), self::staff()];
+        $q = (new SelectQuery())->from($s);
+        $q->correlate($all);
+        $this->expectExceptionMessage('in() takes values. Whether attached rows have one: $orders->some(');
+        $this->db()->fetchAll($q->where($s->id->in($all->boss_id))->select(['name' => $s->name]));
+    }
+
     #[TestDox('IN of a list of no values is false, NOT of it is true, for a NULL too')]
     public function testInNothing(): void
     {
@@ -193,7 +214,7 @@ abstract class QueriesResultsTestCase extends TestCase
         $staff = self::staff();
         $high = (new SelectQuery())->from($staff)->where($staff->salary->greater(30));
         $everybody = self::staff();
-        self::assertSame([['name' => 'Boss']], $this->db()->fetchAll((new SelectQuery())->from($everybody)->where($everybody->id->in($high->select(['id' => $staff->id])))->select(['name' => $everybody->name])));
+        self::assertSame([['name' => 'Boss']], $this->db()->fetchAll((new SelectQuery())->from($everybody)->where($high->some($staff->id->equals($everybody->id)))->select(['name' => $everybody->name])));
 
         $rows = Sql::query("FROM {$staff} s WHERE s.salary < :max", ['max' => 30]);
         self::assertSame(['n' => 2], $this->db()->fetchOne($rows->select(['n' => $rows->count()])));

@@ -15,11 +15,8 @@ use EugeneErg\Preparer\Expression\Function\Equals;
 use EugeneErg\Preparer\Expression\Function\In;
 use EugeneErg\Preparer\Expression\Function\IsNull;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
-use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Syntax\Embeddable;
-use InvalidArgumentException;
 
 /**
  * A typed handle over an expression: what the user holds and chains.
@@ -49,26 +46,16 @@ abstract readonly class AbstractType
     }
 
     /**
-     * IN (a, b, …), or IN (SELECT one column …) when given a query. NOT IN: ->in(…)->not().
+     * IN (a, b, …). NOT IN: ->in(…)->not(). Whether rows of a query have it: $orders->some($o->user_id->equals($u->id)).
      * A list of no values, ->in(...[]), is FALSE: nothing is in it; and NOT of it is TRUE, for a NULL too.
      */
-    public function in(self|int|float|string|bool|DateTimeInterface|Selection ...$values): BooleanType
+    public function in(self|int|float|string|bool|DateTimeInterface ...$values): BooleanType
     {
-        $values = array_values($values);
-
-        if (count($values) === 1 && $values[0] instanceof Selection) {
-            return new BooleanType(new InQuery($this->expression, $values[0]->query));
-        }
-
         if ($values === []) {
             return new BooleanType(new Literal(false));
         }
 
-        return new BooleanType(new In($this->expression, ...array_map(function ($v): Expression {
-            return $v instanceof Selection
-                ? throw new InvalidArgumentException('IN takes either one query or values.')
-                : $this->operand($v);
-        }, $values)));
+        return new BooleanType(new In($this->expression, ...array_map($this->operand(...), array_values($values))));
     }
 
     /** BETWEEN low AND high, both included. */

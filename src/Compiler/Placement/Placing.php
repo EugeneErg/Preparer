@@ -72,10 +72,25 @@ final class Placing
                 true,
             )),
             $e instanceof UserCall => new Plain\Applied($e, $this->all($q, Into::arguments($e))),
-            $e instanceof FunctionCall => $this->unwinding->computing->inside($q, $e) ?? new Plain\Applied($this->checked($e), $this->all($q, $e->arguments->toArray())),
+            $e instanceof FunctionCall => $this->unwinding->computing->inside($q, $e) ?? new Plain\Applied($this->checked($e), $this->listed($e, $this->all($q, $e->arguments->toArray()))),
             $e instanceof WindowFunction => $this->window($q, $e),
             default => throw new LogicException('Unknown expression ' . $e::class),
         };
+    }
+
+    /**
+     * x IN (a column of attached rows) would be IN of the one value they give, and fail where there are more.
+     *
+     * @param list<Plain\Value> $arguments
+     * @return list<Plain\Value>
+     */
+    private function listed(FunctionCall $call, array $arguments): array
+    {
+        if ($call instanceof In && count($arguments) === 2 && $arguments[1] instanceof Plain\Nested && $arguments[1]->of instanceof Field) {
+            throw new LogicException('in() takes values. Whether attached rows have one: $orders->some($o->user_id->equals($u->id)).');
+        }
+
+        return $arguments;
     }
 
     /** Mistakes of the user that are such in every database. */
