@@ -38,6 +38,7 @@ use EugeneErg\Preparer\Expression\Function as F;
 use EugeneErg\Preparer\Expression\Function\Operator;
 use EugeneErg\Preparer\Expression\Bytes;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Scale;
 use EugeneErg\Preparer\Expression\Moment;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Expression\RangeOf;
@@ -1003,6 +1004,15 @@ abstract class Writer
      */
     private function arguments(F\FunctionCall $c, array $arguments): array
     {
+        if (($chosen = Scale::chosen($c)) !== null) {
+            foreach ($chosen as $i) {
+                $value = $arguments[$i] ?? null;
+                $arguments[$i] = $value instanceof Plain\Constant && ($filled = Scale::filled($value->of, $c)) !== $value->of ? new Plain\Constant($filled) : $arguments[$i];
+            }
+
+            $arguments = array_values($arguments);
+        }
+
         $of = array_map(static fn (Plain\Value $a): Expression => $a->of, $arguments);
         // A column or value of JSON is read as JSON whatever it is kept as (json, text): an operation on it means JSON.
         $raw = array_map(fn (Plain\Value $a): string => $a->of->sqlType() === SqlType::Json && !$a->of instanceof F\Call

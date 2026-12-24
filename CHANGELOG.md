@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: `$q->sum($o->total)->coalesce(0)` over no rows was `'0'` in PostgreSQL and `'0.00'` in MySQL. It is `'0.00'` in both: a constant given in place of a decimal, in COALESCE, CASE, GREATEST and LEAST, has the digits of the column.
+
 - Fixed: what is no text joined by `||` or `CONCAT` in a string is made a text first, as `CAST(x AS text)` does. `active || ''` was `true` in PostgreSQL and `1` in MySQL, a time had `.000000` in one of them, and two numbers failed in PostgreSQL. `CONCAT(a, b)` is `a || b` of the standard as before: NULL if a part is NULL, in both databases.
 - Fixed: `CAST(1.5 AS text)` was `1.500000000000000000000000000000` in MySQL.
 
