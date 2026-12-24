@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Param;
+
 use Closure;
 
 /**
@@ -32,8 +34,8 @@ final readonly class SelectParts
         public array $groupBy,
         public string $having,
         public array $orderBy,
-        public ?int $limit,
-        public int $offset,
+        public int|Param|null $limit,
+        public int|Param $offset,
         public string $lock,
         public bool $distinct,
         public array $distinctOn,
@@ -49,7 +51,7 @@ final readonly class SelectParts
      * @param list<string>|null $list
      * @param list<SortKey>|null $orderBy
      */
-    public function with(?array $list = null, ?array $orderBy = null, ?int $limit = null): self
+    public function with(?array $list = null, ?array $orderBy = null, int|Param|null $limit = null): self
     {
         return new self(
             $list ?? $this->list,

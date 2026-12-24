@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\Nulls;
@@ -34,7 +35,7 @@ abstract class ModifyingQuery implements Statement
     /** @var list<Order> */
     private array $orderBy = [];
 
-    public readonly ?int $limit;
+    public readonly int|Param|null $limit;
 
     /**
      * With $rows it changes the rows of $target that are in them, each once — the very ones a SelectQuery of them shows:
@@ -45,15 +46,19 @@ abstract class ModifyingQuery implements Statement
      *
      * They are taken as they are now: later changes of $rows are not in it. Their limit and order are those of the change.
      *
-     * @param int|null $limit change that many rows at most: the first by orderBy(), or any (docs/queries.md)
+     * @param int|Param|AbstractType|null $limit change that many rows at most: the first by orderBy(), or any (docs/queries.md)
      */
-    public function __construct(public readonly Table $target, ?Rows $rows = null, ?int $limit = null)
+    public function __construct(public readonly Table $target, ?Rows $rows = null, int|Param|AbstractType|null $limit = null)
     {
         if ($rows !== null && $limit !== null) {
             throw new LogicException('A limit is of the rows: new Rows(limit: 1000).');
         }
 
-        $this->limit = $rows === null ? $limit : $rows->limit;
+        $this->limit = match (true) {
+            $rows !== null => $rows->limit,
+            $limit === null => null,
+            default => Param::count($limit),
+        };
 
         if ($rows !== null) {
             RowsOfTable::into($this, $rows, $target);

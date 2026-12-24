@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\TimeUnit;
@@ -150,6 +152,35 @@ final class Tree
         }
 
         return new Param($name);
+    }
+
+    /** The number of LIMIT and OFFSET: 5, :n, {$n}. */
+    public function rowCount(Token $token): int|Param
+    {
+        if (ctype_digit($token->value)) {
+            return (int) $token->value;
+        }
+
+        try {
+            if ($token->value[0] !== ':') {
+                $object = $this->object($token);
+
+                return Param::count($object instanceof AbstractType ? $object : throw new \InvalidArgumentException('A number of rows is a value: Sql::param(\'n\').'));
+            }
+
+            $name = substr($token->value, 1);
+
+            if (!array_key_exists($name, $this->bindings)) {
+                return new Param($name, SqlType::Integer);
+            }
+
+            $this->usedBindings[$name] = true;
+            $value = $this->bindings[$name];
+
+            return Param::count(is_int($value) || is_string($value) && ctype_digit($value) ? (int) $value : -1);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->error($token, $e->getMessage());
+        }
     }
 
     public function object(Token $token): object

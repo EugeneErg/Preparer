@@ -268,7 +268,7 @@ abstract class Writer
      * @param string $from the table under its alias
      * @param list<SortKey> $order
      */
-    protected function firstRows(Table $table, string $from, string $where, array $order, int $limit): string
+    protected function firstRows(Table $table, string $from, string $where, array $order, int|Param $limit): string
     {
         return ($where === '' ? '' : ' WHERE ' . $where) . $this->orderBy($order) . $this->limitOffset($limit, 0);
     }
@@ -1141,8 +1141,23 @@ abstract class Writer
             . ($parts->groupBy === [] ? '' : ' GROUP BY ' . implode(', ', $parts->groupBy))
             . ($parts->having === '' ? '' : ' HAVING ' . $parts->having)
             . $this->orderBy($parts->orderBy)
-            . ($parts->ties ? ($parts->offset === 0 ? '' : ' OFFSET ' . $parts->offset . ' ROWS') . ' FETCH FIRST ' . $parts->limit . ' ROWS WITH TIES' : $this->limitOffset($parts->limit, $parts->offset))
+            . ($parts->ties ? ($parts->offset === 0 ? '' : ' OFFSET ' . $this->rowCount($parts->offset) . ' ROWS') . ' FETCH FIRST ' . $this->rowCount($parts->limit ?? 0) . ' ROWS WITH TIES' : $this->limitOffset($parts->limit, $parts->offset))
             . $parts->lock;
+    }
+
+    /** LIMIT 5 or LIMIT ?: written in its turn, as a parameter has a place. */
+    protected function rowCount(int|Param $count): string
+    {
+        return is_int($count) ? (string) $count : $this->param($count);
+    }
+
+    /** The sum of them, where each has to say its type. */
+    private function rowCounts(int|Param ...$counts): string
+    {
+        $known = array_sum(array_filter($counts, is_int(...)));
+        $later = array_map(fn (Param $p): string => $this->constant($this->param($p), SqlType::Integer, null), array_values(array_filter($counts, static fn (int|Param $c): bool => $c instanceof Param)));
+
+        return implode(' + ', [...$later, ...($known === 0 && $later !== [] ? [] : [(string) $known])]);
     }
 
     /**
@@ -1177,11 +1192,11 @@ abstract class Writer
 
         $counted = $after ? $order : array_map(static fn (SortKey $k): SortKey => $k->written(), $parts->orderBy);
         $counts = ['RANK() OVER (' . ltrim($this->orderBy($counted)) . ') AS ' . $this->spelling->quote('__r')];
-        $where = $around . '.' . $this->spelling->quote('__r') . ' <= ' . ($parts->offset + (int) $parts->limit);
+        $where = $around . '.' . $this->spelling->quote('__r') . ' <= ' . $this->rowCounts($parts->offset, $parts->limit ?? 0);
 
-        if ($parts->offset > 0) {
+        if ($parts->offset !== 0) {
             $counts[] = 'ROW_NUMBER() OVER (' . ltrim($this->orderBy($counted)) . ') AS ' . $this->spelling->quote('__s');
-            $where .= ' AND ' . $around . '.' . $this->spelling->quote('__s') . ' > ' . $parts->offset;
+            $where .= ' AND ' . $around . '.' . $this->spelling->quote('__s') . ' > ' . $this->rowCounts($parts->offset);
         }
 
         $rows = $this->assemble($parts->with(
@@ -1428,7 +1443,7 @@ abstract class Writer
     abstract protected function deleteFrom(string $table, string $alias, bool $limited): string;
 
     /** " LIMIT …", " OFFSET …" or "" */
-    abstract protected function limitOffset(?int $limit, int $offset): string;
+    abstract protected function limitOffset(int|Param|null $limit, int|Param $offset): string;
 
     /**
      * A JSON text known when the query is built, $value its SQL: cast to JSON that keeps its numbers

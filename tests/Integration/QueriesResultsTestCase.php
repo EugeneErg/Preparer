@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\Language;
 use EugeneErg\Preparer\Compiler\Compiler;
@@ -261,6 +263,53 @@ abstract class QueriesResultsTestCase extends TestCase
                 self::fail($sql);
             } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
                 self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
+
+    #[TestDox('LIMIT and OFFSET given when the query is run, or in the bindings')]
+    public function testCountedByParam(): void
+    {
+        $s = self::staff(); // salaries 50, 30, 10, 30, 20
+        $n = Sql::param('n', SqlType::Integer);
+        $ids = fn (Statement $q, array $bind = []): array => array_column($this->db()->fetchAll($q, $bind), 'id');
+        $page = (new Rows(limit: $n, offset: Sql::param('from')))->from($s)->where($s->salary->greater(Sql::param('least', SqlType::Integer)))->orderBy($s->id)->select(['id' => $s->id]);
+        self::assertSame([[1, 2], [4]], [$ids($page, ['n' => 2, 'from' => 0, 'least' => 20]), $ids($page, ['n' => 5, 'from' => 2, 'least' => 20])]);
+
+        self::assertSame([3, 4], $ids(Sql::select("SELECT id FROM {$s} ORDER BY id LIMIT :n OFFSET :from"), ['n' => 2, 'from' => 2]));
+        self::assertSame([3, 4], $ids(Sql::select("SELECT id FROM {$s} ORDER BY id LIMIT :n OFFSET :from", ['n' => 2, 'from' => '2'])));
+        self::assertSame([4, 5], $ids(Sql::select("SELECT id FROM {$s} ORDER BY id OFFSET :from ROWS"), ['from' => 3]));
+        self::assertSame([1], $ids(Sql::select("SELECT id FROM {$s} ORDER BY id LIMIT {$n}"), ['n' => 1]));
+        self::assertSame([3, 5], $ids(Sql::select("SELECT x.id AS id FROM (FROM {$s} ORDER BY salary LIMIT :n) x ORDER BY id"), ['n' => 2]));
+
+        // with those equal to the last, where the database has it and where it is counted
+        $ties = "SELECT id FROM {$s} WHERE salary < :most ORDER BY salary DESC OFFSET :from ROWS FETCH FIRST :n ROWS WITH TIES";
+        $sorted = static function (array $ids): array {
+            sort($ids);
+
+            return $ids;
+        };
+
+        foreach ([null, $this->older()] as $compiler) {
+            $query = Sql::select($ties); // @phpstan-ignore preparer.sqlNotLiteral (made above)
+            $run = fn (array $bind): array => $sorted(array_column($this->db()->fetchAll($compiler === null ? $query : $compiler->compile($query), $bind), 'id'));
+            self::assertSame([[2, 4], [5], [3, 5]], [$run(['most' => 50, 'from' => 0, 'n' => 1]), $run(['most' => 50, 'from' => 2, 'n' => 1]), $run(['most' => 50, 'from' => 2, 'n' => 2])]);
+        }
+
+        $this->db()->execute(Sql::delete("DELETE FROM {$s} WHERE salary > 0 ORDER BY id LIMIT :n"), ['n' => 2]);
+        self::assertSame([3, 4, 5], $ids(new SelectQuery(['id' => $s->id], (new Rows())->from($s)->orderBy($s->id))));
+        $this->db()->execute(new DeleteQuery($s, limit: $n), ['n' => 1]);
+        self::assertCount(2, $ids(new SelectQuery(['id' => $s->id], $s)));
+
+        foreach ([
+            static fn () => new Rows(limit: -1), static fn () => new Rows(limit: $s->id), static fn () => Sql::select("SELECT id FROM {$s} LIMIT :n", ['n' => 'two']),
+            static fn () => Sql::select("SELECT id FROM {$s} LIMIT {$s->id}"),
+        ] as $wrong) {
+            try {
+                $wrong();
+                self::fail('A wrong number of rows');
+            } catch (\LogicException $e) {
+                self::assertStringContainsString('A number of rows is 0 or more', $e->getMessage());
             }
         }
     }

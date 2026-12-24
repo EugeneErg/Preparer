@@ -290,8 +290,8 @@ final class QueryBuilder
     {
         return new Rows(
             $node->get('distinct') !== null && $this->tree->first($node, 'distinctOn', false) === null,
-            !$unordered && ($limit = $node->get('limit')) instanceof Token ? (int) $limit->value : null,
-            !$unordered && ($offset = $node->get('offset')) instanceof Token ? (int) $offset->value : 0,
+            !$unordered && ($limit = $node->get('limit')) instanceof Token ? $this->tree->rowCount($limit) : null,
+            !$unordered && ($offset = $node->get('offset')) instanceof Token ? $this->tree->rowCount($offset) : 0,
             !$unordered && $node->get('ties') !== null,
         );
     }

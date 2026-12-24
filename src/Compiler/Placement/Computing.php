@@ -98,7 +98,7 @@ final class Computing
         }
 
         $query = $node->query();
-        $cut = $query->limit !== null || $query->offset > 0;
+        $cut = $query->limit !== null || $query->offset !== 0;
 
         return !$query->distinct && $query->getDistinctOn() === [] && $query->offset === 0
             && ($cut ? $query->getOrderBy() === [] : Walk::aggregates($query));
@@ -115,7 +115,7 @@ final class Computing
 
             $query = $n->query();
 
-            if ($query->getWhere() !== [] || $query->getHaving() !== [] || $query->limit !== null || $query->offset > 0 || $query->getDistinctOn() !== []) {
+            if ($query->getWhere() !== [] || $query->getHaving() !== [] || $query->limit !== null || $query->offset !== 0 || $query->getDistinctOn() !== []) {
                 return false;
             }
 

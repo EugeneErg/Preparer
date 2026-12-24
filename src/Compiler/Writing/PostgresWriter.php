@@ -196,9 +196,9 @@ final class PostgresWriter extends Writer
         return 'DELETE FROM ' . $table . ' AS ' . $alias;
     }
 
-    protected function limitOffset(?int $limit, int $offset): string
+    protected function limitOffset(int|Param|null $limit, int|Param $offset): string
     {
-        return ($limit === null ? '' : ' LIMIT ' . $limit) . ($offset === 0 ? '' : ' OFFSET ' . $offset);
+        return ($limit === null ? '' : ' LIMIT ' . $this->rowCount($limit)) . ($offset === 0 ? '' : ' OFFSET ' . $this->rowCount($offset));
     }
 
     protected function values(array $rows, array $columns): array
@@ -792,7 +792,7 @@ final class PostgresWriter extends Writer
      * another such change at the same time takes the next ones, not the same. In WITH they are found once: IN (SELECT …
      * LIMIT) could be read again for each row, and take more.
      */
-    protected function firstRows(Table $table, string $from, string $where, array $order, int $limit): string
+    protected function firstRows(Table $table, string $from, string $where, array $order, int|Param $limit): string
     {
         // ctid is the place in one table: of a partitioned one the partition is said too
         $key = implode(', ', $this->rowKey($table) ?? ['tableoid', 'ctid']);

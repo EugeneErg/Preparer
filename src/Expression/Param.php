@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Type\AbstractType;
 
 /** A named value given later: CompiledQuery::bind(['name' => …]) — like Assert::ref() in eugene-erg/assert. */
 final readonly class Param implements Expression
@@ -17,6 +18,19 @@ final readonly class Param implements Expression
         /** They are sent as PostgreSQL reads them in a text: in hex. */
         public bool $hex = false,
     ) {
+    }
+
+    /** How many rows: a number, or one given when the query is run; there is no row to count it of. */
+    public static function count(int|self|AbstractType $count): int|self
+    {
+        $count = $count instanceof AbstractType ? $count->expression : $count;
+
+        return match (true) {
+            is_int($count) && $count >= 0 => $count,
+            $count instanceof self && in_array($count->type, [SqlType::Integer, SqlType::Unknown], true) => new self($count->name, SqlType::Integer),
+            $count instanceof Literal && is_int($count->value) && $count->value >= 0 => $count->value,
+            default => throw new \InvalidArgumentException('A number of rows is 0 or more, or given when the query is run: Sql::param(\'n\').'),
+        };
     }
 
     public function asBytes(): self

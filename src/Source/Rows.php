@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\GroupingSets;
@@ -109,13 +110,21 @@ final class Rows implements Source
     /** @var array<int, Source> for an occurrence: source id inside the origin => its handle here */
     private array $handles = [];
 
+    /** Sql::param('n') is a number given when the query is run. */
+    public readonly int|Param|null $limit;
+
+    public readonly int|Param $offset;
+
     public function __construct(
         public readonly bool $distinct = false,
-        public readonly ?int $limit = null,
-        public readonly int $offset = 0,
+        int|Param|AbstractType|null $limit = null,
+        int|Param|AbstractType $offset = 0,
         /** With the last of $limit rows come all that are equal to it by orderBy(): FETCH FIRST n ROWS WITH TIES. */
         public readonly bool $ties = false,
     ) {
+        $this->limit = $limit === null ? null : Param::count($limit);
+        $this->offset = Param::count($offset);
+
         if ($ties && $limit === null) {
             throw new InvalidArgumentException('ties is of a limit: new Rows(limit: 3, ties: true).');
         }
