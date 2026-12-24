@@ -8,6 +8,7 @@ use Tests\Connection;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -60,6 +61,42 @@ abstract class HardQueriesResultsTestCase extends TestCase
             array_values($row),
         ), $this->db()->fetchAll(Sql::statement($sql))); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
         self::assertEquals($rows, $read);
+    }
+
+    #[TestDox('One table put twice into a string: each place is a table of its own')]
+    public function testTableTwice(): void
+    {
+        $o = new Table('orders', columns: ['id' => Column::integer()->primaryKey(), 'user_id' => Column::integer()->nullable(), 'total' => Column::integer()->nullable()]);
+        $u = new Table('users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()]);
+
+        foreach ([
+            [Sql::select("SELECT a.id, b.id AS other FROM {$o} a JOIN {$o} b ON a.user_id = b.user_id AND a.id < b.id"), [['id' => 1, 'other' => 2]]],
+            [Sql::select("SELECT {$o}.id, b.id AS other FROM {$o} JOIN {$o} b ON {$o}.user_id = b.user_id AND {$o}.id < b.id"), [['id' => 1, 'other' => 2]]],
+            [Sql::select("SELECT {$o}.id FROM {$o} WHERE NOT EXISTS (FROM {$o} b WHERE b.user_id = {$o}.user_id AND b.id <> {$o}.id) ORDER BY id"), [['id' => 3], ['id' => 4], ['id' => 6]]],
+            [Sql::select("SELECT a.id, x.sum(x.total) AS s FROM {$o} a CORRELATE {$o} x ON x.user_id = a.user_id WHERE a.id < 3 ORDER BY a.id"), [['id' => 1, 's' => '30'], ['id' => 2, 's' => '30']]],
+            [Sql::select("SELECT id FROM {$u} WHERE id = 1 UNION SELECT id FROM {$u} WHERE id = 3 ORDER BY id"), [['id' => 1], ['id' => 3]]],
+            [Sql::select("WITH w AS (FROM {$o} WHERE total > 5) SELECT w.id, o.id AS o FROM w JOIN {$o} o ON o.id = w.id + 1 ORDER BY w.id"), [['id' => 1, 'o' => 2], ['id' => 2, 'o' => 3]]],
+        ] as [$query, $rows]) {
+            self::assertSame($rows, $this->db()->fetchAll($query));
+        }
+
+        $this->db()->execute(Sql::statement("INSERT INTO {$o} (id, total) SELECT id + 10, total FROM {$o} WHERE {$o}.id < 3"));
+        $this->db()->execute(Sql::statement("DELETE FROM {$o} WHERE EXISTS (FROM {$o} b WHERE b.id = {$o}.id + 10)"));
+        $this->db()->execute(Sql::statement("UPDATE {$o} a JOIN {$o} b ON b.id = a.id + 1 SET total = b.total WHERE a.id > 10"));
+        self::assertSame([[3, 5], [4, 7], [6, null], [11, 20], [12, 20]], array_map(array_values(...), $this->db()->fetchAll(Sql::select("SELECT id, total FROM {$o} ORDER BY id"))));
+
+        foreach ([
+            'stands here as "a" and "b"' => fn () => Sql::select("SELECT {$o}.id FROM {$o} a JOIN {$o} b ON a.id = b.id"),
+            'stands here as "a" and "c"' => fn () => Sql::select("SELECT a.id FROM {$o} a WHERE EXISTS (FROM {$o} c WHERE c.id = {$o}.id)"),
+            'name each' => fn () => Sql::select("SELECT {$o}.id FROM {$o} CROSS JOIN {$o}"),
+        ] as $message => $do) {
+            try {
+                $do();
+                self::fail($message);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     /**

@@ -260,7 +260,7 @@ final class ChangeBuilder
 
         foreach ($this->tree->nodes($targets) as $name) {
             $of = $name->children[0];
-            $of = $of instanceof Token && $of->name === 'object' ? $this->tree->object($of) : $this->builder->names->sourceNamed($name, $this->tree->unquote($this->tree->token($name, 'name')->value), $scope);
+            $of = $of instanceof Token && $of->name === 'object' ? $this->builder->names->meant($name, $this->tree->object($of), $scope) : $this->builder->names->sourceNamed($name, $this->tree->unquote($this->tree->token($name, 'name')->value), $scope);
             $tables[] = $of instanceof Table && in_array($of, $scope->sources, true) ? $of : throw $this->tree->error($name, 'Rows are deleted from a table that stands in FROM.');
         }
 
@@ -551,6 +551,7 @@ final class ChangeBuilder
             throw $this->tree->error($node, 'The target must be a table.');
         }
 
+        $table = $this->builder->names->occurrence($table);
         $alias = $this->tree->aliasOf($node);
         $scope->add($table, $alias ?? $table->getName());
 

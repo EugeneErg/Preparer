@@ -45,6 +45,9 @@ final class NameBuilder
     /** @var \WeakMap<Unnest, true> of described JSON, without names: its columns are the members, as those of a row are */
     private \WeakMap $spread;
 
+    /** @var \WeakMap<Table, Table> a table where it stands in the string => the object put there */
+    private \WeakMap $tables;
+
     /** @var array<string, Expression> the parameters and variables of a function by their names in lower case, 'o.total' of the row of a loop */
     public array $arguments = [];
 
@@ -56,6 +59,39 @@ final class NameBuilder
         $this->asked = new \WeakMap();
         $this->inside = new \WeakMap();
         $this->spread = new \WeakMap();
+        $this->tables = new \WeakMap();
+    }
+
+    /** {$users} a JOIN {$users} b: each place is a table of its own, the first — the object itself. */
+    public function occurrence(Table $table): Table
+    {
+        $here = isset($this->tables[$table]) ? $table->copy() : $table;
+        $this->tables[$here] = $table;
+
+        return $here;
+    }
+
+    /** What {$users} means in {$users}.id: the table where it stands, when it stands in one place that is seen from here. */
+    public function meant(Node $node, object $object, Scope $scope): object
+    {
+        $found = [];
+
+        for ($at = $scope; $at !== null; $at = $at->parent) {
+            foreach ($at->sources as $source) {
+                if ($source instanceof Table && ($this->tables[$source] ?? null) === $object) {
+                    $name = $at->nameOf($source);
+                    $found[$name === null || strcasecmp($name, $source->getName()) === 0 ? '' : $name][] = $source;
+                }
+            }
+        }
+
+        // the one without a name of its own is called so
+        $of = $found[''] ?? array_merge([], ...array_values($found));
+        unset($found['']);
+
+        return count($of) < 2 ? $of[0] ?? $object : throw $this->tree->error($node, $found === []
+            ? 'This table stands here twice: name each, {$users} a JOIN {$users} b ON a.id = b.id.'
+            : sprintf('This table stands here as %s: write which one.', implode(' and ', array_map(static fn (int|string $n): string => '"' . $n . '"', array_keys($found)))));
     }
 
     public function spread(Node $node, Unnest $source): void
@@ -201,7 +237,7 @@ final class NameBuilder
     /** {$object} followed by .column or .method(…) */
     public function reference(Node $node, Scope $scope): Expression
     {
-        $object = $this->tree->object($this->tree->token($node, 'object'));
+        $object = $this->meant($node, $this->tree->object($this->tree->token($node, 'object')), $scope);
         $members = $this->tree->nodes($node);
 
         if ($object instanceof SessionVariable) {

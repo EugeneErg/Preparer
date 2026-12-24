@@ -481,7 +481,7 @@ final class QueryBuilder
 
             $object = $item->get('object');
             $name = $this->tree->nameOf($item);
-            $of = $object instanceof Token ? $this->tree->object($object) : ($name === null ? null : $this->builder->names->sourceNamed($item, $name, $scope));
+            $of = $object instanceof Token ? $this->builder->names->meant($item, $this->tree->object($object), $scope) : ($name === null ? null : $this->builder->names->sourceNamed($item, $name, $scope));
 
             if ($of !== null && !$of instanceof Source) {
                 throw $this->tree->error($item, 'x.* takes a source.');
@@ -596,7 +596,7 @@ final class QueryBuilder
             }
 
             if ($target->name === 'object') {
-                $source = $this->tree->object($target);
+                $source = $this->builder->names->meant($node, $this->tree->object($target), $scope);
                 $of[] = $source instanceof Source ? $source : throw $this->tree->error($target, 'FOR … OF takes sources.');
                 continue;
             }

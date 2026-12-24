@@ -203,6 +203,8 @@ final class SourceBuilder
             if (!$source instanceof Source) {
                 throw $this->tree->error($node, 'This object is not a source: a table, a query, a union or Values.');
             }
+
+            $source = $source instanceof Table ? $this->builder->names->occurrence($source) : $source;
         } else {
             $name = $this->tree->unquote($first->value);
             $source = $this->builder->with->cte($name, $node) ?? new Table($name);
