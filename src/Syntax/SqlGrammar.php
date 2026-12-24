@@ -980,8 +980,11 @@ final class SqlGrammar
                 'unary',
                 Peg::optional(Peg::token('minus', self::sym('-'))),
                 Peg::ref('primary'),
-                // a[i]: an element of an array, from 1
-                Peg::many(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))),
+                // a[i]: an element of an array, from 1; a[i].name, (x).name: a member of described JSON
+                Peg::many(Peg::choice(
+                    Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']')),
+                    Peg::node('dot', self::sym('.'), Peg::ref('member name')),
+                )),
                 // x::type, PostgreSQL's cast — also how it writes back defaults and checks
                 Peg::many(Peg::node('pgCast', self::sym('::'), self::ws(Peg::token('type', Peg::pattern(
                     '(?:character\\s+varying|double\\s+precision|(?:timestamp|time)(?:\\(\\d\\))?\\s+with(?:out)?\\s+time\\s+zone|[A-Za-z_]\\w*)'
@@ -1282,7 +1285,7 @@ final class SqlGrammar
                 Peg::optional(Peg::node('filter', self::kw('filter'), self::sym('('), self::kw('where'), Peg::ref('expr'), self::sym(')'))),
             ),
             // id, o.id; x.o.id: of o inside the query x
-            'column' => Peg::node('column', Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'), Peg::optional(self::sym('.'), Peg::ref('member name')))),
+            'column' => Peg::node('column', Peg::ref('name'), Peg::many(self::sym('.'), Peg::ref('member name'))),
             // after a dot any word is a name: {$t}.order, {$q}.count()
             'member name' => self::ws(Peg::token('name', Peg::pattern('[A-Za-z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`'))),
             'object' => self::ws(Peg::token('object', Peg::expected('an object', Peg::pattern(Registry::pattern())))),

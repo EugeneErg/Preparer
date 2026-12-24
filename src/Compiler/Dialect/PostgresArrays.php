@@ -290,7 +290,8 @@ final class PostgresArrays
         $other = "CAST($b AS {$e}[])";
 
         return match ($fn) {
-            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL'
+            Func::ArrayAt, Func::JsonArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL'
+                . ($fn === Func::JsonArrayAt ? ' WHEN v.i > cardinality(v.a) THEN NULL' : '')
                 . ' WHEN v.i BETWEEN 1 AND cardinality(v.a) THEN v.a[array_lower(v.a, 1) + v.i - 1]'
                 . " ELSE CAST(CAST(CAST('array element error: ' || v.i || ' of ' || cardinality(v.a) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS $e) END"
                 . ' FROM ' . self::once(['a' => $array, 'i' => "CAST($b AS bigint)"], $e, ['a']) . ')',
@@ -341,7 +342,8 @@ final class PostgresArrays
             : 'ARRAY[CAST(CAST(CAST(' . $message . " || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS " . self::element($inner->elementType(), $inner->element) . ')]';
 
         return match ($fn) {
-            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND jsonb_array_length(v.a) THEN '
+            Func::ArrayAt, Func::JsonArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL' . ($fn === Func::JsonArrayAt ? ' OR v.i > jsonb_array_length(v.a)' : '')
+                . ' THEN NULL WHEN v.i BETWEEN 1 AND jsonb_array_length(v.a) THEN '
                 . self::fromJson('v.a -> CAST(v.i - 1 AS integer)', $inner)
                 . ' ELSE ' . $innerFail("'array element error: ' || v.i || ' of ' || jsonb_array_length(v.a)") . " END FROM (SELECT $a AS a, CAST($b AS bigint) AS i) AS v)",
             Func::ArrayCount => "jsonb_array_length($a)",

@@ -186,6 +186,8 @@ enum Func: string
     // arrays (docs/arrays.md); the option is the element's SqlType, written by its value
     /** a[i], from 1; outside — a failure (the standard's array element error). */
     case ArrayAt = 'array_at';
+    /** The same of a list read from JSON: past its end NULL, as a member that is not there. */
+    case JsonArrayAt = 'array_at_json';
     case ArrayCount = 'array_count';
     /** All but the last n; n below 0 or above the count — a failure. */
     case ArrayTrim = 'array_trim';

@@ -31,7 +31,7 @@ final class Moment
         return match (true) {
             $expression instanceof Field && $expression->source instanceof Table => self::type($expression->columnType()),
             $expression instanceof OfColumn => self::type($expression->ofColumn()),
-            $expression instanceof Call && $expression->fn === Func::ArrayAt && $expression->option !== null
+            $expression instanceof Call && in_array($expression->fn, [Func::ArrayAt, Func::JsonArrayAt], true) && $expression->option !== null
                 => !($of = ArrayOf::parse(explode('|', $expression->option)[0]))->nested() && self::type($of->element),
             $expression instanceof Field && $expression->source instanceof Unnest => self::unnested($expression),
             default => false,

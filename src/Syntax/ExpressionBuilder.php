@@ -159,6 +159,11 @@ final class ExpressionBuilder
                 continue;
             }
 
+            if ($cast->name === 'dot') {
+                $value = $this->builder->names->memberOf($cast, $value, $this->tree->unquote($this->tree->token($cast, 'name')->value));
+                continue;
+            }
+
             if ($cast->name === 'subscript') {
                 $value = $this->builder->arrays->array($cast, $value)->at(new NumericType($this->expr($this->tree->nodes($cast)[0], $scope)))->expression;
                 continue;

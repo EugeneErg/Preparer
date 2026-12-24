@@ -47,6 +47,19 @@ final class JsonMembers
         return AbstractType::of(new JsonMember($type, $found));
     }
 
+    /** Whether the array is a list of JSON: what is past its end is NULL, as a member that is not there. */
+    public static function isList(Expression $array): bool
+    {
+        return match (true) {
+            $array instanceof ArrayCall => in_array($array->fn, [Func::ArrayFromJson, Func::JsonArrayAt], true),
+            $array instanceof Field && $array->source instanceof Unnest => array_filter($array->source->arrays, static fn (Expression $a): bool => !self::isList($a)) === [],
+            $array instanceof Field => ($of = $array->madeOf()) !== null && self::isList($of),
+            $array instanceof ValueQuery => self::isList($array->value),
+            $array instanceof Coalesce => self::isList($array->arguments->toArray()[0]),
+            default => false,
+        };
+    }
+
     private static function type(Expression $json): ?ColumnType
     {
         return match (true) {
@@ -55,7 +68,7 @@ final class JsonMembers
             $json instanceof Field => $json->columnType() ?? (($of = $json->madeOf()) === null ? null : self::type($of)),
             $json instanceof ValueQuery => self::type($json->value),
             $json instanceof Coalesce => self::type($json->arguments->toArray()[0]),
-            $json instanceof Call && $json->fn === Func::ArrayAt => ArrayOf::of($json->arguments->toArray()[0])?->element,
+            $json instanceof Call && in_array($json->fn, [Func::ArrayAt, Func::JsonArrayAt], true) => ArrayOf::of($json->arguments->toArray()[0])?->element,
             default => null,
         };
     }

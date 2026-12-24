@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Members of described JSON by a dot in strings**: `o.data.client`, `o.data.items[1].price`, `WHERE data.client = 'Ann'`, `UNNEST(o.data.items) AS i` with `i.name`, `i.price`. Types are those of `Column::json([…])`; a name that may be both a column and a member is refused, not guessed.
+- Changed: `->at(i)` past the end of a list read from JSON is NULL, as a member that is not there; it was an error. Of a column of arrays it is an error still, as the standard has it.
+- `SET data.client = …` is refused with a hint; it set a column `client`.
 - `doc || CAST('{"a": 1}' AS json)`, in objects `->merge(['a' => 1])`: two of JSON joined, as PostgreSQL does it, in both databases. Fixed: in MySQL `||` of JSON gave their texts one after another. JSON `||` a text is refused.
 - `JSON_TABLE(json, '$.items[*]' COLUMNS (n FOR ORDINALITY, name text, price numeric(10, 2) PATH '$.price', NESTED PATH '$.tags[*]' COLUMNS (tag text PATH '$')) ERROR ON ERROR) AS t` of the standard, in both databases; in objects it is `Unnest`.
 - `[*]` in JSON paths, each element: `JSON_QUERY(doc, '$.items[*].price' WITH WRAPPER ERROR ON ERROR)`, in objects `->path('items', JsonStep::Each, 'price')`.

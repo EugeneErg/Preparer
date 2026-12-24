@@ -1180,6 +1180,83 @@ abstract class FunctionsResultsTestCase extends TestCase
         $db->execute(new DropTable([$t]));
     }
 
+    #[TestDox('Members of described JSON by a dot, in every clause; UNNEST of a list with its members as columns; what is unclear is refused')]
+    public function testJsonDot(): void
+    {
+        $db = $this->db ?? self::fail();
+        $o = new Table('j_dot', columns: [
+            'id' => Column::integer(),
+            'raw' => Column::json()->nullable(),
+            'data' => Column::json([
+                'client' => Column::text(), '*' => Column::text(), 'a.b' => Column::text(), 'value' => Column::integer(), 'id' => Column::integer(),
+                'to' => Column::json(['zip' => Column::text(), 'at' => Column::date()]), 'tags' => Column::array(Column::text()),
+                'items' => Column::array(Column::json(['name' => Column::text(), 'price' => Column::integer(), 'value' => Column::integer(), 'sizes' => Column::array(Column::integer())])),
+            ])->nullable(),
+        ]);
+        $db->execute(new DropTable([$o], ifExists: true));
+        $db->execute(new CreateTable($o));
+        $full = '{"client":"Ann","*":"star","a.b":"dot","value":9,"id":77,"to":{"zip":"101","at":"2026-01-02"},"tags":["a","b"],'
+            . '"items":[{"name":"pen","price":5,"value":1,"sizes":[1,2]},{"name":"ink","price":7,"value":2,"sizes":[3]}]}';
+
+        foreach ([1 => $full, '{"client":"Bob","items":[]}', '{"client":"Ann","items":[{"name":"pen","price":9}]}', null] as $id => $doc) {
+            $db->execute((new InsertQuery($o))->set(['id' => $id, 'data' => $doc]));
+        }
+
+        $cases = [
+            'SELECT o.data.client FROM {o} o ORDER BY o.id' => [['client' => 'Ann'], ['client' => 'Bob'], ['client' => 'Ann'], ['client' => null]],
+            "SELECT id FROM {o} WHERE data.client = 'Ann' ORDER BY id" => [['id' => 1], ['id' => 3]],
+            'SELECT o.data.to.zip, EXTRACT(DAY FROM o.data.to.at) AS d, (o.data).client FROM {o} o WHERE o.id = 1' => [['zip' => '101', 'd' => 2, 'client' => 'Ann']],
+            'SELECT o.data.items[1].price, o.data.items[2].sizes[1] AS s, o.data.tags[2] AS t FROM {o} o WHERE o.id = 1' => [['price' => 5, 's' => 3, 't' => 'b']],
+            'SELECT o.data.items[1].price, o.data.items[o.id].name FROM {o} o ORDER BY o.id' => [['price' => 5, 'name' => 'pen'], ['price' => null, 'name' => null], ['price' => 9, 'name' => null], ['price' => null, 'name' => null]],
+            'SELECT o.data."*" AS a, o.data."a.b" AS b, o.data.value FROM {o} o WHERE o.id = 1' => [['a' => 'star', 'b' => 'dot', 'value' => 9]],
+            'SELECT {o}.data.client, {o}.data.to.zip FROM {o} WHERE {o}.id = 1' => [['client' => 'Ann', 'zip' => '101']],
+            'SELECT o.data.client, COUNT(*) AS n FROM {o} o GROUP BY o.data.client HAVING COUNT(*) > 1' => [['client' => 'Ann', 'n' => 2]],
+            'SELECT MAX(o.data.value) AS m, COUNT(DISTINCT o.data.client) AS n FROM {o} o' => [['m' => 9, 'n' => 2]],
+            'SELECT o.id, ROW_NUMBER() OVER (PARTITION BY o.data.client ORDER BY o.id) AS n FROM {o} o ORDER BY o.id' => [['id' => 1, 'n' => 1], ['id' => 2, 'n' => 1], ['id' => 3, 'n' => 2], ['id' => 4, 'n' => 1]],
+            'SELECT o.id, i.name, i.price FROM {o} o, UNNEST(o.data.items) AS i WHERE i.price > 5 ORDER BY o.id' => [['id' => 1, 'name' => 'ink', 'price' => 7], ['id' => 3, 'name' => 'pen', 'price' => 9]],
+            'SELECT name, i.value, i.ordinality FROM {o} o, UNNEST(o.data.items) WITH ORDINALITY AS i WHERE o.id = 1 ORDER BY i.ordinality' => [['name' => 'pen', 'value' => 1, 'ordinality' => 1], ['name' => 'ink', 'value' => 2, 'ordinality' => 2]],
+            'SELECT item.name, u.item.price FROM {o} o, UNNEST(o.data.items) AS u (item) WHERE o.id = 3' => [['name' => 'pen', 'price' => 9]],
+            'SELECT i.name, s.value AS s FROM {o} o, UNNEST(o.data.items) AS i, UNNEST(i.sizes) AS s ORDER BY s.value' => [['name' => 'pen', 's' => 1], ['name' => 'pen', 's' => 2], ['name' => 'ink', 's' => 3]],
+            'SELECT x.data.client, x.o.data.to.zip FROM (FROM {o} o WHERE o.id = 1) x' => [['client' => 'Ann', 'zip' => '101']],
+            'WITH w AS (FROM {o} WHERE id = 1) SELECT a.data.to.zip, b.data.client FROM w a JOIN w b ON a.id = b.id' => [['zip' => '101', 'client' => 'Ann']],
+            'SELECT o.id FROM {o} o WHERE EXISTS (FROM UNNEST(o.data.items) AS i WHERE i.price > 6) ORDER BY o.id' => [['id' => 1], ['id' => 3]],
+            'SELECT data.client FROM {o} data WHERE id = 1' => [['client' => 'Ann']],
+        ];
+
+        foreach ($cases as $sql => $rows) {
+            self::assertSame($rows, $db->fetchAll(Sql::select(str_replace('{o}', (string) $o, $sql))), $sql); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+        }
+
+        // the same list by objects
+        self::assertSame([['x' => 7, 'y' => null]], $db->fetchAll((new Rows())->from($o)->where($o->id->equals(1))->select(['x' => $o->data->items->at(2)->price, 'y' => $o->data->items->at(3)->price])));
+
+        try {
+            $db->fetchAll(Sql::select("SELECT o.data.items[0].price FROM {$o} o WHERE o.id = 1"));
+            self::fail();
+        } catch (QueryException $e) {
+            self::assertStringContainsString('array element error: 0 of 2', $e->getMessage());
+        }
+
+        foreach ([
+            'SELECT o.data.cleint FROM {o} o' => 'has no member "cleint" described, only client',
+            'SELECT o.raw.client FROM {o} o' => 'What this JSON holds is not described',
+            'SELECT o.id.client FROM {o} o' => 'this is not JSON',
+            'SELECT z.data.client FROM {o} o' => 'No source named "z"',
+            'SELECT data.id FROM {o} data' => 'may be the column "id" of "data" and the member "id" of the column "data"',
+            "UPDATE {o} SET data.client = 'x'" => 'A column is set, not a member of its JSON',
+            "UPDATE {o} o SET o.data.client = 'x'" => 'A column is set, not a member of its JSON',
+        ] as $sql => $message) {
+            try {
+                Sql::statement(str_replace('{o}', (string) $o, $sql)); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+                self::fail($sql);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        $db->execute(new DropTable([$o]));
+    }
+
     #[TestDox('JSON described as columns are: members of every type, objects in objects, lists of objects as rows')]
     public function testJsonMembers(): void
     {

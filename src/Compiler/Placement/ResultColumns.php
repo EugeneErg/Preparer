@@ -83,11 +83,11 @@ final class ResultColumns
             return ColumnType::numeric();
         }
 
-        if (!$value instanceof Call || !in_array($value->fn, [Func::ArrayAt, Func::RangeLower, Func::RangeUpper], true) || $value->option === null) {
+        if (!$value instanceof Call || !in_array($value->fn, [Func::ArrayAt, Func::JsonArrayAt, Func::RangeLower, Func::RangeUpper], true) || $value->option === null) {
             return null;
         }
 
-        $element = $value->fn === Func::ArrayAt
+        $element = in_array($value->fn, [Func::ArrayAt, Func::JsonArrayAt], true)
             ? \EugeneErg\Preparer\Expression\ArrayOf::parse($value->option)->element
             : \EugeneErg\Preparer\Expression\RangeOf::parse(explode('|', $value->option)[0])->element;
 

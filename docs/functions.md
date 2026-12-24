@@ -477,6 +477,27 @@ $item = Unnest::of($o->data->items);    // the list as rows
 (new Rows())->from($o)->from($item)->select(['name' => $item->value()->name, 'price' => $item->value()->price]);
 ```
 
+In strings the members are written by a dot, and the list is unnested into rows whose columns are the members:
+
+```sql
+SELECT o.data.client.name, o.data.items[1].price
+FROM {$o} o
+WHERE o.data.client.name = 'Ann'
+```
+```sql
+SELECT o.id, i.name, i.price
+FROM {$o} o, UNNEST(o.data.items) AS i
+WHERE i.price > 5
+```
+
+- The first element is `[1]`, as of any array: `->at(1)`. In paths, `'$.items[0]'`, and after `->` it is 0.
+- Past the end of the list is NULL, as a member that is not there; `[0]` is an error. (Of a column of arrays past the end is an error.)
+- Any key: `o.data."a.b"`, `o.data."*"`.
+- `UNNEST(o.data.items) AS u (item)` names the element itself: `item`, `item.name`. `WITH ORDINALITY` adds `i.ordinality`.
+- `data.id` that may be the column `id` of a source `data` and the member `id` of a column `data` is refused: name the source otherwise.
+- Members are read, not set: `SET data = data || CAST('{"client": "Bob"}' AS json)`.
+- JSON that is not described is read by JSON_VALUE, JSON_QUERY and JSON_TABLE, below.
+
 - Not described: said where it is read, as `$table->column()` does, `$o->data->column('name', Column::text())`; of a list that is the JSON itself, `$json->asArray(Column::json([…]))`.
 - A member that is not there or is JSON null is NULL. One of another kind fails, `"5"` for a number too, as in `asArray()`: `path()->value()` converts.
 - Any type an array can hold: numbers, texts, booleans, dates `"2026-01-02"`, times, moments with their offset, uuids, intervals, enums, arrays, JSON.

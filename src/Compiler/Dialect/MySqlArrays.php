@@ -119,7 +119,8 @@ final class MySqlArrays
         $b = $args[1] ?? 'NULL';
 
         return match ($fn) {
-            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a)'
+            Func::ArrayAt, Func::JsonArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL' . ($fn === Func::JsonArrayAt ? ' OR v.i > JSON_LENGTH(v.a)' : '')
+                . ' THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a)'
                 . " THEN NULLIF(JSON_EXTRACT(v.a, CONCAT('\$[', v.i - 1, ']')), CAST('null' AS JSON)) ELSE "
                 . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", 'JSON') . " END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS i) AS v)",
             Func::ArrayCount, Func::ArrayTrim, Func::ArrayConcat => self::call($fn, SqlType::String, null, $args, $fail) ?? throw new \LogicException('No array function.'),
@@ -398,7 +399,8 @@ final class MySqlArrays
             => "(SELECT CASE WHEN SUM(p.x = $value) > 0 THEN 1 WHEN SUM(p.x IS NULL OR $value IS NULL) > 0 THEN NULL ELSE 0 END FROM " . $table($array, 'p') . ')';
 
         return match ($fn) {
-            Func::ArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a) THEN (SELECT ' . self::read('j.x', $decimal) . ' FROM '
+            Func::ArrayAt, Func::JsonArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL' . ($fn === Func::JsonArrayAt ? ' OR v.i > JSON_LENGTH(v.a)' : '')
+                . ' THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a) THEN (SELECT ' . self::read('j.x', $decimal) . ' FROM '
                 . $table('v.a', 'j') . ' WHERE j.n = v.i) ELSE ' . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", $type === SqlType::Numeric ? $x : self::castName($type))
                 . " END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS i) AS v)",
             Func::ArrayCount => "JSON_LENGTH($a)",

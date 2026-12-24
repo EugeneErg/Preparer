@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Expression\Function\ArrayCall;
 use EugeneErg\Preparer\Expression\Function\ArrayValue;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Expression\JsonMembers;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Schema\ColumnType;
 use InvalidArgumentException;
@@ -34,23 +35,24 @@ final readonly class ArrayType extends AbstractType
 {
     /**
      * The i-th element, from 1. Outside 1…count() — a failure (the standard's array element error);
-     * a NULL array or index — NULL.
+     * a NULL array or index — NULL. Of a list read from JSON, past its end — NULL, as a member that is not there.
      *
      * @return T
      */
     public function at(NumericType|int $index): AbstractType
     {
         $of = $this->elements();
+        $fn = JsonMembers::isList($this->expression) ? Func::JsonArrayAt : Func::ArrayAt;
 
         if ($of->nested()) {
-            $inner = new ArrayCall(Func::ArrayAt, $of->inner(), $of->option(), $this->expression, self::number($index));
+            $inner = new ArrayCall($fn, $of->inner(), $of->option(), $this->expression, self::number($index));
 
             /** @var T */
             return AbstractType::of($inner);
         }
 
         /** @var T */
-        return AbstractType::of(new Call(Func::ArrayAt, $of->elementType(), $of->option(), $this->expression, self::number($index)));
+        return AbstractType::of(new Call($fn, $of->elementType(), $of->option(), $this->expression, self::number($index)));
     }
 
     /** CARDINALITY: how many elements, NULLs among them. */
