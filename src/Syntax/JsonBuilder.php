@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\JsonWrapper;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\JsonArrayAgg;
 use EugeneErg\Preparer\Expression\Aggregate\JsonObjectAgg;
@@ -181,15 +182,8 @@ final class JsonBuilder
             throw $this->tree->error($node, 'OMIT QUOTES gives a string\'s text, not JSON: JSON_VALUE(json, \'$.a\' RETURNING text ERROR ON ERROR).');
         }
 
-        $wrapper = $node->get('wrapper');
-        $text = $wrapper instanceof Token ? strtolower((string) preg_replace('/\s+/', ' ', trim($wrapper->value))) : 'without wrapper';
-
         return $this->pathOf($node, $scope)->query(
-            match (true) {
-                str_starts_with($text, 'without') => \EugeneErg\Preparer\Enum\JsonWrapper::Without,
-                str_contains($text, ' conditional') => \EugeneErg\Preparer\Enum\JsonWrapper::Conditional,
-                default => \EugeneErg\Preparer\Enum\JsonWrapper::Unconditional,
-            },
+            $this->wrapper($node),
             nullOnError: str_starts_with(strtolower(trim($onError->value)), 'null'),
         )->expression;
     }
@@ -206,12 +200,35 @@ final class JsonBuilder
         return $this->pathOf($node, $scope)->exists()->expression;
     }
 
+    /** WITH [CONDITIONAL | UNCONDITIONAL] WRAPPER; without the words, no wrapper. */
+    public function wrapper(Node $node): JsonWrapper
+    {
+        $wrapper = $node->get('wrapper');
+        $text = $wrapper instanceof Token ? strtolower((string) preg_replace('/\s+/', ' ', trim($wrapper->value))) : 'without wrapper';
+
+        return match (true) {
+            str_starts_with($text, 'without') => JsonWrapper::Without,
+            str_contains($text, ' conditional') => JsonWrapper::Conditional,
+            default => JsonWrapper::Unconditional,
+        };
+    }
+
     /** The path of JSON_VALUE / JSON_EXISTS, a string of the standard's path language. */
     private function pathOf(Node $node, Scope $scope): JsonPath
     {
+        return $this->pathFrom($node, new JsonType($this->json($node, $this->builder->expressions->expr($this->tree->nodes($node)[0], $scope))));
+    }
+
+    /** The path written in the node, from this value; $member — when none is written, the member of this name. */
+    public function pathFrom(Node $node, JsonType $json, ?string $member = null): JsonPath
+    {
+        if ($member !== null && !$node->get('path') instanceof Token) {
+            return $json->path($member);
+        }
+
         try {
             [$strict, $steps] = JsonPath::parse(str_replace("''", "'", $this->tree->token($node, 'path')->groups['value'] ?? ''));
-            $path = (new JsonType($this->json($node, $this->builder->expressions->expr($this->tree->nodes($node)[0], $scope))))->path(...$steps);
+            $path = $json->path(...$steps);
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }

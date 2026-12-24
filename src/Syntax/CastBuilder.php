@@ -120,8 +120,8 @@ final class CastBuilder
         }
     }
 
-    /** The type of CAST(x AS type) in full: numeric(10, 2), varchar(20), bigint, date. */
-    private function castTarget(Node $node): ColumnType
+    /** The type in full: numeric(10, 2), varchar(20), bigint, date. */
+    public function castTarget(Node $node): ColumnType
     {
         $type = strtolower((string) preg_replace('/\s+/', ' ', trim($this->tree->token($node, 'type')->value)));
         $sizes = $node->get('sizes');
@@ -149,14 +149,14 @@ final class CastBuilder
     }
 
     /** Refuses a synonym of a type in CAST(x AS type). */
-    private function castName(Node $node): void
+    public function castName(Node $node, string $example = 'CAST(x AS %s)'): void
     {
         $written = strtolower((string) preg_replace('/\s+/', ' ', trim($this->tree->token($node, 'type')->value)));
         $one = ['int' => 'integer', 'decimal' => 'numeric', 'float' => 'double precision', 'real' => 'double precision',
             'double' => 'double precision', 'string' => 'varchar', 'signed' => 'integer', 'unsigned' => 'integer', 'bool' => 'boolean', 'datetime' => 'timestamp'][$written] ?? null;
 
         if ($one !== null) {
-            $this->tree->canonical($node, "CAST(x AS $one)");
+            $this->tree->canonical($node, sprintf($example, $one));
         }
     }
 
@@ -209,7 +209,7 @@ final class CastBuilder
         };
     }
 
-    private function castType(Node $node): SqlType
+    public function castType(Node $node): SqlType
     {
         $type = strtolower((string) preg_replace('/\s+/', ' ', trim($this->tree->token($node, 'type')->value)));
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `JSON_TABLE(json, '$.items[*]' COLUMNS (n FOR ORDINALITY, name text, price numeric(10, 2) PATH '$.price', NESTED PATH '$.tags[*]' COLUMNS (tag text PATH '$')) ERROR ON ERROR) AS t` of the standard, in both databases; in objects it is `Unnest`.
+- `[*]` in JSON paths, each element: `JSON_QUERY(doc, '$.items[*].price' WITH WRAPPER ERROR ON ERROR)`, in objects `->path('items', JsonStep::Each, 'price')`.
+
 - **What JSON holds is described as columns are**: `Column::json(['client' => Column::json(['name' => Column::text()]), 'items' => Column::array(Column::json(['price' => Column::decimal(10, 2)]))])`. Its members are values of their types, `$o->data->client->name`, for PHPStan too; a list of objects is unnested into rows, `Unnest::of($o->data->items)`, `$item->value()->price`. What is not described is said where it is read, `$o->data->column('name', Column::text())`. A member that is not there or is JSON null is NULL, one of another kind fails.
 - `->asArray(Column::json([…]))`: an array of JSON values, read by `at()`, `count()`, `trim()` and `Unnest`.
 - Changed: `Column::json()` takes the members first: `Column::json(verbatim: true)`, not `Column::json(true)`.

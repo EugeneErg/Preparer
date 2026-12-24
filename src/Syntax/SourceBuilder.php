@@ -169,6 +169,9 @@ final class SourceBuilder
         if ($first instanceof Node && $first->name === 'unnest') {
             $source = $this->unnest($first, $scope);
             $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'unnestAlias'), 'name')->value);
+        } elseif ($first instanceof Node && $first->name === 'jsonTable') {
+            $source = $this->builder->jsonTables->table($first, $scope);
+            $alias ??= throw $this->tree->error($first, 'JSON_TABLE is named, so that its columns are: JSON_TABLE(…) AS t.');
         } elseif ($first instanceof Node && $first->name === 'series') {
             $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'rowsAlias'), 'name')->value);
             $source = $this->series($first, $alias, $scope);

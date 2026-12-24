@@ -17,17 +17,17 @@ final class PostgresJson
      * The items the path finds, as a jsonb array: jsonpath of PostgreSQL is the standard's. Steps come as
      * parameters, so the path is put together in SQL; silent — errors of a strict path give no items.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
      */
-    public static function jsonItems(string $json, array $steps, array $types, bool $strict, bool $silent): string
+    public static function jsonItems(string $json, JsonSteps $steps, bool $strict, bool $silent): string
     {
         $path = "'" . ($strict ? 'strict' : 'lax') . " \$'" . implode('', array_map(
-            static fn (string $step, SqlType $type): string => $type === SqlType::Integer
-                ? " || '[' || CAST($step AS integer) || ']'"
-                : " || '.' || CAST(to_json(CAST($step AS text)) AS text)",
-            $steps,
-            $types,
+            static fn (string $step, ?SqlType $type): string => match ($type) {
+                null => " || '[*]'",
+                SqlType::Integer => " || '[' || CAST($step AS integer) || ']'",
+                default => " || '.' || CAST(to_json(CAST($step AS text)) AS text)",
+            },
+            $steps->steps,
+            $steps->types,
         ));
 
         return "jsonb_path_query_array($json, CAST($path AS jsonpath)" . ($silent ? ", '{}', true)" : ')');
@@ -36,11 +36,9 @@ final class PostgresJson
     /**
      * JSON_QUERY: the items of the path, one or wrapped (JsonWrapper); none — NULL.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
      * @param array{strict: bool, wrapper?: string, null?: bool} $option
      */
-    public static function jsonQuery(string $json, array $steps, array $types, array $option): string
+    public static function jsonQuery(string $json, JsonSteps $steps, array $option): string
     {
         $null = (bool) ($option['null'] ?? false);
         $items = 'json.items';
@@ -51,18 +49,16 @@ final class PostgresJson
             'unconditional' => "ELSE $items",
             'conditional' => "WHEN $count = 1 AND jsonb_typeof($item) IN ('object', 'array') THEN $item ELSE $items",
             default => "WHEN $count > 1 THEN " . ($null ? 'NULL' : "to_jsonb(CAST('JSON_QUERY: ' || $count || ' items, one expected: a wrapper puts them in an array' AS numeric))") . " ELSE $item",
-        } . ' END FROM (SELECT ' . self::jsonItems($json, $steps, $types, $option['strict'], $null) . ' AS items) AS json)';
+        } . ' END FROM (SELECT ' . self::jsonItems($json, $steps, $option['strict'], $null) . ' AS items) AS json)';
     }
 
     /**
      * JSON_VALUE: one scalar, converted as the standard casts it; anything else fails, or is NULL ON ERROR.
      * A subquery reads the items once; each reason to fail reads the value, so it is not folded ahead of its WHEN.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
-     * @param array{strict: bool, type?: string, null?: bool} $option
+     * @param array{strict: bool, each?: list<int>, type?: string, null?: bool} $option
      */
-    public static function jsonValue(string $json, array $steps, array $types, array $option): string
+    public static function jsonValue(string $json, JsonSteps $steps, array $option): string
     {
         $type = SqlType::from((string) ($option['type'] ?? 'string'));
         $null = (bool) ($option['null'] ?? false);
@@ -92,25 +88,23 @@ final class PostgresJson
         return "(SELECT CASE WHEN $count IS NULL OR $count = 0 OR $kind = 'null' THEN NULL"
             . " WHEN $count > 1 THEN " . $fail("'JSON_VALUE: ' || $count || ' items, one expected'")
             . " WHEN $kind IN ('object', 'array') THEN " . $fail("'JSON_VALUE: an ' || $kind || ' is not a scalar'")
-            . " ELSE $scalar END FROM (SELECT " . self::jsonItems($json, $steps, $types, $option['strict'], $null) . ' AS items) AS json)';
+            . " ELSE $scalar END FROM (SELECT " . self::jsonItems($json, $steps, $option['strict'], $null) . ' AS items) AS json)';
     }
 
     /**
      * JSON_EXISTS, FALSE ON ERROR; NULL for NULL.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
-     * @param array{strict: bool} $option
+     * @param array{strict: bool, each?: list<int>} $option
      */
-    public static function jsonExists(string $json, array $steps, array $types, array $option): string
+    public static function jsonExists(string $json, JsonSteps $steps, array $option): string
     {
-        return "jsonb_array_length(" . self::jsonItems($json, $steps, $types, $option['strict'], true) . ') > 0';
+        return "jsonb_array_length(" . self::jsonItems($json, $steps, $option['strict'], true) . ') > 0';
     }
 
-    /** @return array{strict: bool, type?: string, null?: bool, wrapper?: string} */
+    /** @return array{strict: bool, each?: list<int>, type?: string, null?: bool, wrapper?: string} */
     public static function jsonOption(?string $option): array
     {
-        /** @var array{strict: bool, type?: string, null?: bool, wrapper?: string} */
+        /** @var array{strict: bool, each?: list<int>, type?: string, null?: bool, wrapper?: string} */
         return json_decode((string) $option, true, flags: JSON_THROW_ON_ERROR);
     }
 

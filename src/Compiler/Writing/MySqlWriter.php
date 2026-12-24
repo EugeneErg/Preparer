@@ -19,6 +19,7 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlArrays;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlColumns;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlDates;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlInet;
+use EugeneErg\Preparer\Compiler\Dialect\JsonSteps;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlJson;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlMultiRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlJsonBuild;
@@ -732,9 +733,9 @@ final class MySqlWriter extends Writer
             ),
             Func::JsonNumber => MySqlJson::jsonCast($a, 'number', "CAST($a AS DECIMAL(65, 30))", 'numeric', 'DECIMAL(65, 30)'),
             Func::JsonBool => MySqlJson::jsonCast($a, 'boolean', "$a = CAST('true' AS JSON)", 'boolean', 'SIGNED'),
-            Func::JsonValue => MySqlJson::jsonValue($a, array_slice($args, 1), array_slice($types, 1), MySqlJson::jsonOption($option)),
-            Func::JsonExists => MySqlJson::jsonExists($a, array_slice($args, 1), array_slice($types, 1), MySqlJson::jsonOption($option)),
-            Func::JsonQuery => MySqlJson::jsonQuery($a, array_slice($args, 1), array_slice($types, 1), MySqlJson::jsonOption($option)),
+            Func::JsonValue => MySqlJson::jsonValue($a, JsonSteps::of($args, $types, MySqlJson::jsonOption($option)), MySqlJson::jsonOption($option)),
+            Func::JsonExists => MySqlJson::jsonExists($a, JsonSteps::of($args, $types, MySqlJson::jsonOption($option)), MySqlJson::jsonOption($option)),
+            Func::JsonQuery => MySqlJson::jsonQuery($a, JsonSteps::of($args, $types, MySqlJson::jsonOption($option)), MySqlJson::jsonOption($option)),
             Func::IsJson => MySqlJson::isJson($a, (string) $option),
             Func::JsonKind => MySqlJson::jsonKind($a),
             Func::Format => MySqlZones::format($a, (string) $option),

@@ -48,6 +48,8 @@ final class Builder
 
     public readonly JsonBuilder $json;
 
+    public readonly JsonTableBuilder $jsonTables;
+
     public readonly ArrayBuilder $arrays;
 
     public readonly BitsBuilder $bits;
@@ -73,6 +75,7 @@ final class Builder
         $this->calls = new CallBuilder($this, $this->tree);
         $this->casts = new CastBuilder($this, $this->tree);
         $this->json = new JsonBuilder($this, $this->tree);
+        $this->jsonTables = new JsonTableBuilder($this, $this->tree);
         $this->arrays = new ArrayBuilder($this, $this->tree);
         $this->bits = new BitsBuilder($this, $this->tree);
         $this->intervals = new IntervalBuilder($this, $this->tree);

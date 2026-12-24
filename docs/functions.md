@@ -495,7 +495,30 @@ $item = Unnest::of($o->data->items);    // the list as rows
 | `->path('list', 'n')->query(JsonWrapper::Unconditional)` | `JSON_QUERY(doc, '$.list.n' WITH WRAPPER ERROR ON ERROR)` — all the items in an array |
 | `->path('a')->query(JsonWrapper::Conditional)` | `… WITH CONDITIONAL WRAPPER …` — one object or array as it is, else in an array |
 | `->path('a')->query(nullOnError: true)` | `… NULL ON ERROR` |
+| `->path('list', JsonStep::Each, 'n')->query(JsonWrapper::Unconditional)` | `JSON_QUERY(doc, '$.list[*].n' WITH WRAPPER ERROR ON ERROR)` — `[*]`, each element |
 | `$t->text->isJson(JsonShape::Object)` | `text IS JSON OBJECT` (`VALUE`, `ARRAY`, `SCALAR`) |
+
+**JSON_TABLE** of the standard: JSON as rows, read like any source.
+
+```sql
+SELECT o.id, t.n, t.name, t.price, t.tag
+FROM orders o
+JOIN JSON_TABLE(o.doc, '$.items[*]' COLUMNS (
+    n FOR ORDINALITY,
+    name text,                          -- no PATH: the member of this name, '$.name'
+    price numeric(10, 2) PATH '$.price',
+    at date PATH '$.sent.at',
+    sizes json PATH '$.sizes',          -- a part of JSON; WITH WRAPPER, as in JSON_QUERY
+    free boolean EXISTS PATH '$.free',
+    NESTED PATH '$.tags[*]' COLUMNS (tag text PATH '$')
+) ERROR ON ERROR) AS t ON t.price > 10
+```
+
+- The items its path finds are rows; a column is JSON_VALUE (of `json` — JSON_QUERY, with EXISTS — JSON_EXISTS) of the item, by their rules.
+- An error is said to be an error or NULL: for the whole table, `COLUMNS (…) ERROR ON ERROR)`, or for a column, `price numeric PATH '$.price' NULL ON ERROR`; without either it is refused, as in JSON_VALUE.
+- An item with nothing at the NESTED path is a row still, with NULLs; several NESTED beside one another give their rows one after another, as the standard has it, not each with each.
+- `DEFAULT x ON EMPTY` is `COALESCE(t.price, 0)` where the column is read.
+- In objects the same is `Unnest`: of described JSON `Unnest::of($o->doc->items)`, else `Unnest::of($o->doc->get('items')->asArray(Column::json()))` with `$item->value()->path('price')->value(…)`.
 
 JSON_QUERY gives a part of JSON as JSON: nothing at the path is NULL (the standard's NULL ON EMPTY, the only
 one supported), more than one item without a wrapper fails — "JSON_QUERY: 2 items, one expected" — or is NULL
@@ -513,10 +536,10 @@ Numbers are read to 30 digits after the point and below 10^35 in absolute value 
 
 In objects a path is its steps — keys and indexes, as in `->get()`; the string `'$.user.age'` is the standard's
 path language and lives only in the string syntax. There: `$` (the value itself), members `.name` and
-`."any name"`, elements `[0]`; `lax` (the default) or `strict`. In a lax path
+`."any name"`, elements `[0]`, each element `[*]`; `lax` (the default) or `strict`. In a lax path
 a member of an array is the member of each of its elements, `[0]` of what is not an array is that value,
 what is missing is no value. Strict paths are PostgreSQL's (E15 in MySQL: it cannot tell their errors apart).
-Wildcards, filters, `last` and item methods are refused.
+`.*`, filters, `last` and item methods are refused.
 
 Refused with a hint: `->>` (the text of any value — the databases write numbers differently: use JSON_VALUE),
 `#>`, `#>>`, `->'$.a'` (a key in PostgreSQL, a path in MySQL), MySQL's `JSON_EXTRACT`, `JSON_UNQUOTE`,

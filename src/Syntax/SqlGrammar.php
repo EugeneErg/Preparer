@@ -707,6 +707,7 @@ final class SqlGrammar
                         Peg::node('unnestAlias', Peg::ref('name')),
                         Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
                     ),
+                    Peg::ref('jsonTable'),
                     Peg::ref('object'),
                     // GENERATE_SERIES(1, 10[, 2]) AS n [(i)], GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d [(day)]
                     Peg::node(
@@ -877,6 +878,39 @@ final class SqlGrammar
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
                 Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern(self::rowCount())))),
             ),
+            // JSON_TABLE(json, '$.items[*]' COLUMNS (n FOR ORDINALITY, name varchar(20) PATH '$.name', NESTED PATH '$.x[*]' COLUMNS (…)) ERROR ON ERROR)
+            'jsonTable' => Peg::node(
+                'jsonTable',
+                self::ws(Peg::token('function', Peg::pattern('json_table(?=\\s*\\()', 'i'))),
+                self::sym('('),
+                Peg::ref('expr'),
+                self::sym(','),
+                self::jsonPath(),
+                Peg::ref('jsonColumns'),
+                Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:error|empty(?:\\s+array)?)\\s+on\\s+error\\b', 'i')))),
+                self::sym(')'),
+            ),
+            'jsonColumns' => Peg::node('jsonColumns', self::kw('columns'), self::sym('('), Peg::ref('jsonColumn'), Peg::many(self::sym(','), Peg::ref('jsonColumn')), self::sym(')')),
+            'jsonColumn' => Peg::choice(
+                Peg::node('jsonNested', self::kw('nested'), Peg::optional(self::kw('path')), self::jsonPath(), Peg::ref('jsonColumns')),
+                Peg::node('jsonOrdinality', Peg::ref('name'), self::kw('for'), self::kw('ordinality')),
+                Peg::node(
+                    'jsonColumn',
+                    Peg::ref('name'),
+                    self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?|jsonb|json)\\b', 'i'))),
+                    Peg::optional(Peg::token('sizes', Peg::pattern('\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\)\\s*'))),
+                    Peg::optional(Peg::token('formatJson', Peg::seq(self::kw('format'), self::kw('json')))),
+                    Peg::optional(Peg::token('exists', self::kw('exists'))),
+                    Peg::optional(self::kw('path'), self::jsonPath()),
+                    Peg::ref('jsonBehaviour'),
+                ),
+            ),
+            'jsonBehaviour' => Peg::seq(
+                Peg::optional(self::ws(Peg::token('wrapper', Peg::pattern('with(?:out)?\\s+(?:(?:conditional|unconditional)\\s+)?(?:array\\s+)?wrapper\\b', 'i')))),
+                Peg::optional(self::ws(Peg::token('quotes', Peg::pattern('(?:keep|omit)\\s+quotes(?:\\s+on\\s+scalar\\s+string)?\\b', 'i')))),
+                Peg::optional(self::ws(Peg::token('onEmpty', Peg::pattern('(?:null|error|empty\\s+(?:array|object)|default\\b.*?)\\s+on\\s+empty\\b', 'i')))),
+                Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:null|true|false|unknown|error|empty\\s+(?:array|object)|default\\b.*?)\\s+on\\s+error\\b', 'i')))),
+            ),
             'jsonItem' => Peg::node('jsonItem', Peg::ref('expr'), Peg::optional(self::kw('value'), Peg::ref('expr'))),
             // shop.users: the table's name in a query is still users
             'inSchema' => Peg::node('inSchema', Peg::ref('name'), self::sym('.'), Peg::ref('member name')),
@@ -1006,7 +1040,7 @@ final class SqlGrammar
                     self::sym('('),
                     Peg::ref('expr'),
                     self::sym(','),
-                    self::ws(Peg::token('path', Peg::pattern("'(?<value>(?:[^']|'')*+)'"))),
+                    self::jsonPath(),
                     Peg::optional(self::kw('returning'), self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|double\\s+precision|float|real|boolean|bool)\\b', 'i')))),
                     Peg::optional(self::ws(Peg::token('onEmpty', Peg::pattern('(?:null|error|default\\b.*?)\\s+on\\s+empty\\b', 'i')))),
                     Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:null|error|default\\b.*?)\\s+on\\s+error\\b', 'i')))),
@@ -1020,7 +1054,7 @@ final class SqlGrammar
                     self::sym('('),
                     Peg::ref('expr'),
                     self::sym(','),
-                    self::ws(Peg::token('path', Peg::pattern("'(?<value>(?:[^']|'')*+)'"))),
+                    self::jsonPath(),
                     Peg::optional(self::ws(Peg::token('wrapper', Peg::pattern('with(?:out)?\\s+(?:(?:conditional|unconditional)\\s+)?(?:array\\s+)?wrapper\\b', 'i')))),
                     Peg::optional(self::ws(Peg::token('quotes', Peg::pattern('(?:keep|omit)\\s+quotes(?:\\s+on\\s+scalar\\s+string)?\\b', 'i')))),
                     Peg::optional(self::ws(Peg::token('onEmpty', Peg::pattern('(?:null|error|empty\\s+(?:array|object)|default\\b.*?)\\s+on\\s+empty\\b', 'i')))),
@@ -1033,7 +1067,7 @@ final class SqlGrammar
                     self::sym('('),
                     Peg::ref('expr'),
                     self::sym(','),
-                    self::ws(Peg::token('path', Peg::pattern("'(?<value>(?:[^']|'')*+)'"))),
+                    self::jsonPath(),
                     Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:true|false|unknown|error)\\s+on\\s+error\\b', 'i')))),
                     self::sym(')'),
                 ),
@@ -1268,6 +1302,12 @@ final class SqlGrammar
     private static function rowCount(): string
     {
         return '\d+|:[A-Za-z_]\w*|' . Registry::pattern();
+    }
+
+    /** The path of JSON_VALUE and the like: 'lax $.a[0]'. */
+    private static function jsonPath(): Expression
+    {
+        return self::ws(Peg::token('path', Peg::pattern("'(?<value>(?:[^']|'')*+)'")));
     }
 
     private static function kw(string $word): Expression

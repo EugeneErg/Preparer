@@ -118,8 +118,11 @@ final readonly class JsonType extends AbstractType
         return new ArrayType(new \EugeneErg\Preparer\Expression\Function\ArrayCall(Func::ArrayFromJson, $of, $of->option(), $this->expression));
     }
 
-    /** A path of the SQL standard from this value: ->path('user', 'age')->value(SqlType::Integer), ->exists(). */
-    public function path(string|int ...$steps): JsonPath
+    /**
+     * A path of the SQL standard from this value: ->path('user', 'age')->value(SqlType::Integer), ->exists();
+     * JsonStep::Each is its [*], each element: ->path('items', JsonStep::Each, 'price')->query(JsonWrapper::Unconditional).
+     */
+    public function path(string|int|\EugeneErg\Preparer\Enum\JsonStep ...$steps): JsonPath
     {
         return new JsonPath($this->expression, array_values($steps));
     }
