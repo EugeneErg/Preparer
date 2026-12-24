@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
 use InvalidArgumentException;
@@ -175,6 +176,42 @@ final readonly class NumericType extends AbstractType
     public function sign(): self
     {
         return new self(new Call(Func::Sign, SqlType::Integer, null, $this->expression));
+    }
+
+    /** The bits both have: flags & 4. Whole numbers only, 64 bits (docs/functions.md, Bits). */
+    public function bitAnd(self|int $value): self
+    {
+        return new self(Bits::of(Func::BitAnd, $this->expression, $this->operand($value)));
+    }
+
+    /** The bits either has: flags | 4. */
+    public function bitOr(self|int $value): self
+    {
+        return new self(Bits::of(Func::BitOr, $this->expression, $this->operand($value)));
+    }
+
+    /** The bits only one of them has: flags # 4. */
+    public function bitXor(self|int $value): self
+    {
+        return new self(Bits::of(Func::BitXor, $this->expression, $this->operand($value)));
+    }
+
+    /** Every bit the other way round: ~flags; of 5 it is -6. */
+    public function bitNot(): self
+    {
+        return new self(Bits::of(Func::BitNot, $this->expression));
+    }
+
+    /** flags << 2: to the left, from 0 to 63 bits; what does not fit into 64 is lost. */
+    public function shiftLeft(self|int $bits): self
+    {
+        return new self(Bits::of(Func::ShiftLeft, $this->expression, $this->operand($bits)));
+    }
+
+    /** flags >> 2: to the right, from 0 to 63 bits; the sign is kept, -8 by 1 is -4. */
+    public function shiftRight(self|int $bits): self
+    {
+        return new self(Bits::of(Func::ShiftRight, $this->expression, $this->operand($bits)));
     }
 
     /** Not zero. */

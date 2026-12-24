@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Bits**: `->bitAnd(4)`, `->bitOr()`, `->bitXor()`, `->bitNot()`, `->shiftLeft(2)`, `->shiftRight(2)`, in a string `flags & 4`, `|`, `#`, `~`, `<<`, `>>`; aggregates `BIT_AND`, `BIT_OR`, `BIT_XOR`. The same 64 bits with a sign in both databases (docs/functions.md, Bits).
+
 - **Changed: `->in(...[])` of an empty list is FALSE**, and `->not()` of it is TRUE; it was an exception.
 - **Comments `/* … */`** in a string, one inside another too. Fixed: a comment before `TRUNCATE TABLE` made it refused.
 - A list given for a `:name` is refused with what to write instead: `{$t->id->in(...$ids)}`.

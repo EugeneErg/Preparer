@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Dialect\MySqlBits;
+use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlZones;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlNumbers;
@@ -669,6 +671,7 @@ final class MySqlWriter extends Writer
             // MySQL's LIKE follows the column's collation; lower case on both sides is case-insensitive in any
             Func::Round, Func::Floor, Func::Ceil, Func::Sqrt, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => MySqlNumbers::call($fn, $option, $args, $types[0] ?? null),
             Func::Mod => MySqlNumbers::remainder($a, $b, $this->inTable),
+            Func::BitAnd, Func::BitOr, Func::BitXor, Func::BitNot, Func::ShiftLeft, Func::ShiftRight => MySqlBits::call($fn, $a, $b, $option === Bits::KNOWN || $this->inTable),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "(LOWER($a) LIKE LOWER($b))",
@@ -1092,6 +1095,10 @@ final class MySqlWriter extends Writer
     protected function aggregate(string $function, ?string $value, bool $distinct, ?string $filter): string
     {
         $value = $filter === null ? $value : 'CASE WHEN ' . $filter . ' THEN ' . ($value ?? '1') . ' END';
+
+        if ($value !== null && in_array($function, ['BIT_AND', 'BIT_OR', 'BIT_XOR'], true)) {
+            return MySqlBits::aggregate($function, $value);
+        }
 
         return $function . '(' . ($value === null ? '*' : ($distinct ? 'DISTINCT ' : '') . $value) . ')';
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\DateFormat;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
@@ -57,6 +58,11 @@ final class CastBuilder
     {
         $this->castName($node);
         $value = $this->builder->expressions->expr($this->tree->nodes($node)[0], $scope);
+        // MySQL's own bits are unsigned, ours are written as signed there: read back, they are the bits themselves
+        if ($this->tree->native && Bits::isBits($value) && strtolower($this->tree->token($node, 'type')->value) === 'signed') {
+            return $value;
+        }
+
         $type = $this->castType($node);
         $format = $this->tree->first($node, 'format', false);
 

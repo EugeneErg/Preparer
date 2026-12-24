@@ -302,7 +302,7 @@ final class ComparisonBuilder
         }
 
         if (in_array($op, ['<<', '>>', '-|-', '&<', '&>'], true)) {
-            throw $this->tree->error($node, $op . ' is of ranges (docs/ranges.md); a shift of bits is not written here.');
+            throw $this->tree->error($node, $op . ' is of ranges (docs/ranges.md).');
         }
 
         if (in_array($op, ['@>', '&&'], true)) {

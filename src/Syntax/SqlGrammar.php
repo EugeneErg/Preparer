@@ -909,7 +909,10 @@ final class SqlGrammar
             ),
             // json -> 'key' -> 0: PostgreSQL's operator, looser than + and - as there; ->>, #>, #>> are refused with a hint
             'access' => Peg::node('access', Peg::ref('sum'), Peg::many(Peg::node('arrow', self::ws(Peg::token('arrow', Peg::pattern('->>|->|#>>|#>'))), Peg::ref('sum')))),
-            'sum' => Peg::node('sum', Peg::ref('product'), Peg::many(self::ws(Peg::token('op', Peg::pattern('\|\||[+-]'))), Peg::ref('product'))),
+            // bits, looser than + and - as in PostgreSQL; << and >> are of ranges and addresses too: their types tell
+            'sum' => Peg::node('bits', Peg::ref('bitsOf'), Peg::many(self::ws(Peg::token('op', Peg::pattern('&(?![&<>])|\|(?![|>&])|#(?!>)|<<(?![=|])|>>(?!=)|\^'))), Peg::ref('bitsOf'))),
+            'bitsOf' => Peg::choice(Peg::node('bitNot', self::sym('~'), Peg::ref('bitsOf')), Peg::ref('added')),
+            'added' => Peg::node('sum', Peg::ref('product'), Peg::many(self::ws(Peg::token('op', Peg::pattern('\|\||[+-]'))), Peg::ref('product'))),
             'product' => Peg::node('product', Peg::ref('unary'), Peg::many(self::ws(Peg::token('op', Peg::pattern('[*\/%]'))), Peg::ref('unary'))),
             'unary' => Peg::node(
                 'unary',
@@ -930,7 +933,7 @@ final class SqlGrammar
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name'))),
                 Peg::node(
                     'call',
-                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|percentile_cont|percentile_disc|mode|median|corr|covar_pop|covar_samp|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance)(?=\\s*\\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|percentile_cont|percentile_disc|mode|median|corr|covar_pop|covar_samp|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance|bit_and|bit_or|bit_xor)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::choice(
                         Peg::token('star', self::sym('*')),

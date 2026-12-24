@@ -13,6 +13,10 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
 use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
+use EugeneErg\Preparer\Expression\Aggregate\BitAnd;
+use EugeneErg\Preparer\Expression\Aggregate\BitOr;
+use EugeneErg\Preparer\Expression\Aggregate\BitXor;
+use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Aggregate\JsonArrayAgg;
 use EugeneErg\Preparer\Expression\Aggregate\JsonObjectAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Covariance;
@@ -642,6 +646,24 @@ final class SelectQuery implements Source
     public function boolOr(BooleanType $value, ?BooleanType $filter = null): BooleanType
     {
         return new BooleanType(new BoolOr($this, $value->expression, false, $filter?->expression));
+    }
+
+    /** The bits that every value has; NULL over no rows. Whole numbers only (docs/functions.md, Bits). */
+    public function bitAnd(NumericType $value, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new BitAnd($this, Bits::whole($value->expression), $filter?->expression));
+    }
+
+    /** The bits that some value has; NULL over no rows. Whole numbers only (docs/functions.md, Bits). */
+    public function bitOr(NumericType $value, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new BitOr($this, Bits::whole($value->expression), $filter?->expression));
+    }
+
+    /** The bits that an odd number of values has; NULL over no rows. Whole numbers only (docs/functions.md, Bits). */
+    public function bitXor(NumericType $value, ?BooleanType $filter = null): NumericType
+    {
+        return new NumericType(new BitXor($this, Bits::whole($value->expression), $filter?->expression));
     }
 
     /** The middle of the values: half are not greater. Of an even number — between the two in the middle. */
