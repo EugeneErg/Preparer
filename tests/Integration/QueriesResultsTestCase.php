@@ -77,6 +77,21 @@ abstract class QueriesResultsTestCase extends TestCase
         ]);
     }
 
+    #[TestDox('IN of a list of no values is false, NOT of it is true, for a NULL too')]
+    public function testInNothing(): void
+    {
+        $s = self::staff();
+        $count = fn (\EugeneErg\Preparer\Type\BooleanType $where): int => count($this->db()->fetchAll((new SelectQuery())->from($s)->where($where)->select(['id' => $s->id])));
+
+        self::assertSame(0, $count($s->boss_id->in(...[])));
+        self::assertSame(5, $count($s->boss_id->in(...[])->not()));
+        self::assertSame(1, $count($s->boss_id->in()->or($s->name->equals('QA'))));
+        self::assertSame(0, $count(Sql::row($s->team, $s->salary)->in()));
+        self::assertSame(5, $count(Sql::row($s->team, $s->salary)->in()->not()));
+        $this->db()->execute((new \EugeneErg\Preparer\Query\DeleteQuery($s))->where($s->id->in(...[])));
+        self::assertCount(5, $this->db()->fetchAll(Sql::select("SELECT id FROM {$s} WHERE {$s->id->in()} OR id > 0")));
+    }
+
     #[TestDox('WINDOW w AS (…): one window named for several functions, and others standing on it')]
     public function testNamedWindows(): void
     {

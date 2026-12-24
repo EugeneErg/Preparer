@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Expression\Function\AnyOf;
 use EugeneErg\Preparer\Expression\Function\RowOrder;
 use EugeneErg\Preparer\Expression\Function\RowValue;
 use EugeneErg\Preparer\Expression\InQuery;
+use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\Selection;
 use InvalidArgumentException;
 
@@ -86,7 +87,7 @@ final readonly class Row
     }
 
     /**
-     * One of these rows, or a row of a query that selects as many columns.
+     * One of these rows, or a row of a query that selects as many columns. FALSE when there are no rows.
      *
      * @param Side|Selection ...$rows
      */
@@ -95,7 +96,7 @@ final readonly class Row
         $rows = array_values($rows);
 
         if ($rows === []) {
-            throw new InvalidArgumentException('IN needs at least one value.');
+            return new BooleanType(new Literal(false));
         }
 
         if (count($rows) === 1 && $rows[0] instanceof Selection) {

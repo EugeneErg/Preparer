@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Changed: `->in(...[])` of an empty list is FALSE**, and `->not()` of it is TRUE; it was an exception.
+- **Comments `/* … */`** in a string, one inside another too. Fixed: a comment before `TRUNCATE TABLE` made it refused.
+- A list given for a `:name` is refused with what to write instead: `{$t->id->in(...$ids)}`.
+
 - **Time zones**: `$o->created_at->atTimeZone('Europe/Moscow')`, `created_at AT TIME ZONE 'Europe/Moscow'` — the same in both databases, in a session of any zone (docs/functions.md).
 - **Dates as text**: `->format('d.m.Y H:i')` by the letters of PHP, `CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI')` of the standard in a string.
 
