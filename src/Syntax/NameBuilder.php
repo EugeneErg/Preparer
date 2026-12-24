@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\JsonMembers;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
@@ -41,6 +42,9 @@ final class NameBuilder
     /** @var \WeakMap<Rows, Scope> the names inside a query written in a string */
     private \WeakMap $inside;
 
+    /** @var \WeakMap<Unnest, true> of described JSON, without names: its columns are the members, as those of a row are */
+    private \WeakMap $spread;
+
     /** @var array<string, Expression> the parameters and variables of a function by their names in lower case, 'o.total' of the row of a loop */
     public array $arguments = [];
 
@@ -51,6 +55,98 @@ final class NameBuilder
     {
         $this->asked = new \WeakMap();
         $this->inside = new \WeakMap();
+        $this->spread = new \WeakMap();
+    }
+
+    public function spread(Node $node, Unnest $source): void
+    {
+        if (count($source->names) !== 2) {
+            return; // of several arrays
+        }
+
+        $members = JsonMembers::of($source->value()->expression);
+
+        if (isset($members['ordinality'])) {
+            throw $this->tree->error($node, 'The items have a member "ordinality", as the number of an item is named: name the item, AS u (item), and write item.ordinality.');
+        }
+
+        if ($members !== []) {
+            $this->spread[$source] = true;
+        }
+    }
+
+    /** x.name of JSON described with Column::json([…]) */
+    public function memberOf(Node|Token $node, Expression $value, string $name): Expression
+    {
+        if ($value->sqlType() !== SqlType::Json) {
+            throw $this->tree->error($node, sprintf('".%s" is of JSON described with its members, Column::json([…]); this is not JSON.', $name));
+        }
+
+        $members = JsonMembers::of($value);
+
+        return match (true) {
+            isset($members[$name]) => JsonMembers::read($value, $name, $members[$name])->expression,
+            $members === [] => throw $this->tree->error($node, sprintf('What this JSON holds is not described: Column::json([\'%1$s\' => …]) in the table, or JSON_VALUE(json, \'$.%1$s\' RETURNING … ERROR ON ERROR).', $name)),
+            default => throw $this->tree->error($node, sprintf('This JSON has no member "%s" described, only %s.', $name, implode(', ', array_keys($members)))),
+        };
+    }
+
+    /** @param list<string> $path whether these members are described, one inside another */
+    private function holds(Expression $value, array $path): bool
+    {
+        foreach ($path as $name) {
+            $members = $value->sqlType() === SqlType::Json ? JsonMembers::of($value) : [];
+
+            if (!isset($members[$name])) {
+                return false;
+            }
+
+            $value = JsonMembers::read($value, $name, $members[$name])->expression;
+        }
+
+        return true;
+    }
+
+    /**
+     * What a name with dots may be: a column of a source inside a query (x.o.id), of a source (o.id), or a column alone
+     * (data) — and after it members of described JSON. Each reading that is possible here, as text.
+     *
+     * @param non-empty-list<string> $names
+     * @return array<string, array{Expression, list<string>}>
+     */
+    private function readings(Node $node, array $names, Scope $scope): array
+    {
+        $found = [];
+        $sources = $scope->find($names[0]);
+        $source = count($sources) === 1 ? $sources[0] : null;
+
+        if ($source instanceof Rows && isset($names[2]) && ($inner = $this->namesOf($source)?->own($names[1])) !== null && $this->has($inner, $names[2]) !== false) {
+            $value = $this->property($source->of($inner), $names[2], $node);
+            $rest = array_slice($names, 3);
+            $found += $this->holds($value, $rest) ? [sprintf('the column "%s" of "%s" inside "%s"', $names[2], $names[1], $names[0]) => [$value, $rest]] : [];
+        }
+
+        if ($source !== null && $this->has($source, $names[1]) === true) {
+            $value = $this->property($source, $names[1], $node);
+            $rest = array_slice($names, 2);
+            $found += $this->holds($value, $rest) ? [sprintf('the column "%s" of "%s"', $names[1], $names[0]) => [$value, $rest]] : [];
+        }
+
+        for ($at = $scope; $at !== null; $at = $at->parent) {
+            if (array_filter($at->sources, fn (Source $s): bool => $this->has($s, $names[0]) === true) === []) {
+                continue;
+            }
+
+            // only one described so: whether others have such a column matters when nothing else it may be
+            $has = array_values(array_filter($at->sources, fn (Source $s): bool => $this->has($s, $names[0]) === true));
+            $value = $source !== null && $found !== [] || count($has) === 1 ? $this->property($has[0], $names[0], $node) : $this->among($node, $names[0], $at->sources, $at->common);
+            $rest = array_slice($names, 1);
+            $found += $value !== null && $this->holds($value, $rest) ? [sprintf('the member "%s" of the column "%s"', $names[1], $names[0]) => [$value, $rest]] : [];
+
+            break;
+        }
+
+        return $found;
     }
 
     public function written(Rows $query, Scope $scope): void
@@ -113,13 +209,33 @@ final class NameBuilder
         }
 
         if ($object instanceof AbstractType) {
-            return $members === [] ? $object->expression : throw $this->tree->error($node, 'A value has no members.');
+            $value = $object->expression;
+
+            foreach ($members as $m) {
+                $value = $m->name === 'property'
+                    ? $this->memberOf($node, $value, $this->tree->unquote($this->tree->token($m, 'name')->value))
+                    : throw $this->tree->error($node, 'A value has no methods here.');
+            }
+
+            return $value;
         }
 
         $member = $members[0] ?? throw $this->tree->error($node, 'Write which column: {$table}.name, or a method: {$query}.count().');
 
+        $name = $this->tree->unquote($this->tree->token($member, 'name')->value);
+
         if (count($members) > 1) {
-            throw $this->tree->error($node, 'One member after an object: {$table}.name or {$query}.count().');
+            if (array_filter($members, static fn (Node $m): bool => $m->name !== 'property') !== []) {
+                throw $this->tree->error($node, 'One member after an object: {$table}.name or {$query}.count().');
+            }
+
+            $value = $this->property($object, $name, $node);
+
+            foreach (array_slice($members, 1) as $m) {
+                $value = $this->memberOf($node, $value, $this->tree->unquote($this->tree->token($m, 'name')->value));
+            }
+
+            return $value;
         }
 
         $name = $this->tree->unquote($this->tree->token($member, 'name')->value);
@@ -170,6 +286,7 @@ final class NameBuilder
         return match (true) {
             $object instanceof Table, $object instanceof View, $object instanceof Recursive => $this->columnOf($object, $name, $node),
             $object instanceof Changed => (isset($object->{$name}) ? $object->__get($name) : throw $this->tree->error($node, sprintf('The change returns no "%s": add it to RETURNING.', $name)))->expression,
+            $object instanceof Unnest && isset($this->spread[$object]) && strcasecmp($name, 'ordinality') !== 0 => $this->memberOf($node, $object->value()->expression, $name),
             $object instanceof Unnest => ($object->column($name) ?? throw $this->tree->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
             $object instanceof Series => (strcasecmp($name, $object->name) === 0 ? $object->value() : throw $this->tree->error($node, sprintf('The series has one column, "%s".', $object->name)))->expression,
             $object instanceof Union && !isset($object->all()[$name]) && ($object->all() === [] || isset($this->asked[$object])) => $this->ofEach($object, $name, $node),
@@ -249,6 +366,41 @@ final class NameBuilder
 
         if (count($names) === 2 && $this->builder->changes->conflicting !== null && strtolower($names[0]) === 'excluded') {
             return $this->builder->changes->conflicting->excluded(AbstractType::of($this->property($this->builder->changes->conflicting->into, $names[1], $node)))->expression;
+        }
+
+        if (count($names) > 1) {
+            $readings = $this->readings($node, $names, $scope);
+
+            if (count($readings) > 1) {
+                throw $this->tree->error($node, sprintf('"%s" may be %s: name the source otherwise.', implode('.', $names), implode(' and ', array_keys($readings))));
+            }
+
+            foreach ($readings as [$value, $rest]) {
+                foreach ($rest as $member) {
+                    $value = $this->memberOf($node, $value, $member);
+                }
+
+                return $value;
+            }
+        }
+
+        if (count($names) > 2 && count($sources = $scope->find($names[0])) === 1 && !($sources[0] instanceof Rows && $this->namesOf($sources[0])?->own($names[1]) !== null)) {
+            // says what is wrong with it
+            $value = $this->property($sources[0], $names[1], $node);
+
+            if ($sources[0] instanceof Rows && count($names) === 3 && $value->sqlType() !== SqlType::Json) {
+                $this->sourceInside($node, $names[0], $names[1], $scope); // no such source inside
+            }
+
+            foreach (array_slice($names, 2) as $member) {
+                $value = $this->memberOf($node, $value, $member);
+            }
+
+            return $value;
+        }
+
+        if (count($names) > 3) {
+            throw $this->tree->error($node, sprintf('"%s" is nothing here: members are of a column of described JSON, o.data.client.', implode('.', $names)));
         }
 
         if (count($names) === 3) {
@@ -363,6 +515,7 @@ final class NameBuilder
             $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
             $source instanceof Values => $source->columns,
             $source instanceof Union => array_keys($source->all()),
+            $source instanceof Unnest && isset($this->spread[$source]) => [...array_keys(JsonMembers::of($source->value()->expression)), 'ordinality'],
             $source instanceof Unnest => $source->names,
             $source instanceof Series => [$source->name],
             default => [],

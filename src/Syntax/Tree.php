@@ -245,6 +245,12 @@ final class Tree
             }
 
             $children = $this->nodes($node);
+            $last = $children[count($children) - 1] ?? null;
+
+            // items[1].price: price
+            if ($last?->name === 'dot' && $node->children === $children) {
+                return $this->unquote($this->token($last, 'name')->value);
+            }
 
             if (count($children) !== 1 || $node->children !== $children && array_filter($node->children, static fn ($c): bool => $c instanceof Token) !== []) {
                 return null; // an operator or a function: no name of its own
@@ -257,7 +263,8 @@ final class Tree
             return null;
         }
 
-        $names = $node->name === 'column' ? $this->tokens($node, 'name') : $this->tokens($this->nodes($node)[0] ?? $node, 'name');
+        $members = $this->nodes($node);
+        $names = $node->name === 'column' ? $this->tokens($node, 'name') : $this->tokens($members[count($members) - 1] ?? $node, 'name');
 
         return $names === [] ? null : $this->unquote($names[count($names) - 1]->value);
     }

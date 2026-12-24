@@ -332,6 +332,8 @@ final class SourceBuilder
         $columns = $node->get('columns');
 
         if (!$columns instanceof Node) {
+            $this->builder->names->spread($node, $unnest);
+
             return $unnest;
         }
 

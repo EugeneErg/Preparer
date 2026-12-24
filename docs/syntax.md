@@ -105,6 +105,7 @@ $q = Sql::select("
 | `(x > 1) IS [NOT] TRUE / FALSE / UNKNOWN` | да или нет, даже когда условие неизвестно | `->isTrue()`, `->isFalse()`, `->isNull()` |
 | `x BETWEEN SYMMETRIC b AND a` | границы в любом порядке | `between(a, b)` или `between(b, a)` |
 | `(a, b) OVERLAPS (c, d)` | два периода пересекаются; вместо конца можно `INTERVAL`; конец в период не входит | `Sql::overlaps(a, b, c, d)` |
+| `o.data.client`, `o.data.items[1].price`, `UNNEST(o.data.items) AS i`, `i.price` | JSON, описанный в таблице: члены через точку, список строками (docs/functions.md) | `$o->data->client`, `->items->at(1)->price`, `Unnest::of($o->data->items)` |
 | `JSON_TABLE(o.doc, '$.items[*]' COLUMNS (name text, price numeric(10, 2) PATH '$.price') ERROR ON ERROR) AS t` | JSON как строки (docs/functions.md) | `Unnest::of($o->doc->items)`, `$item->value()->price` |
 | `GENERATE_SERIES(1, 10) AS g (i)`, `GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d (day)` | ряд чисел или дат (docs/queries.md, §12) | `Series::numbers(1, 10)`, `Series::dates($a, $b, $step)` |
 | `(SELECT id, name FROM users UNION SELECT …) x (a, b)`, `WITH x (a, b) AS (…)` | имена колонок объединения по местам, вычисленным — тоже | — |

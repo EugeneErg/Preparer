@@ -405,6 +405,13 @@ final class ChangeBuilder
         $parts = $this->tree->nodes($assign);
         $names = $this->tree->tokens($parts[0], 'name');
         $name = $this->tree->unquote($names[count($names) - 1]->value);
+
+        // SET data.client: of the table's own name or alias it would be a column of it
+        if (count($names) > 2 || count($names) === 2 && isset($table->getColumns()[$first = $this->tree->unquote($names[0]->value)])
+            && !isset($table->getColumns()[$name]) && $scope->find($first) === []) {
+            throw $this->tree->error($assign, 'A column is set, not a member of its JSON: data = data || CAST(\'{"…": …}\' AS json).');
+        }
+
         $value = AbstractType::of($this->builder->expressions->expr($parts[count($parts) - 1], $scope));
 
         if ($parts[1]->name !== 'subscript') {
