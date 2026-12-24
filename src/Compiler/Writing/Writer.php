@@ -119,6 +119,7 @@ abstract class Writer
             [],
             $this->spelling->literal(...),
             $this->searches ? $this->searchSeesUncommitted() : null,
+            $statement->body instanceof Plain\Several ? $this->counted() : null,
         );
     }
 
@@ -168,6 +169,10 @@ abstract class Writer
             return $this->change($body, $statement);
         }
 
+        if ($body instanceof Plain\Several) {
+            return $this->several($body, $statement);
+        }
+
         if ($body instanceof Plain\Merge) {
             return $this->merge($body, $statement);
         }
@@ -182,6 +187,15 @@ abstract class Writer
         $sql = $this->modify($modify);
 
         return $this->with($statement) . $this->hinted($sql);
+    }
+
+    /** One statement that changes several tables, each as all of them were before it. */
+    abstract protected function several(Plain\Several $several, Plain\Statement $statement): string;
+
+    /** The column of its answer that says how many rows it has changed; null — the database says it itself. */
+    protected function counted(): ?string
+    {
+        return null;
     }
 
     /** The database's hint for the whole statement, after its first word (MySQL: SET_VAR). */
@@ -254,7 +268,7 @@ abstract class Writer
         return ' OVERRIDING ' . $whose->value . ' VALUE';
     }
 
-    private function modify(Plain\Modify $modify): string
+    protected function modify(Plain\Modify $modify): string
     {
         $table = $this->table($modify->target);
         $alias = $this->place($modify->place);

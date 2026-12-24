@@ -6,8 +6,17 @@ namespace Tests\Integration;
 
 use EugeneErg\Preparer\Source\Rows;
 use Tests\Connection;
+use DateTimeImmutable;
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Exception\QueryException;
+use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
@@ -278,5 +287,174 @@ abstract class ReturningResultsTestCase extends TestCase
         sort($rows);
 
         return $rows;
+    }
+
+    #[TestDox('Several tables by one UPDATE or DELETE: each row once, every value as it was before the statement')]
+    public function testSeveralTables(): void
+    {
+        $db = $this->db();
+        $u = new Table('sev_users', columns: [
+            'id' => Column::integer()->primaryKey(), 'n' => Column::integer()->default(7), 'name' => Column::text(), 'at' => Column::timestamp()->nullable(),
+            'data' => Column::json(['a' => Column::integer()])->nullable(), 'p' => Column::decimal(10, 2)->nullable(), 'ok' => Column::boolean()->default(false),
+        ]);
+        $o = new Table('sev_orders', columns: ['id' => Column::integer()->primaryKey(), 'user_id' => Column::integer()->references($u->id), 'n' => Column::integer(), 'status' => Column::varchar(20), 'user' => Column::json(['n' => Column::integer()])->nullable()]);
+        $i = new Table('sev_items', columns: ['order_id' => Column::integer()->references($o->id), 'k' => Column::integer(), 'n' => Column::integer()]);
+        $i->primaryKey('order_id', 'k');
+        $tables = [$i, $o, $u];
+
+        foreach ($tables as $table) {
+            $db->execute(new DropTable([$table], ifExists: true));
+        }
+
+        foreach (array_reverse($tables) as $table) {
+            $db->execute(new CreateTable($table));
+        }
+
+        $fill = static function () use ($db, $u, $o, $i, $tables): void {
+            foreach ($tables as $table) {
+                $db->execute(new DeleteQuery($table));
+            }
+
+            $db->execute(new InsertQuery($u, new Values(['id' => 1, 'n' => 10, 'name' => 'Ann'], ['id' => 2, 'n' => 20, 'name' => 'Bob'], ['id' => 3, 'n' => 30, 'name' => 'Eve'])));
+            $db->execute(new InsertQuery($o, new Values(
+                ['id' => 1, 'user_id' => 1, 'n' => 1, 'status' => 'new'], ['id' => 2, 'user_id' => 1, 'n' => 2, 'status' => 'new'],
+                ['id' => 3, 'user_id' => 2, 'n' => 3, 'status' => 'new'], ['id' => 4, 'user_id' => 3, 'n' => 4, 'status' => 'old'],
+            )));
+            $db->execute(new InsertQuery($i, new Values(...array_map(static fn (array $x): array => ['order_id' => $x[0], 'k' => $x[1], 'n' => 1], [[1, 1], [1, 2], [2, 1], [3, 1], [4, 1]]))));
+        };
+        $users = static fn (): array => array_map(array_values(...), $db->fetchAll((new Rows())->from($u)->orderBy($u->id)->select(['id' => $u->id, 'n' => $u->n, 'name' => $u->name])));
+        $orders = static fn (): array => array_map(array_values(...), $db->fetchAll((new Rows())->from($o)->orderBy($o->id)->select(['id' => $o->id, 'n' => $o->n, 'status' => $o->status])));
+        $new = (new Rows())->from($o)->from($u, $u->id->equals($o->user_id))->where($o->status->equals('new'));
+
+        // a user of two orders is changed once; 5 rows in all
+        foreach ([
+            $new->update($o, ['status' => 'paid'])->update($u, ['n' => $u->n->plus(1)]),
+            Sql::statement("UPDATE {$o} o JOIN {$u} u ON u.id = o.user_id SET o.status = 'paid', u.n = u.n + 1 WHERE o.status = 'new'"),
+            Sql::statement("UPDATE {$o} o SET status = 'paid', u.n = u.n + 1 FROM {$u} u WHERE u.id = o.user_id AND o.status = 'new'"),
+        ] as $update) {
+            $fill();
+            self::assertSame(5, $db->execute($update));
+            self::assertSame([[1, 1, 'paid'], [2, 2, 'paid'], [3, 3, 'paid'], [4, 4, 'old']], $orders());
+            self::assertSame([[1, 11, 'Ann'], [2, 21, 'Bob'], [3, 30, 'Eve']], $users());
+        }
+
+        // each takes what the other had
+        $third = (new Rows())->from($o)->from($u, $u->id->equals($o->user_id))->where($o->id->equals(3));
+
+        foreach ([
+            $third->update($o, ['n' => $u->n])->update($u, ['n' => $o->n]),
+            $third->update($u, ['n' => $o->n])->update($o, ['n' => $u->n]),
+            Sql::statement("UPDATE {$o} o JOIN {$u} u ON u.id = o.user_id SET o.n = u.n, u.n = o.n WHERE o.id = 3"),
+        ] as $swap) {
+            $fill();
+            self::assertSame(2, $db->execute($swap));
+            self::assertSame([[1, 1, 'new'], [2, 2, 'new'], [3, 20, 'new'], [4, 4, 'old']], $orders());
+            self::assertSame([[1, 10, 'Ann'], [2, 3, 'Bob'], [3, 30, 'Eve']], $users());
+        }
+
+        // values of every type, DEFAULT, a sum over the rows of the other table, three tables, a parameter
+        $fill();
+        $rows = (new Rows())->from($u)->where($u->id->less(3));
+        $own = $o->copy();
+        $of = $rows->correlate((new Rows())->from($own), $own->user_id->equals($u->id));
+        $at = new DateTimeImmutable('2026-01-02 03:04:05.5');
+        $join = $rows->from($o, $o->user_id->equals($u->id))->from($i, $i->order_id->equals($o->id))->where($i->k->equals(1));
+        self::assertSame(8, $db->execute($join
+            ->update($u, ['n' => Sql::default(), 'name' => $u->name->concat('!'), 'at' => $at, 'data' => $u->data->merge(['a' => $u->n]), 'p' => $of->sum($own->n)->times('1.5'), 'ok' => $u->n->greater(10)])
+            ->update($o, ['user' => Sql::jsonObject(['n' => $u->n]), 'n' => Sql::param('n', SqlType::Integer)])
+            ->update($i, ['n' => $i->n->plus($o->n)]), ['n' => 9]));
+        self::assertEquals(
+            [['n' => 7, 'name' => 'Ann!', 'f' => 500000, 'a' => 10, 'p' => '4.50', 'ok' => false], ['n' => 7, 'name' => 'Bob!', 'f' => 500000, 'a' => 20, 'p' => '4.50', 'ok' => true], ['n' => 30, 'name' => 'Eve', 'f' => null, 'a' => null, 'p' => null, 'ok' => false]],
+            $db->fetchAll((new Rows())->from($u)->orderBy($u->id)->select(['n' => $u->n, 'name' => $u->name, 'f' => $u->at->extract(DatePart::Microsecond), 'a' => $u->data->a, 'p' => $u->p, 'ok' => $u->ok])),
+        );
+        self::assertSame([[9, 10], [9, 10], [9, 20], [4, null]], array_map(array_values(...), $db->fetchAll((new Rows())->from($o)->orderBy($o->id)->select(['n' => $o->n, 'u' => $o->user->n]))));
+        self::assertSame([2, 1, 3, 4, 1], array_column($db->fetchAll((new Rows())->from($i)->orderBy($i->order_id)->orderBy($i->k)->select(['n' => $i->n])), 'n'));
+
+        // rows that refer to one another are deleted whatever order they are named in
+        $gone = (new Rows())->from($u)->from($o, $o->user_id->equals($u->id))->from($i, $i->order_id->equals($o->id))->where($u->id->less(3));
+
+        foreach ([
+            $gone->delete($u, $o, $i),
+            $gone->delete($i, $u, $o),
+            Sql::statement("DELETE u, o, i FROM {$u} u JOIN {$o} o ON o.user_id = u.id JOIN {$i} i ON i.order_id = o.id WHERE u.id < 3"),
+            Sql::statement("DELETE {$i}, {$o}, {$u} FROM {$u} JOIN {$o} ON {$o}.user_id = {$u}.id JOIN {$i} ON {$i}.order_id = {$o}.id WHERE {$u}.id < 3"),
+        ] as $delete) {
+            $fill();
+            self::assertSame(9, $db->execute($delete));
+            self::assertSame([[4, 4, 'old']], $orders());
+            self::assertSame([[3, 30, 'Eve']], $users());
+            self::assertSame(1, $db->fetchValue(($all = (new Rows())->from($i))->select(['n' => $all->count()])));
+        }
+
+        // nothing found: nothing changed
+        self::assertSame(0, $db->execute($gone->delete($u, $o, $i)));
+
+        // conditions and values over a chain of tables, of the rows of a change, of a sum attached to another table
+        $spent = $o->copy();
+        $sum = (new Rows())->from($spent);
+
+        foreach ([
+            [fn () => Sql::statement("DELETE u, o FROM {$u} u JOIN {$o} o ON o.user_id = u.id JOIN {$i} i ON i.order_id = o.id WHERE NOT EXISTS (FROM {$i->copy()} x WHERE x.order_id = o.id)"), 0, [[1, 1, 'new'], [2, 2, 'new'], [3, 3, 'new'], [4, 4, 'old']], [[1, 10, 'Ann'], [2, 20, 'Bob'], [3, 30, 'Eve']]],
+            [fn () => Sql::statement("UPDATE {$o} o JOIN {$u} u ON u.id = o.user_id JOIN {$i} i ON i.order_id = o.id SET o.n = u.n, u.n = 0 WHERE i.k = 2"), 2, [[1, 10, 'new'], [2, 2, 'new'], [3, 3, 'new'], [4, 4, 'old']], [[1, 0, 'Ann'], [2, 20, 'Bob'], [3, 30, 'Eve']]],
+            [function () use ($u, $o, $i): Statement {
+                $added = (new Rows())->insert($i, ['order_id' => 3, 'k' => 5, 'n' => 50]);
+
+                return (new Rows())->from($added)->from($o, $o->id->equals($i->order_id))->from($u, $u->id->equals($o->user_id))->update($o, ['n' => $i->n])->update($u, ['n' => $i->n->plus(1)]);
+            }, 2, [[1, 1, 'new'], [2, 2, 'new'], [3, 50, 'new'], [4, 4, 'old']], [[1, 10, 'Ann'], [2, 51, 'Bob'], [3, 30, 'Eve']]],
+            [function () use ($u, $o, $spent, $sum): Statement {
+                $rows = (new Rows())->from($u)->from($o, $o->user_id->equals($u->id))->where($u->id->equals(1));
+                $rows->correlate($sum, $spent->user_id->equals($u->id));
+
+                return $rows->update($u, ['n' => $sum->sum($spent->n)])->update($o, ['n' => $sum->count()->plus(5)]);
+            }, 3, [[1, 7, 'new'], [2, 7, 'new'], [3, 3, 'new'], [4, 4, 'old']], [[1, 3, 'Ann'], [2, 20, 'Bob'], [3, 30, 'Eve']]],
+        ] as [$make, $count, $ordersNow, $usersNow]) {
+            $fill();
+            self::assertSame($count, $db->execute($make()));
+            self::assertSame($ordersNow, $orders());
+            self::assertSame($usersNow, $users());
+        }
+
+        // which of the values, is not said: Ann has two orders
+        $fill();
+
+        try {
+            $db->execute($new->update($o, ['status' => 'x'])->update($u, ['n' => $o->n]));
+            self::fail();
+        } catch (QueryException $e) {
+            self::assertStringContainsString('more than', $e->getMessage());
+        }
+
+        self::assertSame([[1, 1, 'new'], [2, 2, 'new'], [3, 3, 'new'], [4, 4, 'old']], $orders());
+
+        // the rows are those of the time it was made
+        $rows = (new Rows())->from($o)->from($u, $u->id->equals($o->user_id))->where($o->id->equals(3));
+        $first = $rows->update($o, ['n' => 0]);
+        $rows->where($u->id->equals(1));
+        self::assertSame(2, $db->execute($first->update($u, ['n' => 0])));
+
+        foreach ([
+            '"sev_orders" is changed twice' => fn () => $new->update($o, ['n' => 1])->update($o, ['status' => 'x']),
+            'its limit counts rows of the join' => fn () => (new Rows(limit: 5))->from($o)->from($u, $u->id->equals($o->user_id))->delete($o, $u),
+            'the table is not in its own from()' => fn () => (new Rows())->from($o)->delete($o, $u),
+            'updates or deletes, not both' => fn () => $new->delete($o, $u)->update($i, ['n' => 1]),
+            'read from a string' => fn () => Sql::update("UPDATE {$o} o JOIN {$u} u ON u.id = o.user_id SET o.n = 1")->update($u, ['n' => 1]),
+            'Of one table: DELETE FROM' => fn () => Sql::statement("DELETE o FROM {$o} o"),
+            'The first table in FROM is among' => fn () => Sql::statement("DELETE u, i FROM {$o} o JOIN {$u} u ON u.id = o.user_id JOIN {$i} i ON i.order_id = o.id"),
+            'RETURNING is of one table' => fn () => Sql::statement("UPDATE {$o} o JOIN {$u} u ON u.id = o.user_id SET o.n = 1, u.n = 2 RETURNING o.id"),
+            'is no table' => fn () => Sql::statement("UPDATE {$o} o JOIN (FROM {$u} WHERE id > 1) u ON u.id = o.user_id SET o.n = 1, u.n = 2"),
+            'is a column of' => fn () => Sql::statement("UPDATE {$o} o JOIN {$u} \"user\" ON \"user\".id = o.user_id SET \"user\".n = 2"),
+            'One table is changed here' => fn () => Sql::statement("WITH x AS (DELETE o, u FROM {$o} o JOIN {$u} u ON u.id = o.user_id) SELECT x.id FROM x"),
+        ] as $message => $do) {
+            try {
+                $do();
+                self::fail($message);
+            } catch (\LogicException|SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        foreach ($tables as $table) {
+            $db->execute(new DropTable([$table]));
+        }
     }
 }

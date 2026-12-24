@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Query\GroupingSets;
 use EugeneErg\Preparer\Query\Join;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\SeveralChanges;
 use EugeneErg\Preparer\Query\Window;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -473,11 +474,16 @@ final class Rows implements Source
         return new UpdateQuery($table, new SelectQuery(AbstractType::ofValues($values), $this));
     }
 
-    /** new DeleteQuery($table, $this): deletes the rows of $table that are in these. */
+    /**
+     * new DeleteQuery($table, $this): deletes the rows of $table that are in these; of several tables — SeveralChanges, one
+     * statement for all.
+     */
     #[\NoDiscard('delete() deletes nothing by itself: it returns the statement to run.')]
-    public function delete(Table $table): DeleteQuery
+    public function delete(Table $table, Table ...$more): DeleteQuery|SeveralChanges
     {
-        return new DeleteQuery($table, $this);
+        $first = new DeleteQuery($table, $this);
+
+        return $more === [] ? $first : new SeveralChanges($first, ...array_map(fn (Table $t): DeleteQuery => new DeleteQuery($t, $this), array_values($more)));
     }
 
     /**

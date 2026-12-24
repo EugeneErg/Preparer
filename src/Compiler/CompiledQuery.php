@@ -27,6 +27,8 @@ final readonly class CompiledQuery
      * @param bool|null $searchSeesUncommitted a full-text search is in it (docs/search.md): whether it finds rows
      *        not yet committed by the transaction it runs in (MySQL's index does not: compiled outside one it is
      *        refused inside one); null — no search
+     * @param string|null $counted the column where the one row of its answer says how many rows are changed; null — the
+     *        database says it itself
      */
     public function __construct(
         public string $sql,
@@ -37,6 +39,7 @@ final readonly class CompiledQuery
         public array $secretTexts = [],
         public ?Closure $literal = null,
         public ?bool $searchSeesUncommitted = null,
+        public ?string $counted = null,
     ) {
     }
 
@@ -140,7 +143,7 @@ final readonly class CompiledQuery
             throw new LogicException('No value for: ' . implode(', ', $missing) . '.');
         }
 
-        return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted);
+        return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted, $this->counted);
     }
 
     /** A value of the kind its parameter was declared with (Sql::param('n', SqlType::Integer)): not converted, refused. */

@@ -106,7 +106,12 @@ final class MySqlReturning
         $name = static fn (Table $t): string => $t->getSchema() . '.' . $t->getName();
         $target = static fn (Plain\Insert|Plain\Modify $c): Table => $c instanceof Plain\Insert ? $c->into : $c->target;
         $body = $statement->body;
-        $changed = $body instanceof Plain\Insert || $body instanceof Plain\Modify ? [$name($target($body)) => true] : [];
+        $own = match (true) {
+            $body instanceof Plain\Several => $body->changes,
+            $body instanceof Plain\Insert, $body instanceof Plain\Modify => [$body],
+            default => [],
+        };
+        $changed = array_fill_keys(array_map(static fn (Plain\Insert|Plain\Modify $c): string => $name($target($c)), $own), true);
 
         foreach ($changes as $entry) {
             $of = $target($entry->change ?? throw new \LogicException('Not a change.'));

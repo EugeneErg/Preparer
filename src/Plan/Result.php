@@ -24,6 +24,12 @@ final class Result
     /** The answer to one query; its rows are read when they are asked for. */
     public static function of(Answer $answer, CompiledQuery $query, SchemaReading $reading): self
     {
+        if ($query->counted !== null) {
+            $count = $answer->rows()[0][$query->counted] ?? 0;
+
+            return new self([], is_numeric($count) ? (int) $count : 0);
+        }
+
         return new self(static fn (): array => array_map(self::typed($answer, $query, $reading), $answer->rows()), $answer->count());
     }
 
