@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: something made of an expression in `GROUP BY`, `groupBy($k = $o->n->plus(1))` with `$k->times(2)` in the list, in `HAVING` or in the order, was refused by the databases: by MySQL always, by PostgreSQL when the expression has constants. It is counted in a query inside then, `SELECT k * 2 FROM (SELECT n + 1 AS k …) GROUP BY k`; other queries are written as before.
+
 - **Changed: rows and a query are two classes.** What was `SelectQuery` is `Source\Rows`: rows, a source as a table is, without a list. `SelectQuery` is the query to run, as `InsertQuery`, `UpdateQuery` and `DeleteQuery` are: `new SelectQuery(['id' => $orders->id], $rows)`; of a table, a union, `Values` as they are, `new SelectQuery(['id' => $orders->id], $orders)` (docs/queries.md, §0).
 
   | Was | Is |

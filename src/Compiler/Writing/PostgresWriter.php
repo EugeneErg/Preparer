@@ -519,7 +519,9 @@ final class PostgresWriter extends Writer
 
     protected function adapted(Plain\Select $select): Plain\Select
     {
-        return $this->spelling->atLeast('19') ? $select : parent::adapted($select); // IGNORE NULLS of its own
+        $select = $this->spelling->atLeast('19') ? $select : parent::adapted($select); // IGNORE NULLS of its own
+
+        return (new InnerKeys(fn (): string => $this->alias()))->split($select, self::hasConstant(...), self::hasConstant(...));
     }
 
     /** A distance with a fraction is not of whole numbers there: they are measured as decimals. */

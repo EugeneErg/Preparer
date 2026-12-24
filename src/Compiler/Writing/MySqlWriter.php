@@ -1228,10 +1228,11 @@ final class MySqlWriter extends Writer
     {
         $select = MySqlFrames::ranked(parent::adapted($select), fn (): string => $this->alias());
         $select = (new FullJoin(fn (): string => $this->alias()))->replace($select);
-
-        return $select->grouping !== null && !$this->writesGrouping($select->grouping[0], $select->keys !== [])
+        $select = $select->grouping !== null && !$this->writesGrouping($select->grouping[0], $select->keys !== [])
             ? (new SpreadGrouping())->spread($select)
             : $select;
+
+        return (new InnerKeys(fn (): string => $this->alias()))->split($select, static fn (): bool => true, static fn (): bool => false, true);
     }
 
     /** Only WITH ROLLUP, and it would roll up the keys of a joined subquery too. */
