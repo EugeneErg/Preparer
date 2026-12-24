@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Strings compared by the rules of a language**: `$users->name->collate(Language::Swedish)`, in a string of SQL `name COLLATE sv`. 48 languages both databases order the same way; other rules go by the name the database has for them, `->collate('my_rules')`, `COLLATE "my_rules"`.
+- **Rules of your own**, PostgreSQL only: `new CreateCollation('natural', Language::English, numeric: true)`, `CREATE COLLATION natural (provider = icu, locale = 'en-u-kn-true')`; also `ignoreCase`, `ignoreAccents`, `upperFirst`; `DropCollation`.
+
 - **PHPStan reads the strings of SQL**, rule `preparer.sql` of `extension.neon`: a mistyped word, a function that is not there, a wrong name of a column or of a source, a binding nobody uses are seen before the program runs, at the line of the string. What depends on objects PHPStan knows too little of, a `Table $users` without its columns, a query given as rows, is not judged. New errors may appear in a program that was clean.
 - A column that a table has not, in a string, is a `SyntaxException` with its place, as other errors of a string; it was an `InvalidArgumentException`. `$e->reason` is the error without the place.
 

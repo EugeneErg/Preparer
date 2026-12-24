@@ -59,6 +59,8 @@ enum Func: string
     case Sha1 = 'sha1';
     case Sha2 = 'sha2';
     case Ilike = 'ilike';
+    /** a string compared by the rules of a language, its option 'language:sv', or by those of a name, 'name:my_rules' */
+    case Collate = 'collate';
     case RegexMatch = 'regex_match';
     case RegexReplace = 'regex_replace';
     case RegexSubstr = 'regex_substr';

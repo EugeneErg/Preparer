@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Enum\Language;
 use EugeneErg\Preparer\Compiler\Compiler;
 use Tests\Connection;
+use EugeneErg\Preparer\Ddl\CreateCollation;
 use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropCollation;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
@@ -176,6 +179,90 @@ abstract class QueriesResultsTestCase extends TestCase
         $own = $rows->correlate($o, $o->id->equals($t->id->plus(1)));
         self::assertSame([['s' => '0.00'], ['s' => '0.00']], $this->db()->fetchAll($rows->select(['s' => $own->sum($o->total)->coalesce(0)])));
         $this->db()->execute(new DropTable([$t]));
+    }
+
+    #[TestDox('Strings are compared by the rules of a language, the same in both databases')]
+    public function testCollate(): void
+    {
+        $sorted = function (Language $language, string $letters): string {
+            $words = explode(' ', $letters);
+            shuffle($words);
+            $v = new Values(...array_map(static fn (string $w): array => ['w' => $w], $words));
+            $rows = (new Rows())->from($v)->orderBy($v->getString('w')->collate($language));
+
+            return implode(' ', array_column($this->db()->fetchAll($rows->select(['w' => $v->getString('w')])), 'w'));
+        };
+
+        foreach ([
+            'de' => 'a A ä Ä az b o ö oz s ß st z', 'sv' => 'a A az b o oz z å ä ö', 'da' => 'a b o z æ ø å', 'nb' => 'a b o z æ ø å', 'es' => 'n ña o', 'cs' => 'c č d h ch i',
+            'hu' => 'c cs d g gy h', 'pl' => 'a ą b l ł m z ź ż', 'tr' => 'ı i j', 'lt' => 'i į y j', 'et' => 's š z ž t õ ä ö ü', 'ru' => 'е ё ж я a', 'uk' => 'г ґ д і ї й я a',
+            'sr' => 'д ђ е a', 'ro' => 'a ă â b s ș t ț', 'ja' => 'あ ア い か カ', 'en' => 'a A é f', 'zh' => '国 文 中',
+        ] as $code => $letters) {
+            self::assertSame($letters, $sorted(Language::from($code), $letters), $code);
+        }
+
+        foreach (Language::cases() as $language) {
+            self::assertSame('a b', $sorted($language, 'a b'), $language->name);
+        }
+
+        // whatever compares, and in a string of SQL
+        $one = fn (string $sql): mixed => array_values($this->db()->fetchOne(Sql::select($sql)) ?? [])[0]; // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+        self::assertSame([true, false], [$one("SELECT 'ä' COLLATE de < 'z' AS x"), $one("SELECT 'ä' COLLATE sv < 'z' AS x")]);
+        self::assertSame('ä', $one("SELECT MAX(v.w COLLATE sv) AS x FROM (VALUES ('ä'), ('z')) v (w)"));
+        self::assertTrue($one("SELECT ('a' || 'b') COLLATE is = 'ab' AS x"));
+        self::assertSame('Ärger', $one("SELECT v.w AS x FROM (VALUES ('Zorn'), ('Ärger')) v (w) ORDER BY v.w COLLATE de FETCH FIRST 1 ROWS ONLY"));
+
+        // rules of the database by their name
+        $name = $this->db()->family() === 'mysql' ? 'utf8mb4_bin' : 'C';
+        $v = new Values(['w' => 'b'], ['w' => 'B'], ['w' => 'a']);
+        $rows = (new Rows())->from($v)->orderBy($v->getString('w')->collate($name));
+        self::assertSame(['B', 'a', 'b'], array_column($this->db()->fetchAll($rows->select(['w' => $v->getString('w')])), 'w'));
+
+        // rules of one's own
+        $make = new CreateCollation('q_natural', Language::English, numeric: true, ignoreCase: true);
+        $written = Sql::statement("CREATE COLLATION q_natural (provider = icu, locale = 'en-u-kn-true-ks-level2', deterministic = false)");
+        self::assertEquals($make, $written);
+
+        if ($this->db()->family() === 'mysql') {
+            try {
+                $this->db()->compile($make);
+                self::fail('MySQL has made rules');
+            } catch (\EugeneErg\Preparer\Exception\PlacementException $e) {
+                self::assertStringContainsString('files of the server', $e->getMessage());
+            }
+        } else {
+            $this->db()->execute(new DropCollation('q_natural', ifExists: true));
+            $this->db()->execute($make);
+            self::assertSame('a2', $one("SELECT MIN(v.w COLLATE \"q_natural\") AS x FROM (VALUES ('a10'), ('a2')) v (w)"));
+            self::assertTrue($one("SELECT 'Anna' COLLATE \"q_natural\" = 'anna' AS x"));
+            $this->db()->execute(Sql::statement('DROP COLLATION q_natural'));
+
+            foreach (['é' => [false, true, true], 'E' => [true, false, true]] as $letter => $equal) {
+                foreach ([[true, false], [false, true], [true, true]] as $i => [$case, $accents]) {
+                    $this->db()->execute(new CreateCollation('q_natural', Language::French, ignoreCase: $case, ignoreAccents: $accents));
+                    self::assertSame($equal[$i], $one("SELECT 'e' COLLATE \"q_natural\" = '$letter' AS x"), $letter . $i);
+                    $this->db()->execute(new DropCollation('q_natural'));
+                }
+            }
+        }
+
+        foreach (["CREATE COLLATION x (provider = icu, locale = 'en-u-ka-shifted')" => 'CREATE COLLATION is of a language', "CREATE COLLATION x (locale = 'en-u-ks-level2')" => 'deterministic = false goes with'] as $sql => $message) {
+            try {
+                Sql::statement($sql);
+                self::fail($sql);
+            } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        foreach (['SELECT 5 COLLATE sv AS x' => 'COLLATE is of a text', "SELECT 'a' COLLATE klingon AS x" => 'no language known here'] as $sql => $message) {
+            try {
+                $one($sql);
+                self::fail($sql);
+            } catch (\EugeneErg\Preparer\Syntax\SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('A number keeps all its digits, given as text, in a string of SQL, as a float')]

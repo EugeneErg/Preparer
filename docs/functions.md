@@ -125,6 +125,31 @@ without it PostgreSQL reads the parameter as the column's type and refuses `5.5`
 `CONCAT` skips NULLs; here a query means the same in both databases, and to skip one is said: `COALESCE(a, '') || b`.
 A number, a boolean, a date in a string is joined by its text, the one `CAST(x AS text)` gives; of objects say `->toString()`.
 
+## Rules of a language
+
+How strings are compared depends on the language: *Ärger* stands beside *Apfel* in German and after *Zorn* in Swedish.
+
+| Objects | String |
+|---|---|
+| `->orderBy($u->name->collate(Language::Swedish))` | `ORDER BY name COLLATE sv` |
+| `$u->name->collate('my_rules')->less('x')` | `name COLLATE "my_rules" < 'x'` |
+
+- It is said of a string, not of a sorting: `<`, `=`, `LIKE`, `GROUP BY`, `DISTINCT`, `MIN` and `MAX` follow it as well. Case and accents count.
+- `Language` has those that PostgreSQL (its ICU rules) and MySQL (`utf8mb4_…_0900_as_cs`) order the same way, letter by letter. A bare word in a string is such a language, an unknown one is refused.
+- A name is for the rest, and for rules of your own: it goes to the database as it is, quoted, and means what it means there.
+- MySQL has the rules of Bosnian, Bulgarian, Galician, Mongolian, Norwegian and Serbian in Latin letters from 8.0.30, of Chinese from 8.0.16; before that they are refused (E15).
+- PostgreSQL holds two strings equal when they are the same bytes, whatever the rules.
+- An index serves a query by the same rules only.
+
+**Rules of your own** are those of a language with something changed. PostgreSQL only: in MySQL they are files of the server (E15).
+
+```php
+$db->execute(new CreateCollation('natural', Language::English, numeric: true));
+$q->orderBy($files->name->collate('natural')); // a2, a10
+```
+
+`numeric`, `ignoreCase`, `ignoreAccents`, `upperFirst`. In a string: `CREATE COLLATION natural (provider = icu, locale = 'en-u-kn-true')`; `ks-level2` ignores case, `ks-level1` accents too, `ks-level1-kc-true` accents alone, `kf-upper` puts capitals first, and what ignores says `deterministic = false`. `DROP COLLATION natural`. PostgreSQL before 18 has no `LIKE` by rules that ignore.
+
 ## Conversions
 
 `->to(Column::…)` is `CAST(x AS type)`: `$t->price->to(Column::decimal(10, 2))`, `CAST(price AS numeric(10, 2))`.

@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Language;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Exists;
@@ -32,6 +33,7 @@ use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\InetType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\RangeType;
+use EugeneErg\Preparer\Type\StringType;
 
 /**
  * A value or a condition: hands each kind to who reads it, and counts.
@@ -151,6 +153,11 @@ final class ExpressionBuilder
                 continue;
             }
 
+            if ($cast->name === 'collate') {
+                $value = $this->collate($cast, $value);
+                continue;
+            }
+
             if ($cast->name === 'subscript') {
                 $value = $this->builder->arrays->array($cast, $value)->at(new NumericType($this->expr($this->tree->nodes($cast)[0], $scope)))->expression;
                 continue;
@@ -162,6 +169,21 @@ final class ExpressionBuilder
         }
 
         return $node->get('minus') !== null ? self::negate($value) : $value;
+    }
+
+    /** COLLATE sv: a language; COLLATE "my_rules": what the database calls so. A database itself writes its names bare. */
+    private function collate(Node $node, Expression $value): Expression
+    {
+        if (!in_array($value->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
+            throw $this->tree->error($node, 'COLLATE is of a text.');
+        }
+
+        $rules = $this->tree->token($node, 'rules')->value;
+        $rules = $this->tree->native || in_array($rules[0], ['"', '`'], true)
+            ? $this->tree->unquote($rules)
+            : Language::tryFrom(strtolower($rules)) ?? throw $this->tree->error($node, sprintf('"%s" is no language known here, as sv or de: a name your database has is in quotes, COLLATE "%1$s" (docs/functions.md).', $rules));
+
+        return (new StringType($value))->collate($rules)->expression;
     }
 
     private function atTimeZone(Node $node, Expression $value, Expression $zone): Expression

@@ -28,6 +28,8 @@ use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
 use EugeneErg\Preparer\Compiler\Dialect\WholeMonths;
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Language;
+use EugeneErg\Preparer\Compiler\Dialect\Collations;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -174,6 +176,11 @@ final class PostgresWriter extends Writer
     protected function extract(DatePart $part, string $value): string
     {
         return "CAST(FLOOR(EXTRACT({$part->value} FROM $value)) AS integer)";
+    }
+
+    protected function rulesOf(Language $language): string
+    {
+        return Collations::postgres($language);
     }
 
     protected function deleteFrom(string $table, string $alias, bool $limited): string
@@ -398,6 +405,7 @@ final class PostgresWriter extends Writer
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "($a ILIKE $b)",
+            Func::Collate => $this->collated($a, $option),
             // the option is 'i' or 'c' (case), for a replacement followed by the replacement in our $1 syntax
             Func::RegexMatch => '(' . $a . ($option === 'i' ? ' ~* ' : ' ~ ') . $b . ')',
             Func::RegexReplace => "REGEXP_REPLACE($a, $b, " . $this->spelling->literal(self::replacement(substr((string) $option, 1))) . ", '" . (str_starts_with((string) $option, 'i') ? 'gi' : 'g') . "')",

@@ -45,6 +45,8 @@ final class SqlGrammar
                     Peg::ref('createIndex'),
                     Peg::ref('createView'),
                     Peg::ref('createSchema'),
+                    Peg::ref('createCollation'),
+                    Peg::ref('dropCollation'),
                     Peg::ref('createDatabase'),
                     Peg::ref('createFunction'),
                     Peg::ref('dropFunction'),
@@ -412,6 +414,32 @@ final class SqlGrammar
                 self::kw('database'),
                 Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
                 Peg::ref('name'),
+            ),
+            // CREATE COLLATION natural (provider = icu, locale = 'en-u-kn-true')
+            'createCollation' => Peg::node(
+                'createCollation',
+                self::kw('create'),
+                self::kw('collation'),
+                Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
+                Peg::ref('name'),
+                self::sym('('),
+                Peg::ref('collationOption'),
+                Peg::many(self::sym(','), Peg::ref('collationOption')),
+                self::sym(')'),
+            ),
+            'collationOption' => Peg::node(
+                'collationOption',
+                self::ws(Peg::token('option', Peg::pattern('[a-z_]+\b', 'i'))),
+                self::sym('='),
+                Peg::choice(self::ws(Peg::token('text', Peg::pattern("'[^']*'"))), self::ws(Peg::token('word', Peg::pattern('[a-z]+\b', 'i')))),
+            ),
+            'dropCollation' => Peg::node(
+                'dropCollation',
+                self::kw('drop'),
+                self::kw('collation'),
+                Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
+                Peg::ref('name'),
+                Peg::optional(Peg::token('cascade', self::kw('cascade'))),
             ),
             'createSchema' => Peg::node(
                 'createSchema',
@@ -926,6 +954,8 @@ final class SqlGrammar
                     . '(?:\\(\\d+(?:\\s*,\\s*\\d+)?\\))?(?:\\[\\])*',
                     'i',
                 ))))),
+                // a language, COLLATE sv, or in quotes the name the database has
+                Peg::many(Peg::node('collate', self::kw('collate'), self::ws(Peg::token('rules', Peg::pattern('[A-Za-z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`'))))),
                 Peg::many(Peg::node('atTimeZone', self::kw('at'), self::kw('time'), self::kw('zone'), Peg::ref('primary'))),
             ),
             'primary' => Peg::choice(

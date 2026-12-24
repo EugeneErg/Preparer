@@ -15,6 +15,7 @@ enum DdlFeature: string
     case SetDefaultAction = 'ON DELETE/UPDATE SET DEFAULT';
     case DropSchemaRestrict = 'DROP SCHEMA without CASCADE';
     case DropConstraintByName = 'DROP CONSTRAINT by name alone';
+    case Collations = 'CREATE and DROP COLLATION (its rules are files of the server)';
     case PartialIndexes = 'partial indexes (CREATE INDEX … WHERE)';
     case IndexNullsOrder = 'NULLS FIRST / LAST in an index';
     case IndexesOfTable = 'indexes in CREATE and ALTER TABLE';

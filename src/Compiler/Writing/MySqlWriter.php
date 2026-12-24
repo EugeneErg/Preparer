@@ -39,6 +39,8 @@ use EugeneErg\Preparer\Compiler\Plain\Place;
 use EugeneErg\Preparer\Compiler\Plain\Reading;
 use EugeneErg\Preparer\Compiler\Plain\Value;
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Language;
+use EugeneErg\Preparer\Compiler\Dialect\Collations;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -479,6 +481,13 @@ final class MySqlWriter extends Writer
         return "EXTRACT({$part->value} FROM $value)";
     }
 
+    protected function rulesOf(Language $language): string
+    {
+        return $this->spelling->atLeast(Collations::since($language))
+            ? Collations::mySql($language)
+            : throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('Comparing by the rules of %s before MySQL %s.', $language->name, Collations::since($language)));
+    }
+
     protected function deleteFrom(string $table, string $alias, bool $limited): string
     {
         // the form that takes a LIMIT has an alias from 8.0.16
@@ -674,6 +683,7 @@ final class MySqlWriter extends Writer
             Func::BitAnd, Func::BitOr, Func::BitXor, Func::BitNot, Func::ShiftLeft, Func::ShiftRight => MySqlBits::call($fn, $a, $b, $option === Bits::KNOWN || $this->inTable),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
+            Func::Collate => $this->collated($a, $option),
             Func::Ilike => "(LOWER($a) LIKE LOWER($b))",
             // match type 'c' as well: without it the collation decides the case
             Func::RegexMatch => "REGEXP_LIKE($a, $b, '" . ($option === 'i' ? 'i' : 'c') . "')",
