@@ -31,6 +31,7 @@ use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlText;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSpelling;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlUuid;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
@@ -1002,7 +1003,7 @@ final class MySqlWriter extends Writer
                 ? "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END" // PostgreSQL's text of a boolean
                 : "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')"; // Y-m-d H:i:s whatever fractions the column keeps
 
-            return $detail === '' ? $text : "CAST($text AS $type)";
+            return $detail === '' ? $text : MySqlText::computed("CAST($text AS $type)");
         }
 
         if ($to === SqlType::Boolean && $number) {
@@ -1051,7 +1052,8 @@ final class MySqlWriter extends Writer
             return $checked("REGEXP_LIKE($text, '" . Texts::DATE_TEXT . "') AND CAST($text AS $type) IS NOT NULL", "CAST($text AS $type)", 'timestamp');
         }
 
-        return $cast;
+        // an index takes no text without an end, and compares by the rules of its table
+        return $to === SqlType::String && !$this->inTable ? MySqlText::computed($cast) : $cast;
     }
 
     /** MySQL 8.0.19+ reads the offset and gives the time in the session's zone, as a TIMESTAMP column shows it. */

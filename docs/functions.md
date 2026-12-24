@@ -88,6 +88,12 @@ They are doubles, so `sin(radians(30))` is 0.49999999999999994: round what is sh
 An index can be made of a hash: `new CreateIndex('pages_text_hash', $pages, [$pages->text->sha2()], unique: true)`. None
 of them is for passwords: those are for `password_hash()` of PHP.
 
+Computed text — a number as text, a member of JSON, an element of an array — has no rules of its own: beside a column it
+is compared by the rules of the column, and by its index; beside a string or other computed text case counts, in both
+databases. In an order it goes by the codes of its letters in MySQL, `B` before `a`; by a language — `->collate(Language::English)`.
+A column of `UNNEST` compares as our text columns do: beside a column of a MySQL table made with other rules
+(`utf8mb4_0900_ai_ci`) say them, `->collate()`.
+
 Plain `LIKE` and `=` on strings follow the column's collation in MySQL (often case-insensitive) and are
 case-sensitive in PostgreSQL. That is the schema's choice, not emulated; use `ilike()` to ignore case
 in both.

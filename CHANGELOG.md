@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed in MySQL: computed text — a member of JSON, `JSON_VALUE`, an element of an array, a number as text — was compared by the rules of the connection: `'Ann'` was `'ANN'` in conditions, `GROUP BY` and `COUNT(DISTINCT …)`, and beside a column of our tables the query failed, "Illegal mix of collations". Now case counts, and beside a column its own rules and its index work.
 - **One list for every query**: `$rows->select([…])`, `$rows->insert($t, […])`, `$rows->update($t, […])`, `$rows->delete($t)`. In full, `new InsertQuery($t, new SelectQuery([…], $rows))`, `new UpdateQuery($t, new SelectQuery([…], $rows))`. `(new Rows())->insert($t, […])` is one row.
 - **A change is a source of rows**: `$insert->select(['id' => $orders->id])` instead of `returning()`, `from($insert)` instead of `from($insert->returning([…])->rows())`; what other queries take of it, columns of its table, it returns.
 - Fixed in MySQL: rows inserted by `orderBy()` are numbered in that order; it was lost.

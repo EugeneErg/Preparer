@@ -45,7 +45,7 @@ final class MySqlArrays
         $time = sprintf('CAST(%s AS TIME(%d))', $value, $fraction);
 
         return "CASE WHEN $value IS NULL THEN NULL WHEN $time >= '00:00:00' AND $time <= '24:00:00' THEN TIME_FORMAT($time, '" . ($fraction === 0 ? '%H:%i:%s' : '%H:%i:%s.%f') . "')"
-            . " ELSE CAST(UUID_TO_BIN(CONCAT('not a time of day: ', $value)) AS CHAR) END";
+            . ' ELSE ' . MySqlRefusal::fail("CONCAT('not a time of day: ', $value)", 'CHAR') . ' END';
     }
 
     /** Mixed intervals compared as docs/intervals.md says: NULL when it depends on the date. */
@@ -400,7 +400,7 @@ final class MySqlArrays
 
         return match ($fn) {
             Func::ArrayAt, Func::JsonArrayAt => '(SELECT CASE WHEN v.a IS NULL OR v.i IS NULL' . ($fn === Func::JsonArrayAt ? ' OR v.i > JSON_LENGTH(v.a)' : '')
-                . ' THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a) THEN (SELECT ' . self::read('j.x', $decimal) . ' FROM '
+                . ' THEN NULL WHEN v.i BETWEEN 1 AND JSON_LENGTH(v.a) THEN (SELECT ' . ($type === SqlType::String ? MySqlText::computed('j.x') : self::read('j.x', $decimal)) . ' FROM '
                 . $table('v.a', 'j') . ' WHERE j.n = v.i) ELSE ' . $fail("CONCAT('array element error: ', v.i, ' of ', JSON_LENGTH(v.a))", $type === SqlType::Numeric ? $x : self::castName($type))
                 . " END FROM (SELECT (SELECT $a) AS a, (SELECT $b) AS i) AS v)",
             Func::ArrayCount => "JSON_LENGTH($a)",
