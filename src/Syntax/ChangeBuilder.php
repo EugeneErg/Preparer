@@ -11,11 +11,14 @@ use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\JsonPatch;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\RowsOfTable;
 use EugeneErg\Preparer\Query\UpdateQuery;
@@ -301,10 +304,32 @@ final class ChangeBuilder
     {
         $set = [];
         $elements = [];
+        /** @var array<string, JsonPatch> $patches */
+        $patches = [];
 
         foreach ($this->tree->all($node, 'assign') as $assign) {
-            $element = ($this->tree->nodes($assign)[1] ?? null)?->name === 'subscript';
-            [$name, $value] = $this->assignment($assign, $scope, $table, $set);
+            $parts = $this->tree->nodes($assign);
+            $written = array_pop($parts);
+            [$name, $path] = $this->written($assign, $parts, $scope, $table);
+            $value = AbstractType::of($this->builder->expressions->expr($written ?? $assign, $scope));
+
+            // data.client = x, data.to.zip = y are of one JSON
+            if ($path !== []) {
+                if (isset($set[$name]) && !isset($patches[$name])) {
+                    throw $this->tree->twice($assign, $name);
+                }
+
+                try {
+                    $patches[$name] ??= new JsonPatch($this->builder->names->property($table, $name, $assign), described: true);
+                    $set[$name] = AbstractType::of($patches[$name]->set($path, $value)->expression());
+                } catch (\InvalidArgumentException $e) {
+                    throw $this->tree->error($assign, $e->getMessage());
+                }
+
+                continue;
+            }
+
+            $element = isset($parts[1]);
 
             // a[1] = x, a[2] = y are of one array
             if (isset($set[$name]) && !($element && isset($elements[$name]))) {
@@ -312,7 +337,7 @@ final class ChangeBuilder
             }
 
             $elements += $element ? [$name => true] : [];
-            $set[$name] = $value;
+            $set[$name] = $element ? $this->element($assign, $parts[1], $value, $set[$name] ?? null, $table, $name, $scope) : $value;
         }
 
         foreach ($this->tree->all($node, 'assignRow') as $row) {
@@ -385,33 +410,52 @@ final class ChangeBuilder
     }
 
     /**
-     * column = x, or column[i] = x: the array with that element set.
+     * What is on the left of =: a column, and the way inside its JSON — none for a column itself and an element of an array.
      *
-     * @param array<string, AbstractType> $set what is set before it
-     * @return array{string, AbstractType}
+     * @param list<Node> $parts
+     * @return array{string, list<Expression>}
      */
-    private function assignment(Node $assign, Scope $scope, Table $table, array $set): array
+    private function written(Node $assign, array $parts, Scope $scope, Table $table): array
     {
-        $parts = $this->tree->nodes($assign);
-        $names = $this->tree->tokens($parts[0], 'name');
-        $name = $this->tree->unquote($names[count($names) - 1]->value);
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($parts[0], 'name'));
+        $columns = $table->getColumns();
+        $own = isset($names[1]) && $scope->find($names[0]) !== []; // o.data of the table o
+        $json = static fn (string $name): bool => ($columns[$name] ?? null)?->type->kind === TypeKind::Json;
 
-        // SET data.client: of the table's own name or alias it would be a column of it
-        if (count($names) > 2 || count($names) === 2 && isset($table->getColumns()[$first = $this->tree->unquote($names[0]->value)])
-            && !isset($table->getColumns()[$name]) && $scope->find($first) === []) {
-            throw $this->tree->error($assign, 'A column is set, not a member of its JSON: data = data || CAST(\'{"…": …}\' AS json).');
+        // data.client: the column client of the table data, or the member client of the column data
+        if ($own && isset($columns[$names[1]]) && $json($names[0]) && isset($columns[$names[0]]->type->members[$names[1]])) {
+            throw $this->tree->error($assign, sprintf('"%s.%s" may be the column "%2$s" of "%1$s" and the member "%2$s" of the column "%1$s": name the table otherwise.', $names[0], $names[1]));
         }
 
-        $value = AbstractType::of($this->builder->expressions->expr($parts[count($parts) - 1], $scope));
-
-        if ($parts[1]->name !== 'subscript') {
-            return [$name, $value];
+        if (isset($names[1]) && (!isset($columns[$names[0]]) || $own && isset($columns[$names[1]]))) {
+            array_shift($names); // what is not known here is taken for the name of the table
         }
 
-        $before = $set[$name] ?? null;
+        $name = array_shift($names) ?? '';
+        $steps = array_slice($parts, 1);
+
+        if ($names === [] && ($steps === [] || count($steps) === 1 && $steps[0]->name === 'subscript' && !$json($name))) {
+            return [$name, []];
+        }
+
+        if (!$json($name)) {
+            throw $this->tree->error($assign, sprintf('"%s" is not a column of JSON described with Column::json([…]): nothing is set inside it.', $name));
+        }
+
+        return [$name, [
+            ...array_map(static fn (string $n): Expression => new Literal($n, SqlType::String), $names),
+            ...array_map(fn (Node $step): Expression => $step->name === 'subscript'
+                ? $this->builder->expressions->expr($this->tree->nodes($step)[0], $scope)
+                : new Literal($this->tree->unquote($this->tree->token($step, 'name')->value), SqlType::String), $steps),
+        ]];
+    }
+
+    /** column[i] = x: the array with that element set, and those set before it. */
+    private function element(Node $assign, Node $subscript, AbstractType $value, ?AbstractType $before, Table $table, string $name, Scope $scope): AbstractType
+    {
         $array = $before instanceof ArrayType ? $before : $this->builder->arrays->array($assign, $this->builder->names->property($table, $name, $assign));
 
-        return [$name, $array->with(new NumericType($this->builder->expressions->expr($this->tree->nodes($parts[1])[0], $scope)), $value)];
+        return $array->with(new NumericType($this->builder->expressions->expr($this->tree->nodes($subscript)[0], $scope)), $value);
     }
 
     /** @return array{Table, ?string} */

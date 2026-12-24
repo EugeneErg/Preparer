@@ -35,6 +35,7 @@ function json(): void
     ]);
 
     $orders->data->client->name->lower();
+    $orders->data->merge(['n' => 1])->n->greater(5);
     $orders->data->n->greater(5);
     Unnest::of($orders->data->items)->value()->name->lower();
     $orders->data->column('city', Column::text())->lower();

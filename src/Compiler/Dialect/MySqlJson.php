@@ -7,6 +7,8 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Literal;
 
 /**
  * JSON by a path: JSON_VALUE, JSON_EXISTS, JSON_QUERY.
@@ -37,6 +39,42 @@ final class MySqlJson
             . "(SELECT JSON_OBJECTAGG(JSON_UNQUOTE(k.name), CASE WHEN JSON_CONTAINS_PATH(m.b, 'one', $path) THEN JSON_EXTRACT(m.b, $path) ELSE JSON_EXTRACT(m.a, $path) END)"
             . " FROM JSON_TABLE(JSON_MERGE_PRESERVE(JSON_KEYS(m.a), JSON_KEYS(m.b)), '\$[*]' COLUMNS (name JSON PATH '\$')) AS k), JSON_OBJECT())"
             . ' ELSE JSON_MERGE_PRESERVE(' . $list('m.a') . ', ' . $list('m.b') . ") END FROM (SELECT $first AS a, $second AS b) AS m)";
+    }
+
+    /**
+     * JSON with some of it set (JsonPatch): JSON_SET, which alone would pass over what is not there or is of another kind, take
+     * one value for a list of it, and make NULL of all by a key that is NULL.
+     *
+     * @param string $json the whole, read many times
+     * @param string $path where the tree is in it, a text
+     * @param list<array{string, Expression, mixed}> $tree
+     */
+    public static function set(string $json, string $path, array $tree): string
+    {
+        $here = $path === "'\$'" ? $json : "JSON_EXTRACT($json, $path)";
+        $kind = "COALESCE(LOWER(JSON_TYPE($here)), 'nothing')";
+        $list = $tree[0][1]->sqlType() === SqlType::Integer;
+        $step = static fn (string $key): string => $list ? "'[', CAST($key - 1 AS CHAR), ']'" : "'.', JSON_QUOTE($key)";
+        $set = '';
+
+        foreach ($tree as [$key, , $under]) {
+            $set .= ", CONCAT('\$', " . $step($key) . '), ' . (is_array($under)
+                ? self::set($json, "CONCAT($path, " . $step($key) . ')', $under) // @phpstan-ignore argument.type (as the tree is)
+                : "JSON_EXTRACT(JSON_ARRAY($under), '\$[0]')");
+        }
+
+        if ($list) {
+            $within = implode('', array_map(static fn (array $node): string => " AND $node[0] BETWEEN 1 AND JSON_LENGTH($here)", $tree));
+            $numbers = implode(", ', ', ", array_map(static fn (array $node): string => "COALESCE($node[0], 'NULL')", $tree));
+
+            return "JSON_SET(CASE WHEN JSON_TYPE($here) = 'ARRAY'$within THEN $here ELSE "
+                . MySqlRefusal::fail("CONCAT('there is no element ', $numbers, ' of ', CASE WHEN JSON_TYPE($here) = 'ARRAY' THEN JSON_LENGTH($here) ELSE 0 END, ' in JSON that is ', $kind)", 'JSON') . " END$set)";
+        }
+
+        $null = $tree[0][1] instanceof Literal ? '' : "WHEN {$tree[0][0]} IS NULL THEN " . MySqlRefusal::fail("CONCAT('a name is NULL, set in JSON that is ', $kind)", 'JSON');
+
+        return "JSON_SET(CASE $null WHEN COALESCE(JSON_TYPE($here), 'NULL') = 'NULL' THEN JSON_OBJECT() WHEN JSON_TYPE($here) = 'OBJECT' THEN $here ELSE "
+            . MySqlRefusal::fail("CONCAT('a member is set in JSON that is ', $kind)", 'JSON') . " END$set)";
     }
 
     /**

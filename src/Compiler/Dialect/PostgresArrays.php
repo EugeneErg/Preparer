@@ -66,7 +66,7 @@ final class PostgresArrays
     }
 
     /** An integer that fails with $message when it is reached (not while planning). */
-    private static function failure(string $message): string
+    public static function failure(string $message): string
     {
         return "CAST($message || CASE WHEN random() >= 0 THEN '' END AS integer)";
     }

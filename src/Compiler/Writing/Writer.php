@@ -768,6 +768,72 @@ abstract class Writer
         return $absent && $parts !== [] ? $this->jsonJoined($parts) : $this->json($object, $all);
     }
 
+    /**
+     * JSON with some of it set (JsonPatch). It is read many times, for each member on the way: what is not a column is
+     * computed once, in a subquery — unless an aggregate or a window is there, which would be of the subquery's one row.
+     *
+     * @param list<Plain\Value> $arguments
+     */
+    private function jsonPatched(array $arguments, string $option): string
+    {
+        $columns = [];
+        $ofRows = array_filter($arguments, static fn (Plain\Value $a): bool => self::has($a, static fn (Plain\Value $v): bool => $v instanceof Plain\Aggregated || $v instanceof Plain\Windowed)) !== [];
+        $read = function (Plain\Value $value) use (&$columns, $ofRows): string {
+            $of = $value->of;
+
+            if ($of instanceof Field) {
+                return $this->value($value);
+            }
+
+            if ($of instanceof Literal && !$of->secret) {
+                return is_int($of->value) ? (string) $of->value : $this->spelling->literal((string) $of->value);
+            }
+
+            $sql = $of instanceof Param || $of instanceof Literal ? $this->typedValue($this->value($value), $of->sqlType()) : $this->value($value);
+
+            if ($ofRows) {
+                return "($sql)";
+            }
+
+            $columns[] = $sql . ' AS c' . count($columns);
+
+            return 'p.c' . count($columns) - 1;
+        };
+        $json = $read($arguments[0]);
+        /** @var list<array{int, mixed}> $shape */
+        $shape = json_decode($option, true, flags: JSON_THROW_ON_ERROR);
+        $sql = $this->jsonSet($json, $this->jsonTree($shape, $arguments, $read));
+
+        return $columns === [] ? $sql : "(SELECT $sql FROM (" . $this->once(implode(', ', $columns)) . ') AS p)';
+    }
+
+    /**
+     * @param list<array{int, mixed}> $shape
+     * @param list<Plain\Value> $arguments
+     * @param \Closure(Plain\Value): string $read
+     * @return list<array{string, Expression, mixed}>
+     */
+    private function jsonTree(array $shape, array $arguments, \Closure $read): array
+    {
+        return array_map(fn (array $node): array => [
+            $read($arguments[$node[0]]),
+            $arguments[$node[0]]->of,
+            is_int($node[1]) ? $this->jsonValue($arguments[$node[1]]) : $this->jsonTree($node[1], $arguments, $read),
+        ], $shape);
+    }
+
+    /**
+     * @param string $json the value, a column
+     * @param list<array{string, Expression, mixed}> $tree a key, what it is of, and under it a value inside JSON or a tree
+     */
+    abstract protected function jsonSet(string $json, array $tree): string;
+
+    /** SELECT of these, computed once however many times they are read. */
+    protected function once(string $columns): string
+    {
+        return 'SELECT ' . $columns;
+    }
+
     private static function neverNull(Expression $e): bool
     {
         return $e instanceof Literal && $e->value !== null || $e instanceof F\Call && in_array($e->fn, [Func::JsonObject, Func::JsonArray], true);
@@ -955,6 +1021,10 @@ abstract class Writer
         // a JSON text known now, cast to JSON: its numbers as written (docs/functions.md, JSON numbers)
         if ($c instanceof F\Call && $c->fn === Func::Cast && $c->option === SqlType::Json->value && $first instanceof Literal && is_string($first->value)) {
             return $this->exactJson($this->value($v->arguments[0]), $first->value);
+        }
+
+        if ($c instanceof F\Call && $c->fn === Func::JsonSet) {
+            return $this->jsonPatched($v->arguments, (string) $c->option);
         }
 
         if ($c instanceof F\Call && in_array($c->fn, [Func::JsonObject, Func::JsonArray], true)) {

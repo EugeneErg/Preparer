@@ -1155,6 +1155,11 @@ final class MySqlWriter extends Writer
         return $type === SqlType::Numeric ? "($sql + 0)" : parent::jsonParam($sql, $type); // a float of PHP: 1.5, not 1.500000…
     }
 
+    protected function jsonSet(string $json, array $tree): string
+    {
+        return MySqlJson::set($json, '\'$\'', $tree);
+    }
+
     protected function jsonJoined(array $parts): string
     {
         return count($parts) === 1 ? $parts[0] : 'JSON_MERGE_PRESERVE(' . implode(', ', $parts) . ')';

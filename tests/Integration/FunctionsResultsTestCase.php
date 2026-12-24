@@ -1242,8 +1242,20 @@ abstract class FunctionsResultsTestCase extends TestCase
             'SELECT o.id.client FROM {o} o' => 'this is not JSON',
             'SELECT z.data.client FROM {o} o' => 'No source named "z"',
             'SELECT data.id FROM {o} data' => 'may be the column "id" of "data" and the member "id" of the column "data"',
-            "UPDATE {o} SET data.client = 'x'" => 'A column is set, not a member of its JSON',
-            "UPDATE {o} o SET o.data.client = 'x'" => 'A column is set, not a member of its JSON',
+            "UPDATE {o} SET data.cleint = 'x'" => 'has no member "cleint" described, only client',
+            "UPDATE {o} SET raw.client = 'x'" => 'not described',
+            "UPDATE {o} SET id.client = 'x'" => '"id" is not a column of JSON',
+            "UPDATE {o} SET data.client = 'x', data.client = 'y'" => '"client" is given twice',
+            "UPDATE {o} SET data.to.zip = 'x', data.to = NULL" => '"to" is given twice',
+            "UPDATE {o} SET data = NULL, data.client = 'y'" => '"data" is given twice',
+            "UPDATE {o} SET data.client = 'y', data = NULL" => '"data" is given twice',
+            'UPDATE {o} SET data.client = 5' => '"client" is string, integer is given',
+            "UPDATE {o} SET data.value = 'five'" => '"value" is integer, string is given',
+            "UPDATE {o} SET data.items.name = 'x'" => '"items" is a list',
+            "UPDATE {o} SET data.items[0].name = 'x'" => 'counted from 1',
+            "UPDATE {o} SET data.to[1] = 'x'" => '"to" is an object',
+            'UPDATE {o} SET data.client.x = 1' => '"client" is not JSON',
+            "UPDATE {o} data SET data.id = 1" => 'may be the column "id" of "data" and the member "id" of the column "data"',
         ] as $sql => $message) {
             try {
                 Sql::statement(str_replace('{o}', (string) $o, $sql)); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
@@ -1254,6 +1266,159 @@ abstract class FunctionsResultsTestCase extends TestCase
         }
 
         $db->execute(new DropTable([$o]));
+    }
+
+    #[TestDox('Members and elements of JSON set, the rest left as it was: by merge([…]) and by SET data.to.zip = x')]
+    public function testJsonSet(): void
+    {
+        $db = $this->db ?? self::fail();
+        $o = new Table('j_set', columns: [
+            'id' => Column::integer(), 'n' => Column::integer()->nullable(), 'lang' => Column::text()->nullable(), 'raw' => Column::json()->nullable(),
+            'data' => Column::json([
+                'client' => Column::text(), 'q"\\.$' => Column::text(), 'vip' => Column::boolean(), 'n' => Column::integer(), 'p' => Column::decimal(10, 2), 'f' => Column::double(),
+                'd' => Column::date(), 'at' => Column::timestamp(), 'tz' => Column::timestampTz(), 'u' => Column::uuid(), 't' => Column::time(), 'long' => Column::duration(), 'e' => Column::enum(['new', 'old']),
+                'tags' => Column::array(Column::text()), 'days' => Column::array(Column::date()), 'any' => Column::json(),
+                'to' => Column::json(['city' => Column::text(), 'zip' => Column::text(), 'geo' => Column::json(['x' => Column::integer(), 'y' => Column::integer()])]),
+                'items' => Column::array(Column::json(['name' => Column::text(), 'price' => Column::integer(), 'day' => Column::date()])),
+            ])->nullable(),
+        ]);
+        $db->execute(new DropTable([$o], ifExists: true));
+        $db->execute(new CreateTable($o));
+        $read = static fn (mixed $json): mixed => is_string($json) ? json_decode($json, false, flags: JSON_THROW_ON_ERROR) : $json;
+        $ann = '{"client": "Ann", "keep": 1.50, "to": {"city": "Haifa", "zip": "1"}, "items": [{"name": "Tea", "price": 5}, {"name": "Cup", "price": 7}]}';
+        $d = $o->data;
+
+        // what it was, what is set by objects, the same by a string (null — it has no such), what it became
+        $cases = [
+            [$ann, ['client' => 'x', 'to' => ['zip' => '5'], 'items' => [1 => ['price' => 10]]], "data.client = 'x', data.to.zip = '5', data.items[1].price = 10",
+                '{"client": "x", "keep": 1.50, "to": {"city": "Haifa", "zip": "5"}, "items": [{"name": "Tea", "price": 10}, {"name": "Cup", "price": 7}]}'],
+            [null, ['client' => 'x', 'to' => ['geo' => ['x' => 1, 'y' => 2]]], "data.client = 'x', {o}.data.to.geo.x = 1, data.to.geo.y = 2", '{"client": "x", "to": {"geo": {"x": 1, "y": 2}}}'],
+            ['null', ['client' => 'x'], "data.client = 'x'", '{"client": "x"}'],
+            ['{"to": null}', ['to' => ['zip' => '5']], "data.to.zip = '5'", '{"to": {"zip": "5"}}'],
+            ['{"client": "a", "to": {"zip": "1"}}', ['client' => null, 'to' => null], 'data.client = NULL, data.to = NULL', '{"client": null, "to": null}'],
+            ['{"to": {"city": "Haifa"}}', ['to' => Sql::json(['zip' => '5'])], "data.to = CAST('{\"zip\": \"5\"}' AS json)", '{"to": {"zip": "5"}}'],
+            ['{"q\"\\\\.$": "a", "client": "b"}', ['q"\\.$' => "c'd"], "data.\"q\"\"\\.$\" = 'c''d'", '{"q\"\\\\.$": "c\'d", "client": "b"}'],
+            // the values are what they were before, whatever the order
+            ['{"client": "a", "to": {"city": "b"}}', ['client' => $d->to->city, 'to' => ['city' => $d->client]], 'data.client = data.to.city, data.to.city = data.client', '{"client": "b", "to": {"city": "a"}}'],
+            // which element, is said by the row: n is 2
+            [$ann, ['items' => ["{$o->n}" => ['price' => 1], "{$o->n->minus(1)}" => ['price' => $d->items->at(2)->price]]], 'data.items[n].price = 1, data.items[n - 1].price = data.items[2].price',
+                '{"client": "Ann", "keep": 1.50, "to": {"city": "Haifa", "zip": "1"}, "items": [{"name": "Tea", "price": 7}, {"name": "Cup", "price": 1}]}'],
+            ['{"items": [{}, {}]}', ['items' => [2 => ['price' => 1], "{$o->n}" => ['name' => 'x']]], "data.items[2].price = 1, data.items[n].name = 'x'", '{"items": [{}, {"price": 1, "name": "x"}]}'],
+            ['{"items": [1, {}]}', ['items' => [1 => null, 2 => ['price' => 1]]], 'data.items[1] = NULL, data.items[2].price = 1', '{"items": [null, {"price": 1}]}'],
+            // a name out of a column: lang is de
+            ['{"any": {"a": 1}}', ['any' => ["{$o->lang}" => 'x', 'b' => ['c' => true, 'l' => [1, [2], ['z' => null]]]]], null, '{"any": {"a": 1, "de": "x", "b": {"c": true, "l": [1, [2], {"z": null}]}}}'],
+            ['{}', ["{$o->lang->concat('_x')}" => 1, 'client' => 'y'], null, '{"de_x": 1, "client": "y"}'],
+            // lists are written whole
+            ['{"tags": ["a", "b"], "items": [{"name": "x"}]}', ['tags' => ['c', null], 'items' => [['name' => 'y', 'day' => new DateTimeImmutable('2026-01-02 23:00')], []], 'days' => []],
+                null, '{"tags": ["c", null], "items": [{"name": "y", "day": "2026-01-02"}, {}], "days": []}'],
+            ['{"tags": ["a", "b"]}', ['tags' => [2 => 'c'], 'days' => [new DateTimeImmutable('2026-01-02')]], "data.tags[2] = 'c', data.days = ARRAY[DATE '2026-01-02']", '{"tags": ["a", "c"], "days": ["2026-01-02"]}'],
+            // every type, as it is read
+            ['{}', ['vip' => true, 'n' => 5, 'p' => '4.80', 'f' => 0.5, 'd' => new DateTimeImmutable('2026-01-02'), 'u' => 'aaaaaaaa-0000-0000-0000-000000000001', 't' => '10:20:30', 'e' => 'old', 'long' => new DateInterval('PT1H')],
+                "data.vip = TRUE, data.n = 5, data.p = '4.80', data.f = 0.5, data.d = '2026-01-02', data.u = 'aaaaaaaa-0000-0000-0000-000000000001', data.t = '10:20:30', data.e = 'old', data.long = INTERVAL '1:00:00' HOUR TO SECOND",
+                '{"vip": true, "n": 5, "p": 4.80, "f": 0.5, "d": "2026-01-02", "u": "aaaaaaaa-0000-0000-0000-000000000001", "t": "10:20:30", "e": "old", "long": "PT1H"}'],
+            ['{"n": 5}', ['n' => $d->n->plus(1), 'p' => $o->n, 'client' => $o->lang->concat('!')], "data.n = data.n + 1, data.p = n, data.client = lang || '!'", '{"n": 6, "p": 2.00, "client": "de!"}'],
+        ];
+        $put = static fn (?string $doc) => $db->execute((new Rows())->insert($o, ['id' => 1, 'n' => 2, 'lang' => 'de', 'data' => $doc]));
+
+        foreach ($cases as $i => [$was, $set, $sql, $became]) {
+            foreach ([(new Rows())->from($o)->update($o, ['data' => $d->merge($set)]), ...($sql === null ? [] : [Sql::statement(str_replace('{o}', 'j_set', "UPDATE {$o} SET $sql"))])] as $way => $update) { // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+                $db->execute((new Rows())->from($o)->delete($o));
+                $put($was);
+                // as a value it is the same
+                $value = $way === 0 ? $db->fetchValue((new Rows())->from($o)->select(['x' => $d->merge($set)])) : null;
+                $db->execute($update);
+                $now = $db->fetchValue((new Rows())->from($o)->select(['x' => $d]));
+                self::assertEquals($read($became), $read($now), "$i $way");
+                self::assertEquals($read($became), $read($value ?? $now), "$i value");
+            }
+        }
+
+        // what is set is read back
+        $db->execute((new Rows())->from($o)->update($o, ['data' => $d->merge(['at' => new DateTimeImmutable('2026-01-02 03:04:05'), 'tz' => new DateTimeImmutable('2026-01-02T03:04:05+02:00'), 'p' => '1.5'])]));
+        self::assertSame(
+            ['h' => 3, 'e' => 1767315845, 'p' => '1.50', 'c' => 'z'],
+            $db->fetchOne((new Rows())->from($o)->select(['h' => $d->at->extract(DatePart::Hour), 'e' => $d->tz->extract(DatePart::Epoch), 'p' => $d->p, 'c' => $d->merge(['client' => 'z'])->client])),
+        );
+        // JSON that is not described
+        $db->execute((new Rows())->from($o)->update($o, ['raw' => $o->raw->merge(['a' => ['b' => 1, 'c' => [1, 2]], 'x' => 's'])]));
+        $db->execute((new Rows())->from($o)->update($o, ['raw' => $o->raw->merge(['a' => ['b' => 2.5]])->merge(['y' => Sql::param('y', SqlType::Integer), 'x' => Sql::param('x')])]), ['y' => 7, 'x' => 't']);
+        self::assertEquals($read('{"a": {"b": 2.5, "c": [1, 2]}, "x": "t", "y": 7}'), $read($db->fetchValue((new Rows())->from($o)->select(['x' => $o->raw]))));
+        // a value of all the rows, inside
+        $put(null);
+        $all = (new Rows())->from($o);
+        self::assertEquals($read('{"a": {"n": 2, "s": 4}}'), $read($db->fetchValue($all->select(['x' => Sql::json(['a' => ['n' => 0]])->merge(['a' => ['n' => $all->count(), 's' => $all->sum($o->n)]])]))));
+
+        $db->execute((new Rows())->from($o)->delete($o));
+
+        // on conflict, and in MERGE
+        $k = new Table('j_set_k', columns: ['id' => Column::integer()->primaryKey(), 'data' => Column::json(['a' => Column::integer(), 'b' => Column::integer()])]);
+        $db->execute(new DropTable([$k], ifExists: true));
+        $db->execute(new CreateTable($k));
+
+        foreach ([1, 2, 3] as $n) {
+            $insert = (new Rows())->insert($k, ['id' => 1, 'data' => Sql::json(['a' => $n])]);
+            $db->execute($insert->onConflictUpdate(['id'], ['data' => $k->data->merge(['b' => $k->data->a->plus($insert->excluded($k->data)->a)])]));
+        }
+
+        $db->execute(Sql::statement("MERGE INTO {$k} k USING (VALUES (1, 9)) AS d (id, n) ON d.id = k.id WHEN MATCHED THEN UPDATE SET data.a = d.n"));
+        self::assertEquals($read('{"a": 9, "b": 4}'), $read($db->fetchValue((new Rows())->from($k)->select(['x' => $k->data]))));
+        $db->execute(new DropTable([$k]));
+
+        // what is not there, or is of another kind, fails and changes nothing
+        foreach ([
+            ['{"items": [{}]}', ['items' => [2 => ['price' => 1]]], 'there is no element 2 of 1'],
+            ['{"items": [{}]}', ['items' => [2 => null]], 'there is no element 2 of 1'],
+            ['{}', ['items' => [1 => ['price' => 1]]], 'there is no element 1 of 0'],
+            [null, ['items' => [1 => ['price' => 1]]], 'there is no element 1 of 0'],
+            ['{"items": {"a": 1}}', ['items' => [1 => ['price' => 1]]], 'there is no element 1 of 0 in JSON that is object'],
+            ['{"items": [{}, {}]}', ['items' => ["{$o->n->minus(2)}" => ['price' => 1]]], 'there is no element 0 of 2'],
+            ['{"items": [{}, {}]}', ['items' => ["{$o->n->minus($o->n)->minus(1)}" => ['price' => 1]]], 'there is no element -1 of 2'],
+            ['{"items": [{}, {}]}', ['items' => ["{$o->n->nullIf(2)}" => ['price' => 1]]], 'there is no element NULL of 2'],
+            ['{"to": "Haifa"}', ['to' => ['zip' => '5']], 'a member is set in JSON that is string'],
+            ['[1]', ['client' => 'x'], 'a member is set in JSON that is array'],
+            ['{"any": {}}', ['any' => ["{$o->lang->nullIf('de')}" => 1]], 'a name is NULL'],
+        ] as [$was, $set, $message]) {
+            $db->execute((new Rows())->from($o)->delete($o));
+            $put($was);
+
+            try {
+                $db->execute((new Rows())->from($o)->update($o, ['data' => $d->merge($set)]));
+                self::fail($message);
+            } catch (QueryException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+
+            self::assertEquals($read($was), $read($db->fetchValue((new Rows())->from($o)->select(['x' => $d]))));
+        }
+
+        $db->execute(new DropTable([$o]));
+
+        foreach ([
+            '"cleint" described, only client' => fn () => $d->merge(['cleint' => 'x']),
+            '"to" has no member "x" described' => fn () => $d->merge(['to' => ['x' => 1]]),
+            '"items[1]" has no member "x" described' => fn () => $d->merge(['items' => [['x' => 1]]]),
+            '"n" is integer, string is given' => fn () => $d->merge(['n' => '5']),
+            '"n" is integer, numeric is given' => fn () => $d->merge(['n' => $d->p]),
+            '"e" is one of new, old, string is given' => fn () => $d->merge(['e' => 'odd']),
+            '"client" is not JSON inside' => fn () => $d->merge(['client' => ['a' => 1]]),
+            '"to" is an object, string is given' => fn () => $d->merge(['to' => 'x']),
+            '"tags" is a list, string is given' => fn () => $d->merge(['tags' => 'x']),
+            'counted from 1' => fn () => $d->merge(['items' => [-1 => null]]),
+            '"items" is a list: its elements are named by numbers' => fn () => $d->merge(['items' => ['a' => null]]),
+            'What the empty array of "any" is' => fn () => $d->merge(['any' => []]),
+            'a list is joined as JSON' => fn () => $o->raw->merge([1, 2]),
+            'The key 2 in' => fn () => $o->raw->merge([2 => 'x']),
+            'alone in it' => fn () => $d->merge(["{$o->lang}_x" => 1]),
+            'A key is a text' => fn () => $d->merge(['any' => ["{$d->d}" => 1]]),
+            'DEFAULT is of a column' => fn () => $d->merge(['client' => Sql::default()]),
+        ] as $message => $do) {
+            try {
+                $do();
+                self::fail($message);
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('JSON described as columns are: members of every type, objects in objects, lists of objects as rows')]
