@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A key and an index of JSON may be counted**: `$o->data->get($user->lang)`, `->get('items', $o->n->minus(1))`, `->column($user->lang, Column::text())`; in strings `data -> u.lang`, `data -> ('price_' || u.lang)`.
+- Changed: `->` in strings binds tighter than operators, `doc -> 'a' || doc -> 'b'` joins two members; it took `'a' || doc` for the key, as PostgreSQL does, and refused it.
+- Fixed in PostgreSQL: an index of a number or a text, `'4' -> 0`, gave the value itself; it is NULL, as in MySQL.
 - **One table twice in a string**: `FROM {$users} a JOIN {$users} b ON …`, in subqueries too, without `copy()`. `{$users}.id` there is the one without a name of its own, and an error when both have names.
 
 - **Several tables by one statement**: `$rows->update($orders, […])->update($users, […])`, `$rows->delete($orders, $users)`; in strings `UPDATE orders o JOIN users u ON … SET o.status = 'paid', u.n = u.n + 1`, `DELETE o, u FROM orders o JOIN users u ON …`. Each row is changed once, every value is what it was before the statement — in MySQL too, whose own `UPDATE a JOIN b` counts the second table's values after the first is changed.

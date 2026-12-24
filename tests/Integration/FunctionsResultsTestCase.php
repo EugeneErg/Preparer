@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Syntax\SyntaxException;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Source\Series;
 use DateInterval;
@@ -1266,6 +1267,64 @@ abstract class FunctionsResultsTestCase extends TestCase
         }
 
         $db->execute(new DropTable([$o]));
+    }
+
+    #[TestDox('A key and an index of JSON are counted; -> binds tighter than operators')]
+    public function testJsonComputedPath(): void
+    {
+        $db = $this->db ?? self::fail();
+        $t = new Table('j_path', columns: ['id' => Column::integer(), 'n' => Column::integer()->nullable(), 'lang' => Column::varchar(20)->nullable(), 'doc' => Column::json(), 'data' => Column::json(['names' => Column::json(), 'items' => Column::array(Column::integer())])]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $doc = '{"price_en": 5, "price_de": 7, "$x": 1, "a\"b": 2, "list": [10, 20, 30], "one": 4}';
+
+        foreach ([[1, 0, 'en'], [2, 2, 'de'], [3, 3, 'a"b'], [4, -1, '$x'], [5, null, null]] as [$id, $n, $lang]) {
+            $db->execute((new Rows())->insert($t, ['id' => $id, 'n' => $n, 'lang' => $lang, 'doc' => $doc, 'data' => '{"names": {"en": "One", "de": "Eins"}, "items": [1]}']));
+        }
+
+        $read = static fn (SelectQuery $q, array $bind = []): array => array_map(static fn (array $r): mixed => is_string($r['x']) && is_numeric($r['x']) ? (float) $r['x'] : $r['x'], $db->fetchAll($q, $bind));
+        $of = static fn (AbstractType $x): SelectQuery => (new Rows())->from($t)->orderBy($t->id)->select(['x' => $x]);
+
+        foreach ([
+            [[5, 7, null, null, null], $of($t->doc->get(Sql::value('price_')->concat($t->lang))->number()), "CAST(t.doc -> ('price_' || t.lang) AS numeric)"],
+            [[null, null, 2, 1, null], $of($t->doc->get($t->lang)->number()), 'CAST(t.doc -> t.lang AS numeric)'],
+            [[10, 30, null, null, null], $of($t->doc->get('list', $t->n)->number()), "CAST(t.doc -> 'list' -> t.n AS numeric)"],
+            [[null, 20, 30, null, null], $of($t->doc->get('list', $t->n->minus(1))->number()), "CAST(t.doc -> 'list' -> (t.n - 1) AS numeric)"],
+            [[null, null, null, null, null], $of($t->doc->get('one', $t->n)->number()), "CAST(t.doc -> 'one' -> t.n AS numeric)"],
+            [['One', 'Eins', null, null, null], $of($t->data->names->column($t->lang, Column::text())), null],
+        ] as $i => [$rows, $query, $sql]) {
+            self::assertEquals($rows, $read($query), (string) $i);
+
+            if ($sql !== null) {
+                self::assertEquals($rows, $read(Sql::select("SELECT $sql AS x FROM {$t} t ORDER BY t.id")), $sql); // @phpstan-ignore preparer.rawInterpolation (the test passes strings through)
+            }
+        }
+
+        // tighter than || and =: what PostgreSQL would read as a key 'price_en' || '!'
+        self::assertSame([['id' => 1]], $db->fetchAll(Sql::select("SELECT id FROM {$t} WHERE id = 1 AND doc -> 'price_en' = CAST('5' AS json) AND doc -> 'list' -> 0 = doc -> 'list' -> n")));
+        self::assertSame(
+            ['a' => [10, 20, 30, 5], 'b' => 5],
+            array_map(static fn (mixed $v): mixed => json_decode((string) $v), $db->fetchOne(Sql::select("SELECT doc -> 'list' || doc -> 'price_en' AS a, doc -> 'price_en' AS b FROM {$t} WHERE id = 1")) ?? []),
+        );
+        // given when it is run; -1 is not the last one
+        $given = (new Rows())->from($t)->where($t->id->equals(1))->select(['x' => $t->doc->get(Sql::param('k', SqlType::String), Sql::param('i', SqlType::Integer))->number()]);
+        self::assertEquals([[20], [null], [null]], [$read($given, ['k' => 'list', 'i' => 1]), $read($given, ['k' => 'list', 'i' => -1]), $read($given, ['k' => 'no', 'i' => 0])]);
+        $db->execute(new DropTable([$t]));
+
+        foreach ([
+            'an index is a whole number; numeric is given' => fn () => $t->doc->get($t->n->divide(2)),
+            'Say its type' => fn () => Sql::select("SELECT o.doc -> o.k AS x FROM orders o"),
+            "->> gives the text" => fn () => Sql::select("SELECT doc ->> 'a' AS x FROM {$t}"),
+            'a path in MySQL' => fn () => Sql::select("SELECT doc -> '\$.a' AS x FROM {$t}"),
+            'counts from 0' => fn () => Sql::select("SELECT doc -> -1 AS x FROM {$t}"),
+        ] as $message => $do) {
+            try {
+                $do();
+                self::fail($message);
+            } catch (\InvalidArgumentException|SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('Members and elements of JSON set, the rest left as it was: by merge([…]) and by SET data.to.zip = x')]

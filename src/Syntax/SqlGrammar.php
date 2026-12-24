@@ -942,14 +942,14 @@ final class SqlGrammar
             'not' => Peg::node('not', Peg::many(Peg::token('negate', self::kw('not'))), Peg::ref('compare')),
             'compare' => Peg::node(
                 'compare',
-                Peg::ref('access'),
+                Peg::ref('sum'),
                 Peg::optional(Peg::choice(
-                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('<=>|@@|@>|<@|&&|<<=|>>=|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('access')),
+                    Peg::seq(self::ws(Peg::token('op', Peg::pattern('<=>|@@|@>|<@|&&|<<=|>>=|<<|>>|-\|-|&<|&>|!~\*|!~|~\*|~|<>|!=|<=|>=|=|<|>'))), Peg::ref('sum')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isNull', self::kw('null'))),
-                    Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isDistinct', self::kw('distinct')), self::kw('from'), Peg::ref('access')),
+                    Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), Peg::token('isDistinct', self::kw('distinct')), self::kw('from'), Peg::ref('sum')),
                     Peg::seq(self::kw('is'), Peg::optional(Peg::token('isNot', self::kw('not'))), self::ws(Peg::token('truth', Peg::pattern('(?:true|false|unknown)\b', 'i')))),
                     // (a, b) OVERLAPS (c, d): two periods, their ends or INTERVALs
-                    Peg::node('overlaps', self::kw('overlaps'), Peg::ref('access')),
+                    Peg::node('overlaps', self::kw('overlaps'), Peg::ref('sum')),
                     // IS JSON [VALUE | OBJECT | ARRAY | SCALAR] of the standard
                     Peg::seq(
                         self::kw('is'),
@@ -977,7 +977,6 @@ final class SqlGrammar
                 )),
             ),
             // json -> 'key' -> 0: PostgreSQL's operator, looser than + and - as there; ->>, #>, #>> are refused with a hint
-            'access' => Peg::node('access', Peg::ref('sum'), Peg::many(Peg::node('arrow', self::ws(Peg::token('arrow', Peg::pattern('->>|->|#>>|#>'))), Peg::ref('sum')))),
             // bits, looser than + and - as in PostgreSQL; << and >> are of ranges and addresses too: their types tell
             'sum' => Peg::node('bits', Peg::ref('bitsOf'), Peg::many(self::ws(Peg::token('op', Peg::pattern('&(?![&<>])|\|(?![|>&])|#(?!>)|<<(?![=|])|>>(?!=)|\^'))), Peg::ref('bitsOf'))),
             'bitsOf' => Peg::choice(Peg::node('bitNot', self::sym('~'), Peg::ref('bitsOf')), Peg::ref('added')),
@@ -991,17 +990,21 @@ final class SqlGrammar
                 Peg::many(Peg::choice(
                     Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']')),
                     Peg::node('dot', self::sym('.'), Peg::ref('member name')),
+                    // json -> 'a' -> (b || 'c'): tighter than any operator, unlike PostgreSQL's, where a -> 'x' + 1 is a -> ('x' + 1)
+                    Peg::node('arrow', self::ws(Peg::token('arrow', Peg::pattern('->>|->|#>>|#>'))), Peg::ref('arrowKey')),
                 )),
                 // x::type, PostgreSQL's cast — also how it writes back defaults and checks
-                Peg::many(Peg::node('pgCast', self::sym('::'), self::ws(Peg::token('type', Peg::pattern(
-                    '(?:character\\s+varying|double\\s+precision|(?:timestamp|time)(?:\\(\\d\\))?\\s+with(?:out)?\\s+time\\s+zone|[A-Za-z_]\\w*)'
-                    . '(?:\\(\\d+(?:\\s*,\\s*\\d+)?\\))?(?:\\[\\])*',
-                    'i',
-                ))))),
+                Peg::many(Peg::ref('pgCast')),
                 // a language, COLLATE sv, or in quotes the name the database has
                 Peg::many(Peg::node('collate', self::kw('collate'), self::ws(Peg::token('rules', Peg::pattern('[A-Za-z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`'))))),
                 Peg::many(Peg::node('atTimeZone', self::kw('at'), self::kw('time'), self::kw('zone'), Peg::ref('primary'))),
             ),
+            'pgCast' => Peg::node('pgCast', self::sym('::'), self::ws(Peg::token('type', Peg::pattern(
+                    '(?:character\\s+varying|double\\s+precision|(?:timestamp|time)(?:\\(\\d\\))?\\s+with(?:out)?\\s+time\\s+zone|[A-Za-z_]\\w*)'
+                    . '(?:\\(\\d+(?:\\s*,\\s*\\d+)?\\))?(?:\\[\\])*',
+                    'i',
+                )))),
+            'arrowKey' => Peg::node('unary', Peg::optional(Peg::token('minus', self::sym('-'))), Peg::ref('primary'), Peg::many(Peg::ref('pgCast'))),
             'primary' => Peg::choice(
                 Peg::ref('window'),
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name'))),

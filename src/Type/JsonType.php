@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\JsonMembers;
 use EugeneErg\Preparer\Expression\JsonPatch;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Sql;
@@ -30,19 +31,43 @@ use LogicException;
  */
 final readonly class JsonType extends AbstractType
 {
-    /** A member by key or an element by index (from 0): ->get('user', 'tags', 0). NULL when there is none. */
-    public function get(string|int ...$path): self
+    /**
+     * A member by key or an element by index (from 0): ->get('user', 'tags', 0). NULL when there is none. A key or an index
+     * may be counted: ->get($user->lang), ->get('items', $o->n->minus(1)).
+     */
+    public function get(string|int|StringType|NumericType ...$path): self
     {
         if ($path === []) {
             return $this;
         }
 
         return new self(new Call(Func::JsonGet, SqlType::Json, null, $this->expression, ...array_map(
-            static fn (string|int $step): Literal => is_int($step) && $step < 0
-                ? throw new InvalidArgumentException('A JSON index counts from 0.')
-                : new Literal($step, is_int($step) ? SqlType::Integer : SqlType::String),
+            static fn (string|int|StringType|NumericType $step): Expression => match (true) {
+                $step instanceof AbstractType => self::key($step)->expression,
+                is_int($step) && $step < 0 => throw new InvalidArgumentException('A JSON index counts from 0.'),
+                default => new Literal($step, is_int($step) ? SqlType::Integer : SqlType::String),
+            },
             array_values($path),
         )));
+    }
+
+    /** @internal a value that names a member or an element */
+    public static function key(AbstractType $key): StringType|NumericType
+    {
+        return match (true) {
+            // given later, it may be below 0, which a number written in the query is not: counted, it is looked at
+            $key instanceof NumericType && $key->expression instanceof Param && $key->expression->type === SqlType::Integer => $key->plus(0),
+            $key instanceof StringType, $key instanceof NumericType && $key->expression->sqlType() === SqlType::Integer => $key,
+            default => throw new InvalidArgumentException(sprintf(
+                'A key of JSON is a text, an index is a whole number; %s is given.%s',
+                $key->expression->sqlType()->value,
+                match ($key->expression->sqlType()) {
+                    SqlType::Unknown => ' Say its type: Sql::param(\'key\', SqlType::String), $table->getString(\'key\').',
+                    SqlType::Numeric, SqlType::Float => ' Whole: ->toInteger(), CAST(x AS integer).',
+                    default => '',
+                },
+            )),
+        };
     }
 
     /**
@@ -69,13 +94,19 @@ final readonly class JsonType extends AbstractType
      * A member as a value of the type said here, as $table->column() says it of a column:
      *
      *     $o->data->column('client', Column::json(['name' => Column::text()]))->name
+     *     $o->data->column($user->lang, Column::text())       // the name is counted
      *
      * @template T of AbstractType
      * @param Column<T> $type
      * @return T
      */
-    public function column(string $member, Column $type): AbstractType
+    public function column(string|StringType $member, Column $type): AbstractType
     {
+        if ($member instanceof StringType) {
+            /** @var T */
+            return JsonMembers::read($this->expression, $member->expression, $type->type);
+        }
+
         $described = JsonMembers::of($this->expression)[$member] ?? null;
 
         if ($described !== null && $described != $type->type && ($described->kind !== TypeKind::Json || $described->members !== [])) {

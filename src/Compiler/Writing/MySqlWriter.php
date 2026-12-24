@@ -819,7 +819,7 @@ final class MySqlWriter extends Writer
                 array_keys(array_slice($args, 1)),
                 static fn (string $json, int $i): string => ($types[$i + 1] ?? null) === SqlType::Integer
                     // $[0] of what is not an array is the value itself in MySQL: NULL, as in PostgreSQL
-                    ? "IF(JSON_TYPE($json) = 'ARRAY', JSON_EXTRACT($json, CONCAT('\$[', {$args[$i + 1]}, ']')), NULL)"
+                    ? "IF(JSON_TYPE($json) = 'ARRAY'" . (ctype_digit($args[$i + 1]) || str_starts_with($args[$i + 1], "\0") ? '' : " AND {$args[$i + 1]} >= 0") . ", JSON_EXTRACT($json, CONCAT('\$[', {$args[$i + 1]}, ']')), NULL)"
                     : "JSON_EXTRACT($json, CONCAT('\$.', JSON_QUOTE({$args[$i + 1]})))",
                 $a,
             ),
