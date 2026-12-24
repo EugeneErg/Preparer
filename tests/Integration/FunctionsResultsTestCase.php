@@ -1100,6 +1100,37 @@ abstract class FunctionsResultsTestCase extends TestCase
         $db->execute(new DropTable([$o]));
     }
 
+    #[TestDox('Two values alike in all but a key or a number are two: in AND, GROUP BY and ORDER BY (MySQL compares only the beginning of a subquery)')]
+    public function testAlikeSubqueries(): void
+    {
+        $db = $this->db ?? self::fail();
+        $t = new Table('j_alike', columns: ['i' => Column::integer(), 'd' => Column::json()]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+
+        foreach (['{"a":[1],"b":[],"x":1,"y":2}', '{"a":[1],"b":[2],"x":1,"y":1}', '{"a":[],"b":[1],"x":2,"y":1}', '{"a":[],"b":[],"x":2,"y":2}'] as $i => $doc) {
+            $db->execute((new InsertQuery($t))->set(['i' => $i + 1, 'd' => $doc]));
+        }
+
+        $count = static fn (string $key): NumericType => $t->d->get($key)->asArray(Column::integer())->count();
+        $value = static fn (string $key): NumericType => $t->d->path($key)->value(SqlType::Integer)->abs();
+        $ids = static fn (Rows $rows): array => array_column($db->fetchAll($rows->select(['i' => $t->i])), 'i');
+        $rows = static fn (): Rows => (new Rows())->from($t);
+
+        foreach ([[$count, 1, 0], [$value, 1, 2]] as [$of, $one, $other]) {
+            self::assertSame([2], $ids($rows()->where($of($of === $count ? 'a' : 'x')->equals($one)->and($of($of === $count ? 'b' : 'y')->equals($one)))));
+            self::assertSame([1], $ids($rows()->where($of($of === $count ? 'a' : 'x')->equals($one)->and($of($of === $count ? 'b' : 'y')->equals($other)))));
+        }
+
+        self::assertSame([2, 1, 3, 4], $ids($rows()->orderBy($value('x'))->orderBy($value('y'))));
+        $groups = $rows()->groupBy($count('a'))->groupBy($count('b'))->orderBy($count('a'))->orderBy($count('b'));
+        self::assertSame(
+            [['a' => 0, 'b' => 0, 'n' => 1], ['a' => 0, 'b' => 1, 'n' => 1], ['a' => 1, 'b' => 0, 'n' => 1], ['a' => 1, 'b' => 1, 'n' => 1]],
+            $db->fetchAll($groups->select(['a' => $count('a'), 'b' => $count('b'), 'n' => $groups->count()])),
+        );
+        $db->execute(new DropTable([$t]));
+    }
+
     #[TestDox('JSON described as columns are: members of every type, objects in objects, lists of objects as rows')]
     public function testJsonMembers(): void
     {

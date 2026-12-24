@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Expression\Field;
 use Closure;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\JsonNumbers;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlAlike;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlArrays;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlColumns;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlDates;
@@ -1494,5 +1495,10 @@ final class MySqlWriter extends Writer
     protected function writeColumn(ColumnType $type, string $sql): string
     {
         return MySqlColumns::writeColumn($type, $sql);
+    }
+
+    protected function apart(string $sql, callable $value): string
+    {
+        return MySqlAlike::apart($sql, $value);
     }
 }
