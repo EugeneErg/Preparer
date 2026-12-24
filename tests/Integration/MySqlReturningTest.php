@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Source\Rows;
 use Tests\Connection;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -42,7 +42,7 @@ final class MySqlReturningTest extends ReturningResultsTestCase
             return $sent;
         };
         $before = $sent();
-        self::assertSame(4, $db->fetchValue((new InsertQuery($orders))->set(['total' => 5])->returning(['id' => $orders->id])));
+        self::assertSame(4, $db->fetchValue((new Rows())->insert($orders, ['total' => 5])->select(['id' => $orders->id])));
         self::assertSame(['a' => 5, 'b' => 5], $db->fetchOne(Sql::insert("INSERT INTO {$orders} (id, total) VALUES (NULL, 6) RETURNING id AS a, id AS b")));
         self::assertSame(6, $db->fetchValue(Sql::insert("INSERT INTO {$orders} DEFAULT VALUES RETURNING id")));
         self::assertSame(1, $db->execute(Sql::insert("INSERT INTO {$orders} (total) VALUES (:t) RETURNING id"), ['t' => 7]));

@@ -18,13 +18,11 @@ use EugeneErg\Preparer\Expression\Function\AnyOf;
 use EugeneErg\Preparer\Expression\Function\CaseWhen;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Plan\Answer;
-use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeClause;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -82,9 +80,10 @@ final class MySqlMerge
         foreach ($matched as $i => [$clause, $when]) {
             foreach ($rows[$i] === [] ? [] : array_chunk($rows[$i], $size) as $portion) {
                 $these = new BooleanType(MySqlReturning::anyOf($fields, $portion));
+                $changed = (new Rows())->from($merge->into)->where($these);
                 yield $this->compile($clause->set === null
-                    ? (new DeleteQuery($merge->into))->where($these)
-                    : (new UpdateQuery($merge->into))->set($clause->set)->from($merge->using, $merge->on)->where($when === null ? $these : $these->and($when)))->bind($this->bind);
+                    ? $changed->delete($merge->into)
+                    : ($when === null ? $changed : $changed->where($when))->from($merge->using, $merge->on)->update($merge->into, $clause->set))->bind($this->bind);
                 $count += count($portion);
             }
         }
@@ -191,7 +190,7 @@ final class MySqlMerge
             }
         }
 
-        $answer = yield $this->compile((new InsertQuery($merge->into->copy(), $rows))->set($set))->bind($this->bind);
+        $answer = yield $this->compile($rows->insert($merge->into->copy(), $set))->bind($this->bind);
 
         return $answer->count();
     }

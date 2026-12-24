@@ -7,7 +7,6 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Enum\JsonStep;
 use EugeneErg\Preparer\Source\Unnest;
 use InvalidArgumentException;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Syntax\SyntaxException;
@@ -133,7 +132,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         foreach ($days as $i => $day) {
             $at = new DateTimeImmutable($day . '+02:00');
             // MySQL's TIMESTAMP begins with 1970
-            $db->execute((new InsertQuery($t))->set(['id' => $i, 'at' => $at, 'tz' => $at->getTimestamp() > 0 ? $at : null, 'd' => $at]));
+            $db->execute((new Rows())->insert($t, ['id' => $i, 'at' => $at, 'tz' => $at->getTimestamp() > 0 ? $at : null, 'd' => $at]));
         }
 
         $parts = [];
@@ -158,7 +157,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         self::assertSame([53, 2], [$now['w'] ?? null, $now['q'] ?? null]);
 
         // the day of a time is not rounded up, of a column too
-        $db->execute((new UpdateQuery($t, (new Rows())->from($t)->where($t->id->equals(0))))->set(['d' => $t->at]));
+        $db->execute((new Rows())->from($t)->where($t->id->equals(0))->update($t, ['d' => $t->at]));
         self::assertSame('2026-12-31 00:00:00', $db->fetchOne(Sql::select("SELECT CAST(d AS text) AS d FROM {$t} WHERE id = 0"))['d'] ?? null);
         $db->execute(new DropTable([$t]));
     }
@@ -178,7 +177,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         $db->execute(new CreateTable($t));
 
         foreach ([[1, 13, 2, 1, 5], [2, -13, 1, 1, 200], [3, 2147483647, 31, 2, 0], [4, null, 0, 3, 1]] as [$id, $a, $n, $g, $eight]) {
-            $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['id' => $id, 'a' => $a, 'n' => $n, 'g' => $g, 'eight' => $eight]));
+            $db->execute((new Rows())->insert($t, ['id' => $id, 'a' => $a, 'n' => $n, 'g' => $g, 'eight' => $eight]));
         }
 
         foreach ([
@@ -241,7 +240,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         $t->check($t->a->bitAnd(1)->equals(1), 'f_bits_odd');
         $db->execute(new DropTable([$t], ifExists: true));
         $db->execute(new CreateTable($t));
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['a' => 7]));
+        $db->execute((new Rows())->insert($t, ['a' => 7]));
         self::assertSame([['a' => 7, 'both' => 6, 'odd' => -5, 'more' => 57]], $db->fetchAll(Sql::select("SELECT a, both, odd, more FROM {$t}")));
 
         $read = $db->schema()->table('f_bits') ?? throw new \LogicException('No table.');
@@ -1039,7 +1038,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         $items = '{"items":[{"name":"pen","price":"1.5","at":"2026-01-02","tags":["a","b"],"sizes":[1,2]},{"name":"ink","price":7,"tags":[],"sizes":[]},{"name":"nib","sizes":[5]},null]}';
 
         foreach ([1 => $items, 2 => '{"items":{"name":"one","price":2}}', 3 => null, 4 => '{}'] as $id => $doc) {
-            $db->execute((new InsertQuery($o))->set(['id' => $id, 'd' => $doc]));
+            $db->execute((new Rows())->insert($o, ['id' => $id, 'd' => $doc]));
         }
 
         $rows = static function (string $columns, string $rest, string $list) use ($db, $o): array {
@@ -1109,7 +1108,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         $db->execute(new CreateTable($t));
 
         foreach (['{"a":[1],"b":[],"x":1,"y":2}', '{"a":[1],"b":[2],"x":1,"y":1}', '{"a":[],"b":[1],"x":2,"y":1}', '{"a":[],"b":[],"x":2,"y":2}'] as $i => $doc) {
-            $db->execute((new InsertQuery($t))->set(['i' => $i + 1, 'd' => $doc]));
+            $db->execute((new Rows())->insert($t, ['i' => $i + 1, 'd' => $doc]));
         }
 
         $count = static fn (string $key): NumericType => $t->d->get($key)->asArray(Column::integer())->count();
@@ -1152,7 +1151,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         ];
 
         foreach ($cases as $i => [$a, $b]) {
-            $db->execute((new InsertQuery($t))->set(['i' => $i, 'a' => $a, 'b' => $b]));
+            $db->execute((new Rows())->insert($t, ['i' => $i, 'a' => $a, 'b' => $b]));
         }
 
         $read = static fn (?string $json): mixed => $json === null ? null : json_decode($json, false, flags: JSON_THROW_ON_ERROR);
@@ -1199,7 +1198,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             . '"items":[{"name":"pen","price":5,"value":1,"sizes":[1,2]},{"name":"ink","price":7,"value":2,"sizes":[3]}]}';
 
         foreach ([1 => $full, '{"client":"Bob","items":[]}', '{"client":"Ann","items":[{"name":"pen","price":9}]}', null] as $id => $doc) {
-            $db->execute((new InsertQuery($o))->set(['id' => $id, 'data' => $doc]));
+            $db->execute((new Rows())->insert($o, ['id' => $id, 'data' => $doc]));
         }
 
         $cases = [
@@ -1276,7 +1275,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             . '"t":"10:20:30","long":"PT1H","e":"new","tags":["a",null],"items":[{"name":"pen","price":1.5,"sizes":[1,2]},{"name":"ink","price":12345678.91},null]}';
 
         foreach ([$full, '{"client":null,"n":null,"tags":null,"items":[]}', null, '{}'] as $i => $doc) {
-            $db->execute((new InsertQuery($o))->set(['id' => $i, 'data' => $doc]));
+            $db->execute((new Rows())->insert($o, ['id' => $i, 'data' => $doc]));
         }
 
         $d = $o->data;

@@ -16,9 +16,7 @@ use EugeneErg\Preparer\Ddl\CreateProcedure;
 use EugeneErg\Preparer\Ddl\DropProcedure;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\QueryException;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -70,7 +68,7 @@ abstract class ProceduresResultsTestCase extends TestCase
         $db = $this->db();
         $accounts = $this->accounts();
         $pay = new DbProcedure('pay', in: ['id' => Column::integer(), 'amount' => Column::decimal(10, 2)], out: ['rest' => Column::decimal(10, 2)], body: static function ($a, $b) use ($accounts): void {
-            $b->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($a->amount)])->where($accounts->id->equals($a->id)));
+            $b->execute((new Rows())->from($accounts)->where($accounts->id->equals($a->id))->update($accounts, ['rest' => $accounts->rest->minus($a->amount)]));
             $b->set($a->rest, new SelectQuery(['r' => $accounts->rest], (new Rows())->from($accounts)->where($accounts->id->equals($a->id))));
             $b->if($a->rest->less(0), static fn () => $b->fail('Not enough'));
         });
@@ -139,7 +137,7 @@ abstract class ProceduresResultsTestCase extends TestCase
         $db = $this->db();
         $accounts = $this->accounts();
         $pay = new DbProcedure('pay', in: ['id' => Column::integer(), 'amount' => Column::decimal(10, 2)], out: ['rest' => Column::decimal(10, 2), 'amount' => Column::decimal(10, 2)], body: static function ($args, $body) use ($accounts): void {
-            $body->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($args->amount)])->where($accounts->id->equals($args->id)));
+            $body->execute((new Rows())->from($accounts)->where($accounts->id->equals($args->id))->update($accounts, ['rest' => $accounts->rest->minus($args->amount)]));
             $body->set($args->rest, new SelectQuery(['r' => $accounts->rest], (new Rows())->from($accounts)->where($accounts->id->equals($args->id))));
             $body->set($args->amount, $args->amount->times(2));
         });
@@ -203,7 +201,7 @@ abstract class ProceduresResultsTestCase extends TestCase
             Sql::statement("CREATE OR REPLACE TRIGGER doubled BEFORE INSERT ON {$accounts} FOR EACH ROW CALL {$twice}(NEW.rest, NEW.rest)"),
         ] as $i => $create) {
             $db->execute($create);
-            $db->execute((new InsertQuery($accounts))->set(['id' => 10 + $i, 'rest' => 4]));
+            $db->execute((new Rows())->insert($accounts, ['id' => 10 + $i, 'rest' => 4]));
             self::assertSame('8.00', $db->fetchValue(Sql::select('SELECT rest FROM accounts WHERE id = :id', ['id' => 10 + $i])));
         }
     }
@@ -239,7 +237,7 @@ abstract class ProceduresResultsTestCase extends TestCase
         $db = $this->db();
         $accounts = $this->accounts();
         $add = new DbProcedure('nothing_out', body: static function ($a, $b) use ($accounts): void {
-            $b->execute((new InsertQuery($accounts))->set(['id' => 7, 'rest' => 1]));
+            $b->execute((new Rows())->insert($accounts, ['id' => 7, 'rest' => 1]));
         });
 
         foreach ([new CreateProcedure($add), Sql::statement('CREATE OR REPLACE PROCEDURE nothing_out () INSERT INTO accounts (id, rest) VALUES (7, 1)')] as $i => $create) {

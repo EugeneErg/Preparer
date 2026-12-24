@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -64,11 +65,11 @@ abstract class SchemaResultsTestCase extends TestCase
         $db->execute(new CreateTable($read));
 
         foreach (["o'ne", 'back\\slash', "two\nlines", '"', '%'] as $value) {
-            self::assertSame(1, $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['name' => $value])), $value);
+            self::assertSame(1, $db->execute((new Rows())->insert($t, ['name' => $value])), $value);
         }
 
         $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['name' => 'backslash']));
+        $db->execute((new Rows())->insert($t, ['name' => 'backslash']));
     }
 
     /** @return array{Table, Table, Table} users, orders, order lines: every option and constraint we write */
@@ -212,10 +213,10 @@ abstract class SchemaResultsTestCase extends TestCase
         $db = $this->db();
         [$users] = self::tables();
         $db->execute(new CreateTable($users));
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set([
+        $db->execute((new Rows())->insert($users, [
             'email' => 'a', 'mask' => 5, 'price' => '12.5', 'mac' => '08-00-2B-01-02-0A', 'mac8' => '08-00-2B-01-02-03', 'doc' => '{"b":1,  "a":2, "a":3}',
         ]));
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'b', 'mac' => '0800.2b01.0203', 'mac8' => '0800.2b01.0203.0405']));
+        $db->execute((new Rows())->insert($users, ['email' => 'b', 'mac' => '0800.2b01.0203', 'mac8' => '0800.2b01.0203.0405']));
         $q = new SelectQuery([
             'mask' => $users->mask, 'masked' => $users->mask->equals(5), 'price' => $users->price, 'mac' => $users->mac, 'doc' => $users->doc, 'mac8' => $users->mac8,
         ], (new \EugeneErg\Preparer\Source\Rows())->from($users)->orderBy($users->email));
@@ -232,7 +233,7 @@ abstract class SchemaResultsTestCase extends TestCase
         self::assertNull($rows[1]['mask']);
 
         $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'c', 'mac' => 'nonsense']));
+        $db->execute((new Rows())->insert($users, ['email' => 'c', 'mac' => 'nonsense']));
     }
 
     #[TestDox('A table not described: values come typed by what the database says in its answer, with no query for it')]
@@ -241,7 +242,7 @@ abstract class SchemaResultsTestCase extends TestCase
         $db = $this->db();
         [$users] = self::tables();
         $db->execute(new CreateTable($users));
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'a', 'balance' => 7, 'age' => 3]));
+        $db->execute((new Rows())->insert($users, ['email' => 'a', 'balance' => 7, 'age' => 3]));
         $row = $db->fetchOne(Sql::select('SELECT id, email, balance, active, created, age, ratio FROM s_users'));
         self::assertNotNull($row);
 
@@ -295,8 +296,8 @@ abstract class SchemaResultsTestCase extends TestCase
         $db = $this->db();
         [$users] = self::tables();
         $db->execute(new CreateTable($users));
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'A@x', 'active' => true]));
-        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'B@x', 'active' => false]));
+        $db->execute((new Rows())->insert($users, ['email' => 'A@x', 'active' => true]));
+        $db->execute((new Rows())->insert($users, ['email' => 'B@x', 'active' => false]));
         $query = new SelectQuery(['id' => $users->id, 'mail' => $users->getString('email')->lower()], (new \EugeneErg\Preparer\Source\Rows())->from($users)->where($users->getBoolean('active')));
         $db->execute(new \EugeneErg\Preparer\Ddl\CreateView(new \EugeneErg\Preparer\Source\View('s_active', $query)));
 

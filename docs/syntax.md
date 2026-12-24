@@ -64,7 +64,7 @@ $q = Sql::select("
 | `(a, b) = (x, y)`, `<>`, `<`, `<=`, `>`, `>=` | решает первая отличающаяся пара: «следующая страница» — `(o.total, o.id) > (:total, :id)`. В MySQL раскладывается, чтобы работал индекс | `Sql::row($a, $b)->greater([$total, $id])` |
 | `MERGE INTO stock s USING delivery d ON d.id = s.id WHEN MATCHED THEN UPDATE SET … WHEN NOT MATCHED THEN INSERT (…) VALUES (…)` | свести строки одной таблицы в другую (docs/merge.md) | `new MergeQuery($stock, $delivery, $on)` |
 | `WITH d AS (DELETE FROM orders … RETURNING id) INSERT INTO archive (id) SELECT d.id FROM d` | строки изменения читает другой запрос: перенести, посчитать (docs/returning.md) | `$d = $delete->returning([…])->rows()` |
-| `INSERT / UPDATE / DELETE … RETURNING id, total * 2 AS twice` | строки, которые изменились (docs/returning.md) | `->returning(['id' => $t->id])` |
+| `INSERT / UPDATE / DELETE … RETURNING id, total * 2 AS twice` | строки, которые изменились (docs/returning.md) | `$change->select(['id' => $t->id])` |
 | `SELECT *`, `u.*`, `{$u}.*`, `RETURNING *` | все колонки описанной таблицы, представления, подзапроса. `*` — источники `FROM` и `JOIN`, без `CORRELATE`. Таблица не описана или два одинаковых имени — ошибка | `new SelectQuery($users->all(), $users)` |
 | `SELECT total * 2 AS d, d + 1 AS e … WHERE d > 10` | имя из списка читают `WHERE` и столбцы после него: подзапрос ради имени не нужен. Как в стандарте, сначала это колонка; имя списка берётся, когда такой колонки точно нет, то есть таблицы описаны. `SUM(total) AS s … WHERE s > 10` уходит в `HAVING`. Окно в `WHERE` — `(FROM orders) x`, `x.row_number() OVER (…)`; `RANDOM()` по имени — ошибка: второй раз это другое число | переменная PHP: `$d = $o->total->times(2)` |
 | `GROUP BY size`, `HAVING n > 1`, `ORDER BY size`, `GROUP BY 1` | имя (или номер) столбца из списка `SELECT`. В `ORDER BY` имя списка главнее, как в стандарте; в остальных местах имя, которое есть и у колонки источника, — ошибка. Колонки неописанной таблицы нам неизвестны: там берётся имя списка | то же выражение в `groupBy()`, `orderBy()` |
@@ -101,7 +101,7 @@ $q = Sql::select("
 | `FROM (FROM users UNION ALL FROM archive) x` | без списков: берутся те колонки, которые читают. Без `ALL`, `INTERSECT`, `EXCEPT` — если таблицы описаны, иначе нужен список | — |
 | `f(…) OVER w … WINDOW w AS (PARTITION BY …), v AS (w ORDER BY …)` | окно с именем: описано один раз, после `HAVING` и до `ORDER BY`. `OVER (w ORDER BY … ROWS …)` добавляет к нему порядок или рамку, которых у него нет; `PARTITION BY` — только у него самого. Окно может стоять на объявленном раньше | `$w = $q->window()->…` — просто переменная |
 | `… FOR UPDATE / SHARE / NO KEY UPDATE / KEY SHARE [OF a, b] [NOWAIT / SKIP LOCKED]` | блокировка | `->lock()` |
-| `DELETE FROM t … ORDER BY x LIMIT n`, `UPDATE t SET … ORDER BY x LIMIT n` | изменить порцию: первые `n` строк по порядку (docs/queries.md, §11) | `(new DeleteQuery($t, limit: n))->orderBy($t->x)` |
+| `DELETE FROM t … ORDER BY x LIMIT n`, `UPDATE t SET … ORDER BY x LIMIT n` | изменить порцию: первые `n` строк по порядку (docs/queries.md, §11) | `(new Rows(limit: n))->from($t)->orderBy($t->x)->delete($t)` |
 | `(x > 1) IS [NOT] TRUE / FALSE / UNKNOWN` | да или нет, даже когда условие неизвестно | `->isTrue()`, `->isFalse()`, `->isNull()` |
 | `x BETWEEN SYMMETRIC b AND a` | границы в любом порядке | `between(a, b)` или `between(b, a)` |
 | `(a, b) OVERLAPS (c, d)` | два периода пересекаются; вместо конца можно `INTERVAL`; конец в период не входит | `Sql::overlaps(a, b, c, d)` |
@@ -112,8 +112,8 @@ $q = Sql::select("
 | `u LEFT JOIN (orders o JOIN items i ON …) ON …` | сначала соединить то, что в скобках; `o` и `i` видны снаружи | подзапрос без списка |
 | `INSERT INTO t (id, name) FROM (…) x` | без списка — колонки `x` с этими именами, порядок не важен | — |
 | `VALUES (1, 'a'), (2, 'b')` | строки сами по себе, запрос; колонки — `column1`, `column2` | `(new Rows())->from(new Values(…))` |
-| `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `new InsertQuery($t)` |
-| `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $update->correlate($orders, …)`, `->set(['a' => $o->sum($orders->total)])` |
+| `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `(new Rows())->insert($t, [])` |
+| `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $q->correlate($orders, …)`, `$q->update($t, ['a' => $o->sum($orders->total)])` |
 | `INSERT INTO t (id, …) OVERRIDING SYSTEM VALUE VALUES …` | своё число в колонку `GENERATED ALWAYS AS IDENTITY`; `USER VALUE` — число базы, данное не берётся (в MySQL — E15) | `->overriding(Overriding::System)` |
 | `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |

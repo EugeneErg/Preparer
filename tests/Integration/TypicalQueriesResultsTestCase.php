@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Source\Rows;
 use DateTimeImmutable;
 use Tests\Connection;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Source\Table;
@@ -400,12 +400,19 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
     public function testPortion(): void
     {
         $orders = new Table('orders', columns: ['id' => Column::integer()->primaryKey(), 'user_id' => Column::integer(), 'total' => Column::integer()]);
-        self::assertSame(2, $this->db()->execute((new DeleteQuery($orders, limit: 2))->orderBy($orders->total, desc: true)));
+        self::assertSame(2, $this->db()->execute((new Rows(limit: 2))->from($orders)->orderBy($orders->total, desc: true)->delete($orders)));
         self::assertSame([['3', '2', '5']], $this->table('orders'));
-        self::assertSame(1, $this->db()->execute((new UpdateQuery($orders, limit: 5))->set(['total' => 1])->where($orders->total->greater(1))));
+        self::assertSame(1, $this->db()->execute((new Rows(limit: 5))->from($orders)->where($orders->total->greater(1))->update($orders, ['total' => 1])));
         self::assertSame([['3', '2', '1']], $this->table('orders'));
-        $this->expectException(\LogicException::class);
-        (new DeleteQuery($orders))->orderBy($orders->id);
+
+        // a limit counts rows of the table: of others beside it their rows are asked, or they come by correlate()
+        $users = new Table('users');
+        $q = (new Rows(limit: 1))->from($orders);
+        self::assertSame(1, $this->db()->execute($q->where($q->correlate($users, $users->getInteger('id')->equals($orders->user_id))->exists())->delete($orders)));
+        // without a limit the order says nothing: all of them
+        self::assertSame(0, $this->db()->execute((new Rows())->from($orders)->orderBy($orders->id)->delete($orders)));
+        $this->expectExceptionMessage('its limit counts rows of the join');
+        $this->db()->execute((new Rows(limit: 1))->from($orders)->from($users, $users->getInteger('id')->equals($orders->user_id))->delete($orders));
     }
 
     /** @param list<list<string|null>> $rows */

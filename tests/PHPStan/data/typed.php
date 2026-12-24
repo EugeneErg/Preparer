@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Point;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 
@@ -15,7 +15,7 @@ function typed(): void
     $t->column('at', Column::point())->x()->greater(1);
     $t->column('tags', Column::array(Column::text()))->at(1)->lower();
     $t->column('name', Column::text())->lower();
-    (new UpdateQuery($t))->set(['at' => Column::point()->value(Point::of(1, 2))]);
+    $change = (new Rows())->from($t)->update($t, ['at' => Column::point()->value(Point::of(1, 2))]);
     $t->column('name', Column::text())->x(); // error
     $t->column('tags', Column::array(Column::integer()))->at(1)->lower(); // error
     $t->at->equals(1);

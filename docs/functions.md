@@ -350,7 +350,7 @@ For now the elements are integers, decimals, floats, booleans and strings.
 | `->contains($b)`, `->overlaps($b)` | `a @> b`, `a && b` | every / some element of b, each as has() |
 | `$query->arrayAgg($x, [$order])` | `ARRAY_AGG(x ORDER BY …)` | NULLs among the elements; NULL over no rows |
 | `Unnest::of($a, $b)` in FROM: `->value()`, `->value(1)`, `->ordinality()` | `UNNEST(a, b) WITH ORDINALITY AS u(x, y, n)` | a row per element; the shorter array runs on with NULL; reads the sources before it |
-| `$update->set(['a' => $t->a->with($i, $x)])` | `UPDATE … SET a[i] = x` | past the end the array grows, NULLs between; a NULL array or i < 1 fails |
+| `$rows->update($t, ['a' => $t->a->with($i, $x)])` | `UPDATE … SET a[i] = x` | past the end the array grows, NULLs between; a NULL array or i < 1 fails |
 | `->less($b)`, `->greater($b)`… | `a < b`, `a >= b`… | by the first elements that differ, NULL where a NULL decides, the shorter first; not for strings (collations differ) |
 | `->orderBy($t->a)` | `ORDER BY a` | the same order, a NULL element greatest; in MySQL a float array cannot be sorted (E15) |
 

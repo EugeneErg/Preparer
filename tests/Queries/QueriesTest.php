@@ -10,11 +10,9 @@ use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
@@ -154,15 +152,15 @@ final class QueriesTest extends TestCase
 
         // MySQL reacts to any unique key: with the id inserted, the email is not the only one
         $users = Cases::users();
-        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new InsertQuery($users))->set(['id' => 1, 'email' => 'a'])->onConflictDoNothing('email'));
-        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new InsertQuery(new Table('t')))->set(['a' => 1])->onConflictDoNothing('a'));
+        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new Rows())->insert($users, ['id' => 1, 'email' => 'a'])->onConflictDoNothing('email'));
+        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new Rows())->insert(new Table('t'), ['a' => 1])->onConflictDoNothing('a'));
         // two columns reading each other: no order of MySQL's one-by-one assignments keeps the old values
         $unknown = new Table('users');
-        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new UpdateQuery($unknown))->set(['visits' => $unknown->getInteger('seen'), 'seen' => $unknown->getInteger('visits')]));
+        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new Rows())->from($unknown)->update($unknown, ['visits' => $unknown->getInteger('seen'), 'seen' => $unknown->getInteger('visits')]));
         // of a table with a key the new values are found first
         $users = Cases::users();
-        self::assertStringContainsString('SET `t1`.`visits` = `__rows`.`__v0`, `t1`.`seen` = `__rows`.`__v1`', $mysql->compile((new UpdateQuery($users))->set(['visits' => $users->seen, 'seen' => $users->visits]))->sql);
-        self::assertSame('UPDATE "users" AS "t1" SET "visits" = "t1"."seen", "seen" = "t1"."visits"', $postgres->compile((new UpdateQuery($users))->set(['visits' => $users->seen, 'seen' => $users->visits]))->sql);
+        self::assertStringContainsString('SET `t1`.`visits` = `__rows`.`__v0`, `t1`.`seen` = `__rows`.`__v1`', $mysql->compile((new Rows())->from($users)->update($users, ['visits' => $users->seen, 'seen' => $users->visits]))->sql);
+        self::assertSame('UPDATE "users" AS "t1" SET "visits" = "t1"."seen", "seen" = "t1"."visits"', $postgres->compile((new Rows())->from($users)->update($users, ['visits' => $users->seen, 'seen' => $users->visits]))->sql);
 
         $a = new Table('a');
         $b = new Table('b');

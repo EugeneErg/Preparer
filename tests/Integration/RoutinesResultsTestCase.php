@@ -11,10 +11,8 @@ use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\DeleteQuery;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\Body;
 use EugeneErg\Preparer\Schema\Column;
@@ -297,9 +295,9 @@ abstract class RoutinesResultsTestCase extends TestCase
         $user = new SessionVariable('app.user_id', Column::integer());
         $log = new Table('goods', columns: ['id' => Column::integer(), 'amount' => Column::integer()]);
         $kept = new DbFunction('kept', ['n' => Column::integer()], Column::integer(), static function (Arguments $a, Body $b) use ($log, $user): void {
-            $b->execute((new InsertQuery($log))->set(['id' => $a->getNumeric('n'), 'amount' => $user()]));
-            $b->execute((new UpdateQuery($log))->set(['amount' => $log->amount->plus(1)])->where($log->id->equals($a->getNumeric('n'))));
-            $b->execute((new DeleteQuery($log))->where($log->id->less($a->getNumeric('n'))));
+            $b->execute((new Rows())->insert($log, ['id' => $a->getNumeric('n'), 'amount' => $user()]));
+            $b->execute((new Rows())->from($log)->where($log->id->equals($a->getNumeric('n')))->update($log, ['amount' => $log->amount->plus(1)]));
+            $b->execute((new Rows())->from($log)->where($log->id->less($a->getNumeric('n')))->delete($log));
             $b->return($a->getNumeric('n'));
         }, volatile: true);
 

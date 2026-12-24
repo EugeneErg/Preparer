@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -18,7 +19,6 @@ use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
@@ -64,7 +64,7 @@ abstract class QueriesResultsTestCase extends TestCase
         $this->db()->execute(new CreateTable($staff));
 
         foreach ([['Boss', null, 'a', 50], ['Dev', 1, 'a', 30], ['Jr', 2, 'a', 10], ['Ops', 1, 'b', 30], ['QA', 4, 'b', 20]] as [$name, $boss, $team, $salary]) {
-            $this->db()->execute((new InsertQuery($staff))->set(['name' => $name, 'boss_id' => $boss, 'team' => $team, 'salary' => $salary]));
+            $this->db()->execute((new Rows())->insert($staff, ['name' => $name, 'boss_id' => $boss, 'team' => $team, 'salary' => $salary]));
         }
     }
 
@@ -98,12 +98,9 @@ abstract class QueriesResultsTestCase extends TestCase
 
         $first = (new Rows(limit: 1))->from($s)->orderBy($s->id);
         self::assertSame([[['name' => 'Boss']], [['id' => 1]]], [$db->fetchAll(new SelectQuery(['name' => $s->name], $first)), $db->fetchAll(new SelectQuery(['id' => $s->id], $first))]);
-
-        $this->expectExceptionMessage('A limit is of the rows');
-        new DeleteQuery($s, $first, limit: 2);
     }
 
-    #[TestDox('select(), update() and delete() of rows are the short of the classes; what they return goes into no other query')]
+    #[TestDox('select(), insert(), update() and delete() of rows are the short of the classes; what they return goes into no other query')]
     public function testShort(): void
     {
         $s = self::staff();
@@ -112,7 +109,10 @@ abstract class QueriesResultsTestCase extends TestCase
 
         foreach ([
             [$query, new SelectQuery(['id' => $s->id], $rows)],
-            [$rows->update($s, ['name' => 'x']), (new UpdateQuery($s, $rows))->set(['name' => 'x'])],
+            [$rows->insert($s, ['name' => $s->name]), new InsertQuery($s, new SelectQuery(['name' => $s->name], $rows))],
+            [(new Rows())->insert($s, ['name' => 'x']), new InsertQuery($s, new SelectQuery(['name' => Sql::value('x')]))],
+            [$rows->update($s, ['name' => 'x']), new UpdateQuery($s, new SelectQuery(['name' => Sql::value('x')], $rows))],
+            [(new Rows())->from($s)->update($s, ['name' => 'x']), new UpdateQuery($s, new SelectQuery(['name' => Sql::value('x')], $s))],
             [$rows->delete($s), new DeleteQuery($s, $rows)],
         ] as [$short, $full]) {
             self::assertEquals([$this->db()->compile($full)->sql, $this->db()->compile($full)->params], [$this->db()->compile($short)->sql, $this->db()->compile($short)->params]);
@@ -298,7 +298,7 @@ abstract class QueriesResultsTestCase extends TestCase
 
         $this->db()->execute(Sql::delete("DELETE FROM {$s} WHERE salary > 0 ORDER BY id LIMIT :n"), ['n' => 2]);
         self::assertSame([3, 4, 5], $ids(new SelectQuery(['id' => $s->id], (new Rows())->from($s)->orderBy($s->id))));
-        $this->db()->execute(new DeleteQuery($s, limit: $n), ['n' => 1]);
+        $this->db()->execute((new Rows(limit: $n))->from($s)->delete($s), ['n' => 1]);
         self::assertCount(2, $ids(new SelectQuery(['id' => $s->id], $s)));
 
         foreach ([
@@ -322,7 +322,7 @@ abstract class QueriesResultsTestCase extends TestCase
         $db->execute(new DropTable([$t], ifExists: true));
         $db->execute(new CreateTable($t));
         $db->execute(Sql::insert("INSERT INTO {$t} (id, total) VALUES (1, 1.5), (2, 12345678901234567.01), (3, 12345678901234567.02)"));
-        $db->execute((new InsertQuery($t))->set(['id' => 4, 'total' => 1234567890123.45]));
+        $db->execute((new Rows())->insert($t, ['id' => 4, 'total' => 1234567890123.45]));
         $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_column($db->fetchAll((new Rows())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])), 'id');
         $long = '12345678901234567.01';
 
@@ -428,7 +428,7 @@ abstract class QueriesResultsTestCase extends TestCase
         self::assertSame(1, $count($s->boss_id->in()->or($s->name->equals('QA'))));
         self::assertSame(0, $count(Sql::row($s->team, $s->salary)->in()));
         self::assertSame(5, $count(Sql::row($s->team, $s->salary)->in()->not()));
-        $this->db()->execute((new \EugeneErg\Preparer\Query\DeleteQuery($s))->where($s->id->in(...[])));
+        $this->db()->execute((new Rows())->from($s)->where($s->id->in(...[]))->delete($s));
         self::assertCount(5, $this->db()->fetchAll(Sql::select("SELECT id FROM {$s} WHERE {$s->id->in()} OR id > 0")));
     }
 
@@ -555,7 +555,7 @@ abstract class QueriesResultsTestCase extends TestCase
         try {
             $closed = (new Rows())->from($team)->from($staff, $staff->team->equals($team->name))->where($team->closed)->orderBy($staff->id);
             self::assertSame(['Ops', 'QA'], $names($closed));
-            self::assertSame(2, $this->db()->execute((new UpdateQuery($staff, $closed))->set(['name' => $staff->name->concat('!')])));
+            self::assertSame(2, $this->db()->execute($closed->update($staff, ['name' => $staff->name->concat('!')])));
             self::assertSame(['Ops!', 'QA!'], $names($closed));
 
             $rich = (new Rows(limit: 2))->from($staff)->orderBy($staff->salary, desc: true)->orderBy($staff->id);
@@ -592,6 +592,30 @@ abstract class QueriesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('Rows are inserted in their order: the numbers the database gives go by it; one row of a count')]
+    public function testInsertInOrder(): void
+    {
+        $db = $this->db();
+        $s = self::staff();
+        $t = new Table('ordered', columns: ['id' => Column::integer()->identity()->primaryKey(), 'name' => Column::text()]);
+        $db->execute(new \EugeneErg\Preparer\Ddl\DropTable([$t], ifExists: true));
+        $db->execute(new \EugeneErg\Preparer\Ddl\CreateTable($t));
+        $names = static fn (Rows $rows): array => array_column($db->fetchAll($rows->select(['name' => $s->name])), 'name');
+        $made = static fn (): array => array_column($db->fetchAll((new Rows())->from($t)->orderBy($t->id)->select(['name' => $t->name])), 'name');
+
+        foreach ([(new Rows())->from($s)->orderBy($s->name, desc: true), (new Rows())->from($s)->orderBy($s->name), (new Rows(limit: 2))->from($s)->orderBy($s->name, desc: true)] as $rows) {
+            $db->execute(new DeleteQuery($t));
+            $db->execute($rows->insert($t, ['name' => $s->name]));
+            self::assertSame($names($rows), $made());
+        }
+
+        $db->execute(new DeleteQuery($t));
+        $all = (new Rows())->from($s);
+        $db->execute($all->insert($t, ['name' => $all->count()->toString()]));
+        self::assertSame(['5'], $made());
+        $db->execute(new \EugeneErg\Preparer\Ddl\DropTable([$t]));
+    }
+
     #[TestDox('What has no list is not run, and what has one is no source: said when it is written')]
     public function testListIsOutside(): void
     {
@@ -602,7 +626,9 @@ abstract class QueriesResultsTestCase extends TestCase
             'Which columns' => static fn () => Sql::select('FROM staff s'),
             'needs no SELECT' => static fn () => Sql::rows('SELECT s.id FROM staff s'),
             'not a source' => static fn () => Sql::select("SELECT x.id FROM {$list} x"),
-            'said once' => static fn () => (new InsertQuery($staff, $list))->set(['id' => 1]),
+            'needs at least one column' => static fn () => new UpdateQuery($staff, new SelectQuery([], $staff)),
+            'the table is not in its own from()' => static fn () => new UpdateQuery($staff, new SelectQuery(['id' => Sql::value(1)])),
+            'Which columns take what' => static fn () => (new Rows())->from($staff)->insert($staff, []),
         ] as $message => $wrong) {
             try {
                 $wrong();
@@ -855,7 +881,7 @@ abstract class QueriesResultsTestCase extends TestCase
     {
         $staff = self::staff();
         // id is generated, so the name is the only key a new row can break: MySQL may name it too
-        $hire = static fn (string $name, int $salary): InsertQuery => (new InsertQuery($staff))->set(['name' => $name, 'team' => 'c', 'salary' => $salary]);
+        $hire = static fn (string $name, int $salary): InsertQuery => (new Rows())->insert($staff, ['name' => $name, 'team' => 'c', 'salary' => $salary]);
         $raise = $hire('Dev', 35);
         $this->db()->execute($raise->onConflictUpdate(
             ['name'],
@@ -870,7 +896,7 @@ abstract class QueriesResultsTestCase extends TestCase
 
         $staff = self::staff();
         // salary is written first, yet boss_id gets the old salary (MySQL: the assignments are reordered)
-        $this->db()->execute((new UpdateQuery($staff))->set(['salary' => $staff->id, 'boss_id' => $staff->salary])->where($staff->id->in(1, 2)));
+        $this->db()->execute((new Rows())->from($staff)->where($staff->id->in(1, 2))->update($staff, ['salary' => $staff->id, 'boss_id' => $staff->salary]));
 
         $staff = self::staff();
         self::assertSame([
@@ -895,12 +921,12 @@ abstract class QueriesResultsTestCase extends TestCase
             ['name' => 'B', 'team' => 'c', 'salary' => 2],
         );
         $insert = new InsertQuery($staff, $rows);
-        $insert->onConflictUpdate(['name'], ['salary' => $insert->excluded($staff->salary)]);
+        $insert = $insert->onConflictUpdate(['name'], ['salary' => $insert->excluded($staff->salary)]);
         self::assertStringContainsString('VALUES (', $this->db()->compile($insert)->sql);
         $this->db()->execute($insert);
 
         $data = new \EugeneErg\Preparer\Source\Values(['who' => 'C', 'pay' => 3], ['who' => 'D', 'pay' => 4]);
-        $this->db()->execute((new InsertQuery($staff, $data))->set(['name' => $data->getString('who'), 'salary' => $data->getNumeric('pay'), 'team' => 'd']));
+        $this->db()->execute((new Rows())->from($data)->insert($staff, ['name' => $data->getString('who'), 'salary' => $data->getNumeric('pay'), 'team' => 'd']));
         $this->db()->execute(\EugeneErg\Preparer\Sql::insert("INSERT INTO q_staff (name, team, salary) VALUES ('E', 'e', 5), ('F', 'e', 6)"));
 
         $staff = self::staff();
@@ -953,7 +979,7 @@ abstract class QueriesResultsTestCase extends TestCase
         }
 
         foreach ([[$a, 1, 'huge'], [$a, 2, 'big'], [$b, 2, 'huge'], [$b, 3, 'big'], [$b, 4, 'small']] as [$t, $id, $size]) {
-            $this->db()->execute((new InsertQuery($t))->set(['id' => $id, 'size' => $size, 'tags' => ['x', 'z']]));
+            $this->db()->execute((new Rows())->insert($t, ['id' => $id, 'size' => $size, 'tags' => ['x', 'z']]));
         }
 
         self::assertSame([

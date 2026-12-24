@@ -17,6 +17,7 @@ use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Source\Rows;
+use EugeneErg\Preparer\Query\RowsOfTable;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
@@ -60,8 +61,7 @@ final class ChangeBuilder
         }
 
         if ($default !== null) {
-            $insert = new InsertQuery($table);
-            $expressions = [];
+            $what = new SelectQuery([]);
         } elseif (($values = $this->tree->first($node, 'values', false)) !== null) {
             $rows = [];
 
@@ -75,17 +75,13 @@ final class ChangeBuilder
                 $rows[] = $cells;
             }
 
-            if (count($rows) === 1) {
-                $insert = new InsertQuery($table);
-                $expressions = $rows[0];
-            } else {
-                // several rows: an insert from Values, a PHP value where the cell is one
-                $insert = new InsertQuery($table, new Values(...array_map(
+            // several rows: an insert from Values, a PHP value where the cell is one
+            $what = count($rows) === 1
+                ? new SelectQuery(array_combine($columns, $rows[0]))
+                : new Values(...array_map(
                     static fn (array $cells): array => array_combine($columns, array_map(static fn (AbstractType $cell): mixed => self::cell($cell), $cells)),
                     $rows,
-                )));
-                $expressions = [];
-            }
+                ));
         } else {
             $queryNode = $this->tree->first($node, 'query');
             $source = $this->builder->queries->simple($queryNode);
@@ -110,36 +106,29 @@ final class ChangeBuilder
             }
 
             // INSERT INTO t (cols) SELECT …: the select is the body, its columns named after the target's.
-            $insert = new InsertQuery($table, new SelectQuery(array_combine($columns, $expressions), $source));
+            $what = new SelectQuery(array_combine($columns, $expressions), $source);
         }
 
-        if ($insert->source === null) {
-            if (count($columns) !== count($expressions)) {
-                throw $this->tree->error($node, sprintf('%d columns, %d values.', count($columns), count($expressions)));
-            }
-
-            $insert->set(array_combine($columns, $expressions));
-        }
+        $insert = new InsertQuery($table, $what);
 
         if (($overriding = $node->get('overriding')) instanceof Token) {
-            $insert->overriding(Overriding::from(strtoupper($overriding->groups['whose'])));
+            $insert = $insert->overriding(Overriding::from(strtoupper($overriding->groups['whose'])));
         }
 
         $scope = new Scope();
         $scope->add($table, $this->tree->aliasOf($this->tree->first($node, 'target')) ?? $table->getName());
-        $this->conflict($node, $insert, $scope);
-        $this->returning($node, $scope, $insert->returning(...));
+        $insert = $this->conflict($node, $insert, $scope);
 
-        return $insert;
+        return $insert->returning($this->returned($node, $scope));
     }
 
     /** ON CONFLICT [(key)] DO NOTHING | DO UPDATE SET … [WHERE …]; excluded.col is the row not inserted. */
-    private function conflict(Node $node, InsertQuery $insert, Scope $scope): void
+    private function conflict(Node $node, InsertQuery $insert, Scope $scope): InsertQuery
     {
         $conflict = $this->tree->first($node, 'conflict', false);
 
         if ($conflict === null) {
-            return;
+            return $insert;
         }
 
         $key = ($list = $this->tree->first($conflict, 'key', false)) === null
@@ -148,9 +137,7 @@ final class ChangeBuilder
         $update = $this->tree->first($conflict, 'doUpdate', false);
 
         if ($update === null) {
-            $insert->onConflictDoNothing(...$key);
-
-            return;
+            return $insert->onConflictDoNothing(...$key);
         }
 
         if ($key === []) {
@@ -162,7 +149,7 @@ final class ChangeBuilder
         try {
             $set = $this->assignments($update, $scope, $insert->into);
             $where = $this->tree->first($update, 'where', false);
-            $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
+            return $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
         } finally {
             $this->conflicting = null;
         }
@@ -183,8 +170,8 @@ final class ChangeBuilder
         [$table] = $this->target($this->tree->first($node, 'target'), $scope);
         $limit = $node->get('limit');
         $limit = $limit instanceof Token ? $this->tree->rowCount($limit) : null;
-        $statement = $node->name === 'update' ? new UpdateQuery($table, limit: $limit) : new DeleteQuery($table, limit: $limit);
-        $add = static fn (Source $s, ?BooleanType $on, JoinType $t) => $statement->from($s, $on, $t);
+        $changed = (new Rows(limit: $limit))->from($table);
+        $add = static fn (Source $s, ?BooleanType $on, JoinType $t) => $changed->from($s, $on, $t);
 
         foreach ($this->tree->all($node, 'join') as $join) {
             $this->builder->sources->join($join, $scope, $add);
@@ -200,17 +187,15 @@ final class ChangeBuilder
             } : $add);
         }
 
-        if ($statement instanceof UpdateQuery) {
-            $statement->set($this->assignments($node, $scope, $table));
-        }
+        $set = $node->name === 'update' ? $this->assignments($node, $scope, $table) : null;
 
         $where = $this->tree->first($node, 'where', false);
         $where = $where === null ? null : $this->builder->expressions->condition($where, $scope);
 
         if ($rows !== null) {
-            $this->attached($statement, $rows, $where);
+            $this->attached($changed, $rows, $where);
         } elseif ($where !== null) {
-            $statement->where($where);
+            $changed->where($where);
         }
 
         if (($order = $this->tree->first($node, 'order', false)) !== null) {
@@ -220,7 +205,7 @@ final class ChangeBuilder
 
             foreach ($this->tree->all($order, 'orderItem') as $item) {
                 $direction = $item->get('direction');
-                $statement->orderBy(
+                $changed->orderBy(
                     AbstractType::of($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope)),
                     $direction instanceof Token && strtolower($direction->value) === 'desc',
                     $this->builder->queries->nulls($item),
@@ -228,9 +213,14 @@ final class ChangeBuilder
             }
         }
 
-        $this->returning($node, $scope, $statement->returning(...));
+        try {
+            $changed = RowsOfTable::of($changed, $table, counted: true);
+            $statement = $set === null ? new DeleteQuery($table, $changed) : new UpdateQuery($table, new SelectQuery($set), $changed);
+        } catch (\LogicException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
 
-        return $statement;
+        return $statement->returning($this->returned($node, $scope));
     }
 
     public function merge(Node $node): MergeQuery
@@ -335,7 +325,7 @@ final class ChangeBuilder
     }
 
     /** The rows of x that WHERE gives to each row changed; one that has none is left as it was, as FROM says. */
-    private function attached(ModifyingQuery $statement, Rows $rows, ?BooleanType $where): void
+    private function attached(Rows $changed, Rows $rows, ?BooleanType $where): void
     {
         $sources = array_map(spl_object_id(...), Walk::subtreeSources($rows));
         $on = null;
@@ -347,11 +337,11 @@ final class ChangeBuilder
             if (Walk::contexts($part) === [] && array_intersect(array_map(spl_object_id(...), Walk::sources($part)), $sources) !== []) {
                 $on = $on === null ? $condition : $on->and($condition);
             } else {
-                $statement->where($condition);
+                $changed->where($condition);
             }
         }
 
-        $statement->from($rows, $on, JoinType::Correlate)->where($rows->exists());
+        $changed->from($rows, $on, JoinType::Correlate)->where($rows->exists());
     }
 
     /** FROM orders x — alone there, and x.sum(…) is asked of it. */
@@ -441,15 +431,11 @@ final class ChangeBuilder
         return [$table, $alias];
     }
 
-    /** @param callable(array<string, AbstractType>): mixed $returning */
-    private function returning(Node $node, Scope $scope, callable $returning): void
+    /** @return array<string, AbstractType> */
+    private function returned(Node $node, Scope $scope): array
     {
         $list = $this->tree->first($node, 'returning', false);
 
-        if ($list === null) {
-            return;
-        }
-
-        $returning($this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node));
+        return $list === null ? [] : $this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node);
     }
 }

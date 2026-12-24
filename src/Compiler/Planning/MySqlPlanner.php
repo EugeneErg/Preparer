@@ -61,6 +61,8 @@ final class MySqlPlanner extends StandardPlanner
 
     public function plan(Statement|CompiledQuery $statement): Plan
     {
+        $statement = $statement instanceof SelectQuery ? $statement->statement() : $statement;
+
         if ($statement instanceof DdlStatement || $statement instanceof AccessStatement) {
             return new Plan(Transaction::Outside, $statement, $this);
         }
@@ -234,7 +236,7 @@ final class MySqlPlanner extends StandardPlanner
         $known = yield from $this->known($statement);
 
         if ($statement instanceof InsertQuery && MySqlReturning::onlyNumber($statement, $known)) {
-            $answer = yield $this->mysql->compile($statement->withoutReturning())->bind($bind);
+            $answer = yield $this->mysql->compile($statement->returning([]))->bind($bind);
             $number = $answer->lastId();
 
             if ($number === 0) {

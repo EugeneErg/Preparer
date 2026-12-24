@@ -32,6 +32,8 @@ final class Unwind
 
     public function statement(Statement $statement): Plain\Statement
     {
+        $statement = $statement instanceof SelectQuery ? $statement->statement() : $statement;
+
         if ($statement instanceof SetVariable) {
             $value = $this->expression($statement->value);
 

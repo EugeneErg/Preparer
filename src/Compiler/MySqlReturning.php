@@ -423,7 +423,7 @@ final class MySqlReturning
             throw self::refused('RETURNING of an upsert that changes its key.');
         }
 
-        $change = $this->compile($query->withoutReturning());
+        $change = $this->compile($query->returning([]));
 
         if ($key === null) {
             return yield from $this->numbered($query, $insert, $known, $change);

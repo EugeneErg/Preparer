@@ -183,7 +183,7 @@ final class QueriesSyntaxTest extends TestCase
         $this->assertSame2(
             static function () use ($users): Statement {
                 $users = $users();
-                $insert = (new InsertQuery($users))->set(['email' => 'a@b', 'visits' => 1]);
+                $insert = (new Rows())->insert($users, ['email' => 'a@b', 'visits' => 1]);
 
                 return $insert->onConflictUpdate(
                     ['email'],
@@ -201,7 +201,7 @@ final class QueriesSyntaxTest extends TestCase
             },
         );
         $this->assertSame2(
-            static fn (): Statement => (new InsertQuery($users()))->set(['email' => 'a@b'])->onConflictDoNothing(),
+            static fn (): Statement => (new Rows())->insert($users(), ['email' => 'a@b'])->onConflictDoNothing(),
             static fn (): Statement => Sql::statement("INSERT INTO {$users()} (email) VALUES ('a@b') ON CONFLICT DO NOTHING"),
         );
         $this->assertSame2(

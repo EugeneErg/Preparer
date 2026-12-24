@@ -4,25 +4,36 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
-use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
+use InvalidArgumentException;
 
+/**
+ * UPDATE: a table, and a list of its new values with the rows they are of:
+ *
+ *     $old = (new Rows())->from($orders)->where($orders->created_at->less($date));
+ *     $db->execute($old->update($orders, ['archived' => true]));
+ *     $db->execute(new UpdateQuery($orders, new SelectQuery(['archived' => Sql::value(true)], $old)));      // the same
+ *     $db->execute(new UpdateQuery($orders, new SelectQuery(['archived' => Sql::value(false)], $orders)));  // all of the table
+ *
+ * A column in a value, $orders->total, is what it was before the change, whatever the order they are written in.
+ */
 final class UpdateQuery extends ModifyingQuery
 {
-    /** @var array<string, AbstractType> */
-    private array $set = [];
+    /** @var non-empty-array<string, AbstractType> */
+    private readonly array $set;
 
-    /** @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value */
-    public function set(array $values): self
+    /**
+     * @param SelectQuery $values named as the columns, of rows with $target in their from()
+     * @param RowsOfTable|null $rows @internal of SQL read from a string
+     */
+    public function __construct(Table $target, SelectQuery $values, ?RowsOfTable $rows = null)
     {
-        foreach ($values as $column => $value) {
-            $this->set[(string) $column] = $value instanceof AbstractType ? $value : AbstractType::ofValue($value);
-        }
-
-        return $this;
+        parent::__construct($target, $rows ?? $values->query->getListed());
+        $this->set = $values->getSelect() ?: throw new InvalidArgumentException('An update needs at least one column.');
     }
 
-    /** @return array<string, AbstractType> */
+    /** @return non-empty-array<string, AbstractType> */
     public function getSet(): array
     {
         return $this->set;

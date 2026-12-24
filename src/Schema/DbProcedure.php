@@ -19,7 +19,7 @@ use InvalidArgumentException;
  *         'id' => Column::integer(),
  *         'amount' => Column::decimal(10, 2),
  *     ], out: ['rest' => Column::decimal(10, 2)], body: function ($args, $body) use ($accounts): void {
- *         $body->execute((new UpdateQuery($accounts))->set([…])->where($accounts->id->equals($args->id)));
+ *         $body->execute((new Rows())->from($accounts)->where($accounts->id->equals($args->id))->update($accounts, […]));
  *         $body->set($args->rest, $query);
  *     });
  *

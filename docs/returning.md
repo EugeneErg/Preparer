@@ -6,9 +6,12 @@ UPDATE orders SET total = total + 1 WHERE user_id = 1 RETURNING id, total
 DELETE FROM orders WHERE user_id = 1 RETURNING id, total
 ```
 ```php
-$rows = $db->fetchAll($insert->returning(['id' => $o->id]));
-$id = $db->fetchValue($insert);              // одна строка, одно значение
+$new = (new Rows())->insert($o, ['user_id' => 1, 'total' => 5]);
+$id = $db->fetchValue($new->select(['id' => $o->id]));       // одна строка, одно значение
+$rows = $db->fetchAll($raise->select(['id' => $o->id, 'total' => $o->total]));
 ```
+
+Изменение — тоже строки: те, что оно изменило. Список берут от них, как от любых других, колонки — той же таблицы. Само изменение от этого не меняется.
 
 - `INSERT` и `UPDATE` возвращают новые значения, `DELETE` — то, что было.
 - Можно выражение: `RETURNING id, total * 2 AS twice`; в `UPDATE` и `DELETE` — и значения из присоединённого: `CORRELATE users u ON … RETURNING o.id, u.name`.
@@ -23,10 +26,16 @@ WITH d AS (DELETE FROM orders WHERE total < 10 RETURNING id, total)
 INSERT INTO archive (id, total) SELECT d.id, d.total FROM d
 ```
 ```php
-$moved = (new DeleteQuery($orders))->where($orders->total->less(10))
-    ->returning(['id' => $orders->id, 'total' => $orders->total])->rows();
-$db->execute((new InsertQuery($archive, $moved))->set(['id' => $moved->id, 'total' => $moved->total]));
+$small = (new Rows())->from($orders)->where($orders->total->less(10))->delete($orders);
+$db->execute((new Rows())->from($small)->insert($archive, ['id' => $orders->id, 'total' => $orders->total]));
+
+// заказ и сразу его строки: номер заказа даёт база
+$new = (new Rows())->insert($orders, ['client' => 'Ann']);
+$db->execute((new Rows())->from($new)->from($items)->insert($lines, ['order_id' => $orders->id, 'name' => $items->getString('name')]));
 ```
+
+- Объектами `RETURNING` не пишут: возвращается то, что из изменения взяли. `$orders->id` в запросе с `from($new)` — колонка вставленной строки.
+- Та же таблица рядом со своими изменёнными строками — ошибка: непонятно, чья колонка. Рядом читают `$orders->copy()`.
 
 - В `WITH` может стоять `INSERT`, `UPDATE` или `DELETE` с `RETURNING`, несколько подряд, один читает другого. Читает их любой запрос: `SELECT`, `INSERT … SELECT`, `UPDATE … FROM d`, `DELETE … USING d`.
 - Изменение делается один раз, сколько бы раз его ни читали, и вместе с запросом: или всё, или ничего.

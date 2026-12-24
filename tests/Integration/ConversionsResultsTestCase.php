@@ -12,7 +12,6 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Inet;
 use EugeneErg\Preparer\Point;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
@@ -59,7 +58,7 @@ abstract class ConversionsResultsTestCase extends TestCase
         $table = new Table('c_values', columns: ['x' => $type->nullable()]);
         $this->db()->execute(new DropTable([$table], ifExists: true));
         $this->db()->execute(new CreateTable($table));
-        $this->db()->execute((new InsertQuery($table))->set(['x' => $value]));
+        $this->db()->execute((new Rows())->insert($table, ['x' => $value]));
 
         return $table;
     }

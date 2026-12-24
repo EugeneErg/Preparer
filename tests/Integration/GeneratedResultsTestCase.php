@@ -11,9 +11,7 @@ use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Point;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Source\Table;
@@ -85,9 +83,9 @@ abstract class GeneratedResultsTestCase extends TestCase
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $row = ['id' => 1, 'price' => '60.50', 'amount' => 2, 'name' => 'ABC'];
-        $this->db()->execute((new InsertQuery($t))->set($row));
+        $this->db()->execute((new Rows())->insert($t, $row));
         self::assertSame(['total' => '121.00', 'low' => 'abc', 'dear' => false, 'kind' => 'many'], $this->row($t));
-        $this->db()->execute((new UpdateQuery($t))->set(['price' => '101', 'amount' => 1]));
+        $this->db()->execute((new Rows())->from($t)->update($t, ['price' => '101', 'amount' => 1]));
         self::assertSame(['total' => '101.00', 'low' => 'abc', 'dear' => true, 'kind' => "o'ne"], $this->row($t));
 
         $read = $this->db()->schema()->table('n_items');
@@ -104,15 +102,15 @@ abstract class GeneratedResultsTestCase extends TestCase
         $again = $this->db()->schema()->table('n_items');
         self::assertNotNull($again);
         self::assertSame($sql, $this->db()->compile(new CreateTable($again))->sql);
-        $this->db()->execute((new InsertQuery($again))->set($row));
+        $this->db()->execute((new Rows())->insert($again, $row));
         self::assertSame(['total' => '121.00', 'low' => 'abc', 'dear' => false, 'kind' => 'many'], $this->row($again));
 
         // nothing is written into it: an error before the database
         $one = new Table('n_items', columns: ['id' => Column::integer()->primaryKey(), 'total' => $t->getColumns()['total']]);
 
         foreach ([
-            (new UpdateQuery($t))->set(['total' => 1]), (new InsertQuery($read))->set(['id' => 2, 'low' => 'x'] + $row),
-            (new InsertQuery($one))->set(['id' => 1])->onConflictUpdate(['id'], ['total' => 5]),
+            (new Rows())->from($t)->update($t, ['total' => 1]), (new Rows())->insert($read, ['id' => 2, 'low' => 'x'] + $row),
+            (new Rows())->insert($one, ['id' => 1])->onConflictUpdate(['id'], ['total' => 5]),
         ] as $i => $query) {
             try {
                 $this->db()->compile($query);
@@ -129,7 +127,7 @@ abstract class GeneratedResultsTestCase extends TestCase
         $t = self::items();
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
-        $this->db()->execute((new InsertQuery($t))->set(['id' => 1, 'price' => '60.50', 'amount' => 2, 'name' => 'ABC']));
+        $this->db()->execute((new Rows())->insert($t, ['id' => 1, 'price' => '60.50', 'amount' => 2, 'name' => 'ABC']));
         $this->db()->execute(new AlterTable($t, [
             'half' => Column::decimal(10, 2)->generated(static fn (Table $t) => $t->getNumeric('price')->divide(2)),
             'total' => $t->getColumns()['total']->withType(ColumnType::decimal(12, 1))->change(),
@@ -165,7 +163,7 @@ abstract class GeneratedResultsTestCase extends TestCase
 
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
-        $this->db()->execute((new InsertQuery($t))->set(['a' => 4]));
+        $this->db()->execute((new Rows())->insert($t, ['a' => 4]));
         self::assertSame(['b' => 5], $this->db()->fetchOne(new SelectQuery(['b' => $t->b], (new Rows())->from($t))));
         self::assertFalse($this->db()->schema()->table('n_virtual')?->getColumns()['b']->stored);
     }
@@ -177,7 +175,7 @@ abstract class GeneratedResultsTestCase extends TestCase
         $t = new Table('n_text');
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute($create);
-        $this->db()->execute((new InsertQuery($t))->set(['id' => 1, 'a' => 4]));
+        $this->db()->execute((new Rows())->insert($t, ['id' => 1, 'a' => 4]));
         self::assertSame(['b' => 9], $this->db()->fetchOne(new SelectQuery(['b' => $t->b], (new Rows())->from($t))));
 
         foreach (['(a + 1) NOT NULL' => 'STORED — kept in the row, or VIRTUAL', '(z + 1) STORED NOT NULL' => 'no column "z"'] as $rest => $message) {
@@ -202,7 +200,7 @@ abstract class GeneratedResultsTestCase extends TestCase
         $p = new Table('n_points', columns: ['zone' => Column::circle(), 'center' => Column::point()->generated(static fn (Table $t) => $t->column('zone', Column::circle())->center())]);
         $this->db()->execute(new DropTable([$p], ifExists: true));
         $this->db()->execute(new CreateTable($p));
-        $this->db()->execute((new InsertQuery($p))->set(['zone' => \EugeneErg\Preparer\Circle::of([1, 2], 3)]));
+        $this->db()->execute((new Rows())->insert($p, ['zone' => \EugeneErg\Preparer\Circle::of([1, 2], 3)]));
         self::assertEquals(['c' => Point::of(1, 2)], $this->db()->fetchOne(new SelectQuery(['c' => $p->center], (new Rows())->from($p))));
     }
 }

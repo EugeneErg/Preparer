@@ -16,7 +16,7 @@ use InvalidArgumentException;
  * What a trigger does, the same for every database (docs/triggers.md):
  *
  *     body: function (Row $new, Row $old, TriggerBody $body) use ($log) {
- *         $body->execute((new InsertQuery($log))->set(['order_id' => $new->id, 'what' => $body->event()]));
+ *         $body->execute((new Rows())->insert($log, ['order_id' => $new->id, 'what' => $body->event()]));
  *     }
  *
  * PHP runs once, when the trigger is made.
