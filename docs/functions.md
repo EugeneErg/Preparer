@@ -462,11 +462,15 @@ Two families of reading, each meaning what it means at its source:
 | Object | String | Result |
 |---|---|---|
 | `->get('user', 0)` | `doc -> 'user' -> 0` | JSON; NULL when there is no such member or element (an index of what is not an array too) |
+| `->get($u->lang)`, `->get('list', $o->n->minus(1))` | `doc -> u.lang`, `doc -> 'list' -> (o.n - 1)` | the key or the index is counted; NULL or below 0 — NULL |
 | `->number()` | `CAST(doc -> 'age' AS numeric)`, `AS integer`, `AS double precision` | a JSON number; another kind of value — JSON null too — fails: "cannot cast jsonb string to type numeric" |
 | `->bool()` | `CAST(doc -> 'ok' AS boolean)` | `true` / `false`; another kind fails |
 | `->kind()` | `jsonb_typeof(doc)` | `'object'`, `'array'`, `'string'`, `'number'`, `'boolean'`, `'null'` |
 | `->equals($json)`, `->in(…)`, `->same(…)` | `doc -> 'tags' = CAST('["a"]' AS jsonb)` | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
 | `Sql::json($phpValue)` | `CAST('…' AS jsonb)` | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
+
+`->` binds tighter than any operator: `doc -> 'a' + 1` is `(doc -> 'a') + 1`, a key that is counted stands in brackets,
+`doc -> ('price_' || u.lang)`. In PostgreSQL's own SQL it is the other way about, `doc -> ('a' + 1)`.
 
 **What JSON holds** is described as columns are, and its members are then values of their types:
 
@@ -504,7 +508,7 @@ WHERE i.price > 5
 - `SET data.client = 'Bob'` sets a member: below.
 - JSON that is not described is read by JSON_VALUE, JSON_QUERY and JSON_TABLE, below.
 
-- Not described: said where it is read, as `$table->column()` does, `$o->data->column('name', Column::text())`; of a list that is the JSON itself, `$json->asArray(Column::json([…]))`.
+- Not described: said where it is read, as `$table->column()` does, `$o->data->column('name', Column::text())`, `->column($u->lang, Column::text())`; of a list that is the JSON itself, `$json->asArray(Column::json([…]))`.
 - A member that is not there or is JSON null is NULL. One of another kind fails, `"5"` for a number too, as in `asArray()`: `path()->value()` converts.
 - Any type an array can hold: numbers, texts, booleans, dates `"2026-01-02"`, times, moments with their offset, uuids, intervals, enums, arrays, JSON.
 - It says how JSON is read. What is written is not checked, and the database knows nothing of it: the column is created as any JSON one.

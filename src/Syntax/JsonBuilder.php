@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Expression\Aggregate\JsonObjectAgg;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\JsonPath;
 use EugeneErg\Preparer\Type\JsonType;
 
@@ -29,36 +30,33 @@ final class JsonBuilder
     }
 
     /**
-     * json -> 'key' -> 0 of PostgreSQL. A key that starts with $ looks like MySQL's path, which means another
-     * thing there: refused, the key is read by ->get() in objects.
+     * json -> 'key' -> 0 of PostgreSQL; the key may be counted, json -> ('price_' || u.lang). A key that starts with $ looks
+     * like MySQL's path, which means another thing there: refused, the key is read by ->get() in objects.
      */
-    public function access(Node $node, Scope $scope): Expression
+    public function arrow(Node $arrow, Expression $value, Scope $scope): Expression
     {
-        $parts = $this->tree->nodes($node);
-        $value = $this->builder->expressions->expr($parts[0], $scope);
+        $operator = $this->tree->token($arrow, 'arrow')->value;
 
-        foreach (array_slice($parts, 1) as $arrow) {
-            $operator = $this->tree->token($arrow, 'arrow')->value;
-            $step = $this->builder->expressions->expr($this->tree->nodes($arrow)[0], $scope);
-
-            if ($operator !== '->') {
-                throw $this->tree->error($arrow, $operator === '->>'
-                    ? "->> gives the text of any value, which the databases write differently: JSON_VALUE(json, '\$.key' RETURNING text ERROR ON ERROR)."
-                    : "#> and #>> are not supported: json -> 'a' -> 'b', or JSON_VALUE(json, '\$.a.b' RETURNING type ERROR ON ERROR).");
-            }
-
-            if (!$step instanceof Literal || !(is_int($step->value) || is_string($step->value))) {
-                throw $this->tree->error($arrow, "After -> comes a key in quotes or an index: json -> 'user' -> 0.");
-            }
-
-            if (is_string($step->value) && str_starts_with($step->value, '$')) {
-                throw $this->tree->error($arrow, "->'\$…' is a key named so in PostgreSQL and a path in MySQL: JSON_VALUE(json, '\$.a' …) reads a path.");
-            }
-
-            $value = (new JsonType($this->json($arrow, $value)))->get($step->value)->expression;
+        if ($operator !== '->') {
+            throw $this->tree->error($arrow, $operator === '->>'
+                ? "->> gives the text of any value, which the databases write differently: JSON_VALUE(json, '\$.key' RETURNING text ERROR ON ERROR)."
+                : "#> and #>> are not supported: json -> 'a' -> 'b', or JSON_VALUE(json, '\$.a.b' RETURNING type ERROR ON ERROR).");
         }
 
-        return $value;
+        $step = $this->builder->expressions->expr($this->tree->nodes($arrow)[0], $scope);
+
+        if ($step instanceof Literal && is_string($step->value) && str_starts_with($step->value, '$')) {
+            throw $this->tree->error($arrow, "->'\$…' is a key named so in PostgreSQL and a path in MySQL: JSON_VALUE(json, '\$.a' …) reads a path.");
+        }
+
+        try {
+            return (new JsonType($this->json($arrow, $value)))->get(match (true) {
+                $step instanceof Literal && (is_int($step->value) || is_string($step->value)) => $step->value,
+                default => JsonType::key(AbstractType::of($step)),
+            })->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($arrow, $e->getMessage());
+        }
     }
 
     /** JSON_OBJECT, JSON_ARRAY, JSON_ARRAYAGG, JSON_OBJECTAGG. */

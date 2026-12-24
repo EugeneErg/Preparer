@@ -28,12 +28,12 @@ final class JsonMembers
         return self::type($json)->members ?? [];
     }
 
-    /** The member $name of $json as a value of $type. */
-    public static function read(Expression $json, string $name, ColumnType $type): AbstractType
+    /** The member $name of $json, said or counted, as a value of $type. */
+    public static function read(Expression $json, string|Expression $name, ColumnType $type): AbstractType
     {
         // a member of a member: one path from the same JSON
         $json = $json instanceof JsonMember ? $json->json : $json;
-        $path = new Literal($name, SqlType::String);
+        $path = $name instanceof Expression ? $name : new Literal($name, SqlType::String);
         $found = $json instanceof Call && $json->fn === Func::JsonGet
             ? new Call(Func::JsonGet, SqlType::Json, null, ...[...$json->arguments->toArray(), $path])
             : new Call(Func::JsonGet, SqlType::Json, null, $json, $path);

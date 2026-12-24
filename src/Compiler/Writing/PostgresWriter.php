@@ -397,11 +397,22 @@ final class PostgresWriter extends Writer
         $b = $args[1] ?? '';
 
         return match ($fn) {
-            Func::JsonGet => '(' . $a . implode('', array_map(
-                static fn (string $step, SqlType $type): string => ' -> CAST(' . $step . ($type === SqlType::Integer ? ' AS integer)' : ' AS text)'),
-                array_slice($args, 1),
-                array_slice($types, 1),
-            )) . ')',
+            Func::JsonGet => array_reduce(
+                array_keys(array_slice($args, 1)),
+                static function (string $json, int $i) use ($args, $types): string {
+                    $step = $args[$i + 1];
+
+                    if (($types[$i + 1] ?? null) !== SqlType::Integer) {
+                        return "($json -> CAST($step AS text))";
+                    }
+
+                    // [0] of a number is the number itself in PostgreSQL, and [-1] is the last element: nothing, both of them
+                    $counted = ctype_digit($step) || str_starts_with($step, "\0") ? '' : " AND $step >= 0";
+
+                    return "(CASE WHEN jsonb_typeof($json) = 'array'$counted THEN $json -> CAST($step AS integer) END)";
+                },
+                $a,
+            ),
             Func::JsonNumber => "CAST($a AS numeric)",
             Func::JsonBool => "CAST($a AS boolean)",
             Func::JsonValue => PostgresJson::jsonValue($a, JsonSteps::of($args, $types, PostgresJson::jsonOption($option)), PostgresJson::jsonOption($option)),

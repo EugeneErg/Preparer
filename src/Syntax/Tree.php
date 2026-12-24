@@ -116,7 +116,7 @@ final class Tree
     /** The node itself under single-child wrappers (a term of a sum or product, a unary without minus). */
     public function unwrap(Node $node): Node
     {
-        while (in_array($node->name, ['or', 'and', 'not', 'compare', 'access', 'bits', 'sum', 'product', 'unary', 'paren'], true)
+        while (in_array($node->name, ['or', 'and', 'not', 'compare', 'bits', 'sum', 'product', 'unary', 'paren'], true)
             && count($this->nodes($node)) >= 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null
             && ($node->name === 'unary' || count($this->nodes($node)) === 1)) {
             $node = $this->nodes($node)[0];

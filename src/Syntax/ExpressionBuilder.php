@@ -61,7 +61,6 @@ final class ExpressionBuilder
             'and' => count($parts) === 1 ? $this->expr($parts[0], $scope) : new AllOf(...$this->builder->comparisons->each($parts, $scope)),
             'not' => count($this->tree->tokens($node, 'negate')) % 2 === 1 ? new Not($this->expr($parts[0], $scope)) : $this->expr($parts[0], $scope),
             'compare' => $this->builder->comparisons->compare($node, $scope),
-            'access' => $this->builder->json->access($node, $scope),
             'bits' => $this->builder->bits->bits($node, $scope),
             'bitNot' => $this->builder->bits->not($node, $scope),
             'sum', 'product' => $this->arithmetic($node, $scope),
@@ -156,6 +155,11 @@ final class ExpressionBuilder
 
             if ($cast->name === 'collate') {
                 $value = $this->collate($cast, $value);
+                continue;
+            }
+
+            if ($cast->name === 'arrow') {
+                $value = $this->builder->json->arrow($cast, $value, $scope);
                 continue;
             }
 
