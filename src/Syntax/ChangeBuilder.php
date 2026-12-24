@@ -61,7 +61,7 @@ final class ChangeBuilder
         }
 
         if ($default !== null) {
-            $what = [];
+            $what = new SelectQuery([]);
         } elseif (($values = $this->tree->first($node, 'values', false)) !== null) {
             $rows = [];
 
@@ -77,7 +77,7 @@ final class ChangeBuilder
 
             // several rows: an insert from Values, a PHP value where the cell is one
             $what = count($rows) === 1
-                ? array_combine($columns, $rows[0])
+                ? new SelectQuery(array_combine($columns, $rows[0]))
                 : new Values(...array_map(
                     static fn (array $cells): array => array_combine($columns, array_map(static fn (AbstractType $cell): mixed => self::cell($cell), $cells)),
                     $rows,
@@ -112,24 +112,23 @@ final class ChangeBuilder
         $insert = new InsertQuery($table, $what);
 
         if (($overriding = $node->get('overriding')) instanceof Token) {
-            $insert->overriding(Overriding::from(strtoupper($overriding->groups['whose'])));
+            $insert = $insert->overriding(Overriding::from(strtoupper($overriding->groups['whose'])));
         }
 
         $scope = new Scope();
         $scope->add($table, $this->tree->aliasOf($this->tree->first($node, 'target')) ?? $table->getName());
-        $this->conflict($node, $insert, $scope);
-        $this->returning($node, $scope, $insert->returning(...));
+        $insert = $this->conflict($node, $insert, $scope);
 
-        return $insert;
+        return $insert->returning($this->returned($node, $scope));
     }
 
     /** ON CONFLICT [(key)] DO NOTHING | DO UPDATE SET … [WHERE …]; excluded.col is the row not inserted. */
-    private function conflict(Node $node, InsertQuery $insert, Scope $scope): void
+    private function conflict(Node $node, InsertQuery $insert, Scope $scope): InsertQuery
     {
         $conflict = $this->tree->first($node, 'conflict', false);
 
         if ($conflict === null) {
-            return;
+            return $insert;
         }
 
         $key = ($list = $this->tree->first($conflict, 'key', false)) === null
@@ -138,9 +137,7 @@ final class ChangeBuilder
         $update = $this->tree->first($conflict, 'doUpdate', false);
 
         if ($update === null) {
-            $insert->onConflictDoNothing(...$key);
-
-            return;
+            return $insert->onConflictDoNothing(...$key);
         }
 
         if ($key === []) {
@@ -152,7 +149,7 @@ final class ChangeBuilder
         try {
             $set = $this->assignments($update, $scope, $insert->into);
             $where = $this->tree->first($update, 'where', false);
-            $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
+            return $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
         } finally {
             $this->conflicting = null;
         }
@@ -218,14 +215,12 @@ final class ChangeBuilder
 
         try {
             $changed = RowsOfTable::of($changed, $table, counted: true);
-            $statement = $set === null ? new DeleteQuery($table, $changed) : new UpdateQuery($table, $set, $changed);
+            $statement = $set === null ? new DeleteQuery($table, $changed) : new UpdateQuery($table, new SelectQuery($set), $changed);
         } catch (\LogicException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
 
-        $this->returning($node, $scope, $statement->returning(...));
-
-        return $statement;
+        return $statement->returning($this->returned($node, $scope));
     }
 
     public function merge(Node $node): MergeQuery
@@ -436,15 +431,11 @@ final class ChangeBuilder
         return [$table, $alias];
     }
 
-    /** @param callable(array<string, AbstractType>): mixed $returning */
-    private function returning(Node $node, Scope $scope, callable $returning): void
+    /** @return array<string, AbstractType> */
+    private function returned(Node $node, Scope $scope): array
     {
         $list = $this->tree->first($node, 'returning', false);
 
-        if ($list === null) {
-            return;
-        }
-
-        $returning($this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node));
+        return $list === null ? [] : $this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node);
     }
 }

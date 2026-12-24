@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Expression\Param;
-use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
-use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 
 /**
@@ -17,7 +16,7 @@ use EugeneErg\Preparer\Type\BooleanType;
  * Every target row is changed at most once. Sources beside the table only filter its rows; a value from another source
  * comes through correlate(): one value per target row.
  */
-abstract class ModifyingQuery implements Statement
+abstract class ModifyingQuery extends Change
 {
     /** @var list<Join> */
     private readonly array $joins;
@@ -27,9 +26,6 @@ abstract class ModifyingQuery implements Statement
 
     /** @var list<Order> */
     private readonly array $orderBy;
-
-    /** @var array<string, AbstractType> */
-    private array $returning = [];
 
     /** @internal */
     public readonly int|Param|null $limit;
@@ -47,22 +43,9 @@ abstract class ModifyingQuery implements Statement
         $this->limit = $of?->limit;
     }
 
-    /**
-     * What the rows are now, or were before a DELETE; in MySQL by Connection only (docs/returning.md).
-     *
-     * @param array<string, AbstractType> $values alias => value
-     */
-    public function returning(array $values): static
+    public function sources(): array
     {
-        $this->returning = array_merge($this->returning, $values);
-
-        return $this;
-    }
-
-    /** The rows it returns, for another statement to read: its source (docs/returning.md). */
-    public function rows(): Changed
-    {
-        return new Changed($this);
+        return [$this->target, ...array_merge([], ...array_map(static fn (Join $j): array => Walk::subtreeSources($j->source), $this->joins))];
     }
 
     /**
@@ -93,11 +76,5 @@ abstract class ModifyingQuery implements Statement
     public function getOrderBy(): array
     {
         return $this->orderBy;
-    }
-
-    /** @return array<string, AbstractType> */
-    public function getReturning(): array
-    {
-        return $this->returning;
     }
 }

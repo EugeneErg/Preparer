@@ -11,7 +11,6 @@ use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
@@ -130,7 +129,7 @@ final class Cases
     public static function upsert(): Statement
     {
         $users = self::users();
-        $insert = new InsertQuery($users, ['email' => 'a@b.c', 'visits' => 1]);
+        $insert = (new Rows())->insert($users, ['email' => 'a@b.c', 'visits' => 1]);
 
         return $insert->onConflictUpdate(
             ['email'],
@@ -141,14 +140,14 @@ final class Cases
 
     public static function doNothing(): Statement
     {
-        return (new InsertQuery(self::users(), ['email' => 'a@b.c']))->onConflictDoNothing('email');
+        return (new Rows())->insert(self::users(), ['email' => 'a@b.c'])->onConflictDoNothing('email');
     }
 
     public static function update(): Statement
     {
         $users = self::users();
 
-        return new UpdateQuery($users, ['visits' => 0, 'seen' => $users->visits]);
+        return (new Rows())->from($users)->update($users, ['visits' => 0, 'seen' => $users->visits]);
     }
 
     public static function lock(): Statement

@@ -17,7 +17,6 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Ddl\DropView;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ReferenceAction;
@@ -74,8 +73,8 @@ abstract class DdlResultsTestCase extends TestCase
         $db->execute(new CreateTable($orders));
 
         // identity and defaults
-        $db->execute(new InsertQuery($users, ['email' => 'ann@x.test', 'name' => 'Ann']));
-        $db->execute(new InsertQuery($users, ['email' => 'bob@x.test', 'name' => 'Bob', 'balance' => 10]));
+        $db->execute((new Rows())->insert($users, ['email' => 'ann@x.test', 'name' => 'Ann']));
+        $db->execute((new Rows())->insert($users, ['email' => 'bob@x.test', 'name' => 'Bob', 'balance' => 10]));
         $ann = $db->fetchOne(new SelectQuery(['id' => $users->id, 'balance' => $users->balance, 'active' => $users->active, 'created' => $users->created_at], (new Rows())->from($users)->where($users->email->equals('ann@x.test'))));
         self::assertSame([1, '0.00', true], [$ann['id'] ?? null, $ann['balance'] ?? null, $ann['active'] ?? null]);
         self::assertInstanceOf(\DateTimeImmutable::class, $ann['created'] ?? null);
@@ -83,14 +82,14 @@ abstract class DdlResultsTestCase extends TestCase
         // CHECK and UNIQUE hold
         foreach ([['email' => 'neg@x.test', 'balance' => -1], ['email' => 'ann@x.test']] as $row) {
             try {
-                $db->execute(new InsertQuery($users, $row));
+                $db->execute((new Rows())->insert($users, $row));
                 self::fail('The database accepted a row the constraints forbid.');
             } catch (QueryException) {
             }
         }
 
         // the foreign key cascades
-        $db->execute(new InsertQuery($orders, ['user_id' => 1, 'total' => 5]));
+        $db->execute((new Rows())->insert($orders, ['user_id' => 1, 'total' => 5]));
         $db->execute((new Rows())->from($users)->where($users->id->equals(1))->delete($users));
         self::assertSame(0, $db->fetchValue(Sql::select("SELECT COUNT(*) AS n FROM {$orders}")));
 
@@ -104,7 +103,7 @@ abstract class DdlResultsTestCase extends TestCase
             'id' => Column::bigInt(), 'email' => Column::varchar(255), 'full_name' => Column::text()->nullable(),
             'balance' => Column::decimal(14, 2)->nullable(), 'phone' => Column::varchar(20)->nullable(),
         ]);
-        $db->execute(new InsertQuery($altered, ['email' => 'cid@x.test', 'full_name' => 'Cid', 'phone' => '+1']));
+        $db->execute((new Rows())->insert($altered, ['email' => 'cid@x.test', 'full_name' => 'Cid', 'phone' => '+1']));
         self::assertSame(
             [['full_name' => 'Bob', 'balance' => '10.00'], ['full_name' => 'Cid', 'balance' => '1.00']],
             $db->fetchAll(new SelectQuery(['full_name' => $altered->full_name, 'balance' => $altered->balance], (new Rows())->from($altered)->orderBy($altered->id))),
@@ -124,7 +123,7 @@ abstract class DdlResultsTestCase extends TestCase
         // truncate restarts the numbering; rename; drop
         $db->execute(new DropTable([$orders]));
         $db->execute(new TruncateTable($altered));
-        $db->execute(new InsertQuery($altered, ['email' => 'new@x.test']));
+        $db->execute((new Rows())->insert($altered, ['email' => 'new@x.test']));
         self::assertSame(1, $db->fetchValue(new SelectQuery(['id' => $altered->id], (new Rows())->from($altered))));
         $db->execute(new RenameTable($altered, 'ddl_people'));
         $people = new Table('ddl_people');

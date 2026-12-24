@@ -79,7 +79,7 @@ $at = $places->column('at', Column::point());                   // PointType: x(
 $places->column('tags', Column::array(Column::text()))->at(1);
 Sql::select("SELECT ST_X({$at}) AS x FROM {$places}");          // в строке — так же
 
-new UpdateQuery($places, [                                      // при записи
+(new Rows())->from($places)->update($places, [                  // при записи
     'at' => Column::point()->value(Point::of(1, 2)),
     'opts' => Column::set(['a', 'b'])->value(['b']),
 ]);

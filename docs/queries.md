@@ -51,15 +51,24 @@ $q->from(new SelectQuery(['id' => $orders->id], $big));           // нельз�
 
 ```php
 (new Rows())->insert($orders, ['user_id' => 5, 'total' => 100]);          // Rows ни из чего — одна строка
-new InsertQuery($orders, ['user_id' => 5, 'total' => 100]);               // то же
 $old->insert($archive, ['id' => $orders->id, 'total' => $orders->total]); // по строке на каждую: INSERT … SELECT
 new InsertQuery($orders, new Values(['user_id' => 5, 'total' => 1], ['user_id' => 6, 'total' => 2])); // колонки по именам
-new InsertQuery($orders, []);                                             // DEFAULT VALUES
+(new Rows())->insert($orders, []);                                        // DEFAULT VALUES
 ```
 
 Порядок `orderBy()` — порядок вставки: по нему база даёт номера. С `limit` он говорит и какие строки вставить.
 
 Источник — любой: `Rows`, `Table`, `Values`, `Union`, строки другого изменения (docs/returning.md).
+
+Список и строки, откуда он, — везде один и тот же `SelectQuery`: сам `SELECT`, часть `Union`, что вставить, что записать. Короткие методы его и собирают:
+
+| Коротко | То же |
+|---|---|
+| `$rows->select([…])` | `new SelectQuery([…], $rows)` |
+| `$rows->insert($t, […])` | `new InsertQuery($t, new SelectQuery([…], $rows))` |
+| `$rows->update($t, […])` | `new UpdateQuery($t, new SelectQuery([…], $rows))` |
+| `$rows->delete($t)` | `new DeleteQuery($t, $rows)` |
+| `$change->select([…])` | `new SelectQuery([…], $change)` — `RETURNING` (docs/returning.md) |
 
 ### Те же строки изменить или удалить
 
@@ -67,13 +76,13 @@ new InsertQuery($orders, []);                                             // DEF
 $old = (new Rows())->from($orders)->where($orders->created_at->less($date));
 
 $db->fetchAll($old->select(['id' => $orders->id]));              // показать
-$db->execute($old->update($orders, ['archived' => true]));       // изменить: new UpdateQuery($orders, […], $old)
-$db->execute($old->delete($orders));                             // удалить: new DeleteQuery($orders, $old)
-$db->execute(new UpdateQuery($orders, ['archived' => false]));   // без строк — вся таблица
+$db->execute($old->update($orders, ['archived' => true]));       // изменить
+$db->execute($old->delete($orders));                             // удалить
+$db->execute((new Rows())->from($orders)->update($orders, ['archived' => false])); // вся таблица
 ```
 
 - Таблицу называют всегда: в запросе их бывает несколько. Каждая её строка меняется один раз, сколько бы строк ни дал `JOIN`.
-- Это обычные `UpdateQuery` и `DeleteQuery`: можно добавить `returning()`. Строки берутся такими, какие они сейчас: что добавите в `$old` потом, сюда не попадёт.
+- Изменённые строки читают как любые другие: `->select([…])` или `from($change)` (docs/returning.md). Строки берутся такими, какие они сейчас: что добавите в `$old` потом, сюда не попадёт.
 - Какие строки менять, говорит только `Rows`: своих `where()`, `from()` и `correlate()` у изменения нет, значения даются сразу.
 - Колонка в значении — то, что было до изменения, в каком порядке их ни пиши: `['a' => $t->b, 'b' => $t->a]` меняет их местами. MySQL присваивает по очереди, поэтому порядок мы ставим сами, а где его нет, сначала находим значения — таблице нужен ключ.
 - `limit` считает строки таблицы. Условие на другие — через `correlate()`: `$q->where($q->correlate($users, …)->exists())`; с `from()` предел считал бы строки соединения, это ошибка.
@@ -206,18 +215,18 @@ $top3 = new SelectQuery(['id' => $orders->id, 'prev' => $w->lag($orders->total, 
 ## 4. Upsert
 
 ```php
-$insert = new InsertQuery($users, ['email' => $email, 'visits' => 1]);
-$insert->onConflictUpdate(
+$insert = (new Rows())->insert($users, ['email' => $email, 'visits' => 1]);
+$upsert = $insert->onConflictUpdate(                              // новый запрос, $insert не меняется
     ['email'],                                                    // ключ
     ['visits' => $users->visits->plus($insert->excluded($users->visits)), 'seen' => $users->visits],
     $users->visits->less(100),                                    // необязательное условие
 );
-$insert->onConflictDoNothing('email');
+$skip = $insert->onConflictDoNothing('email');
 
 // несколько строк — вставка из Values: INSERT … VALUES (…), (…); колонки по ключам
 $rows = new Values(['email' => 'a@x', 'visits' => 1], ['email' => 'b@x', 'visits' => 1]);
 (new InsertQuery($users, $rows))->onConflictDoNothing('email');
-// или с отображением: new InsertQuery($users, ['email' => $rows->getString('mail')…], $rows); выражение над строкой — INSERT … SELECT                            // или без колонок — при любом ключе
+// или с отображением: (new Rows())->from($rows)->insert($users, ['email' => $rows->getString('mail')…]); выражение над строкой — INSERT … SELECT                            // или без колонок — при любом ключе
 ```
 
 - `$users->visits` — значение существующей строки, `excluded($users->visits)` — той, что не вставилась (того же типа).

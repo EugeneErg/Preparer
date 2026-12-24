@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Expression\Function\UserCall;
 use EugeneErg\Preparer\Expression\Argument;
@@ -215,6 +216,7 @@ final class Placing
             // the one row of a Correlate query: joined for what is asked of it, not for its list
             $selected !== null && $node->joinType === JoinType::Correlate => $this->unwinding->lifting->ask($node, $selected->expression),
             $node->isUnion() => $this->unwinding->lifting->ofUnion($node, $field),
+            $node->source instanceof Changed && !$node->source->named => new Plain\Column($field, $node->place, $node->source->change->take($field), $field->columnType()),
             default => new Plain\Column($field, $node->place, $field->name, $field->columnType()),
         };
     }

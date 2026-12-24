@@ -9,7 +9,6 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -50,7 +49,7 @@ final class ModifyTest extends PlacementTestCase
         $archive = new Table('dml_archive');
         $orders = new Table('dml_orders');
         $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
-        $insert = new InsertQuery($archive, ['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')], $paid);
+        $insert = $paid->insert($archive, ['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')]);
 
         $this->assertCompiles(
             'INSERT INTO "dml_archive" ("id", "total")
@@ -64,7 +63,7 @@ final class ModifyTest extends PlacementTestCase
     public function testInsertValues(): void
     {
         $users = new Table('dml_users');
-        $insert = (new InsertQuery($users, ['id' => 4, 'name' => 'Dan']))->returning(['id' => $users->getInteger('id')]);
+        $insert = (new Rows())->insert($users, ['id' => 4, 'name' => 'Dan'])->select(['id' => $users->getInteger('id')]);
 
         $this->assertCompiles('INSERT INTO "dml_users" ("id", "name") VALUES ($1, $2) RETURNING "id" AS "id"', [4, 'Dan'], $insert);
     }
@@ -159,6 +158,6 @@ final class ModifyTest extends PlacementTestCase
         self::assertSame('DELETE `t1` FROM `dml_users` AS `t1` WHERE `t1`.`id` = ?', (new MySqlCompiler())->compile($delete)->sql);
 
         $this->expectExceptionObject(new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING in one statement: run the query itself by fetchAll() of Connection.'));
-        (new MySqlCompiler())->compile($delete->returning(['id' => $users->getInteger('id')]));
+        (new MySqlCompiler())->compile($delete->select(['id' => $users->getInteger('id')]));
     }
 }

@@ -17,9 +17,10 @@ use InvalidArgumentException;
  *     $db->fetchAll(new SelectQuery(['id' => $orders->id], $big));
  *     $db->fetchAll(new SelectQuery(['id' => $orders->id], $orders));      // of a whole table, a Union, Values
  *     $db->fetchAll(new SelectQuery(['now' => Sql::now()]));               // of nothing: one row
+ *     $db->fetchAll(new SelectQuery(['id' => $orders->id], $insert));      // of what a change changed: its RETURNING
  *
  * It is not a source and not a value: other queries read the rows themselves, from($big) or correlate($big), and take
- * of them what they need. It is given where a whole query is wanted, by a View or INSERT … SELECT, or where rows meet by
+ * of them what they need. It is given where a whole query is wanted, by a View, an INSERT or an UPDATE, or where rows meet by
  * their columns: a part of a Union, the steps of a Recursive.
  */
 final readonly class SelectQuery implements Statement
@@ -29,9 +30,14 @@ final readonly class SelectQuery implements Statement
     /** @internal the rows with their list */
     public Rows $query;
 
+    /** @internal of the rows of a change alone: the change itself, returning the list */
+    public ?Change $change;
+
     /** @param array<string, AbstractType> $values alias => value */
-    public function __construct(array $values, ?Source $rows = null)
+    public function __construct(array $values, Source|Change|null $rows = null)
     {
+        $this->change = $rows instanceof Change ? $rows->returning($values) : null;
+
         foreach ($values as $name => $value) {
             // @phpstan-ignore instanceof.alwaysTrue (what a list is given without PHPStan)
             if (!$value instanceof AbstractType) {
@@ -48,6 +54,12 @@ final readonly class SelectQuery implements Statement
     public static function of(Rows $listed): self
     {
         return new self($listed->getSelect(), $listed);
+    }
+
+    /** @internal what is run: itself, or the change it is of */
+    public function statement(): self|Change
+    {
+        return $this->change ?? $this;
     }
 
     /** @return array<string, AbstractType> alias => value */

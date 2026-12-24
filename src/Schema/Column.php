@@ -512,7 +512,7 @@ final readonly class Column
     /**
      * A value for a column of this type, where the table is not described and cannot say it:
      *
-     *     new UpdateQuery($places, ['at' => Column::point()->value(Point::of(1, 2))])
+     *     $rows->update($places, ['at' => Column::point()->value(Point::of(1, 2))])
      *
      * Only in set() of INSERT and UPDATE; in conditions the column says its type: $table->column('at', Column::point()).
      *

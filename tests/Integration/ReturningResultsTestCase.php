@@ -88,11 +88,12 @@ abstract class ReturningResultsTestCase extends TestCase
         $users = fn (): Table => new Table('r_users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)]);
         $u = $users();
         $rows = new Values(['id' => 2, 'name' => 'x'], ['id' => 3, 'name' => 'c']);
-        $insert = (new InsertQuery($u, $rows))->returning(['id' => $u->getInteger('id'), 'name' => $u->getString('name')]);
-        self::assertSame([[2, 'x'], [3, 'c']], $this->sorted($this->db()->fetchAll($insert->onConflictUpdate(['id'], ['name' => $insert->excluded($u->getString('name'))]))));
+        $insert = new InsertQuery($u, $rows);
+        $insert = $insert->onConflictUpdate(['id'], ['name' => $insert->excluded($u->getString('name'))]);
+        self::assertSame([[2, 'x'], [3, 'c']], $this->sorted($this->db()->fetchAll($insert->select(['id' => $u->getInteger('id'), 'name' => $u->getString('name')]))));
 
         $u = $users();
-        $insert = (new InsertQuery($u, new Values(['id' => 3, 'name' => 'y'], ['id' => 4, 'name' => 'd'])))->onConflictDoNothing('id')->returning(['id' => $u->getInteger('id')]);
+        $insert = (new InsertQuery($u, new Values(['id' => 3, 'name' => 'y'], ['id' => 4, 'name' => 'd'])))->onConflictDoNothing('id')->select(['id' => $u->getInteger('id')]);
         self::assertSame([[4]], $this->sorted($this->db()->fetchAll($insert)));
         self::assertSame('c', $this->db()->fetchValue(Sql::select('SELECT name FROM r_users WHERE id = 3')));
     }
@@ -102,7 +103,7 @@ abstract class ReturningResultsTestCase extends TestCase
     {
         $table = new Table('r_orders');
         $rows = new Values(...array_map(static fn (int $i): array => ['total' => $i], range(1, 2500)));
-        $ids = array_column($this->db()->fetchAll((new InsertQuery($table, $rows))->returning(['id' => $table->getInteger('id')])), 'id');
+        $ids = array_column($this->db()->fetchAll((new InsertQuery($table, $rows))->select(['id' => $table->getInteger('id')])), 'id');
         sort($ids);
         self::assertSame(range(4, 2503), $ids);
         self::assertSame(2503, $this->db()->execute(Sql::update('UPDATE r_orders SET user_id = 7 RETURNING id')));
@@ -174,13 +175,52 @@ abstract class ReturningResultsTestCase extends TestCase
         yield 'everything of it' => ['WITH d AS (DELETE FROM r_orders WHERE id = 3 RETURNING id, total) SELECT * FROM d', [[3, 5]], [[1, 10], [2, 20]], []];
     }
 
+    #[TestDox('A change is a source: a list is taken of it, or queries have it in from(), and read the columns of its table')]
+    public function testChangeAsSource(): void
+    {
+        $db = $this->db();
+        $o = new Table('r_orders', columns: ['id' => Column::integer()->identity()->primaryKey(), 'user_id' => Column::integer(), 'total' => Column::integer()]);
+        $a = new Table('r_archive', columns: ['id' => Column::integer()->identity()->primaryKey(), 'total' => Column::integer()]);
+        $u = new Table('r_users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)]);
+        $all = fn (Table $t): array => $this->sorted($db->fetchAll((new Rows())->from($t)->select(['id' => $t->id, 'total' => $t->total])));
+
+        // an order, then what is of it: the number the database gave
+        $new = (new Rows())->insert($o, ['user_id' => 1, 'total' => 7]);
+        $lines = new Values(['n' => 1], ['n' => 2]);
+        self::assertSame(2, $db->execute((new Rows())->from($new)->from($lines)->insert($a, ['id' => $o->id->times(10)->plus($lines->getInteger('n')), 'total' => $o->total])));
+        self::assertSame([[41, 7], [42, 7]], $all($a));
+        self::assertSame([], $new->getReturning());
+
+        // new values, joined, filtered and in an order
+        $raise = (new Rows())->from($o)->where($o->user_id->equals(1))->update($o, ['total' => $o->total->plus(1)]);
+        $rows = (new Rows())->from($raise)->from($u, $u->id->equals($o->user_id))->where($o->total->greater(10))->orderBy($o->total, desc: true);
+        self::assertSame([['name' => 'a', 't' => 42], ['name' => 'a', 't' => 22]], $db->fetchAll($rows->select(['name' => $u->name, 't' => $o->total->times(2)])));
+
+        // counted: no column is taken of it; what was there before a DELETE; one after another
+        $small = (new Rows())->from($o)->where($o->total->less(10))->delete($o);
+        $q = (new Rows())->from($small);
+        self::assertSame(['n' => 2], $db->fetchOne($q->select(['n' => $q->count()])));
+        $gone = (new Rows())->from($o)->delete($o);
+        $moved = (new Rows())->from($gone)->insert($a, ['id' => $o->id, 'total' => $o->total]);
+        self::assertSame([[1, 11], [2, 21]], $this->sorted($db->fetchAll((new Rows())->from($moved)->select(['id' => $a->id, 'total' => $a->total]))));
+        self::assertSame([[], [[1, 11], [2, 21], [41, 7], [42, 7]]], [$all($o), $all($a)]);
+
+        // which of the two a column would be of
+        try {
+            $db->fetchAll((new Rows())->from($a)->from((new Rows())->from($a)->delete($a))->select(['id' => $a->id]));
+            self::fail();
+        } catch (PlacementException $e) {
+            self::assertStringContainsString('beside its own changed rows', $e->getMessage());
+        }
+    }
+
     #[TestDox('The same by objects, of a key of two columns; more rows than one portion')]
     public function testRowsOfAChange(): void
     {
         $pairs = new Table('r_pairs');
         $archive = new Table('r_archive');
-        $moved = (new Rows())->from($pairs)->where($pairs->getInteger('a')->equals(1))->delete($pairs)->returning(['v' => $pairs->getInteger('v')])->rows();
-        self::assertSame(2, $this->db()->execute(new InsertQuery($archive, ['total' => $moved->getInteger('v')->times(10)], $moved)));
+        $moved = (new Rows())->from($pairs)->where($pairs->getInteger('a')->equals(1))->delete($pairs);
+        self::assertSame(2, $this->db()->execute((new Rows())->from($moved)->insert($archive, ['total' => $pairs->getInteger('v')->times(10)])));
         self::assertSame([[10], [20]], $this->sorted($this->db()->fetchAll(Sql::select('SELECT total FROM r_archive'))));
         self::assertSame(0, $this->db()->fetchValue(Sql::select('SELECT COUNT(*) n FROM r_pairs')));
 

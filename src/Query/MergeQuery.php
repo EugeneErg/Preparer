@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -26,8 +27,12 @@ final class MergeQuery implements Statement
     /** @var list<MergeClause> */
     private array $clauses = [];
 
-    public function __construct(public readonly Table $into, public readonly Source $using, public readonly BooleanType $on)
+    public readonly Source $using;
+
+    public function __construct(public readonly Table $into, Source|Change $using, public readonly BooleanType $on)
     {
+        $this->using = $using instanceof Change ? new Changed($using->read()) : $using;
+
         if ($into === $using) {
             throw new InvalidArgumentException('A table is merged into itself through its copy(): new MergeQuery($t, $t->copy(), …).');
         }

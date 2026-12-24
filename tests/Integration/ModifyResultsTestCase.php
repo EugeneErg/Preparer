@@ -7,7 +7,6 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Compiler\Compiler;
 use Tests\Connection;
 use EugeneErg\Preparer\Enum\JoinType;
-use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
@@ -71,7 +70,7 @@ abstract class ModifyResultsTestCase extends TestCase
     {
         $orders = new Table('dml_orders');
         $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
-        $this->execute(new InsertQuery(new Table('dml_archive'), ['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')], $paid));
+        $this->execute($paid->insert(new Table('dml_archive'), ['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')]));
 
         self::assertSame([['10', '5'], ['12', '9']], $this->table('SELECT id, total FROM dml_archive'));
     }
@@ -79,7 +78,7 @@ abstract class ModifyResultsTestCase extends TestCase
     #[TestDox('D2. INSERT of one row')]
     public function testInsertValues(): void
     {
-        $this->execute(new InsertQuery(new Table('dml_users'), ['id' => 4, 'name' => 'Dan', 'orders_count' => 0]));
+        $this->execute((new Rows())->insert(new Table('dml_users'), ['id' => 4, 'name' => 'Dan', 'orders_count' => 0]));
 
         self::assertSame([['1'], ['2'], ['3'], ['4']], $this->table('SELECT id FROM dml_users'));
     }
@@ -135,7 +134,7 @@ abstract class ModifyResultsTestCase extends TestCase
         if ($this->compiler() instanceof \EugeneErg\Preparer\Compiler\PostgresCompiler) {
             $users = new Table('dml_users');
             $delete = (new Rows())->from($users)->where($users->getInteger('id')->equals(3))->delete($users)
-                ->returning(['id' => $users->getInteger('id'), 'name' => $users->getString('name')]);
+                ->select(['id' => $users->getInteger('id'), 'name' => $users->getString('name')]);
             self::assertSame([['id' => 3, 'name' => 'Cid']], $db->fetchAll($delete));
         }
     }

@@ -4,7 +4,7 @@
 
 ```php
 new CreateTrigger('log', $orders,
-    body: fn ($new, $old, $body) => $body->execute(new InsertQuery($log, [
+    body: fn ($new, $old, $body) => $body->execute((new Rows())->insert($log, [
         'order_id' => $new->id, 'was' => $old->total, 'became' => $new->total, 'user_id' => $user(),
     ])),
     after: [Change::Update],

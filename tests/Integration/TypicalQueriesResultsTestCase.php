@@ -412,7 +412,7 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
         // without a limit the order says nothing: all of them
         self::assertSame(0, $this->db()->execute((new Rows())->from($orders)->orderBy($orders->id)->delete($orders)));
         $this->expectExceptionMessage('its limit counts rows of the join');
-        (new Rows(limit: 1))->from($orders)->from($users, $users->getInteger('id')->equals($orders->user_id))->delete($orders)->rows();
+        $this->db()->execute((new Rows(limit: 1))->from($orders)->from($users, $users->getInteger('id')->equals($orders->user_id))->delete($orders));
     }
 
     /** @param list<list<string|null>> $rows */

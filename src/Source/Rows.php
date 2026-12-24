@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\GroupingSets;
@@ -143,6 +144,19 @@ final class Rows implements Source
     }
 
     /**
+     * The one source these are the rows of, all of them as they are; null — anything else.
+     *
+     * @internal
+     */
+    public function only(): ?Source
+    {
+        $only = count($this->joins) === 1 && $this->joins[0]->on === null && $this->joins[0]->type === JoinType::Inner ? $this->joins[0]->source : null;
+
+        return $only !== null && $this->origin === null && $this->where === [] && $this->having === [] && $this->groupBy === [] && $this->getGrouping() === null
+            && $this->orderBy === [] && !$this->distinct && $this->distinctOn === [] && $this->limit === null && $this->offset === 0 && $this->lock === null ? $only : null;
+    }
+
+    /**
      * It gives one row at most.
      *
      * @internal
@@ -245,10 +259,11 @@ final class Rows implements Source
         return ($this->listed ?? $this)->handles;
     }
 
-    public function from(Source $source, ?BooleanType $on = null, JoinType $joinType = JoinType::Inner): self
+    /** @param Source|Change $source rows, or a change: the rows it changed, their columns those of its table (docs/returning.md) */
+    public function from(Source|Change $source, ?BooleanType $on = null, JoinType $joinType = JoinType::Inner): self
     {
         $this->assertOwn();
-        $this->joins[] = new Join($source, $joinType, $on?->expression);
+        $this->joins[] = new Join($source instanceof Change ? new Changed($source->read()) : $source, $joinType, $on?->expression);
 
         return $this;
     }
@@ -434,7 +449,7 @@ final class Rows implements Source
     }
 
     /**
-     * new InsertQuery($table, $values, $this): a row of $table for each of these. new Rows() of nothing is one row:
+     * new InsertQuery($table, new SelectQuery($values, $this)): a row of $table for each of these. new Rows() of nothing is one row:
      *
      *     (new Rows())->insert($orders, ['user_id' => 5, 'total' => 100]);
      *     $old->insert($archive, ['id' => $orders->id, 'total' => $orders->total]);
@@ -444,18 +459,18 @@ final class Rows implements Source
     #[\NoDiscard('insert() inserts nothing by itself: it returns the statement to run.')]
     public function insert(Table $table, array $values): InsertQuery
     {
-        return new InsertQuery($table, $values, $this);
+        return new InsertQuery($table, new SelectQuery(AbstractType::ofValues($values), $this));
     }
 
     /**
-     * new UpdateQuery($table, $values, $this): changes the rows of $table that are in these.
+     * new UpdateQuery($table, new SelectQuery($values, $this)): changes the rows of $table that are in these.
      *
      * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
      */
     #[\NoDiscard('update() changes nothing by itself: it returns the statement to run.')]
     public function update(Table $table, array $values): UpdateQuery
     {
-        return new UpdateQuery($table, $values, $this);
+        return new UpdateQuery($table, new SelectQuery(AbstractType::ofValues($values), $this));
     }
 
     /** new DeleteQuery($table, $this): deletes the rows of $table that are in these. */

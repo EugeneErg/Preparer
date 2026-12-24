@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Union;
@@ -235,6 +236,19 @@ final class Tree
 
         if (isset($map[$id])) {
             throw new PlacementException(PlacementError::SourceUsedTwice, 'A source object occurs twice in the query.');
+        }
+
+        // the rows of a change are read by the columns of its table
+        foreach ($node->source instanceof Changed && !$node->source->named ? $node->source->change->sources() : [] as $source) {
+            if (isset($map[spl_object_id($source)])) {
+                throw new PlacementException(PlacementError::SourceUsedTwice, 'A table is read beside its own changed rows: which of the two a column is of is not known. Read its copy(), or change the copy.');
+            }
+
+            if ($scope === null) {
+                $this->nodes[spl_object_id($source)] = $node;
+            } else {
+                $scope->copyNodes[spl_object_id($source)] = $node;
+            }
         }
 
         // the rows of a query with a list are what its values point at

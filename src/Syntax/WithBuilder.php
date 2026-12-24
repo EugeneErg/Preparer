@@ -164,7 +164,7 @@ final class WithBuilder
             throw $this->tree->error($node, sprintf('Name the columns where they are returned: RETURNING id AS %s.', $columns[0]));
         }
 
-        return $change->rows();
+        return new Changed($change, named: true);
     }
 
     /**

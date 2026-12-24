@@ -190,7 +190,7 @@ final class MySqlMerge
             }
         }
 
-        $answer = yield $this->compile(new InsertQuery($merge->into->copy(), $set, $rows))->bind($this->bind);
+        $answer = yield $this->compile($rows->insert($merge->into->copy(), $set))->bind($this->bind);
 
         return $answer->count();
     }

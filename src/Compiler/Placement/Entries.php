@@ -8,8 +8,10 @@ use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
@@ -49,17 +51,64 @@ final class Entries
             return $this->made[$change];
         }
 
-        $entry = $this->entry(spl_object_id($change), null, array_map('strval', array_keys($change->getReturning())));
+        $entry = $this->entry(spl_object_id($change), null, []);
+        $entry->written = $change instanceof InsertQuery || $change instanceof ModifyingQuery ? $change : throw new \LogicException('Unknown change.'); // written last, when what is taken of its rows is known
 
-        if ($entry->change === null) {
-            $entry->written = $change;
+        return $entry;
+    }
+
+    /** The changes whose readers are all written. */
+    private function writeChanges(): bool
+    {
+        $waiting = array_filter(array_column($this->with, 'entry'), static fn (Plain\With $e): bool => $e->written !== null && $e->change === null);
+
+        foreach ($waiting as $entry) {
+            foreach ($waiting as $other) {
+                if ($other !== $entry && $other->written !== null && $entry->written !== null && self::reads($other->written, $entry->written)) {
+                    continue 2;
+                }
+            }
+
+            $change = $entry->written ?? throw new \LogicException('No change.');
+            $change->takeAny();
             $this->writing[] = $entry;
             $changes = (new Unwinding($this->aliases, $this))->changes;
             $entry->change = $change instanceof InsertQuery ? $changes->insert($change) : $changes->modify($change);
             array_pop($this->writing);
+
+            return true;
         }
 
-        return $entry;
+        return false;
+    }
+
+    /** The rows of $change are among those $reader is of, or of another change it reads. */
+    private static function reads(Change $reader, Change $change): bool
+    {
+        $rows = new Rows();
+
+        if ($reader instanceof InsertQuery) {
+            $reader->source === null ? null : $rows->from($reader->source);
+            $rows = $rows->listed($reader->getSet());
+        } elseif ($reader instanceof ModifyingQuery) {
+            foreach ($reader->getJoins() as $join) {
+                $rows->from($join->source);
+            }
+
+            foreach ($reader->getWhere() as $condition) {
+                $rows->where($condition);
+            }
+
+            $rows = $rows->listed([...$reader->getReturning(), ...$reader instanceof UpdateQuery ? $reader->getSet() : []]);
+        }
+
+        foreach (Walk::allSources($rows) as $source) {
+            if ($source instanceof Changed && ($source->change === $change || self::reads($source->change, $change))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param list<string> $columns */
@@ -157,10 +206,10 @@ final class Entries
     {
         // Shared queries are made last: by now every value lifted out of them is known.
         do {
-            $missing = false;
+            $missing = $this->writeChanges();
 
             foreach ($this->with as ['entry' => $entry, 'leader' => $leader, 'owner' => $owner]) {
-                if ($entry->body === null && $entry->change === null && $leader !== null && $owner !== null) {
+                if ($entry->body === null && $entry->written === null && $leader !== null && $owner !== null) {
                     $missing = true;
                     $this->writing[] = $entry;
                     $entry->body = $owner->queries->build($leader);
