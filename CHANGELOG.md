@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One table twice in a string**: `FROM {$users} a JOIN {$users} b ON …`, in subqueries too, without `copy()`. `{$users}.id` there is the one without a name of its own, and an error when both have names.
+
 - **Several tables by one statement**: `$rows->update($orders, […])->update($users, […])`, `$rows->delete($orders, $users)`; in strings `UPDATE orders o JOIN users u ON … SET o.status = 'paid', u.n = u.n + 1`, `DELETE o, u FROM orders o JOIN users u ON …`. Each row is changed once, every value is what it was before the statement — in MySQL too, whose own `UPDATE a JOIN b` counts the second table's values after the first is changed.
 - Fixed: `UPDATE a JOIN b … SET b.x = 1` set `x` of `a`.
 - `UPDATE` and `DELETE` through a chain of tables, `UPDATE items i JOIN orders o ON … JOIN users u ON u.id = o.user_id SET n = o.n`, by a condition with a subquery over a joined table, and with values of the rows of a change in `from()`; it was refused, "A value is taken from a subquery used only in EXISTS".

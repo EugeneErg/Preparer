@@ -346,7 +346,7 @@ final class ExpressionBuilder
         $first = $node->children[0];
 
         if ($first instanceof Token) {
-            $source = $first->name === 'name' ? $this->builder->names->sourceNamed($node, $this->tree->unquote($first->value), $scope) : $this->tree->object($first);
+            $source = $first->name === 'name' ? $this->builder->names->sourceNamed($node, $this->tree->unquote($first->value), $scope) : $this->builder->names->meant($node, $this->tree->object($first), $scope);
             $query = $source instanceof Source ? $scope->rowsOf($source) : null;
 
             return $query !== null ? new Exists($query) : throw $this->tree->error($node, 'EXISTS asks of a query or of a source attached by CORRELATE.');
