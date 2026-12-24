@@ -501,7 +501,7 @@ WHERE i.price > 5
 - Any key: `o.data."a.b"`, `o.data."*"`.
 - `UNNEST(o.data.items) AS u (item)` names the element itself: `item`, `item.name`. `WITH ORDINALITY` adds `i.ordinality`.
 - `data.id` that may be the column `id` of a source `data` and the member `id` of a column `data` is refused: name the source otherwise.
-- Members are read, not set: `SET data = data || CAST('{"client": "Bob"}' AS json)`.
+- `SET data.client = 'Bob'` sets a member: below.
 - JSON that is not described is read by JSON_VALUE, JSON_QUERY and JSON_TABLE, below.
 
 - Not described: said where it is read, as `$table->column()` does, `$o->data->column('name', Column::text())`; of a list that is the JSON itself, `$json->asArray(Column::json([…]))`.
@@ -510,7 +510,27 @@ WHERE i.price > 5
 - It says how JSON is read. What is written is not checked, and the database knows nothing of it: the column is created as any JSON one.
 - An array of JSON is read, by `at()`, `count()`, `trim()` and `Unnest`; a column of such arrays is `Column::json()` itself.
 
-**Joined**: `->merge($json)`, `doc || CAST('{"a": 1}' AS json)`. Of two objects — one with the members of both, the
+**Set**: `->merge([…])` is the same JSON with what the array names changed, and all the rest as it was; in a string each is set by its path.
+
+```php
+$rows->update($o, ['data' => $o->data->merge([
+    'client' => 'x',
+    'to' => ['zip' => '5'],
+    'items' => [1 => ['price' => 10]],
+])]);
+```
+```sql
+UPDATE orders SET data.client = 'x', data.to.zip = '5', data.items[1].price = 10
+```
+
+- An array goes inside. Whole: `'to' => Sql::json(['zip' => '5'])` leaves the zip alone there; a PHP list, `'tags' => ['a', 'b']`, is a list written whole.
+- `[1 => …]` is the first element. Which element or which name may be an expression: `'items' => ["{$o->n}" => ['price' => 10]]`, `data.items[o.n].price = 10`.
+- A member that is not there is added; an object that is not there, or is NULL, is made. An element that is not there fails: "there is no element 3 of 2". So do a member of what is not an object and a number or a name that is NULL.
+- What is described is checked: a name that is not described and a value of another kind are refused. `null` writes JSON null, it does not take the member away.
+- Values read the row as it was. Two expressions may point at one element: the later is written after the earlier.
+- JSON that is not described takes any names in `merge([…])`; in a string it is `data || CAST('{"a": 1}' AS json)`.
+
+**Joined**: `->merge(Sql::json(['a' => 1]))`, `->merge($json)`, `doc || CAST('{"a": 1}' AS json)`. Of two objects — one with the members of both, the
 second's instead of the first's (a member that is an object is taken whole); else one array of the elements of both,
 what is not an array as one element: `[1] || 2` is `[1, 2]`. JSON `||` a text is refused: `CAST(doc AS text) || 'x'`.
 

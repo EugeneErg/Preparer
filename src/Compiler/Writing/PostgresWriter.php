@@ -703,6 +703,16 @@ final class PostgresWriter extends Writer
         ));
     }
 
+    protected function jsonSet(string $json, array $tree): string
+    {
+        return PostgresJson::set($json, $tree);
+    }
+
+    protected function once(string $columns): string
+    {
+        return "SELECT $columns OFFSET 0"; // else each reading of it would be computed anew
+    }
+
     protected function jsonJoined(array $parts): string
     {
         return count($parts) === 1 ? $parts[0] : '(' . implode(' || ', $parts) . ')';

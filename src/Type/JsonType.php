@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Equals;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\JsonMembers;
+use EugeneErg\Preparer\Expression\JsonPatch;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -128,15 +129,29 @@ final readonly class JsonType extends AbstractType
     }
 
     /**
-     * Joined with another, || of PostgreSQL: of two objects one with the members of both, the other's instead of its own
-     * (a member that is an object is taken whole, not joined in turn); else one array of the elements of both, what is
-     * not an array as one element. A PHP value is the JSON it encodes to.
+     * The same JSON with what the array names set, and all the rest as it was:
+     *
+     *     $o->data->merge(['client' => 'x', 'to' => ['zip' => '5'], 'items' => [1 => ['price' => 10]]])
+     *
+     * An array goes inside, Sql::json([…]) is written whole; a PHP list is written whole too. [1 => …] is the first element
+     * of a list described with Column::array(), "{$o->n}" => … the one an expression says. A member that is not there is
+     * added, an object that is not there is made, of NULL too; an element that is not there fails. null writes JSON null.
+     *
+     * JSON is joined as || of PostgreSQL does it: of two objects one with the members of both, the other's instead of its
+     * own, whole; else one array of the elements of both, what is not an array as one element.
      *
      * @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface $value
+     * @return static
      */
-    public function merge(AbstractType|array|int|float|string|bool|DateTimeInterface $value): self
+    public function merge(AbstractType|array|int|float|string|bool|DateTimeInterface $value): static
     {
-        return new self(new Call(Func::JsonMerge, SqlType::Json, null, $this->expression, $this->operand($value)));
+        if (is_array($value)) {
+            return $value !== [] && array_is_list($value) && JsonMembers::of($this->expression) === []
+                ? throw new InvalidArgumentException('merge() names what is set, [\'name\' => …]; a list is joined as JSON, ->merge(Sql::json([…])).')
+                : new static((new JsonPatch($this->expression))->merge($value)->expression());
+        }
+
+        return new static(new Call(Func::JsonMerge, SqlType::Json, null, $this->expression, $this->operand($value)));
     }
 
     /** 'object', 'array', 'string', 'number', 'boolean' or 'null' (JSON null); NULL when there is no value. */

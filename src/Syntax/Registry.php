@@ -70,6 +70,17 @@ final class Registry
         return str_contains($text, '⟦t:' . self::word()) && preg_match('/' . self::pattern() . '/u', $text, $m) === 1 ? self::object((int) $m[1]) : null;
     }
 
+    /** The object whose token the text is, and nothing else; null — the text has no object in it. */
+    public static function whole(string $text): ?object
+    {
+        if (self::in($text) === null) {
+            return null;
+        }
+
+        return preg_match('/^' . self::pattern() . '$/uD', $text, $m) === 1 ? self::object((int) $m[1])
+            : throw new \InvalidArgumentException('An expression as a key is alone in it: "{$o->n}", "{$o->n->plus(1)}"; of texts, "{$o->name->concat(\'_x\')}".');
+    }
+
     private static function word(): string
     {
         return self::$word ??= bin2hex(random_bytes(4));

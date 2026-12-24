@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Literal;
 
 /**
  * JSON by a path: JSON_VALUE, JSON_EXISTS, JSON_QUERY.
@@ -13,6 +15,50 @@ use EugeneErg\Preparer\Enum\SqlType;
  */
 final class PostgresJson
 {
+    /**
+     * JSON with some of it set (JsonPatch): || and jsonb_set, which alone would pass over what is not there or is of another
+     * kind, and make NULL of all by a key that is NULL.
+     *
+     * @param string $json where the tree is, read many times
+     * @param list<array{string, Expression, mixed}> $tree
+     */
+    public static function set(string $json, array $tree): string
+    {
+        $fail = static fn (string $message): string => 'to_jsonb(' . PostgresArrays::failure("$message || COALESCE(jsonb_typeof($json), 'nothing')") . ')';
+        $value = static fn (mixed $under, string $at): string => is_array($under) ? self::set($at, $under) : "(jsonb_build_array($under) -> 0)"; // @phpstan-ignore argument.type (as the tree is)
+
+        if ($tree[0][1]->sqlType() !== SqlType::Integer) {
+            $null = $tree[0][1] instanceof Literal ? '' : "WHEN {$tree[0][0]} IS NULL THEN " . $fail("'a name is NULL, set in JSON that is '");
+            $object = "CASE $null WHEN COALESCE(jsonb_typeof($json), 'null') = 'null' THEN CAST('{}' AS jsonb) WHEN jsonb_typeof($json) = 'object' THEN $json ELSE "
+                . $fail("'a member is set in JSON that is '") . ' END';
+
+            foreach (array_chunk($tree, 50) as $some) {
+                $object .= ' || jsonb_build_object(' . implode(', ', array_map(
+                    static fn (array $node): string => "CAST($node[0] AS text), " . $value($node[2], "($json -> CAST($node[0] AS text))"),
+                    $some,
+                )) . ')';
+            }
+
+            return "($object)";
+        }
+
+        $count = "CASE WHEN jsonb_typeof($json) = 'array' THEN jsonb_array_length($json) ELSE 0 END";
+        $list = "CASE WHEN jsonb_typeof($json) = 'array'" . implode('', array_map(static fn (array $node): string => " AND $node[0] BETWEEN 1 AND $count", $tree)) . " THEN $json ELSE to_jsonb("
+            . PostgresArrays::failure("'there is no element ' || " . self::numbers($tree) . " || ' of ' || $count || ' in JSON that is ' || COALESCE(jsonb_typeof($json), 'nothing')") . ') END';
+
+        foreach ($tree as [$key, , $under]) {
+            $list = "jsonb_set($list, ARRAY[CAST($key - 1 AS text)], " . $value($under, "($json -> CAST($key - 1 AS integer))") . ')';
+        }
+
+        return $list;
+    }
+
+    /** @param list<array{string, Expression, mixed}> $tree */
+    private static function numbers(array $tree): string
+    {
+        return implode(" || ', ' || ", array_map(static fn (array $node): string => "COALESCE(CAST($node[0] AS text), 'NULL')", $tree));
+    }
+
     /**
      * The items the path finds, as a jsonb array: jsonpath of PostgreSQL is the standard's. Steps come as
      * parameters, so the path is put together in SQL; silent — errors of a strict path give no items.

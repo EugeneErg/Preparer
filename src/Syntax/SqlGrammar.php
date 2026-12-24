@@ -916,6 +916,7 @@ final class SqlGrammar
             'inSchema' => Peg::node('inSchema', Peg::ref('name'), self::sym('.'), Peg::ref('member name')),
             'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('inSchema'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
             // SET a[i] = x: one element of an array (the standard's; past the end the array grows)
+            // SET data.to.zip = x, data.items[1].price = y: members of described JSON
             // SET (a, b) = (1, o.sum(o.total)) of the standard; its (SELECT x, y …) is refused with what to write
             'assignment' => Peg::choice(
                 Peg::node(
@@ -926,7 +927,10 @@ final class SqlGrammar
                 ),
                 Peg::ref('assign'),
             ),
-            'assign' => Peg::node('assign', Peg::ref('column'), Peg::optional(Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']'))), self::sym('='), Peg::ref('written')),
+            'assign' => Peg::node('assign', Peg::ref('column'), Peg::many(Peg::choice(
+                Peg::node('subscript', self::sym('['), Peg::ref('expr'), self::sym(']')),
+                Peg::node('property', self::sym('.'), Peg::ref('member name')),
+            )), self::sym('='), Peg::ref('written')),
             'returning' => Peg::node('returning', self::kw('returning'), Peg::ref('items')),
 
             // Expressions, loosest first
