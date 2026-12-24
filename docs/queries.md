@@ -57,6 +57,8 @@ new InsertQuery($orders, new Values(['user_id' => 5, 'total' => 1], ['user_id' =
 new InsertQuery($orders, []);                                             // DEFAULT VALUES
 ```
 
+Порядок `orderBy()` — порядок вставки: по нему база даёт номера. С `limit` он говорит и какие строки вставить.
+
 Источник — любой: `Rows`, `Table`, `Values`, `Union`, строки другого изменения (docs/returning.md).
 
 ### Те же строки изменить или удалить

@@ -80,7 +80,9 @@ final class Changes
                 $list[$column] = AbstractType::of(Into::into($into, (string) $column, $value->expression));
             }
 
-            $body = $this->unwinding->queries->build($this->unwinding->tree->tree((new Rows())->from($source instanceof Source ? $source : throw new LogicException('An insert without rows.'))->listed($list)));
+            // the very select of these rows: its order is the order they are inserted in, and numbered
+            $rows = $source instanceof Rows ? $source : (new Rows())->from($source instanceof Source ? $source : throw new LogicException('An insert without rows.'));
+            $body = $this->unwinding->queries->build($this->unwinding->tree->tree($rows->listed($list)));
         }
 
         $returning = [];

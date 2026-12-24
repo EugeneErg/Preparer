@@ -591,6 +591,30 @@ abstract class QueriesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('Rows are inserted in their order: the numbers the database gives go by it; one row of a count')]
+    public function testInsertInOrder(): void
+    {
+        $db = $this->db();
+        $s = self::staff();
+        $t = new Table('ordered', columns: ['id' => Column::integer()->identity()->primaryKey(), 'name' => Column::text()]);
+        $db->execute(new \EugeneErg\Preparer\Ddl\DropTable([$t], ifExists: true));
+        $db->execute(new \EugeneErg\Preparer\Ddl\CreateTable($t));
+        $names = static fn (Rows $rows): array => array_column($db->fetchAll($rows->select(['name' => $s->name])), 'name');
+        $made = static fn (): array => array_column($db->fetchAll((new Rows())->from($t)->orderBy($t->id)->select(['name' => $t->name])), 'name');
+
+        foreach ([(new Rows())->from($s)->orderBy($s->name, desc: true), (new Rows())->from($s)->orderBy($s->name), (new Rows(limit: 2))->from($s)->orderBy($s->name, desc: true)] as $rows) {
+            $db->execute(new DeleteQuery($t));
+            $db->execute($rows->insert($t, ['name' => $s->name]));
+            self::assertSame($names($rows), $made());
+        }
+
+        $db->execute(new DeleteQuery($t));
+        $all = (new Rows())->from($s);
+        $db->execute($all->insert($t, ['name' => $all->count()->toString()]));
+        self::assertSame(['5'], $made());
+        $db->execute(new \EugeneErg\Preparer\Ddl\DropTable([$t]));
+    }
+
     #[TestDox('What has no list is not run, and what has one is no source: said when it is written')]
     public function testListIsOutside(): void
     {

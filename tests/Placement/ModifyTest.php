@@ -54,8 +54,7 @@ final class ModifyTest extends PlacementTestCase
 
         $this->assertCompiles(
             'INSERT INTO "dml_archive" ("id", "total")
-             SELECT "t1"."c1" AS "id", "t1"."c2" AS "total"
-             FROM (SELECT "t2"."id" AS "c1", "t2"."total" AS "c2" FROM "dml_orders" AS "t2" WHERE "t2"."status" = $1) AS "t1"',
+             SELECT "t1"."id" AS "id", "t1"."total" AS "total" FROM "dml_orders" AS "t1" WHERE "t1"."status" = $1',
             ['paid'],
             $insert,
         );
