@@ -478,7 +478,21 @@ final class MySqlWriter extends Writer
 
     protected function extract(DatePart $part, string $value): string
     {
-        return "EXTRACT({$part->value} FROM $value)";
+        return match ($part) {
+            DatePart::Week => "WEEK($value, 3)",
+            DatePart::IsoYear => "(YEARWEEK($value, 3) DIV 100)",
+            DatePart::DayOfYear => "DAYOFYEAR($value)",
+            default => "EXTRACT({$part->value} FROM $value)",
+        };
+    }
+
+    protected function epoch(string $value, ?bool $moment): string
+    {
+        return match ($moment) {
+            true => "FLOOR(UNIX_TIMESTAMP($value))",
+            false => "FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01', $value) / 1000000)",
+            null => throw new PlacementException(PlacementError::TypeUnknown, 'EXTRACT(EPOCH …) of a value of which it is not known whether it is a moment or a time on some clock: say it, $t->column(\'at\', Column::timestampTz()) or Column::timestamp() (docs/functions.md).'),
+        };
     }
 
     protected function rulesOf(Language $language): string

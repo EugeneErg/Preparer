@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\UpdateQuery;
+use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Exception\QueryException;
@@ -114,6 +116,48 @@ abstract class FunctionsResultsTestCase extends TestCase
         $this->expectExceptionMessage('no such date: 2026-01-31');
         $month = Series::dates(new DateTimeImmutable('2026-01-31'), new DateTimeImmutable('2026-03-31'), new DateInterval('P1M'));
         $this->rows(new SelectQuery(['d' => $month->value()], (new Rows())->from($month)));
+    }
+
+    #[TestDox('Parts of a date are those of PHP: weeks of ISO at the turn of a year, seconds from 1970')]
+    public function testDateParts(): void
+    {
+        $t = new Table('f_parts', columns: ['id' => Column::integer()->notNull(), 'at' => Column::timestamp()->nullable(), 'tz' => Column::timestampTz()->nullable(), 'd' => Column::date()->nullable()]);
+        $db = $this->db ?? self::fail();
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $days = ['2026-12-31 23:59:59.999999', '2027-01-01 00:00:00.000001', '2027-01-04 10:20:30', '2024-12-30 01:02:03.5', '2024-02-29 12:00:00', '2023-01-01 00:00:00', '2028-12-31 05:06:07', '1970-01-01 00:00:01', '1969-12-31 23:59:58.5'];
+
+        foreach ($days as $i => $day) {
+            $at = new DateTimeImmutable($day . '+02:00');
+            // MySQL's TIMESTAMP begins with 1970
+            $db->execute((new InsertQuery($t))->set(['id' => $i, 'at' => $at, 'tz' => $at->getTimestamp() > 0 ? $at : null, 'd' => $at]));
+        }
+
+        $parts = [];
+
+        foreach (['QUARTER', 'WEEK', 'ISOYEAR', 'DOY', 'MICROSECOND', 'EPOCH'] as $part) {
+            $parts[$part] = $t->at->extract(DatePart::from($part));
+        }
+
+        $rows = $db->fetchAll((new Rows())->from($t)->orderBy($t->id)->select([...$parts, 'moment' => $t->tz->extract(DatePart::Epoch), 'day' => $t->d->extract(DatePart::Epoch), 'dw' => $t->d->extract(DatePart::Week)]));
+
+        foreach ($days as $i => $day) {
+            $utc = new DateTimeImmutable($day . '+00:00');
+            $moment = (new DateTimeImmutable($day . '+02:00'))->getTimestamp();
+            self::assertSame([
+                'QUARTER' => intdiv((int) $utc->format('n') + 2, 3), 'WEEK' => (int) $utc->format('W'), 'ISOYEAR' => (int) $utc->format('o'), 'DOY' => (int) $utc->format('z') + 1,
+                'MICROSECOND' => (int) $utc->format('u'), 'EPOCH' => $utc->getTimestamp(), 'moment' => $moment > 0 ? $moment : null, 'day' => $utc->setTime(0, 0)->getTimestamp(), 'dw' => (int) $utc->format('W'),
+            ], array_map(static fn (mixed $v): ?int => is_numeric($v) ? (int) $v : null, $rows[$i]), $day);
+        }
+
+        $now = $db->fetchOne(Sql::select("SELECT EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) AS e, EXTRACT(WEEK FROM DATE '2027-01-01') AS w, EXTRACT(QUARTER FROM TIMESTAMP '2026-05-05 00:00:00') AS q"));
+        self::assertEqualsWithDelta(time(), $now['e'] ?? 0, 5);
+        self::assertSame([53, 2], [$now['w'] ?? null, $now['q'] ?? null]);
+
+        // the day of a time is not rounded up, of a column too
+        $db->execute((new UpdateQuery($t, (new Rows())->from($t)->where($t->id->equals(0))))->set(['d' => $t->at]));
+        self::assertSame('2026-12-31 00:00:00', $db->fetchOne(Sql::select("SELECT CAST(d AS text) AS d FROM {$t} WHERE id = 0"))['d'] ?? null);
+        $db->execute(new DropTable([$t]));
     }
 
     #[TestDox('Bits: 64 of them, the first is the sign, the same in both; BIT_AND, BIT_OR, BIT_XOR are NULL over no rows')]

@@ -64,6 +64,11 @@ final class Into
             $value = $value->asMoment();
         }
 
+        // the day of a date and time: MySQL would round 23:59:59.9 up to the next one
+        if ($value instanceof Literal && $type?->kind === TypeKind::Date && is_string($value->value) && preg_match('/^(\d{4}-\d\d-\d\d) \d/', $value->value, $m) === 1) {
+            $value = new Literal($m[1], SqlType::DateTime);
+        }
+
         // an array of PHP values takes the column's element type: numbers into decimals stay exact
         if ($of !== null && $value instanceof \EugeneErg\Preparer\Expression\Function\ArrayValue) {
             $value = $value->retyped($of);

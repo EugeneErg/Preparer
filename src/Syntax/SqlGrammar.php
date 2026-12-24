@@ -1131,7 +1131,7 @@ final class SqlGrammar
                     'extract',
                     self::kw('extract'),
                     self::sym('('),
-                    self::ws(Peg::token('part', Peg::pattern('(?:year|month|day|hour|minute|second|isodow)\b', 'i'))),
+                    self::ws(Peg::token('part', Peg::pattern('(?:year|quarter|month|week|day|hour|minute|second|microsecond|isodow|isoyear|doy|epoch)\b', 'i'))),
                     self::kw('from'),
                     Peg::ref('expr'),
                     self::sym(')'),

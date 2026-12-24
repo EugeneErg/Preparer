@@ -175,7 +175,15 @@ final class PostgresWriter extends Writer
     /** EXTRACT gives numeric in PostgreSQL (seconds with fractions): the whole part, as in MySQL. */
     protected function extract(DatePart $part, string $value): string
     {
-        return "CAST(FLOOR(EXTRACT({$part->value} FROM $value)) AS integer)";
+        // its microseconds are with the seconds
+        return $part === DatePart::Microsecond
+            ? "CAST(MOD(CAST(EXTRACT(MICROSECONDS FROM $value) AS integer), 1000000) AS integer)"
+            : "CAST(FLOOR(EXTRACT({$part->value} FROM $value)) AS integer)";
+    }
+
+    protected function epoch(string $value, ?bool $moment): string
+    {
+        return "CAST(FLOOR(EXTRACT(EPOCH FROM $value)) AS bigint)";
     }
 
     protected function rulesOf(Language $language): string

@@ -989,7 +989,7 @@ abstract class Writer
             $c instanceof F\Now => 'NOW()',
             $c instanceof F\Random => $this->random(),
             $c instanceof F\NewUuid => $c->byTime ? $this->uuidByTime() : $this->randomUuid(),
-            $c instanceof F\Extract => $this->extract($c->part, $raw[0]),
+            $c instanceof F\Extract => $c->part === DatePart::Epoch ? $this->epoch($raw[0], Moment::known($of[0])) : $this->extract($c->part, $raw[0]),
             $c instanceof F\ArrayValue => $this->arrayValue($raw, $c->of),
             $c instanceof F\RangeCall => $this->call($c->fn, $c->option, $typed($raw), $types),
             $c instanceof F\ArrayCall => $this->call($c->fn, $c->option, $raw, $types),
@@ -1420,6 +1420,9 @@ abstract class Writer
 
     /** The part as an integer. */
     abstract protected function extract(DatePart $part, string $value): string;
+
+    /** @param bool|null $moment whether the value is a moment or a time on some clock; null — not known */
+    abstract protected function epoch(string $value, ?bool $moment): string;
 
     /** "DELETE FROM t AS a" in PostgreSQL, "DELETE a FROM t AS a" in MySQL; $limited: with ORDER BY and LIMIT. */
     abstract protected function deleteFrom(string $table, string $alias, bool $limited): string;
