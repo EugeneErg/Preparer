@@ -37,6 +37,25 @@ written so that it keeps 30, and `avg()` too. By zero it fails in both, and so d
 
 What there is no answer for — `ln(0)`, `sqrt(-1)`, `asin(2)` — fails in both; MySQL's own gives NULL.
 
+### Bits
+
+| Object | String | |
+|---|---|---|
+| `->bitAnd(4)`, `->bitOr(4)`, `->bitXor(4)` | `flags & 4`, `flags \| 4`, `flags # 4` | the standard has no such operators, so they are PostgreSQL's |
+| `->bitNot()` | `~flags` | of 5 it is −6 |
+| `->shiftLeft(2)`, `->shiftRight(2)` | `flags << 2`, `flags >> 2` | from 0 to 63 bits, further fails; −8 >> 1 is −4 |
+| `$q->bitAnd($t->flags)`, `bitOr()`, `bitXor()` | `BIT_AND(flags)`, `BIT_OR(flags)`, `BIT_XOR(flags)` | of the rows of a group; NULLs skipped, NULL over no rows. `BIT_XOR` is in PostgreSQL from 14 |
+
+```php
+$q->where($t->flags->bitAnd(4)->notEquals(0));   // the flag is set
+```
+
+A number has 64 bits, the first is its sign, in both databases: MySQL's own are unsigned, `~5` is 18446744073709551610 there, and
+PostgreSQL's `integer` loses what a shift moves past 32. Whole numbers only: of a sum or a decimal say `->toInteger()` first.
+
+In a string `^` is refused: it is XOR in MySQL and a power in PostgreSQL. So are different operators side by side, `a | 1 & 2`, and
+`~a + b`: the databases read them in another order, brackets say which one is meant.
+
 ### Angles
 
 A number has no `sin()`: say first what it is, so that degrees are not taken for radians.

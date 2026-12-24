@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Dialect\PostgresBits;
+use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresZones;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresNumbers;
@@ -392,6 +394,7 @@ final class PostgresWriter extends Writer
             Func::IsJson => "$a IS JSON " . strtoupper((string) $option),
             Func::JsonKind => "jsonb_typeof($a)",
             Func::Round, Func::Floor, Func::Ceil, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => PostgresNumbers::call($fn, $option, $args),
+            Func::BitAnd, Func::BitOr, Func::BitXor, Func::BitNot, Func::ShiftLeft, Func::ShiftRight => PostgresBits::call($fn, $a, $b, $option === Bits::KNOWN || $this->inTable),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
             Func::Ilike => "($a ILIKE $b)",

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\SessionValue;
@@ -831,6 +832,9 @@ abstract class Writer
             $aggregate instanceof A\Max => 'MAX',
             $aggregate instanceof A\StdDev => 'STDDEV_SAMP',
             $aggregate instanceof A\Variance => 'VAR_SAMP',
+            $aggregate instanceof A\BitAnd => 'BIT_AND',
+            $aggregate instanceof A\BitOr => 'BIT_OR',
+            $aggregate instanceof A\BitXor => 'BIT_XOR',
             $aggregate instanceof A\BoolAnd => $this->boolAggregate(true),
             $aggregate instanceof A\BoolOr => $this->boolAggregate(false),
             default => throw new LogicException('No rendering for ' . $aggregate::class),
@@ -996,7 +1000,7 @@ abstract class Writer
         $extreme = $c instanceof F\Call && in_array($c->fn, [Func::Greatest, Func::Least], true);
 
         // numbers alone, no column to tell their type: 1 + 1, 9 < 10
-        if (($c instanceof Operator || $extreme) && array_filter($of, $constant) === $of) {
+        if (($c instanceof Operator || $extreme || Bits::isBits($c)) && array_filter($of, $constant) === $of) {
             return array_map(fn (string $sql, Expression $a): string => $this->constant($sql, $a->sqlType(), self::valueOf($a)), $raw, $of);
         }
 

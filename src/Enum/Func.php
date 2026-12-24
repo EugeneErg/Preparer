@@ -35,6 +35,13 @@ enum Func: string
     case Atan2 = 'atan2';
     case Degrees = 'degrees';
     case Radians = 'radians';
+    // bits of whole numbers
+    case BitAnd = 'bit_and';
+    case BitOr = 'bit_or';
+    case BitXor = 'bit_xor';
+    case BitNot = 'bit_not';
+    case ShiftLeft = 'shift_left';
+    case ShiftRight = 'shift_right';
     // strings
     case Substring = 'substring';
     case Trim = 'trim';

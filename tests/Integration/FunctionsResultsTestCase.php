@@ -116,6 +116,91 @@ abstract class FunctionsResultsTestCase extends TestCase
         $this->rows((new SelectQuery())->from($month)->select(['d' => $month->value()]));
     }
 
+    #[TestDox('Bits: 64 of them, the first is the sign, the same in both; BIT_AND, BIT_OR, BIT_XOR are NULL over no rows')]
+    public function testBits(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No database.');
+        $t = new Table('f_bits', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'a' => Column::integer()->nullable(),
+            'n' => Column::integer(),
+            'g' => Column::integer(),
+            'eight' => Column::bits(8),
+        ]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+
+        foreach ([[1, 13, 2, 1, 5], [2, -13, 1, 1, 200], [3, 2147483647, 31, 2, 0], [4, null, 0, 3, 1]] as [$id, $a, $n, $g, $eight]) {
+            $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['id' => $id, 'a' => $a, 'n' => $n, 'g' => $g, 'eight' => $eight]));
+        }
+
+        foreach ([
+            'a & 5' => [5, 1, 5, null],
+            'a | 5' => [13, -9, 2147483647, null],
+            'a # n' => [15, -14, 2147483616, null],
+            '~a' => [-14, 12, -2147483648, null],
+            '~~a' => [13, -13, 2147483647, null],
+            '~(n + 1)' => [-4, -3, -33, -2],
+            '(~n) + 1' => [-2, -1, -31, 0],
+            'a << 3' => [104, -104, 17179869176, null],
+            'a << 40' => [14293651161088, -14293651161088, -1099511627776, null],
+            'a << n' => [52, -26, 4611686016279904256, null],
+            'a >> 1' => [6, -7, 1073741823, null],
+            'a >> n' => [3, -7, 0, null],
+            'a >> 63' => [0, -1, 0, null],
+            'a & n & 7' => [0, 1, 7, null],
+            'n + 1 & 3' => [3, 2, 0, 1],
+            'a & 1 = 1' => [true, true, true, null],
+            'n & 1 IN (1, 5)' => [false, true, true, false],
+            'eight & 4' => [4, 0, 0, 0],
+            '-8 >> 1' => [-4, -4, -4, -4],
+            '5 & 4' => [4, 4, 4, 4],
+            '1 << 63' => array_fill(0, 4, PHP_INT_MIN),
+        ] as $sql => $expected) {
+            // @phpstan-ignore preparer.rawInterpolation (the texts are listed above)
+            self::assertSame($expected, array_column($db->fetchAll(Sql::select("SELECT {$sql} AS x FROM {$t} ORDER BY id")), 'x'), $sql);
+        }
+
+        $q = (new SelectQuery())->from($t);
+        self::assertSame(
+            [['id' => 1, 'x' => -31]],
+            $db->fetchAll($q->where($t->a->bitAnd(12)->equals(12))->where($t->n->less(3))->orderBy($t->id)->select(['id' => $t->id, 'x' => $t->a->bitXor($t->n)->bitOr(1)->shiftLeft(2)->shiftRight(1)->bitNot()])),
+        );
+        self::assertSame([['x' => 5]], $db->fetchAll(Sql::select("SELECT a & :mask AS x FROM {$t} WHERE id = 1"), ['mask' => 7]));
+
+        $q = (new SelectQuery())->from($t)->groupBy($t->g)->orderBy($t->g);
+        $rows = [
+            ['g' => 1, 'every' => 1, 'some' => -1, 'odd' => -2, 'positive' => 13],
+            ['g' => 2, 'every' => 2147483647, 'some' => 2147483647, 'odd' => 2147483647, 'positive' => 2147483647],
+            ['g' => 3, 'every' => null, 'some' => null, 'odd' => null, 'positive' => null],
+        ];
+        self::assertSame($rows, $db->fetchAll($q->select(['g' => $t->g, 'every' => $q->bitAnd($t->a), 'some' => $q->bitOr($t->a), 'odd' => $q->bitXor($t->a), 'positive' => $q->bitOr($t->a, $t->a->greater(0))])));
+        self::assertSame($rows, $db->fetchAll(Sql::select("SELECT g, BIT_AND(a) AS \"every\", BIT_OR(a) AS \"some\", BIT_XOR(a) AS odd, BIT_OR(a) FILTER (WHERE a > 0) AS positive FROM {$t} GROUP BY g ORDER BY g")));
+
+        $this->expectExceptionMessage('a shift is from 0 to 63 bits, not 91');
+        $db->fetchAll(Sql::select("SELECT a << (n + 60) AS x FROM {$t}"));
+    }
+
+    #[TestDox('Bits in a CHECK and a computed column are read back as they were')]
+    public function testBitsOfTable(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No database.');
+        $t = new Table('f_bits', columns: [
+            'a' => Column::integer(),
+            'both' => Column::bigInt()->generated(static fn (Table $t) => $t->getInteger('a')->bitAnd(6)),
+            'odd' => Column::bigInt()->generated(static fn (Table $t) => $t->getInteger('a')->bitXor(3)->bitNot()),
+            'more' => Column::bigInt()->generated(static fn (Table $t) => $t->getInteger('a')->shiftLeft(3)->bitOr(1)),
+        ]);
+        $t->check($t->a->bitAnd(1)->equals(1), 'f_bits_odd');
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($t))->set(['a' => 7]));
+        self::assertSame([['a' => 7, 'both' => 6, 'odd' => -5, 'more' => 57]], $db->fetchAll(Sql::select("SELECT a, both, odd, more FROM {$t}")));
+
+        $read = $db->schema()->table('f_bits') ?? throw new \LogicException('No table.');
+        self::assertSame($db->compile(new CreateTable($t))->sql, $db->compile(new CreateTable($read))->sql);
+    }
+
     #[TestDox('Numbers: ROUND halves away from zero, MOD keeps the sign, a cast to integer rounds')]
     public function testNumbers(): void
     {

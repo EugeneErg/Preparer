@@ -440,6 +440,7 @@ final class CallBuilder
             'max' => new Max($query, $value, false, $filter),
             'bool_and', 'every' => new BoolAnd($query, $value, false, $filter),
             'bool_or', 'some' => new BoolOr($query, $value, false, $filter),
+            'bit_and', 'bit_or', 'bit_xor' => $this->builder->bits->aggregate($node, $function, $query, $value, $filter),
             'stddev', 'stddev_samp' => new StdDev($query, $value, false, $filter),
             'variance', 'var_samp' => new Variance($query, $value, false, $filter),
             default => throw $this->tree->error($node, 'Unknown aggregate ' . $function . '.'),

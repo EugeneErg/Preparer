@@ -50,6 +50,8 @@ final class Builder
 
     public readonly ArrayBuilder $arrays;
 
+    public readonly BitsBuilder $bits;
+
     public readonly IntervalBuilder $intervals;
 
     /**
@@ -72,6 +74,7 @@ final class Builder
         $this->casts = new CastBuilder($this, $this->tree);
         $this->json = new JsonBuilder($this, $this->tree);
         $this->arrays = new ArrayBuilder($this, $this->tree);
+        $this->bits = new BitsBuilder($this, $this->tree);
         $this->intervals = new IntervalBuilder($this, $this->tree);
     }
 

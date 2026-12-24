@@ -58,6 +58,8 @@ final class ExpressionBuilder
             'not' => count($this->tree->tokens($node, 'negate')) % 2 === 1 ? new Not($this->expr($parts[0], $scope)) : $this->expr($parts[0], $scope),
             'compare' => $this->builder->comparisons->compare($node, $scope),
             'access' => $this->builder->json->access($node, $scope),
+            'bits' => $this->builder->bits->bits($node, $scope),
+            'bitNot' => $this->builder->bits->not($node, $scope),
             'sum', 'product' => $this->arithmetic($node, $scope),
             'jsonBuild' => $this->builder->json->build($node, $scope),
             'jsonValue' => $this->builder->json->jsonValue($node, $scope),

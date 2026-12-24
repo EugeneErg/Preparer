@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Syntax;
 
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\TimeUnit;
@@ -130,6 +132,22 @@ final class FunctionsSyntaxTest extends TestCase
         );
     }
 
+    #[TestDox('Bits: & | # ~ << >>, BIT_AND, BIT_OR, BIT_XOR — the same as the methods')]
+    public function testBits(): void
+    {
+        $t = new Table('t', columns: ['a' => Column::integer(), 'b' => Column::integer()]);
+        $this->assertSame2(
+            static function () use ($t): Statement {
+                $q = (new SelectQuery())->from($t);
+
+                return $q->where($t->a->bitAnd(4)->notEquals(0))->groupBy($t->b)->select([
+                    'x' => $t->b->bitOr(1)->bitXor(2), 'y' => $t->b->bitNot()->shiftLeft(3), 'z' => $q->bitXor($t->a->shiftRight($t->b), $t->a->greater(1)),
+                ]);
+            },
+            static fn (): Statement => Sql::select("SELECT (b | 1) # 2 AS x, ~b << 3 AS y, BIT_XOR(a >> b) FILTER (WHERE a > 1) AS z FROM {$t} WHERE a & 4 <> 0 GROUP BY b"),
+        );
+    }
+
     #[TestDox('A database\'s own text (a view read back) keeps its spellings: LIMIT, ::, ~, REGEXP, = ANY (ARRAY[…]), backticks')]
     public function testNativeText(): void
     {
@@ -155,6 +173,12 @@ final class FunctionsSyntaxTest extends TestCase
             'SELECT id FROM t ORDER BY id LIMIT 1 FETCH FIRST 1 ROWS ONLY' => 'write one of them',
             'SELECT id FROM t ORDER BY id OFFSET 1' => 'Write OFFSET n ROWS FETCH FIRST n ROWS ONLY',
             'SELECT length(s) AS x FROM t' => 'Write CHAR_LENGTH(x)',
+            'SELECT a ^ 2 AS x FROM t' => '^ is XOR in MySQL and a power in PostgreSQL: write a # b or POWER(a, b).',
+            'SELECT a | 1 & 2 AS x FROM t' => '| and & go in another order in MySQL than in PostgreSQL',
+            'SELECT ~a + 1 AS x FROM t' => '(~a) + b or ~(a + b)',
+            'SELECT 7 & 1.5 AS x FROM t' => 'Bits are of whole numbers',
+            'SELECT 7 << 64 AS x FROM t' => 'A shift is from 0 to 63 bits, not 64.',
+            'SELECT BIT_OR(DISTINCT a) AS x FROM t' => 'BIT_OR takes no DISTINCT.',
             'SELECT s::text AS x FROM t' => 'Write CAST(x AS type)',
         ] as $sql => $message) {
             try {
