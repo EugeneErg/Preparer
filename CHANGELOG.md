@@ -4,6 +4,7 @@
 
 - PhpStorm colours the SQL given to `Sql::select()`, `Sql::expr()` and the rest: their strings are said to be SQL.
 - Fixed: the PHPStan rule that lets only objects of the library into a string of SQL did not look at `Sql::rows()` since it was renamed from `Sql::query()`.
+- An error in a string shows its place: `At line 1, column 32: …ame FROM users u WHERE ▸foo(1)`. After an object in the same line there is no column, `$e->column` is null: it was counted by what `{$users}` becomes and was wrong, as it was after letters that are not Latin. Texts in quotes are shown as `'…'`.
 
 - Fixed: `$q->sum($o->total)->coalesce(0)` over no rows was `'0'` in PostgreSQL and `'0.00'` in MySQL. It is `'0.00'` in both: a constant given in place of a decimal, in COALESCE, CASE, GREATEST and LEAST, has the digits of the column.
 

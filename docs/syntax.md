@@ -233,7 +233,7 @@ $q = new SelectQuery(['name' => $users->getString('name')], (new Rows())->from($
 2. Грамматика на `eugene-erg/peg-parser` (PEG: упорядоченный выбор, именованные узлы, ошибки со строкой и колонкой).
 3. Дерево разбора → наши объекты: `Rows`, `Join`, функции (`Equals`, `Plus`, …), агрегаты. Дальше — обычная компиляция.
 
-Ошибки разбора — с позицией: `Unexpected "WHER" at line 3, column 5, expected WHERE, GROUP BY, …`.
+Ошибки — с местом: `There is no foo(…)… At line 1, column 32: …ame FROM users u WHERE ▸foo(1)`. После объекта в той же строке колонки нет: сколько букв занимает `{$users}` в коде, здесь неизвестно, — остаётся само место: `At line 1: … FROM {users} u WHERE ▸foo(1)`. Тексты в кавычках не показываются: там может быть пароль.
 
 ## 6. Решения, которые нужны
 

@@ -502,6 +502,11 @@ final class SyntaxTest extends TestCase
     {
         $u = $this->users;
         $this->assertSyntaxError('At line 2, column', "SELECT {$u}.name\n  FORM {$u}");
+        // how long {$u} is in the code is not known: no column after it, and the place is shown
+        $this->assertSyntaxError('(docs/routines.md). At line 1: …{…} FROM {users} u WHERE ▸foo(1) AND u.name = \'…\'', "SELECT {$u->name} FROM {$u} u WHERE foo(1) AND u.name = 'secret'");
+        $this->assertSyntaxError('(docs/routines.md). At line 2, column 7: WHERE ▸foo(1)', "SELECT {$u}.name FROM {$u}\nWHERE foo(1)");
+        $this->assertSyntaxError('At line 1, column 39: … FROM users u WHERE id   ▸LIKES 5', 'SELECT u.name FROM users u WHERE id   LIKES 5');
+        $this->assertSyntaxError("At line 1, column 31: …ELECT '…' AS \"имя\" WHERE ▸foo(1)", 'SELECT \'слово\' AS "имя" WHERE foo(1)');
         $this->assertSyntaxError('Bindings not used in the string: id', "SELECT {$u}.name FROM {$u}", ['id' => 1]);
         $this->assertSyntaxError('Column "name" is ambiguous', 'SELECT name FROM users JOIN orders ON orders.user_id = users.id');
         $this->assertSyntaxError('No source named "x"', 'SELECT x.name FROM users');
