@@ -44,6 +44,8 @@ final readonly class ColumnType
         public array $values = [],
         /** Json: the text kept as written — spaces, key order, repeated keys (PostgreSQL's json). */
         public bool $verbatim = false,
+        /** @var array<string, ColumnType> Json: the members an object of it has, as they are read (docs/functions.md); [] — not said */
+        public array $members = [],
         /** Array: the type of its elements; $length is then the most elements, null — no limit. */
         public ?ColumnType $element = null,
         /** Array of arrays: kept as PostgreSQL's own matrix — T[] of two dimensions, rows of one length. */
@@ -234,10 +236,21 @@ final readonly class ColumnType
         return in_array($this->kind, [TypeKind::Enum, TypeKind::Set], true) ? $this->with(raw: $name, typeSchema: $schema) : throw new InvalidArgumentException('Only an enum or a set has a type of its own.');
     }
 
-    /** JSON, normalized (jsonb, MySQL's JSON); $verbatim keeps the text as written (json, MySQL LONGTEXT + CHECK). */
-    public static function json(bool $verbatim = false): self
+    /**
+     * JSON, normalized (jsonb, MySQL's JSON); $verbatim keeps the text as written (json, MySQL LONGTEXT + CHECK).
+     * $members say how the members of an object are read; the database does not check them.
+     *
+     * @param array<string, self> $members
+     */
+    public static function json(bool $verbatim = false, array $members = []): self
     {
-        return new self(TypeKind::Json, verbatim: $verbatim);
+        foreach ($members as $member) {
+            if ($member->kind !== TypeKind::Json) {
+                self::array($member); // the same types can be read of JSON
+            }
+        }
+
+        return new self(TypeKind::Json, verbatim: $verbatim, members: $members);
     }
 
     /** An interval of whole months (INTERVAL YEAR TO MONTH): a DateInterval of y and m in PHP. */
@@ -269,6 +282,7 @@ final readonly class ColumnType
         $supported = match ($element->kind) {
             TypeKind::Integer => in_array($element->bytes, [2, 4, 8], true) && !$element->unsigned,
             TypeKind::Decimal, TypeKind::Float, TypeKind::Boolean, TypeKind::Array, TypeKind::Date, TypeKind::Uuid => true, // an array of arrays: T ARRAY ARRAY
+            TypeKind::Json => true, // of a JSON value only: a column of them is JSON itself
             TypeKind::Time => !$element->timeZone, // a time of day with a zone: MySQL has none
             TypeKind::Months, TypeKind::Duration, TypeKind::Interval => true,
             TypeKind::DateTime => true,

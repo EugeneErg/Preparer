@@ -448,11 +448,21 @@ final readonly class Column
         return new self(ColumnType::interval());
     }
 
-    /** @return self<JsonType> */
-    public static function json(bool $verbatim = false): self
+    /**
+     * JSON. $members say what an object of it holds, to be read as columns are, $o->data->client->name:
+     *
+     *     Column::json(['client' => Column::json(['name' => Column::text()]), 'tags' => Column::array(Column::text())])
+     *
+     * It is how they are read: what is written is not checked, a member that is not there is NULL.
+     *
+     * @template M of array<string, Column<AbstractType>> = array<string, Column<AbstractType>>
+     * @param M $members
+     * @return ($members is array{} ? self<JsonType> : self<JsonType<M>>)
+     */
+    public static function json(array $members = [], bool $verbatim = false): self
     {
         /** @var self<JsonType> */
-        return new self(ColumnType::json($verbatim));
+        return new self(ColumnType::json($verbatim, array_map(static fn (self $c): ColumnType => $c->type, $members)));
     }
 
     /** @return self<StringType> */

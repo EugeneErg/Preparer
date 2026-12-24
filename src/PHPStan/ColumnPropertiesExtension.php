@@ -17,6 +17,7 @@ use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\PropertiesClassReflectionExtension;
 use PHPStan\Reflection\PropertyReflection;
 use PHPStan\TrinaryLogic;
+use EugeneErg\Preparer\Type\JsonType;
 use PHPStan\Type\Constant\ConstantStringType;
 use PHPStan\Type\ErrorType;
 use PHPStan\Type\NeverType;
@@ -38,11 +39,15 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
             return true;
         }
 
-        if (!in_array($classReflection->getName(), [Table::class, Arguments::class, Row::class], true)) {
+        if (!in_array($classReflection->getName(), [Table::class, Arguments::class, Row::class, JsonType::class], true)) {
             return false;
         }
 
         $columns = $this->columns($classReflection, $propertyName);
+
+        if ($columns === null && $classReflection->getName() === JsonType::class) {
+            return false; // ->column('name', Column::text()) says it
+        }
 
         return $columns === null || !$columns->hasOffsetValueType(new ConstantStringType($propertyName))->no();
     }
@@ -51,7 +56,7 @@ final class ColumnPropertiesExtension implements PropertiesClassReflectionExtens
     {
         $type = new ObjectType(AbstractType::class);
 
-        if (in_array($classReflection->getName(), [Table::class, Arguments::class, Row::class], true)) {
+        if (in_array($classReflection->getName(), [Table::class, Arguments::class, Row::class, JsonType::class], true)) {
             $columns = $this->columns($classReflection, $propertyName);
             $type = $columns === null
                 ? ($classReflection->getName() === Table::class ? new ObjectType(MixedType::class) : new \PHPStan\Type\MixedType()) // fn (Arguments $a): not said which

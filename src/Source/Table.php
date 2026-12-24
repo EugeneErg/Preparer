@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -64,6 +65,10 @@ final class Table implements Source
         $this->tableSchema = $schema;
 
         foreach ($columns as $column => $definition) {
+            if ($definition->type->kind === TypeKind::Array && (new ArrayOf($definition->type))->leaf()->kind === TypeKind::Json) {
+                throw new InvalidArgumentException(sprintf('"%s": an array of JSON is JSON itself, Column::json(); its elements are read by ->asArray(Column::json([…])).', $column));
+            }
+
             $type = $this->ownType((string) $column, $definition->type);
 
             if ($type !== $definition->type) {
@@ -201,6 +206,11 @@ final class Table implements Source
             && in_array($described->shape, [null, $own->shape], true) && in_array($described->srid, [null, $own->srid], true)
             && in_array($described->dimension, [Dimension::Any, $own->dimension], true)) {
             return ColumnType::geometry($own->shape, $own->srid, $own->dimension, $described->geography);
+        }
+
+        // JSON whose members are not said
+        if ($described?->kind === TypeKind::Json && $described->members === [] && $own->kind === TypeKind::Json) {
+            return ColumnType::json($described->verbatim, $own->members);
         }
 
         return $described === null || $described->sqlType() === SqlType::Unknown || $described == $own ? $own : throw new InvalidArgumentException(sprintf(

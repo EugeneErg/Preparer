@@ -86,7 +86,7 @@ final readonly class ArrayOf
     {
         $type = $element instanceof Field ? $element->columnType() : null;
 
-        if ($type !== null) {
+        if ($type !== null && $type->kind !== TypeKind::Json) {
             return new self(ColumnType::array($type)->element ?? $type);
         }
 
@@ -226,6 +226,7 @@ final readonly class ArrayOf
             SqlType::Months => ColumnType::months(),
             SqlType::Duration => ColumnType::duration(),
             SqlType::Interval => ColumnType::interval(),
+            SqlType::Json => ColumnType::json(),
             SqlType::DateTime => match ($m[4] ?? '') {
                 'date' => ColumnType::date(),
                 'tz' => ColumnType::dateTime(timeZone: true),

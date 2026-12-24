@@ -39,6 +39,7 @@ final class PostgresArrays
             SqlType::Months => 'integer',
             SqlType::Duration => 'bigint',
             SqlType::Interval => 'numeric',
+            SqlType::Json => 'jsonb',
             // a date's array too: it reads as its midnight; a moment's array is timestamptz
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
@@ -528,6 +529,20 @@ final class PostgresArrays
         return "(SELECT CASE WHEN $i.j IS NULL THEN NULL WHEN jsonb_typeof($i.j) <> 'array' THEN $bad ELSE $array END FROM (SELECT CAST($json AS jsonb) AS j) AS $i)";
     }
 
+    /** A JSON value as one of $type (JsonMember). */
+    public static function member(string $json, \EugeneErg\Preparer\Schema\ColumnType $type): string
+    {
+        if ($type->kind === \EugeneErg\Preparer\Schema\TypeKind::Json) {
+            return "NULLIF($json, 'null'::jsonb)";
+        }
+
+        $e = self::element($type->sqlType(), $type);
+        [$what, $checks, $value] = self::leafFromJson('m.v', $type);
+        $checks = implode(' ', array_map(static fn (string $check): string => "WHEN $check THEN CAST(CAST(" . self::failure("'cannot read JSON as $what: ' || CAST(m.v AS text)") . " AS text) AS $e)", $checks));
+
+        return "(SELECT CASE WHEN jsonb_typeof(m.v) = 'null' THEN NULL $checks ELSE CAST($value AS $e) END FROM (SELECT $json AS v) AS m)";
+    }
+
     /**
      * A JSON value as an element of $type: what it is called, the checks that fail it (in their order —
      * the value is read only past them), the value.
@@ -567,6 +582,7 @@ final class PostgresArrays
             \EugeneErg\Preparer\Schema\TypeKind::DateTime => $type->timeZone
                 ? ['moments', ["$kind <> 'string'", "$text !~ '^{$time}[+-]\\d{2}:\\d{2}\$'"], "CAST($text AS timestamptz)"]
                 : ['times', ["$kind <> 'string'", "$text !~ '^{$time}\$'"], "CAST($text AS timestamp(6))"],
+            \EugeneErg\Preparer\Schema\TypeKind::Json => ['JSON', [], $v],
             default => ['strings', ["$kind <> 'string'"], $text],
         };
     }

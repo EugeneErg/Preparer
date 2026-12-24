@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Source\Unnest;
+use InvalidArgumentException;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Type\NumericType;
@@ -1024,6 +1026,86 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['id' => 1.0, 'age' => 18.0, 'ok' => 'boolean', 'tag' => 'b', 'rounded' => 18.0],
             ['id' => 3.0, 'age' => 30.5, 'ok' => null, 'tag' => null, 'rounded' => 31.0],
         ], $rows);
+    }
+
+    #[TestDox('JSON described as columns are: members of every type, objects in objects, lists of objects as rows')]
+    public function testJsonMembers(): void
+    {
+        $db = $this->db ?? self::fail();
+        $o = new Table('j_orders', columns: [
+            'id' => Column::integer()->notNull(),
+            'data' => Column::json([
+                'client' => Column::json(['name' => Column::text(), 'vip' => Column::boolean()]),
+                'n' => Column::integer(), 'p' => Column::decimal(10, 2), 'f' => Column::double(), 'd' => Column::date(), 'at' => Column::timestamp(), 'tz' => Column::timestampTz(),
+                'u' => Column::uuid(), 't' => Column::time(), 'long' => Column::duration(), 'e' => Column::enum(['new', 'old']), 'tags' => Column::array(Column::text()),
+                'items' => Column::array(Column::json(['name' => Column::text(), 'price' => Column::decimal(10, 2), 'sizes' => Column::array(Column::integer())])),
+            ])->nullable(),
+        ]);
+        $db->execute(new DropTable([$o], ifExists: true));
+        $db->execute(new CreateTable($o));
+        $full = '{"client":{"name":"Ann","vip":true},"n":5,"p":12.50,"f":0.1,"d":"2026-01-02","at":"2026-01-02T03:04:05.5","tz":"2026-01-02T03:04:05+02:00","u":"AAAAAAAA-0000-0000-0000-000000000001",'
+            . '"t":"10:20:30","long":"PT1H","e":"new","tags":["a",null],"items":[{"name":"pen","price":1.5,"sizes":[1,2]},{"name":"ink","price":12345678.91},null]}';
+
+        foreach ([$full, '{"client":null,"n":null,"tags":null,"items":[]}', null, '{}'] as $i => $doc) {
+            $db->execute((new InsertQuery($o))->set(['id' => $i, 'data' => $doc]));
+        }
+
+        $d = $o->data;
+        $rows = fn (): Rows => (new Rows())->from($o)->orderBy($o->id);
+        $read = $db->fetchAll($rows()->select([
+            'name' => $d->client->name, 'vip' => $d->client->vip, 'n' => $d->n, 'p' => $d->p, 'f' => $d->f, 'u' => $d->u, 't' => $d->t, 'e' => $d->e, 'tags' => $d->tags,
+            'd' => $d->d->extract(DatePart::Day), 'at' => $d->at->extract(DatePart::Microsecond), 'tz' => $d->tz->extract(DatePart::Epoch), 'long' => $d->long->equals(new DateInterval('PT1H')), 'items' => $d->items->count(),
+        ]));
+        $empty = array_fill_keys(array_keys($read[0]), null);
+        self::assertEquals([
+            ['name' => 'Ann', 'vip' => true, 'n' => 5, 'p' => '12.50', 'f' => 0.1, 'u' => 'aaaaaaaa-0000-0000-0000-000000000001', 't' => '10:20:30', 'e' => 'new', 'tags' => ['a', null],
+                'd' => 2, 'at' => 500000, 'tz' => 1767315845, 'long' => true, 'items' => 3],
+            ['items' => 0] + $empty, $empty, $empty,
+        ], $read);
+
+        $item = Unnest::of($d->items);
+        self::assertSame(
+            [['id' => 0, 'i' => 1, 'name' => 'pen', 'price' => '1.50'], ['id' => 0, 'i' => 2, 'name' => 'ink', 'price' => '12345678.91'], ['id' => 0, 'i' => 3, 'name' => null, 'price' => null]],
+            $db->fetchAll($rows()->from($item)->orderBy($item->ordinality())->select(['id' => $o->id, 'i' => $item->ordinality(), 'name' => $item->value()->name, 'price' => $item->value()->price])),
+        );
+        self::assertSame(['x' => 'ink', 's' => 2], $db->fetchOne($rows()->where($o->id->equals(0))->select(['x' => $d->items->at(2)->name, 's' => $d->items->at(1)->sizes->at(2)])));
+        self::assertSame([['id' => 0]], $db->fetchAll($rows()->where($d->client->name->equals('Ann'))->where($d->p->greater('12.4'))->select(['id' => $o->id])));
+        self::assertSame([['id' => 0]], $db->fetchAll(Sql::select("SELECT id FROM {$o} WHERE {$d->client->name} LIKE 'A%' ORDER BY {$d->n}")));
+
+        $by = (new Rows())->from($o)->groupBy($d->client->name)->orderBy($d->client->name, nulls: Nulls::First);
+        self::assertSame([['name' => null, 'n' => 3], ['name' => 'Ann!', 'n' => 1]], $db->fetchAll($by->select(['name' => $d->client->name->concat('!'), 'n' => $by->count()])));
+
+        // through a subquery; said where it is read
+        $sub = (new Rows())->from($o)->where($o->id->equals(0));
+        self::assertSame(['x' => 'Ann'], $db->fetchOne((new Rows())->from($sub)->select(['x' => $sub->of($o)->data->client->name])));
+        $plain = new Table('j_orders');
+        $said = $plain->column('data', Column::json())->column('client', Column::json(['name' => Column::text()]))->name;
+        self::assertSame(['x' => 'Ann'], $db->fetchOne((new Rows())->from($plain)->where($plain->getInteger('id')->equals(0))->select(['x' => $said])));
+
+        foreach (['name' => Column::integer(), 'vip' => Column::text()] as $member => $type) {
+            try {
+                $db->fetchAll((new Rows())->from($o)->select(['x' => $d->get('client')->column($member, $type)]));
+                self::fail($member);
+            } catch (QueryException $e) {
+                self::assertStringContainsString('cannot read JSON as ', $e->getMessage());
+            }
+        }
+
+        foreach ([
+            'has no member "nmae" described, only name, vip' => static fn () => $d->client->__get('nmae'),
+            'is described with another type' => static fn () => $d->column('n', Column::text()),
+            'An array of JSON is read' => static fn () => $d->items->equals($d->items),
+            'an array of JSON is JSON itself' => static fn () => new Table('x', columns: ['a' => Column::array(Column::json())]),
+        ] as $message => $wrong) {
+            try {
+                $wrong();
+                self::fail($message);
+            } catch (InvalidArgumentException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        $db->execute(new DropTable([$o]));
     }
 
     /**

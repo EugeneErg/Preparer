@@ -989,6 +989,7 @@ abstract class Writer
             $c instanceof F\Now => 'NOW()',
             $c instanceof F\Random => $this->random(),
             $c instanceof F\NewUuid => $c->byTime ? $this->uuidByTime() : $this->randomUuid(),
+            $c instanceof F\JsonMember => $this->jsonMember($raw[0], $c->as),
             $c instanceof F\Extract => $c->part === DatePart::Epoch ? $this->epoch($raw[0], Moment::known($of[0])) : $this->extract($c->part, $raw[0]),
             $c instanceof F\ArrayValue => $this->arrayValue($raw, $c->of),
             $c instanceof F\RangeCall => $this->call($c->fn, $c->option, $typed($raw), $types),
@@ -1462,6 +1463,9 @@ abstract class Writer
     abstract protected function readColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
 
     /** A value written into such a column: a number into bit(n), a MAC address in one spelling. */
+    /** A JSON value as one of the type, checked to be of its kind. */
+    abstract protected function jsonMember(string $json, \EugeneErg\Preparer\Schema\ColumnType $type): string;
+
     abstract protected function writeColumn(\EugeneErg\Preparer\Schema\ColumnType $type, string $sql): string;
 
     /**

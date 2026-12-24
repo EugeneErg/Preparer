@@ -75,7 +75,7 @@ final class MySqlArrays
                 $column !== null && $column->timeZone => self::MOMENT,
                 default => 'DATETIME(6)',
             },
-            SqlType::Array => 'JSON',
+            SqlType::Array, SqlType::Json => 'JSON',
             default => throw new \LogicException('An array of ' . $type->value . '.'),
         };
     }
@@ -270,6 +270,11 @@ final class MySqlArrays
 
         $i = "i$level";
 
+        // elements that are JSON are there as they are
+        if ($of->element->kind === TypeKind::Json) {
+            return "(SELECT CASE WHEN $i.j IS NULL OR JSON_TYPE($i.j) = 'ARRAY' THEN $i.j ELSE " . $fail("CONCAT('not a JSON array: ', CAST($i.j AS CHAR))", 'JSON') . " END FROM (SELECT (SELECT CAST($json AS JSON)) AS j) AS $i)";
+        }
+
         return "(SELECT CASE WHEN $i.j IS NULL THEN NULL WHEN JSON_TYPE($i.j) <> 'ARRAY' THEN " . $fail("CONCAT('not a JSON array: ', CAST($i.j AS CHAR))", 'JSON')
             . " ELSE COALESCE((SELECT JSON_ARRAYAGG($value) OVER (ORDER BY $u.n ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
             . " FROM JSON_TABLE($i.j, '\$[*]' COLUMNS (n FOR ORDINALITY, v JSON PATH '\$' NULL ON EMPTY)) AS $u LIMIT 1), JSON_ARRAY()) END FROM (SELECT (SELECT CAST($json AS JSON)) AS j) AS $i)";
@@ -316,8 +321,34 @@ final class MySqlArrays
             TypeKind::DateTime => $type->timeZone
                 ? ['moments', self::MOMENT, ["$kind <> 'STRING'", $regexp($time . '[+-][0-9]{2}:[0-9]{2}'), "CAST($text AS DATETIME(6)) IS NULL"], "CAST($text AS DATETIME(6))"]
                 : ['times', 'CHAR', ["$kind <> 'STRING'", $regexp($time), "CAST($text AS DATETIME(6)) IS NULL"], "CAST($text AS DATETIME(6))"],
+            TypeKind::Json => ['JSON', 'JSON', [], $v],
             default => ['strings', 'CHAR', ["$kind <> 'STRING'"], $text],
         };
+    }
+
+    /**
+     * A JSON value as one of $type (JsonMember).
+     *
+     * @param \Closure(string, string): string $fail
+     */
+    public static function member(string $json, ColumnType $type, \Closure $fail): string
+    {
+        if ($type->kind === TypeKind::Json) {
+            return "NULLIF($json, CAST('null' AS JSON))";
+        }
+
+        [$what, , $checks, $value] = self::leafFromJson('m.v', $type);
+        [$as, $value] = match ($type->sqlType()) {
+            SqlType::Boolean => ['SIGNED', $value],
+            SqlType::DateTime => [$type->kind === TypeKind::Date ? 'DATE' : 'DATETIME(6)', $value],
+            SqlType::Integer, SqlType::Months, SqlType::Duration => ['SIGNED', self::json($value, $type->sqlType(), $type)],
+            SqlType::Interval => ['DECIMAL(65, 0)', self::json($value, $type->sqlType(), $type)],
+            SqlType::Numeric, SqlType::Float => [self::element($type->sqlType(), $type), self::json($value, $type->sqlType(), $type)],
+            default => ['CHAR', self::json($value, $type->sqlType(), $type)],
+        };
+        $failure = $fail("CONCAT('cannot read JSON as $what: ', CAST(m.v AS CHAR))", $as);
+
+        return "(SELECT CASE WHEN JSON_TYPE(m.v) = 'NULL' THEN NULL " . implode(' ', array_map(static fn (string $check): string => "WHEN $check THEN $failure", $checks)) . " ELSE $value END FROM (SELECT $json AS v) AS m)";
     }
 
     /** The same arrays with leaves of another type. */
@@ -496,7 +527,8 @@ final class MySqlArrays
         // a moment is read back from its seconds: by an expression, which JSON_TABLE's columns cannot be
         $moments = array_filter($of, static fn (ArrayOf $o): bool => $o->element->timeZone) !== [];
 
-        if (count($arrays) === 1 && !$nested && !$moments) {
+        // a subquery in JSON_TABLE sees none of the sources before it, one in LATERAL does
+        if (count($arrays) === 1 && !$nested && !$moments && !str_contains($arrays[0], '(SELECT ')) {
             return 'JSON_TABLE(' . $arrays[0] . ", '\$[*]' COLUMNS ($ordinality FOR ORDINALITY, " . $values[0] . ' '
                 . self::element($of[0]->elementType(), $of[0]->element) . " PATH '\$' ERROR ON ERROR)) AS $alias";
         }
@@ -513,7 +545,7 @@ final class MySqlArrays
         ));
         // an array of arrays gives each inner array as JSON; its null is no array: NULL
         $columns = implode(', ', array_map(
-            static fn (int $i): string => ($of[$i]->nested() ? "NULLIF(j$i.x, CAST('null' AS JSON))" : self::read("j$i.x", $of[$i]->element)) . ' AS ' . $values[$i],
+            static fn (int $i): string => ($of[$i]->nested() || $of[$i]->element->kind === TypeKind::Json ? "NULLIF(j$i.x, CAST('null' AS JSON))" : self::read("j$i.x", $of[$i]->element)) . ' AS ' . $values[$i],
             array_keys($arrays),
         ));
         $inputs = implode(', ', array_map(static fn (int $i): string => '(SELECT ' . $arrays[$i] . ") AS a$i", array_keys($arrays)));
