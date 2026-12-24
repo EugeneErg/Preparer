@@ -7,3 +7,7 @@ services:
         class: EugeneErg\Preparer\PHPStan\ColumnPropertiesExtension
         tags:
             - phpstan.broker.propertiesClassReflectionExtension
+    -
+        class: EugeneErg\Preparer\PHPStan\DeleteExtension
+        tags:
+            - phpstan.broker.dynamicMethodReturnTypeExtension

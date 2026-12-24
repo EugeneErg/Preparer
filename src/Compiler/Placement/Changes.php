@@ -21,6 +21,7 @@ use EugeneErg\Preparer\Expression\Function\LessOrEquals;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\Join;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\OnConflict;
@@ -28,6 +29,7 @@ use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
@@ -179,7 +181,7 @@ final class Changes
         $read = [...self::expressions($set ?? []), ...self::expressions($statement->getReturning()), ...$order];
         $used = [];
 
-        foreach (array_merge([], ...array_map(static fn (Expression $e): array => Walk::sources($e), $read)) as $source) {
+        foreach (array_merge([], ...array_map(self::read(...), $read)) as $source) {
             $used[spl_object_id($source)] = true;
         }
 
@@ -188,10 +190,43 @@ final class Changes
         /** @var array<int, Rows> $owners source id => the query its conditions go to */
         $owners = [];
         $dropped = [];
+        $chains = self::chains($statement, $used);
+        /** @var list<Rows> $filters */
+        $filters = [$filter];
+        $conditions = [];
+
+        foreach ($chains as $chain) {
+            $values = new Rows();
+            $others = new Rows();
+
+            foreach ($chain as [$join, $isValue]) {
+                $attached = $join->type === JoinType::Correlate;
+                ($isValue ? $values : $others)->from($join->source, $attached && $join->on !== null ? new BooleanType($join->on) : null, $join->type);
+
+                foreach (self::of($join->source) as $source) {
+                    $owners[spl_object_id($source)] = $isValue ? $values : $others;
+                }
+
+                $conditions = [...$conditions, ...$join->on === null || $attached ? [] : [new BooleanType($join->on)]];
+            }
+
+            $root->from($values, joinType: JoinType::Correlate)->where($values->exists());
+
+            if ($others->getJoins() !== []) {
+                $values->where($others->exists());
+                $filters[] = $others;
+            }
+        }
+
+        $chained = array_map(static fn (array $of): Join => $of[0], array_merge([], ...$chains));
 
         foreach ($statement->getJoins() as $join) {
+            if (in_array($join, $chained, true)) {
+                continue;
+            }
+
             $on = $join->on === null ? null : new BooleanType($join->on);
-            $sources = Walk::subtreeSources($join->source);
+            $sources = self::of($join->source);
             $isValue = array_filter($sources, static fn (Source $s): bool => isset($used[spl_object_id($s)])) !== [];
 
             if ($join->type === JoinType::Inner && $isValue) {
@@ -226,16 +261,16 @@ final class Changes
         // A condition goes where its sources are: the filter wins, then a value source, then the target.
         $where = array_map(static fn (Expression $e): BooleanType => new BooleanType($e), array_merge([], ...array_map(static fn (BooleanType $w): array => Walk::conjuncts($w->expression), $statement->getWhere())));
 
-        foreach ($dropped === [] ? $statement->getWhere() : $where as $condition) {
-            if (array_filter(Walk::sources($condition->expression), static fn (Source $s): bool => in_array($s, $dropped, true)) !== []) {
+        foreach ([...$conditions, ...$dropped === [] ? $statement->getWhere() : $where] as $condition) {
+            if (array_filter(self::read($condition->expression), static fn (Source $s): bool => in_array($s, $dropped, true)) !== []) {
                 continue; // u.id IS NULL: said by NOT EXISTS
             }
 
             $targets = array_map(
                 static fn (Source $s): ?Rows => $owners[spl_object_id($s)] ?? null,
-                Walk::sources($condition->expression),
+                self::read($condition->expression),
             );
-            $owner = in_array($filter, $targets, true) ? $filter : (array_values(array_filter($targets))[0] ?? $root);
+            $owner = array_values(array_filter($filters, static fn (Rows $f): bool => in_array($f, $targets, true)))[0] ?? array_values(array_filter($targets))[0] ?? $root;
             $owner->where($condition);
         }
 
@@ -265,6 +300,85 @@ final class Changes
             $orderBy,
             $statement->limit,
         );
+    }
+
+    /**
+     * Joined sources tied to one another by conditions, not to the target alone, where a value is taken of one: UPDATE items
+     * SET n = o.n FROM users u JOIN orders o ON o.user_id = u.id. They are one subquery: those the values are of, where there are the others.
+     *
+     * @param array<int, true> $used the sources values are taken of
+     * @return list<non-empty-list<array{Join, bool}>> with whether a value is taken of it
+     */
+    private static function chains(ModifyingQuery $statement, array $used): array
+    {
+        $isUsed = static fn (Join $j): bool => array_filter(self::of($j->source), static fn (Source $s): bool => isset($used[spl_object_id($s)])) !== [];
+        // rows attached by correlate() to a joined source are asked of where it is
+        $joins = array_values(array_filter($statement->getJoins(), static fn (Join $j): bool => $j->type === JoinType::Inner || $j->type === JoinType::Correlate && $isUsed($j)));
+        $of = [];
+
+        foreach ($joins as $i => $join) {
+            foreach (self::of($join->source) as $source) {
+                $of[spl_object_id($source)] = $i;
+            }
+        }
+
+        $group = array_keys($joins);
+
+        foreach ([...array_map(static fn (Join $j): ?Expression => $j->on, $joins), ...array_map(static fn (BooleanType $w): Expression => $w->expression, $statement->getWhere())] as $i => $condition) {
+            $tied = $condition === null ? [] : array_values(array_unique(array_filter(array_map(static fn (Source $s): ?int => $of[spl_object_id($s)] ?? null, self::read($condition)), is_int(...))));
+            // ON is of the source it is joined by, too
+            $tied = isset($joins[$i]) && $condition !== null && $tied !== [] ? array_values(array_unique([$i, ...$tied])) : $tied;
+
+            if (isset($joins[$i]) && $joins[$i]->type === JoinType::Correlate) {
+                foreach ($tied as $other) {
+                    $used += array_fill_keys(array_map(spl_object_id(...), self::of($joins[$other]->source)), true);
+                }
+            }
+
+            foreach (array_slice($tied, 1) as $other) {
+                [$from, $to] = [$group[$other], $group[$tied[0]]];
+                $group = array_map(static fn (int $g): int => $g === $from ? $to : $g, $group);
+            }
+        }
+
+        $chains = [];
+
+        foreach ($joins as $i => $join) {
+            $chains[$group[$i]][] = [$join, array_filter(self::of($join->source), static fn (Source $s): bool => isset($used[spl_object_id($s)])) !== []];
+        }
+
+        return array_values(array_filter($chains, static fn (array $c): bool => count($c) > 1 && array_filter(array_column($c, 1)) !== []
+            && array_filter($c, static fn (array $of): bool => $of[0]->type === JoinType::Inner) !== []));
+    }
+
+    /**
+     * What is read of the source: of a change — columns of the tables it is of.
+     *
+     * @return list<Source>
+     */
+    private static function of(Source $source): array
+    {
+        $sources = Walk::subtreeSources($source);
+
+        foreach ($sources as $inner) {
+            if ($inner instanceof Changed) {
+                array_push($sources, ...$inner->change->sources());
+            }
+        }
+
+        return $sources;
+    }
+
+    /** @return list<Source> the sources a value reads, those outside that its subqueries read too */
+    private static function read(Expression $expression): array
+    {
+        $sources = Walk::sources($expression);
+
+        foreach (Walk::subqueries($expression) as $subquery) {
+            array_push($sources, ...array_merge([], ...array_map(self::read(...), Walk::subtreeExpressions($subquery))));
+        }
+
+        return $sources;
     }
 
     /**

@@ -703,6 +703,27 @@ final class PostgresWriter extends Writer
         ));
     }
 
+    /** Those in WITH and the statement itself see the tables as they were before all of it. */
+    protected function several(Plain\Several $several, Plain\Statement $statement): string
+    {
+        $changes = $counts = [];
+
+        foreach ($several->changes as $i => $change) {
+            $name = $this->spelling->quote('__c' . $i);
+            $changes[] = $name . ' AS (' . $this->modify($change) . ' RETURNING 1)';
+            $counts[] = "(SELECT COUNT(*) FROM $name)";
+        }
+
+        $with = $this->with($statement);
+
+        return ($with === '' ? 'WITH ' : rtrim($with) . ', ') . implode(', ', $changes) . ' SELECT ' . implode(' + ', $counts) . ' AS ' . $this->spelling->quote('changed');
+    }
+
+    protected function counted(): string
+    {
+        return 'changed';
+    }
+
     protected function jsonSet(string $json, array $tree): string
     {
         return PostgresJson::set($json, $tree);

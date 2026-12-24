@@ -61,6 +61,7 @@ use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 
@@ -300,6 +301,95 @@ final class MySqlWriter extends Writer
         $join = $table . ' INNER JOIN (' . $found . ') AS ' . $rows . ' ON ' . implode(' AND ', $on);
 
         return $this->with($statement) . $this->hinted($modify->set === null ? 'DELETE ' . $alias . ' FROM ' . $join : 'UPDATE ' . $join . ' SET ' . implode(', ', $set));
+    }
+
+    /**
+     * MySQL's own UPDATE a JOIN b counts the second table's values when the first is changed already. So the rows of each
+     * table, by their keys, and their new values are found first, all in one table of its own (a UNION is always made so),
+     * and the tables are joined to it, each to its part. A row deleted is refused while another one refers to it: those
+     * that refer go first.
+     */
+    protected function several(Plain\Several $several, Plain\Statement $statement): string
+    {
+        $this->changed = null;
+        $rows = $this->spelling->quote('__rows');
+        $which = $this->spelling->quote('__t');
+        $columns = $joins = $set = $parts = [];
+        $changes = $several->changes[0]->set === null ? self::referringFirst($several->changes) : $several->changes;
+
+        foreach ($changes as $n => $modify) {
+            $key = $this->rowKey($modify->target) ?? throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+                'A change of several tables in MySQL finds the rows of "%s" by a key, and it has none described: Column::integer()->primaryKey().',
+                $modify->target->getName(),
+            ));
+            $alias = $this->place($modify->place);
+            $list = [];
+            $on = [$rows . '.' . $which . ' = ' . $n];
+            $add = function (string $value) use (&$columns, &$list, $rows): string {
+                $name = $this->spelling->quote('__' . count($columns));
+                $columns[] = $name;
+                $list[$name] = $value;
+
+                return $rows . '.' . $name;
+            };
+
+            foreach ($key as $column) {
+                $on[] = $alias . '.' . $column . ' = ' . $add($alias . '.' . $column);
+            }
+
+            foreach ($modify->set ?? [] as $column => $value) {
+                $new = $this->value($value);
+                $set[] = $alias . '.' . $this->spelling->quote((string) $column) . ' = ' . ($value instanceof Plain\Constant ? $new : $add($new)); // DEFAULT is no value to be found
+            }
+
+            $table = $this->table($modify->target) . ' AS ' . $alias;
+            $where = $this->allOf($modify->where);
+            $joins[] = ' LEFT JOIN ' . $table . ' ON ' . implode(' AND ', $on);
+            $parts[] = [$n, $list, ' FROM ' . $table . ($where === '' ? '' : ' WHERE ' . $where) . ' FOR UPDATE OF ' . $alias];
+        }
+
+        $found = implode(' UNION ALL ', array_map(static fn (array $part): string => '(SELECT ' . $part[0] . ' AS ' . $which . ', '
+            . implode(', ', array_map(static fn (string $name): string => ($part[1][$name] ?? 'NULL') . ' AS ' . $name, $columns)) . $part[2] . ')', $parts));
+        $from = '(' . $found . ') AS ' . $rows . implode('', $joins);
+
+        return $this->with($statement) . $this->hinted($set === []
+            ? 'DELETE ' . implode(', ', array_map(fn (Plain\Modify $m): string => $this->place($m->place), $changes)) . ' FROM ' . $from
+            : 'UPDATE ' . $from . ' SET ' . implode(', ', $set));
+    }
+
+    /**
+     * @param non-empty-list<Plain\Modify> $changes
+     * @return non-empty-list<Plain\Modify>
+     */
+    private static function referringFirst(array $changes): array
+    {
+        $name = static fn (Table $t): string => $t->getSchema() . '.' . $t->getName();
+        $refers = static function (Table $from, Table $to) use ($name): bool {
+            $fields = array_filter(array_map(static fn (Column $c): ?Field => $c->references, $from->getColumns()));
+
+            foreach ($from->getConstraints() as $constraint) {
+                array_push($fields, ...$constraint->references);
+            }
+
+            return array_filter($fields, static fn (Field $f): bool => $f->source instanceof Table && $name($f->source) === $name($to)) !== [];
+        };
+        $ordered = [];
+
+        while ($changes !== []) {
+            $next = 0; // they refer to each other: as they are said
+
+            foreach ($changes as $i => $change) {
+                if (array_filter($changes, static fn (Plain\Modify $other): bool => $other !== $change && $refers($other->target, $change->target)) === []) {
+                    $next = $i;
+                    break;
+                }
+            }
+
+            $ordered[] = $changes[$next];
+            array_splice($changes, $next, 1);
+        }
+
+        return $ordered;
     }
 
     /**

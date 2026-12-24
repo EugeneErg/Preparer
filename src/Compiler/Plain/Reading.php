@@ -62,8 +62,12 @@ final class Reading
     }
 
     /** @return list<Table> what it reads, its own rows apart */
-    public static function ofBody(Select|Insert|Modify|Value $in): array
+    public static function ofBody(Select|Insert|Modify|Several|Value $in): array
     {
+        if ($in instanceof Several) {
+            return array_merge([], ...array_map(self::ofBody(...), $in->changes));
+        }
+
         $values = match (true) {
             $in instanceof Insert => [
                 ...($in->rows instanceof Select ? [$in->rows] : array_merge([], ...$in->rows)), ...array_values($in->returning),

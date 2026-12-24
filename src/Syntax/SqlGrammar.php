@@ -829,6 +829,8 @@ final class SqlGrammar
             'delete' => Peg::node(
                 'delete',
                 self::kw('delete'),
+                // DELETE o, u FROM orders o JOIN users u ON …: of several tables, as MySQL writes it
+                Peg::optional(Peg::node('targets', Peg::ref('targetName'), Peg::many(self::sym(','), Peg::ref('targetName')))),
                 self::kw('from'),
                 Peg::ref('target'),
                 Peg::many(Peg::ref('join')),
@@ -837,6 +839,7 @@ final class SqlGrammar
                 Peg::ref('firstRows'),
                 Peg::optional(Peg::ref('returning')),
             ),
+            'targetName' => Peg::node('targetName', Peg::choice(Peg::ref('object'), Peg::ref('name'))),
             // MERGE of the standard (docs/merge.md)
             'merge' => Peg::node(
                 'merge',

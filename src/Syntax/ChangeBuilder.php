@@ -21,6 +21,7 @@ use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\RowsOfTable;
+use EugeneErg\Preparer\Query\SeveralChanges;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
@@ -167,7 +168,15 @@ final class ChangeBuilder
             : $cell;
     }
 
+    /** UPDATE and DELETE of one table: in WITH, in a function. */
     public function modifying(Node $node): ModifyingQuery
+    {
+        $change = $this->changing($node);
+
+        return $change instanceof ModifyingQuery ? $change : throw $this->tree->error($node, 'One table is changed here: several are, by a statement of its own.');
+    }
+
+    public function changing(Node $node): ModifyingQuery|SeveralChanges
     {
         $scope = new Scope();
         [$table] = $this->target($this->tree->first($node, 'target'), $scope);
@@ -190,7 +199,10 @@ final class ChangeBuilder
             } : $add);
         }
 
-        $set = $node->name === 'update' ? $this->assignments($node, $scope, $table) : null;
+        $targets = $this->tree->first($node, 'targets', false);
+        $others = $targets === null ? [] : $this->targets($targets, $scope, $table);
+        $written = $node->name === 'update' ? $this->byTable($node, $scope, $table) : [];
+        $set = $written === [] ? null : array_map(fn (array $of): array => $this->assignments($node, $scope, $of[0], $of[1]), $written);
 
         $where = $this->tree->first($node, 'where', false);
         $where = $where === null ? null : $this->builder->expressions->condition($where, $scope);
@@ -217,13 +229,80 @@ final class ChangeBuilder
         }
 
         try {
-            $changed = RowsOfTable::of($changed, $table, counted: true);
-            $statement = $set === null ? new DeleteQuery($table, $changed) : new UpdateQuery($table, new SelectQuery($set), $changed);
+            $one = $others === [] && count($written) < 2;
+            $of = static fn (Table $t): RowsOfTable => RowsOfTable::of($changed, $t, counted: $one);
+            $changes = $set === null
+                ? array_map(static fn (Table $t): DeleteQuery => new DeleteQuery($t, $of($t)), [$table, ...$others])
+                : array_map(static fn (array $w, array $values): UpdateQuery => new UpdateQuery($w[0], new SelectQuery($values), $of($w[0])), $written, $set);
+
+            if (!$one) {
+                if (($returning = $this->tree->first($node, 'returning', false)) !== null) {
+                    throw $this->tree->error($returning, 'RETURNING is of one table: of several, it is not said which row goes with which.');
+                }
+
+                return new SeveralChanges(...$changes);
+            }
         } catch (\LogicException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
 
-        return $statement->returning($this->returned($node, $scope));
+        return $changes[0]->returning($this->returned($node, $scope));
+    }
+
+    /**
+     * DELETE o, u FROM orders o JOIN users u ON …: the tables beside the first.
+     *
+     * @return non-empty-list<Table>
+     */
+    private function targets(Node $targets, Scope $scope, Table $first): array
+    {
+        $tables = [];
+
+        foreach ($this->tree->nodes($targets) as $name) {
+            $of = $name->children[0];
+            $of = $of instanceof Token && $of->name === 'object' ? $this->tree->object($of) : $this->builder->names->sourceNamed($name, $this->tree->unquote($this->tree->token($name, 'name')->value), $scope);
+            $tables[] = $of instanceof Table && in_array($of, $scope->sources, true) ? $of : throw $this->tree->error($name, 'Rows are deleted from a table that stands in FROM.');
+        }
+
+        if (count($tables) === 1) {
+            throw $this->tree->error($targets, 'Of one table: DELETE FROM orders o JOIN … — the first in FROM is the one.');
+        }
+
+        return in_array($first, $tables, true)
+            ? array_values(array_filter($tables, static fn (Table $t): bool => $t !== $first)) ?: throw $this->tree->error($targets, 'One table is named twice.')
+            : throw $this->tree->error($targets, 'The first table in FROM is among those deleted from: write it first.');
+    }
+
+    /**
+     * SET o.status = …, u.paid = …: what is set, by the tables; a column alone is of the first.
+     *
+     * @return non-empty-list<array{Table, list<Node>}>
+     */
+    private function byTable(Node $node, Scope $scope, Table $table): array
+    {
+        $first = [];
+        /** @var array<int, array{Table, non-empty-list<Node>}> $others */
+        $others = [];
+
+        foreach ($this->tree->all($node, 'assign') as $assign) {
+            $names = $this->tree->tokens($this->tree->nodes($assign)[0], 'name');
+            $name = $this->tree->unquote($names[0]->value);
+            $of = isset($names[1]) ? $scope->own($name) : null;
+
+            // data.client is of the JSON data, unless a table is named so: written() tells when it may be both
+            if ($of === null || $of === $table) {
+                $first[] = $assign;
+            } elseif (!$of instanceof Table) {
+                throw $this->tree->error($assign, sprintf('"%s" is no table: its rows are not changed.', $name));
+            } elseif (($table->getColumns()[$name] ?? null)?->type->kind === TypeKind::Json) {
+                throw $this->tree->error($assign, sprintf('"%s" is a column of "%s" and a table here: name the table otherwise.', $name, $table->getName()));
+            } else {
+                $others[spl_object_id($of)] = [$of, [...$others[spl_object_id($of)][1] ?? [], $assign]];
+            }
+        }
+
+        // SET (a, b) = (1, 2) is of the first
+        return $others !== [] && $first === [] && $this->tree->all($node, 'assignRow') === [] ? array_values($others) : [[$table, $first], ...array_values($others)];
     }
 
     public function merge(Node $node): MergeQuery
@@ -299,15 +378,18 @@ final class ChangeBuilder
             : throw $this->tree->error($node, sprintf('%d columns, %d values.', count($columns), count($cells)));
     }
 
-    /** @return array<string, AbstractType> */
-    private function assignments(Node $node, Scope $scope, Table $table): array
+    /**
+     * @param list<Node>|null $assigns those of this table; null — all
+     * @return array<string, AbstractType>
+     */
+    private function assignments(Node $node, Scope $scope, Table $table, ?array $assigns = null): array
     {
         $set = [];
         $elements = [];
         /** @var array<string, JsonPatch> $patches */
         $patches = [];
 
-        foreach ($this->tree->all($node, 'assign') as $assign) {
+        foreach ($assigns ?? $this->tree->all($node, 'assign') as $assign) {
             $parts = $this->tree->nodes($assign);
             $written = array_pop($parts);
             [$name, $path] = $this->written($assign, $parts, $scope, $table);
@@ -340,7 +422,7 @@ final class ChangeBuilder
             $set[$name] = $element ? $this->element($assign, $parts[1], $value, $set[$name] ?? null, $table, $name, $scope) : $value;
         }
 
-        foreach ($this->tree->all($node, 'assignRow') as $row) {
+        foreach ($assigns !== null && $scope->sources[0] !== $table ? [] : $this->tree->all($node, 'assignRow') as $row) {
             $values = $this->row($row, $scope);
             $again = array_key_first(array_intersect_key($values, $set));
             $set += $again === null ? $values : throw $this->tree->twice($row, (string) $again);

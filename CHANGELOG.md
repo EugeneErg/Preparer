@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Several tables by one statement**: `$rows->update($orders, […])->update($users, […])`, `$rows->delete($orders, $users)`; in strings `UPDATE orders o JOIN users u ON … SET o.status = 'paid', u.n = u.n + 1`, `DELETE o, u FROM orders o JOIN users u ON …`. Each row is changed once, every value is what it was before the statement — in MySQL too, whose own `UPDATE a JOIN b` counts the second table's values after the first is changed.
+- Fixed: `UPDATE a JOIN b … SET b.x = 1` set `x` of `a`.
+- `UPDATE` and `DELETE` through a chain of tables, `UPDATE items i JOIN orders o ON … JOIN users u ON u.id = o.user_id SET n = o.n`, by a condition with a subquery over a joined table, and with values of the rows of a change in `from()`; it was refused, "A value is taken from a subquery used only in EXISTS".
+
 - **Members of JSON are set, the rest left as it was**: `$rows->update($o, ['data' => $o->data->merge(['client' => 'x', 'to' => ['zip' => '5'], 'items' => [1 => ['price' => 10]]])])`, in a string `SET data.client = 'x', data.to.zip = '5', data.items[1].price = 10`. Which element or name, may be an expression: `"{$o->n}" => …`, `data.items[o.n]`. By the description names and kinds of values are checked, dates and decimals are written as they are read.
 - Changed: an array in `->merge([…])` goes inside, `['to' => ['zip' => '5']]` sets the zip alone; it wrote the whole of `to`. Whole is `Sql::json([…])`, and `||` in strings joins as before.
 - Members of `$insert->excluded($t->data)` are read, `->client`.

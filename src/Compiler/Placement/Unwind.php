@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SetVariable;
+use EugeneErg\Preparer\Query\SeveralChanges;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
 use LogicException;
@@ -56,6 +57,7 @@ final class Unwind
             $statement instanceof InsertQuery => $unwinding->changes->insert($statement),
             $statement instanceof MergeQuery => $unwinding->changes->merge($statement),
             $statement instanceof ModifyingQuery => $unwinding->changes->modify($statement),
+            $statement instanceof SeveralChanges => new Plain\Several(array_map(static fn (ModifyingQuery $c): Plain\Modify => $unwinding->apart()->changes->modify($c), $statement->changes())),
             default => throw new LogicException('Unknown statement ' . $statement::class),
         };
 
