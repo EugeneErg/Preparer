@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An error in a string shows its place: `At line 1, column 32: …ame FROM users u WHERE ▸foo(1)`. After an object in the same line there is no column, `$e->column` is null: it was counted by what `{$users}` becomes and was wrong, as it was after letters that are not Latin. Texts in quotes are shown as `'…'`.
+
 - Fixed: `$q->sum($o->total)->coalesce(0)` over no rows was `'0'` in PostgreSQL and `'0.00'` in MySQL. It is `'0.00'` in both: a constant given in place of a decimal, in COALESCE, CASE, GREATEST and LEAST, has the digits of the column.
 
 - Fixed: what is no text joined by `||` or `CONCAT` in a string is made a text first, as `CAST(x AS text)` does. `active || ''` was `true` in PostgreSQL and `1` in MySQL, a time had `.000000` in one of them, and two numbers failed in PostgreSQL. `CONCAT(a, b)` is `a || b` of the standard as before: NULL if a part is NULL, in both databases.

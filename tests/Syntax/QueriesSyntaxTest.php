@@ -44,9 +44,9 @@ final class QueriesSyntaxTest extends TestCase
         );
 
         foreach ([
-            "SELECT o.id\nFROM orders o /* x" => 'The comment is not closed: */ is missing. At line 2, column 15.',
-            'SELECT /*+ NO_ICP(o) */ o.id FROM orders o' => '/*! … */ and /*+ … */ are commands to a database, not comments, and are not supported. At line 1, column 8.',
-            'SELECT /*! STRAIGHT_JOIN */ o.id FROM orders o' => 'not supported. At line 1, column 8.',
+            "SELECT o.id\nFROM orders o /* x" => 'The comment is not closed: */ is missing. At line 2, column 15: FROM orders o ▸/* x',
+            'SELECT /*+ NO_ICP(o) */ o.id FROM orders o' => '/*! … */ and /*+ … */ are commands to a database, not comments, and are not supported. At line 1, column 8: SELECT ▸/*',
+            'SELECT /*! STRAIGHT_JOIN */ o.id FROM orders o' => 'not supported. At line 1, column 8: SELECT ▸/*',
             "SELECT /* тут\nи тут */ o.id FRM orders o" => 'At line 2, column',
         ] as $sql => $message) {
             try {
