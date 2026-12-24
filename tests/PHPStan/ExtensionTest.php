@@ -19,6 +19,7 @@ final class ExtensionTest extends TestCase
     {
         return [
             'only Preparer objects may be interpolated into Sql::*()' => ['interpolation.php'],
+            'strings of SQL are read: words, functions, names, values' => ['sql.php'],
             'columns of a table with a schema are typed, unknown ones reported' => ['columns.php'],
             'a parameter is typed by the type it is declared with' => ['params.php'],
             'a JSON value is read as a number, a string or a boolean, not compared as one' => ['json.php'],

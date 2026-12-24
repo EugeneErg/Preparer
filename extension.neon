@@ -1,5 +1,6 @@
 rules:
     - EugeneErg\Preparer\PHPStan\InterpolationRule
+    - EugeneErg\Preparer\PHPStan\SqlRule
 
 services:
     -

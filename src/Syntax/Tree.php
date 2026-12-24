@@ -308,6 +308,27 @@ final class Tree
         return new Table($this->unquote($name->value), $this->unquote($schema->value));
     }
 
+    public function unknownCall(Node $node): SyntaxException
+    {
+        return $this->error($node, sprintf(
+            'There is no %s(…) of %d values here. A function of your database is described, new DbFunction(\'%1$s\', …), and called by the object, {$f}(…) (docs/routines.md).',
+            $this->unquote($this->token($node, 'name')->value),
+            count($this->nodes($node)),
+        ));
+    }
+
+    /** What is wrong in a tree without knowing the objects in it. */
+    public function refuseUnknownCalls(Node $node): void
+    {
+        if ($node->name === 'unknownCall') {
+            throw $this->unknownCall($node);
+        }
+
+        foreach ($this->nodes($node) as $inner) {
+            $this->refuseUnknownCalls($inner);
+        }
+    }
+
     /** The place of a node is in bytes. */
     public function error(Node|Token|null $at, string $message): SyntaxException
     {

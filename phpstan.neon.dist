@@ -9,3 +9,7 @@ parameters:
         - tests
     excludePaths:
         - tests/PHPStan/data
+    ignoreErrors:
+        - # the tests of what is refused
+            identifier: preparer.sql
+            path: tests

@@ -23,6 +23,7 @@ use EugeneErg\Preparer\Syntax\CastBuilder;
 use EugeneErg\Preparer\Syntax\Comments;
 use EugeneErg\Preparer\Syntax\SqlGrammar;
 use EugeneErg\Preparer\Syntax\SyntaxException;
+use EugeneErg\Preparer\Syntax\Tree;
 use EugeneErg\Preparer\Type\StringType;
 use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -407,6 +408,17 @@ final class Sql
         } catch (ParseException $e) {
             throw SyntaxException::at($sql, $e->offset, (string) preg_replace('/ at line \d+, column \d+/', '', $e->getMessage()), $e);
         }
+    }
+
+    /**
+     * Whether a string can be read, whatever its objects are: for PHPStan, which does not always know them.
+     *
+     * @internal
+     */
+    public static function check(string $method, string $sql): void
+    {
+        $root = self::parse($sql, in_array($method, ['condition', 'expr'], true) ? SqlGrammar::expression() : SqlGrammar::statement());
+        (new Tree(Comments::blank($sql), []))->refuseUnknownCalls($root);
     }
 
     /**
