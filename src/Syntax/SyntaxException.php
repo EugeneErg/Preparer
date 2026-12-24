@@ -18,14 +18,15 @@ final class SyntaxException extends LogicException
 
     /** @param int|null $column from 1, in characters; null: after an object in the same line */
     public function __construct(
-        string $message,
+        /** What is wrong, without the place. */
+        public readonly string $reason,
         public readonly int $lineNumber,
         public readonly ?int $column,
         ?Throwable $previous = null,
         /** The line about the place, ▸ before it; texts in quotes are not shown: a password may be one. */
         public readonly string $near = '',
     ) {
-        parent::__construct(sprintf('%s At line %d%s%s', $message, $lineNumber, $column === null ? '' : ', column ' . $column, $near === '' ? '.' : ': ' . $near), 0, $previous);
+        parent::__construct(sprintf('%s At line %d%s%s', $reason, $lineNumber, $column === null ? '' : ', column ' . $column, $near === '' ? '.' : ': ' . $near), 0, $previous);
     }
 
     /** @param int $offset in characters */

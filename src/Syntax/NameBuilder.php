@@ -168,7 +168,7 @@ final class NameBuilder
     public function property(object $object, string $name, Node|Token $node): Expression
     {
         return match (true) {
-            $object instanceof Table, $object instanceof View, $object instanceof Recursive => $object->__get($name)->expression,
+            $object instanceof Table, $object instanceof View, $object instanceof Recursive => $this->columnOf($object, $name, $node),
             $object instanceof Changed => (isset($object->{$name}) ? $object->__get($name) : throw $this->tree->error($node, sprintf('The change returns no "%s": add it to RETURNING.', $name)))->expression,
             $object instanceof Unnest => ($object->column($name) ?? throw $this->tree->error($node, sprintf('UNNEST has no column "%s".', $name)))->expression,
             $object instanceof Series => (strcasecmp($name, $object->name) === 0 ? $object->value() : throw $this->tree->error($node, sprintf('The series has one column, "%s".', $object->name)))->expression,
@@ -193,6 +193,15 @@ final class NameBuilder
             $object instanceof Rows => isset($object->getSelect()[$name]) ? $object->column($name)->expression : throw $this->tree->error($node, sprintf('The query selects no "%s".', $name)),
             default => throw $this->tree->error($node, 'This object has no columns.'),
         };
+    }
+
+    private function columnOf(Table|View|Recursive $source, string $name, Node|Token $node): Expression
+    {
+        try {
+            return $source->__get($name)->expression;
+        } catch (\LogicException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     /** (FROM orders o JOIN users u ON …) x: x.total of the one that has it, as total alone would be inside. */

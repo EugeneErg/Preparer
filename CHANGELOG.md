@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **PHPStan reads the strings of SQL**, rule `preparer.sql` of `extension.neon`: a mistyped word, a function that is not there, a wrong name of a column or of a source, a binding nobody uses are seen before the program runs, at the line of the string. What depends on objects PHPStan knows too little of, a `Table $users` without its columns, a query given as rows, is not judged. New errors may appear in a program that was clean.
+- A column that a table has not, in a string, is a `SyntaxException` with its place, as other errors of a string; it was an `InvalidArgumentException`. `$e->reason` is the error without the place.
+
 - PhpStorm colours the SQL given to `Sql::select()`, `Sql::expr()` and the rest: their strings are said to be SQL.
 - Fixed: the PHPStan rule that lets only objects of the library into a string of SQL did not look at `Sql::rows()` since it was renamed from `Sql::query()`.
 - An error in a string shows its place: `At line 1, column 32: …ame FROM users u WHERE ▸foo(1)`. After an object in the same line there is no column, `$e->column` is null: it was counted by what `{$users}` becomes and was wrong, as it was after letters that are not Latin. Texts in quotes are shown as `'…'`.

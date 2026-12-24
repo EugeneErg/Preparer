@@ -43,17 +43,11 @@ final class InterpolationRule implements Rule
 
     public function processNode(Node $node, Scope $scope): array
     {
-        if (!$node->class instanceof Name
-            || !$node->name instanceof Identifier
-            || $scope->resolveName($node->class) !== Sql::class
-            || !in_array($node->name->toLowerString(), self::METHODS, true)
-            || !isset($node->getArgs()[0])
-            || $scope->getClassReflection()?->getName() === Sql::class
-        ) {
+        $sql = self::sqlOf($node, $scope);
+
+        if ($sql === null || !$node->name instanceof Identifier) {
             return [];
         }
-
-        $sql = $node->getArgs()[0]->value;
 
         if ($sql instanceof String_) {
             return [];
@@ -70,7 +64,7 @@ final class InterpolationRule implements Rule
         $errors = [];
 
         foreach ($sql->parts as $part) {
-            if (!$part instanceof Expr || $this->allowed($scope, $part)) {
+            if (!$part instanceof Expr || self::allowed($scope, $part)) {
                 continue;
             }
 
@@ -87,7 +81,19 @@ final class InterpolationRule implements Rule
         return $errors;
     }
 
-    private function allowed(Scope $scope, Expr $part): bool
+    /** The string of SQL in a call that takes one; null — another call. */
+    public static function sqlOf(StaticCall $node, Scope $scope): ?Expr
+    {
+        return $node->class instanceof Name
+            && $node->name instanceof Identifier
+            && $scope->resolveName($node->class) === Sql::class
+            && in_array($node->name->toLowerString(), self::METHODS, true)
+            && $scope->getClassReflection()?->getName() !== Sql::class
+            ? ($node->getArgs()[0] ?? null)?->value
+            : null;
+    }
+
+    public static function allowed(Scope $scope, Expr $part): bool
     {
         $type = $scope->getType($part);
 
