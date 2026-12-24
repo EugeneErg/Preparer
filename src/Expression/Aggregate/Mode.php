@@ -7,12 +7,12 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /** MODE() WITHIN GROUP (ORDER BY x): the most frequent value, NULLs skipped; of several as frequent, the first by the order. */
 final readonly class Mode extends Aggregate
 {
-    public function __construct(SelectQuery $context, public Order $order, ?Expression $filter = null)
+    public function __construct(Rows $context, public Order $order, ?Expression $filter = null)
     {
         parent::__construct($context, $order->value, false, $filter);
     }

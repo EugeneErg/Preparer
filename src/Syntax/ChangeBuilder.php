@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
@@ -15,7 +16,7 @@ use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
@@ -92,7 +93,7 @@ final class ChangeBuilder
             if ($source !== null && $this->tree->first($source, 'items', false) === null) {
                 // INSERT INTO t (a, b) FROM …: without a list, the columns by their names
                 $read = $this->builder->queries->select($source, null);
-                $source = (new SelectQuery())->from($read);
+                $source = (new Rows())->from($read);
                 $expressions = array_map(fn (string $c): AbstractType => AbstractType::of($this->builder->names->property($read, $c, $queryNode)), $columns);
             } elseif ($source !== null) {
                 $items = [];
@@ -101,7 +102,7 @@ final class ChangeBuilder
             } else {
                 $read = $this->builder->with->columnsNamed($queryNode, $columns, null);
                 $expressions = array_values($read->getSelect());
-                $source = (new SelectQuery())->from($read);
+                $source = (new Rows())->from($read);
             }
 
             if (count($columns) !== count($expressions)) {
@@ -109,7 +110,7 @@ final class ChangeBuilder
             }
 
             // INSERT INTO t (cols) SELECT …: the select is the body, its columns named after the target's.
-            $insert = new InsertQuery($table, $source->select(array_combine($columns, $expressions)));
+            $insert = new InsertQuery($table, new SelectQuery(array_combine($columns, $expressions), $source));
         }
 
         if ($insert->source === null) {
@@ -182,19 +183,19 @@ final class ChangeBuilder
         [$table] = $this->target($this->tree->first($node, 'target'), $scope);
         $limit = $node->get('limit');
         $limit = $limit instanceof Token ? (int) $limit->value : null;
-        $statement = $node->name === 'update' ? new UpdateQuery($table, $limit) : new DeleteQuery($table, $limit);
+        $statement = $node->name === 'update' ? new UpdateQuery($table, limit: $limit) : new DeleteQuery($table, limit: $limit);
         $add = static fn (Source $s, ?BooleanType $on, JoinType $t) => $statement->from($s, $on, $t);
 
         foreach ($this->tree->all($node, 'join') as $join) {
             $this->builder->sources->join($join, $scope, $add);
         }
 
-        /** @var SelectQuery|null $rows of FROM x, when x.sum(…) is asked of it: of each row changed */
+        /** @var Rows|null $rows of FROM x, when x.sum(…) is asked of it: of each row changed */
         $rows = null;
 
         if (($using = $this->tree->first($node, 'using', false)) !== null) {
             $this->builder->sources->sources($using, $scope, $this->counted($node, $using) ? static function (Source $s) use ($scope, &$rows): void {
-                $rows = $s instanceof SelectQuery && !Walk::counted($s) ? $s : (new SelectQuery())->from($s);
+                $rows = $s instanceof Rows && !Walk::counted($s) ? $s : (new Rows())->from($s);
                 $scope->correlated($s, $rows);
             } : $add);
         }
@@ -334,7 +335,7 @@ final class ChangeBuilder
     }
 
     /** The rows of x that WHERE gives to each row changed; one that has none is left as it was, as FROM says. */
-    private function attached(ModifyingQuery $statement, SelectQuery $rows, ?BooleanType $where): void
+    private function attached(ModifyingQuery $statement, Rows $rows, ?BooleanType $where): void
     {
         $sources = array_map(spl_object_id(...), Walk::subtreeSources($rows));
         $on = null;

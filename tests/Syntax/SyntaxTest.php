@@ -10,8 +10,8 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
@@ -46,11 +46,11 @@ final class SyntaxTest extends TestCase
     public function testC1(): void
     {
         [$o] = [$this->orders];
-        $paid = Sql::query("FROM {$o} WHERE {$o}.status = 'paid'");
+        $paid = Sql::rows("FROM {$o} WHERE {$o}.status = 'paid'");
         $string = Sql::select("SELECT {$o}.id FROM {$paid}");
 
-        $paid2 = (new SelectQuery())->from($o2 = new Table('orders'))->where($o2->getString('status')->equals('paid'));
-        $objects = (new SelectQuery())->from($paid2)->select(['id' => $o2->getInteger('id')]);
+        $paid2 = (new Rows())->from($o2 = new Table('orders'))->where($o2->getString('status')->equals('paid'));
+        $objects = new SelectQuery(['id' => $o2->getInteger('id')], (new Rows())->from($paid2));
 
         $this->assertCompilesLike($objects, $string);
     }
@@ -119,8 +119,8 @@ final class SyntaxTest extends TestCase
     public function testC8(): void
     {
         [$u, $o, $p] = [$this->users, $this->orders, $this->payments];
-        $ordersQ = Sql::query("FROM {$o} WHERE {$o}.user_id = {$u}.id");
-        $paymentsQ = Sql::query("FROM {$p} WHERE {$p}.user_id = {$u}.id");
+        $ordersQ = Sql::rows("FROM {$o} WHERE {$o}.user_id = {$u}.id");
+        $paymentsQ = Sql::rows("FROM {$p} WHERE {$p}.user_id = {$u}.id");
         $string = Sql::select("
             SELECT {$u}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
             FROM {$u}
@@ -143,8 +143,8 @@ final class SyntaxTest extends TestCase
     public function testC17(): void
     {
         [$u, $o, $oi] = [$this->users, $this->orders, $this->oi];
-        $itemsQ = Sql::query("FROM {$oi} WHERE {$oi}.order_id = {$o}.id");
-        $ordersQ = Sql::query("FROM {$o} CORRELATE {$itemsQ} WHERE {$o}.user_id = {$u}.id");
+        $itemsQ = Sql::rows("FROM {$oi} WHERE {$oi}.order_id = {$o}.id");
+        $ordersQ = Sql::rows("FROM {$o} CORRELATE {$itemsQ} WHERE {$o}.user_id = {$u}.id");
         $string = Sql::select("SELECT {$u}.name, {$ordersQ}.sum({$itemsQ}.count()) AS items FROM {$u} CORRELATE {$ordersQ}");
 
         $this->assertSql(
@@ -223,8 +223,8 @@ final class SyntaxTest extends TestCase
         $users = new Table('users', columns: ['id' => Column::integer(), 'name' => Column::text()]);
 
         foreach ([
-            'Two columns are named "id"' => static fn (): Selection => Sql::select("SELECT * FROM {$users} a JOIN {$users} b ON a.id = b.id"),
-            'a column and a name of the select list' => static fn (): Selection => Sql::select("SELECT id + 1 AS name FROM {$users} GROUP BY name"),
+            'Two columns are named "id"' => static fn (): SelectQuery => Sql::select("SELECT * FROM {$users} a JOIN {$users} b ON a.id = b.id"),
+            'a column and a name of the select list' => static fn (): SelectQuery => Sql::select("SELECT id + 1 AS name FROM {$users} GROUP BY name"),
         ] as $message => $build) {
             try {
                 $build();
@@ -263,7 +263,7 @@ final class SyntaxTest extends TestCase
     public function testRowOrder(): void
     {
         $orders = new Table('orders', columns: ['id' => Column::integer(), 'total' => Column::integer()]);
-        $object = (new SelectQuery())->from($orders)->where(Sql::row($orders->total, $orders->id)->greater([5, 7]))->select(['id' => $orders->id]);
+        $object = new SelectQuery(['id' => $orders->id], (new Rows())->from($orders)->where(Sql::row($orders->total, $orders->id)->greater([5, 7])));
 
         foreach ([$object, Sql::select("SELECT {$orders}.id FROM {$orders} WHERE ({$orders}.total, {$orders}.id) > (5, 7)")] as $query) {
             self::assertStringEndsWith('WHERE ("t1"."total", "t1"."id") > ($1, $2)', (new PostgresCompiler())->compile($query)->sql);
@@ -342,7 +342,7 @@ final class SyntaxTest extends TestCase
         );
 
         [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
-        $ordersQ = Sql::query("FROM {$o} WHERE {$o}.user_id = {$u}.id");
+        $ordersQ = Sql::rows("FROM {$o} WHERE {$o}.user_id = {$u}.id");
         $this->assertSql(
             'UPDATE "dml_users" AS "t1" SET "orders_count" = (SELECT COUNT(*) FROM "dml_orders" AS "t3" WHERE "t3"."user_id" = "t1"."id")',
             Sql::update("UPDATE {$u} CORRELATE {$ordersQ} SET orders_count = {$ordersQ}.count()"),
@@ -364,7 +364,7 @@ final class SyntaxTest extends TestCase
         );
 
         [$u, $o] = [new Table('dml_users'), new Table('dml_orders')];
-        $ordersQ = Sql::query("FROM {$o} WHERE {$o}.user_id = {$u}.id");
+        $ordersQ = Sql::rows("FROM {$o} WHERE {$o}.user_id = {$u}.id");
         $this->assertSql(
             'DELETE FROM "dml_users" AS "t1" WHERE (SELECT COUNT(*) FROM "dml_orders" AS "t3" WHERE "t3"."user_id" = "t1"."id") = $1',
             Sql::delete("DELETE FROM {$u} CORRELATE {$ordersQ} WHERE {$ordersQ}.count() = 0"),
@@ -393,10 +393,9 @@ final class SyntaxTest extends TestCase
     public function testFragment(): void
     {
         [$u, $o] = [$this->users, $this->orders];
-        $ordersQ = (new SelectQuery())->from($o, $o->getInteger('user_id')->equals($u->getInteger('id')));
-        $q = (new SelectQuery())->from($u)->from($ordersQ, joinType: JoinType::Correlate)
-            ->where(Sql::condition("{$ordersQ}.count() > 1 OR {$u}.name = :name", ['name' => 'Ann']))
-            ->select(['name' => $u->getString('name')]);
+        $ordersQ = (new Rows())->from($o, $o->getInteger('user_id')->equals($u->getInteger('id')));
+        $q = new SelectQuery(['name' => $u->getString('name')], (new Rows())->from($u)->from($ordersQ, joinType: JoinType::Correlate)
+            ->where(Sql::condition("{$ordersQ}.count() > 1 OR {$u}.name = :name", ['name' => 'Ann'])));
 
         $this->assertSql(
             'SELECT "t1"."name" AS "name" FROM "users" AS "t1"
@@ -518,7 +517,7 @@ final class SyntaxTest extends TestCase
         );
         $this->assertSyntaxError('WITH TIES takes the rows equal to the last one by ORDER BY', 'SELECT id FROM orders FETCH FIRST 3 ROWS WITH TIES');
         $this->expectException(\InvalidArgumentException::class);
-        new \EugeneErg\Preparer\Query\SelectQuery(ties: true);
+        new \EugeneErg\Preparer\Source\Rows(ties: true);
     }
 
     #[TestDox('Frames: by intervals, GROUPS, EXCLUDE; native in PostgreSQL, a query inside and pieces in MySQL')]
@@ -635,7 +634,7 @@ final class SyntaxTest extends TestCase
 
         $users = new Table('users');
         $orders = new Table('orders');
-        $linked = Sql::query("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+        $linked = Sql::rows("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
         $joined = Sql::select("SELECT {$users}.name, {$orders}.total FROM {$users} JOIN {$linked}");
         self::assertStringContainsString('INNER JOIN', (new PostgresCompiler())->compile($joined)->sql);
         // the same condition when the subquery goes first
@@ -653,7 +652,7 @@ final class SyntaxTest extends TestCase
         self::assertSame($params, $compiled->params);
     }
 
-    private function assertCompilesLike(Selection|InsertQuery|UpdateQuery|DeleteQuery $expected, Statement $actual): void
+    private function assertCompilesLike(SelectQuery|InsertQuery|UpdateQuery|DeleteQuery $expected, Statement $actual): void
     {
         $compiler = new PostgresCompiler();
         $a = $compiler->compile($expected);

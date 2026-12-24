@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Box;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
@@ -14,7 +15,7 @@ use EugeneErg\Preparer\Geometry;
 use EugeneErg\Preparer\Inet;
 use EugeneErg\Preparer\Point;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\Column;
@@ -100,7 +101,7 @@ abstract class TypedColumnsResultsTestCase extends TestCase
 
     private function read(Table $table, AbstractType $value): mixed
     {
-        return ($this->db()->fetchOne((new SelectQuery())->from($table)->select(['v' => $value])) ?? [])['v'] ?? null;
+        return ($this->db()->fetchOne(new SelectQuery(['v' => $value], (new Rows())->from($table))) ?? [])['v'] ?? null;
     }
 
     #[TestDox('a column with its type said is read and written as one of a described table')]
@@ -134,8 +135,8 @@ abstract class TypedColumnsResultsTestCase extends TestCase
         self::assertEqualsWithDelta(71695, $this->read($t, $t->column('place', Column::geometry('Point', 4326))->distance(Geometry::point(31, 50, 4326))), 1);
         self::assertEquals(['v' => 1], $this->db()->fetchOne(Sql::select("SELECT ST_X({$at}) AS v FROM {$t} WHERE {$at} = {$at}")));
 
-        $inner = (new SelectQuery())->from($t);
-        self::assertEquals(['v' => 2], $this->db()->fetchOne((new SelectQuery())->from($inner)->select(['v' => $at->y()])));
+        $inner = (new Rows())->from($t);
+        self::assertEquals(['v' => 2], $this->db()->fetchOne(new SelectQuery(['v' => $at->y()], (new Rows())->from($inner))));
     }
 
     #[TestDox('without the type: the value comes as the database gave it, a function is an error before the database')]

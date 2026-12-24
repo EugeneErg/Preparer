@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use InvalidArgumentException;
 
 /**
@@ -19,7 +19,7 @@ final readonly class Percentile extends Aggregate
     private const NUMBERS = [SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::Unknown];
 
     public function __construct(
-        SelectQuery $context,
+        Rows $context,
         public Order $order,
         public float $fraction,
         public bool $continuous,

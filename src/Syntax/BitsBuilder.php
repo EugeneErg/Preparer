@@ -13,7 +13,7 @@ use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Cast;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\NumericType;
@@ -66,7 +66,7 @@ final class BitsBuilder
         return $this->said($node, fn (): Expression => Bits::of(Func::BitNot, $this->builder->expressions->expr($of, $scope)));
     }
 
-    public function aggregate(Node $node, string $function, SelectQuery $query, Expression $value, ?Expression $filter): Expression
+    public function aggregate(Node $node, string $function, Rows $query, Expression $value, ?Expression $filter): Expression
     {
         if ($node->get('distinct') !== null) {
             throw $this->tree->error($node, strtoupper($function) . ' takes no DISTINCT.');

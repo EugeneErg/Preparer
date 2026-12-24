@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Closure;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -27,7 +28,7 @@ use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -342,7 +343,7 @@ final class MySqlReturning
             yield from $this->found($query, $fields, $rows, $before, $known); // every one of them
         }
 
-        $plain = (new Unwind($this->made))->statement($this->reading($query, $fields, $rows, $before)->select($query->getReturning()));
+        $plain = (new Unwind($this->made))->statement(new SelectQuery($query->getReturning(), $this->reading($query, $fields, $rows, $before)));
 
         return $plain->body instanceof Plain\Select && $plain->with === [] ? $plain->body : throw self::refused('A change in WITH that returns values of a WITH of its own.');
     }
@@ -352,9 +353,9 @@ final class MySqlReturning
      * @param list<list<Expression>> $rows
      * @param list<list<Literal>> $before
      */
-    private function reading(InsertQuery $query, array $fields, array $rows, array $before): SelectQuery
+    private function reading(InsertQuery $query, array $fields, array $rows, array $before): Rows
     {
-        $made = (new SelectQuery())->from($query->into)
+        $made = (new Rows())->from($query->into)
             ->where(new BooleanType($rows === [] ? new Literal(false) : self::anyOf($fields, $rows)));
 
         return $before === [] ? $made : $made->where(new BooleanType(new Not(self::anyOf($fields, $before))));
@@ -375,7 +376,7 @@ final class MySqlReturning
 
         foreach (array_chunk($rows, self::PORTION) as $portion) {
             $reading = $this->reading($query, $fields, $portion, $before);
-            $found[] = yield from $this->read($this->compile((count($fields) === 1 ? $reading->orderBy($order) : $reading)->select($query->getReturning())));
+            $found[] = yield from $this->read($this->compile(new SelectQuery($query->getReturning(), count($fields) === 1 ? $reading->orderBy($order) : $reading)));
         }
 
         return $all === null ? $found : self::all($found, count($rows), $all);
@@ -447,7 +448,7 @@ final class MySqlReturning
                     $select[self::KEY . $i] = \EugeneErg\Preparer\Type\AbstractType::of($field);
                 }
 
-                [, $there] = yield from $this->read($this->compile((new SelectQuery())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->lock()->select($select)));
+                [, $there] = yield from $this->read($this->compile(new SelectQuery($select, (new Rows())->from($query->into)->where(new BooleanType(self::anyOf($fields, $portion)))->lock())));
 
                 foreach ($there as $row) {
                     $before[] = array_map(static fn (mixed $v): Literal => self::literal($v), array_values($row));

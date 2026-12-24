@@ -9,7 +9,7 @@ use Tests\Connection;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
@@ -72,7 +72,7 @@ abstract class ModifyResultsTestCase extends TestCase
     public function testInsertFromQuery(): void
     {
         $orders = new Table('dml_orders');
-        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
+        $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
         $this->execute((new InsertQuery(new Table('dml_archive'), $paid))
             ->set(['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')]));
 
@@ -92,7 +92,7 @@ abstract class ModifyResultsTestCase extends TestCase
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
-        $ordersQ = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
         $this->execute((new UpdateQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->set(['orders_count' => $ordersQ->count()]));
 
         self::assertSame([['Ann', '3'], ['Bob', '1'], ['Cid', '0']], $this->table('SELECT name, orders_count FROM dml_users'));
@@ -148,7 +148,7 @@ abstract class ModifyResultsTestCase extends TestCase
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
-        $ordersQ = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
         $this->execute((new DeleteQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->where($ordersQ->count()->equals(0)));
 
         self::assertSame([['1'], ['2']], $this->table('SELECT id FROM dml_users'));

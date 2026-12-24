@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Placement;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -23,8 +24,8 @@ final class ModifyTest extends PlacementTestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $ordersQ = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $q = (new SelectQuery())->from($users)->where($ordersQ->exists())->select(['name' => $users->getString('name')]);
+        $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $q = new SelectQuery(['name' => $users->getString('name')], (new Rows())->from($users)->where($ordersQ->exists()));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name" FROM "users" AS "t1"
@@ -39,8 +40,8 @@ final class ModifyTest extends PlacementTestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $ordersQ = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $q = (new SelectQuery())->from($users)->where($ordersQ->exists())->select(['total' => $orders->getNumeric('total')]);
+        $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $q = new SelectQuery(['total' => $orders->getNumeric('total')], (new Rows())->from($users)->where($ordersQ->exists()));
 
         $this->assertRefuses(PlacementError::ValueFromFilter, $q);
     }
@@ -50,7 +51,7 @@ final class ModifyTest extends PlacementTestCase
     {
         $archive = new Table('dml_archive');
         $orders = new Table('dml_orders');
-        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
+        $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
         $insert = (new InsertQuery($archive, $paid))
             ->set(['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')]);
 
@@ -77,7 +78,7 @@ final class ModifyTest extends PlacementTestCase
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
-        $ordersQ = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
         $update = (new UpdateQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->set(['orders_count' => $ordersQ->count()]);
 
         $this->assertCompiles(
@@ -129,7 +130,7 @@ final class ModifyTest extends PlacementTestCase
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
-        $ordersQ = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
         $delete = (new DeleteQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->where($ordersQ->count()->equals(0));
 
         $this->assertCompiles(

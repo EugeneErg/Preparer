@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use DateTimeImmutable;
 use EugeneErg\Preparer\Exception\QueryException;
-use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -32,6 +32,6 @@ final class MySqlZonesTest extends ZonesResultsTestCase
     {
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('from 1970 to 2037 only');
-        (new Connection(self::connect() ?? throw new \LogicException('No connection.')))->fetchAll((new SelectQuery())->select(['a' => Sql::value(new DateTimeImmutable('2050-07-01'))->atTimeZone('Europe/Berlin')]));
+        (new Connection(self::connect() ?? throw new \LogicException('No connection.')))->fetchAll(new SelectQuery(['a' => Sql::value(new DateTimeImmutable('2050-07-01'))->atTimeZone('Europe/Berlin')]));
     }
 }

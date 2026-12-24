@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -12,7 +12,6 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Syntax\Embeddable;
-use EugeneErg\Preparer\Query\SelectQuery;
 use InvalidArgumentException;
 
 /**
@@ -33,29 +32,29 @@ final class Union implements Source
      * With their lists.
      *
      * @internal
-     * @var list<SelectQuery>
+     * @var list<Rows>
      */
     public readonly array $parts;
 
     private SetOperator $operator = SetOperator::Union;
 
-    public function __construct(public readonly bool $distinct, Selection ...$parts)
+    public function __construct(public readonly bool $distinct, SelectQuery ...$parts)
     {
         if (count($parts) < 2) {
             throw new InvalidArgumentException('A union needs at least two parts.');
         }
 
-        $this->parts = array_map(static fn (Selection $part): SelectQuery => $part->query, array_values($parts));
+        $this->parts = array_map(static fn (SelectQuery $part): Rows => $part->query, array_values($parts));
     }
 
     /** Rows found in every part. $distinct: INTERSECT, otherwise INTERSECT ALL (as many as the fewest part has). */
-    public static function intersect(bool $distinct, Selection ...$parts): self
+    public static function intersect(bool $distinct, SelectQuery ...$parts): self
     {
         return self::compared(SetOperator::Intersect, $distinct, ...$parts);
     }
 
     /** Rows of the first part found in none of the others. $distinct: EXCEPT, otherwise EXCEPT ALL. */
-    public static function except(bool $distinct, Selection ...$parts): self
+    public static function except(bool $distinct, SelectQuery ...$parts): self
     {
         return self::compared(SetOperator::Except, $distinct, ...$parts);
     }
@@ -63,7 +62,7 @@ final class Union implements Source
     /** @internal another object for the same union: a handle of it inside a query copy */
     public function twin(): self
     {
-        $twin = new self($this->distinct, ...array_map(static fn (SelectQuery $part): Selection => new Selection($part), $this->parts));
+        $twin = new self($this->distinct, ...array_map(static fn (Rows $part): SelectQuery => SelectQuery::of($part), $this->parts));
         $twin->operator = $this->operator;
 
         return $twin;
@@ -81,7 +80,7 @@ final class Union implements Source
     }
 
     /**
-     * Every column, for select(): SELECT * — $q->select($union->all()).
+     * Every column, for a list: SELECT * — new SelectQuery($union->all(), $union).
      *
      * @return array<string, AbstractType>
      */
@@ -163,7 +162,7 @@ final class Union implements Source
         return new Field($this, $name, $type);
     }
 
-    private static function compared(SetOperator $operator, bool $distinct, Selection ...$parts): self
+    private static function compared(SetOperator $operator, bool $distinct, SelectQuery ...$parts): self
     {
         $union = new self($distinct, ...$parts);
         $union->operator = $operator;

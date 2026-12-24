@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Access;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Access\AccessStatement;
 use EugeneErg\Preparer\Access\AlterUser;
 use EugeneErg\Preparer\Access\ChangeOwner;
@@ -25,7 +26,7 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Secret;
 use EugeneErg\Preparer\Source\Table;
@@ -237,8 +238,8 @@ SET @preparer_roles = NULL, @preparer_sql = NULL',
         self::assertSame("CREATE USER 'bob'@'%' IDENTIFIED BY '***'", $compiled->printable());
 
         $tokens = new Table('tokens');
-        $query = (new SelectQuery())->from($tokens)->where($tokens->getString('value')->equals(Sql::secret('t0k3n')))
-            ->where($tokens->getString('kind')->equals("it's"))->select(['id' => $tokens->getInteger('id')]);
+        $query = new SelectQuery(['id' => $tokens->getInteger('id')], (new Rows())->from($tokens)->where($tokens->getString('value')->equals(Sql::secret('t0k3n')))
+            ->where($tokens->getString('kind')->equals("it's")));
         $compiled = (new PostgresCompiler())->compile($query);
         self::assertSame(['t0k3n', "it's"], $compiled->params);
         self::assertSame(

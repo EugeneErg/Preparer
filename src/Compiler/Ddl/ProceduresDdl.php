@@ -13,7 +13,7 @@ use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\ProcedureBody;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -98,7 +98,7 @@ abstract class ProceduresDdl
      * Who writes the statements in the language of the database.
      *
      * @param Closure(Expression): string $expression
-     * @param Closure(Selection|InsertQuery|ModifyingQuery): string $query
+     * @param Closure(SelectQuery|InsertQuery|ModifyingQuery): string $query
      * @param Closure(ColumnType): string $type
      */
     abstract protected function routineWriter(Closure $expression, Closure $query, Closure $type): RoutineWriter;

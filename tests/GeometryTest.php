@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Geometry;
@@ -107,11 +108,11 @@ final class GeometryTest extends TestCase
         $shape = \EugeneErg\Preparer\Type\GeometryType::of($t->shape->expression);
         self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $at);
         self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $shape);
-        $objects = (new \EugeneErg\Preparer\Query\SelectQuery())->from($t)->select([
+        $objects = new SelectQuery([
             'd' => $at->distance(Geometry::point(30.3, 59.94, 4326)),
             'a' => $shape->area(),
             'c' => $shape->contains(Geometry::of('POINT(1 1)')),
-        ]);
+        ], (new \EugeneErg\Preparer\Source\Rows())->from($t));
         $string = Sql::select("SELECT ST_Distance(at, ST_GeomFromText('POINT(30.3 59.94)', 4326)) AS d, ST_Area(shape) AS a, ST_Contains(shape, ST_GeomFromText('POINT(1 1)')) AS c FROM {$t}");
 
         foreach ([new PostgresCompiler(), new MySqlCompiler()] as $compiler) {
@@ -121,7 +122,7 @@ final class GeometryTest extends TestCase
         $pg = (new PostgresCompiler())->compile($objects)->sql;
         self::assertStringContainsString('ST_Distance(CAST("t1"."at" AS geography), CAST(ST_GeomFromWKB(', $pg);
         self::assertStringContainsString('CASE WHEN ST_SRID("t1"."shape") = 4326 THEN ST_Area(CAST("t1"."shape" AS geography)) ELSE ST_Area("t1"."shape") END', $pg);
-        self::assertStringContainsString('ST_X(ST_SRID(`t1`.`at`, 0))', (new MySqlCompiler())->compile((new \EugeneErg\Preparer\Query\SelectQuery())->from($t)->select(['x' => $at->x()]))->sql);
+        self::assertStringContainsString('ST_X(ST_SRID(`t1`.`at`, 0))', (new MySqlCompiler())->compile(new SelectQuery(['x' => $at->x()], (new \EugeneErg\Preparer\Source\Rows())->from($t)))->sql);
     }
 
     #[TestDox('point in the string is PostgreSQL\'s own point; = by its text, its functions without PostGIS')]
@@ -157,7 +158,7 @@ final class GeometryTest extends TestCase
 
         $a = \EugeneErg\Preparer\Type\SolidPolygonType::of($create->table->a->expression);
         self::assertInstanceOf(\EugeneErg\Preparer\Type\SolidPolygonType::class, $a);
-        $sql = (new PostgresCompiler())->compile((new \EugeneErg\Preparer\Query\SelectQuery())->from($create->table)->where($a->equals($solid))->select(['a' => $create->table->a]))->sql;
+        $sql = (new PostgresCompiler())->compile(new SelectQuery(['a' => $create->table->a], (new \EugeneErg\Preparer\Source\Rows())->from($create->table)->where($a->equals($solid))))->sql;
         self::assertStringNotContainsString('ST_', $sql);
         self::assertStringNotContainsString('geometry', $sql);
 

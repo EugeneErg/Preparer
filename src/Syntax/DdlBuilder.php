@@ -9,7 +9,7 @@ use EugeneErg\Preparer\Routine\ProcedureBody;
 use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Ddl\DropProcedure;
 use EugeneErg\Preparer\Ddl\CreateProcedure;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
@@ -49,7 +49,7 @@ use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
@@ -376,7 +376,7 @@ final class DdlBuilder
     private function createIndex(Node $node, ?Table $table = null): CreateIndex
     {
         $table ??= $this->table($this->tree->first($node, 'ddlTarget'));
-        $scope = new Scope(new SelectQuery());
+        $scope = new Scope(new Rows());
         $scope->add($table, $table->getName());
         $parts = [];
 
@@ -427,7 +427,7 @@ final class DdlBuilder
     }
 
     /** (a, b) AS query: the query, its columns named by the list where there is one. */
-    private function namedQuery(Node $node): Selection
+    private function namedQuery(Node $node): SelectQuery
     {
         $list = $this->tree->first($node, 'nameList', false);
         $names = $list === null ? null : $this->tree->differentNames($this->tree->tokens($list, 'name'));
@@ -628,11 +628,11 @@ final class DdlBuilder
     /**
      * RETURN value
      *
-     * @return \Closure(Arguments): (AbstractType|Selection)
+     * @return \Closure(Arguments): (AbstractType|SelectQuery)
      */
     private function body(Node $value): \Closure
     {
-        return fn (Arguments $arguments): AbstractType|Selection => $this->withArguments($arguments, fn (): AbstractType|Selection => $this->routine()->value($value));
+        return fn (Arguments $arguments): AbstractType|SelectQuery => $this->withArguments($arguments, fn (): AbstractType|SelectQuery => $this->routine()->value($value));
     }
 
     /**
@@ -838,7 +838,7 @@ final class DdlBuilder
 
         [$name, $schema] = $this->tableName($target);
 
-        return new View($name, (new SelectQuery())->select([]), $schema, $materialized);
+        return new View($name, new SelectQuery([]), $schema, $materialized);
     }
 
     /** @return array{string, ?string} name, schema */
@@ -901,7 +901,7 @@ final class DdlBuilder
     /** A condition over the table's columns, bare or by the table's name. */
     private function condition(Node $expression, Table $table): BooleanType
     {
-        $scope = new Scope(new SelectQuery());
+        $scope = new Scope(new Rows());
         $scope->add($table, $table->getName());
 
         return new BooleanType($this->builder->expressions->expr($expression, $scope));
@@ -922,7 +922,7 @@ final class DdlBuilder
         }
 
         return $column->generated(function (Table $table) use ($node): AbstractType {
-            $scope = new Scope(new SelectQuery());
+            $scope = new Scope(new Rows());
             $scope->add($table, $table->getName());
 
             return AbstractType::of($this->builder->expressions->expr($this->tree->nodes($node)[0], $scope));

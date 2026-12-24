@@ -17,7 +17,7 @@ use EugeneErg\Preparer\Expression\OfColumn;
 use EugeneErg\Preparer\Expression\ValueQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -52,7 +52,7 @@ abstract class Steps
     /** @var list<Expression> */
     private array $expressions = [];
 
-    /** @var list<Selection> */
+    /** @var list<SelectQuery> */
     private array $queries = [];
 
     /** @var list<InsertQuery|ModifyingQuery> */
@@ -125,12 +125,12 @@ abstract class Steps
      *
      * @param Closure $steps given the columns of the row, typed
      */
-    public function forEach(Selection $query, Closure $steps): void
+    public function forEach(SelectQuery $query, Closure $steps): void
     {
         $row = array_values(array_map(fn (AbstractType $column): AbstractType => $this->declare(self::typeOf($column->expression), null), $query->getSelect()));
 
         if ($row === []) {
-            throw new InvalidArgumentException('The query of a loop names its columns: select([…]).');
+            throw new InvalidArgumentException('The query of a loop names its columns: new SelectQuery([…], $rows).');
         }
 
         $this->queries[] = $query;
@@ -243,7 +243,7 @@ abstract class Steps
 
     /**
      * @internal
-     * @return list<Selection> those read row by row
+     * @return list<SelectQuery> those read row by row
      */
     public function queries(): array
     {
@@ -319,7 +319,7 @@ abstract class Steps
     protected function value(mixed $value): Expression
     {
         return match (true) {
-            $value instanceof Selection => new ValueQuery($value->query),
+            $value instanceof SelectQuery => new ValueQuery($value->query),
             $value instanceof AbstractType => $value->expression,
             default => AbstractType::ofValue($value)->expression,
         };

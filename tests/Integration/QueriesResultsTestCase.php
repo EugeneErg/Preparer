@@ -9,14 +9,16 @@ use EugeneErg\Preparer\Compiler\Compiler;
 use Tests\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
+use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -77,32 +79,86 @@ abstract class QueriesResultsTestCase extends TestCase
         ]);
     }
 
+    #[TestDox('SELECT of a table, of a union, of an array, of rows, of nothing')]
+    public function testSelectOf(): void
+    {
+        $s = self::staff();
+        $db = $this->db();
+        self::assertCount(5, $db->fetchAll(new SelectQuery(['name' => $s->name], $s)));
+        $v = new Values(['n' => 1], ['n' => 2]);
+        self::assertSame([['n' => 1], ['n' => 2]], $db->fetchAll(new SelectQuery(['n' => $v->getInteger('n')], $v)));
+        self::assertSame([['one' => 1]], $db->fetchAll(new SelectQuery(['one' => Sql::value(1)])));
+        $union = new Union(false, new SelectQuery(['id' => $s->id], $s), new SelectQuery(['id' => $s->salary], $s));
+        self::assertCount(10, $db->fetchAll(new SelectQuery($union->all(), $union)));
+
+        $first = (new Rows(limit: 1))->from($s)->orderBy($s->id);
+        self::assertSame([[['name' => 'Boss']], [['id' => 1]]], [$db->fetchAll(new SelectQuery(['name' => $s->name], $first)), $db->fetchAll(new SelectQuery(['id' => $s->id], $first))]);
+
+        $this->expectExceptionMessage('A limit is of the rows');
+        new DeleteQuery($s, $first, limit: 2);
+    }
+
+    #[TestDox('select(), update() and delete() of rows are the short of the classes; what they return goes into no other query')]
+    public function testShort(): void
+    {
+        $s = self::staff();
+        $rows = (new Rows())->from($s)->where($s->salary->greater(40));
+        $query = $rows->select(['id' => $s->id]);
+
+        foreach ([
+            [$query, new SelectQuery(['id' => $s->id], $rows)],
+            [$rows->update($s, ['name' => 'x']), (new UpdateQuery($s, $rows))->set(['name' => 'x'])],
+            [$rows->delete($s), new DeleteQuery($s, $rows)],
+        ] as [$short, $full]) {
+            self::assertEquals([$this->db()->compile($full)->sql, $this->db()->compile($full)->params], [$this->db()->compile($short)->sql, $this->db()->compile($short)->params]);
+        }
+
+        // called by PHP itself, as from a file without strict_types: an object is made a string where one is taken
+        foreach ([
+            'from' => [[new Rows(), 'from'], 'must be of type'],
+            'correlate' => [[new Rows(), 'correlate'], 'must be of type'],
+            'in' => [[$s->id, 'in'], 'SelectQuery is no value'],
+            'equals' => [[$s->id, 'equals'], 'SelectQuery is no value'],
+            'coalesce' => [[$s->name, 'coalesce'], 'SelectQuery is no value'],
+            // @phpstan-ignore argument.type (what is refused)
+            'list' => [static fn (SelectQuery $q) => (new Rows())->from(self::staff())->select(['x' => $q]), '"x" of the list is'],
+            'string' => [static fn (SelectQuery $q) => Sql::select("SELECT x.id FROM {$q} x"), 'is not a source'],
+        ] as $where => [$call, $message]) {
+            try {
+                call_user_func($call, $query);
+                self::fail('A query stood in ' . $where);
+            } catch (\TypeError|\LogicException $e) {
+                self::assertStringContainsString($message, $e->getMessage(), $where);
+            }
+        }
+    }
+
     #[TestDox('A list is of the whole query: attached rows are asked by some() and by aggregates')]
     public function testRowsHaveValue(): void
     {
         [$s, $all] = [self::staff(), self::staff()];
-        $q = (new SelectQuery())->from($s);
+        $q = (new Rows())->from($s);
         $rows = $q->correlate($all);
         $q->where($rows->some($all->boss_id->equals($s->id)->and($all->salary->less(30))))->orderBy($s->id);
-        self::assertSame(['Dev', 'Ops'], array_column($this->db()->fetchAll($q->select(['name' => $s->name])), 'name'));
+        self::assertSame(['Dev', 'Ops'], array_column($this->db()->fetchAll(new SelectQuery(['name' => $s->name], $q)), 'name'));
 
         [$s, $all] = [self::staff(), self::staff()];
-        $q = (new SelectQuery())->from($s);
+        $q = (new Rows())->from($s);
         $rows = $q->correlate($all);
-        self::assertSame([['name' => 'Boss']], $this->db()->fetchAll($q->where($s->salary->greater($rows->avg($all->salary)->plus(10)))->select(['name' => $s->name])));
+        self::assertSame([['name' => 'Boss']], $this->db()->fetchAll(new SelectQuery(['name' => $s->name], $q->where($s->salary->greater($rows->avg($all->salary)->plus(10))))));
 
         [$s, $all] = [self::staff(), self::staff()];
-        $q = (new SelectQuery())->from($s);
+        $q = (new Rows())->from($s);
         $q->correlate($all);
         $this->expectExceptionMessage('in() takes values. Whether attached rows have one: $orders->some(');
-        $this->db()->fetchAll($q->where($s->id->in($all->boss_id))->select(['name' => $s->name]));
+        $this->db()->fetchAll(new SelectQuery(['name' => $s->name], $q->where($s->id->in($all->boss_id))));
     }
 
     #[TestDox('IN of a list of no values is false, NOT of it is true, for a NULL too')]
     public function testInNothing(): void
     {
         $s = self::staff();
-        $count = fn (\EugeneErg\Preparer\Type\BooleanType $where): int => count($this->db()->fetchAll((new SelectQuery())->from($s)->where($where)->select(['id' => $s->id])));
+        $count = fn (\EugeneErg\Preparer\Type\BooleanType $where): int => count($this->db()->fetchAll(new SelectQuery(['id' => $s->id], (new Rows())->from($s)->where($where))));
 
         self::assertSame(0, $count($s->boss_id->in(...[])));
         self::assertSame(5, $count($s->boss_id->in(...[])->not()));
@@ -141,7 +197,7 @@ abstract class QueriesResultsTestCase extends TestCase
 
         foreach ([null, $this->older()] as $compiler) {
             $db = new Connection($this->pdo ?? throw new \LogicException('No PDO.'), $compiler);
-            $names = static function (Selection $q) use ($db): array {
+            $names = static function (SelectQuery $q) use ($db): array {
                 $names = array_column($db->fetchAll($q), 'name');
                 sort($names);
 
@@ -149,7 +205,7 @@ abstract class QueriesResultsTestCase extends TestCase
             };
 
             self::assertSame(['Boss', 'Dev', 'Ops'], $names(Sql::select("SELECT name FROM {$s} ORDER BY salary DESC FETCH FIRST 2 ROWS WITH TIES")));
-            self::assertSame(['Boss', 'Dev', 'Ops'], $names((new SelectQuery(limit: 2, ties: true))->from($s)->orderBy($s->salary, desc: true)->select(['name' => $s->name])));
+            self::assertSame(['Boss', 'Dev', 'Ops'], $names(new SelectQuery(['name' => $s->name], (new Rows(limit: 2, ties: true))->from($s)->orderBy($s->salary, desc: true))));
             self::assertSame(['Dev', 'Ops'], $names(Sql::select("SELECT name FROM {$s} ORDER BY salary DESC OFFSET 1 ROWS FETCH FIRST 1 ROWS WITH TIES")));
             self::assertCount(1, $names(Sql::select("SELECT name FROM {$s} ORDER BY salary DESC OFFSET 2 ROWS FETCH FIRST 1 ROWS WITH TIES")));
             self::assertSame([], $names(Sql::select("SELECT name FROM {$s} ORDER BY salary FETCH FIRST 0 ROWS WITH TIES")));
@@ -169,7 +225,7 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testRowsInFrom(): void
     {
         $staff = self::staff();
-        $all = fn (Selection $q): array => $this->db()->fetchAll($q);
+        $all = fn (SelectQuery $q): array => $this->db()->fetchAll($q);
 
         self::assertSame(
             [['name' => 'Dev', 'bonus' => 50], ['name' => 'Boss', 'bonus' => 100]],
@@ -190,34 +246,34 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testSelections(): void
     {
         $staff = self::staff();
-        $high = (new SelectQuery())->from($staff)->where($staff->salary->greaterOrEquals(30));
-        $names = $high->orderBy($staff->id)->select(['name' => $staff->name]);
-        $total = $high->select(['n' => $high->count(), 'sum' => $high->sum($staff->salary)]);
+        $high = (new Rows())->from($staff)->where($staff->salary->greaterOrEquals(30));
+        $names = new SelectQuery(['name' => $staff->name], $high->orderBy($staff->id));
+        $total = new SelectQuery(['n' => $high->count(), 'sum' => $high->sum($staff->salary)], $high);
 
         self::assertSame([['name' => 'Boss'], ['name' => 'Dev'], ['name' => 'Ops']], $this->db()->fetchAll($names));
-        self::assertSame(['id'], array_keys($high->select(['id' => $staff->id])->getSelect()));
-        self::assertInstanceOf(Selection::class, $total);
+        self::assertSame(['id'], array_keys((new SelectQuery(['id' => $staff->id], $high))->getSelect()));
+        self::assertInstanceOf(SelectQuery::class, $total);
 
         $staff = self::staff();
-        $high = (new SelectQuery())->from($staff)->where($staff->salary->greaterOrEquals(30));
+        $high = (new Rows())->from($staff)->where($staff->salary->greaterOrEquals(30));
         $copy = $high->copy();
         $union = new Union(
             false,
-            $high->select(['v' => $staff->id]),
-            $high->select(['v' => $high->max($staff->salary)]),
-            $copy->select(['v' => $copy->count()]),
-            $copy->select(['v' => $copy->of($staff)->id->times(100)]),
+            new SelectQuery(['v' => $staff->id], $high),
+            new SelectQuery(['v' => $high->max($staff->salary)], $high),
+            new SelectQuery(['v' => $copy->count()], $copy),
+            new SelectQuery(['v' => $copy->of($staff)->id->times(100)], $copy),
         );
-        $all = $this->db()->fetchAll((new SelectQuery())->from($union)->orderBy($union->getInteger('v'))->select($union->all()));
+        $all = $this->db()->fetchAll(new SelectQuery($union->all(), (new Rows())->from($union)->orderBy($union->getInteger('v'))));
         self::assertSame([1, 2, 3, 4, 50, 100, 200, 400], array_column($all, 'v'));
 
         $staff = self::staff();
-        $high = (new SelectQuery())->from($staff)->where($staff->salary->greater(30));
+        $high = (new Rows())->from($staff)->where($staff->salary->greater(30));
         $everybody = self::staff();
-        self::assertSame([['name' => 'Boss']], $this->db()->fetchAll((new SelectQuery())->from($everybody)->where($high->some($staff->id->equals($everybody->id)))->select(['name' => $everybody->name])));
+        self::assertSame([['name' => 'Boss']], $this->db()->fetchAll(new SelectQuery(['name' => $everybody->name], (new Rows())->from($everybody)->where($high->some($staff->id->equals($everybody->id))))));
 
-        $rows = Sql::query("FROM {$staff} s WHERE s.salary < :max", ['max' => 30]);
-        self::assertSame(['n' => 2], $this->db()->fetchOne($rows->select(['n' => $rows->count()])));
+        $rows = Sql::rows("FROM {$staff} s WHERE s.salary < :max", ['max' => 30]);
+        self::assertSame(['n' => 2], $this->db()->fetchOne(new SelectQuery(['n' => $rows->count()], $rows)));
         self::assertSame([['name' => 'Jr'], ['name' => 'QA']], $this->db()->fetchAll(Sql::select("SELECT x.name FROM {$rows} x ORDER BY x.id")));
     }
 
@@ -229,44 +285,44 @@ abstract class QueriesResultsTestCase extends TestCase
         $this->db()->execute(new DropTable([$team], ifExists: true));
         $this->db()->execute(new CreateTable($team));
         $this->db()->execute(Sql::insert("INSERT INTO {$team} (name, closed) VALUES ('a', false), ('b', true)"));
-        $names = fn (SelectQuery $of): array => array_column($this->db()->fetchAll($of->select(['name' => $staff->name])), 'name');
+        $names = fn (Rows $of): array => array_column($this->db()->fetchAll(new SelectQuery(['name' => $staff->name], $of)), 'name');
 
         $this->db()->begin();
 
         try {
-            $closed = (new SelectQuery())->from($team)->from($staff, $staff->team->equals($team->name))->where($team->closed)->orderBy($staff->id);
+            $closed = (new Rows())->from($team)->from($staff, $staff->team->equals($team->name))->where($team->closed)->orderBy($staff->id);
             self::assertSame(['Ops', 'QA'], $names($closed));
-            self::assertSame(2, $this->db()->execute($closed->update($staff, ['name' => $staff->name->concat('!')])));
+            self::assertSame(2, $this->db()->execute((new UpdateQuery($staff, $closed))->set(['name' => $staff->name->concat('!')])));
             self::assertSame(['Ops!', 'QA!'], $names($closed));
 
-            $rich = (new SelectQuery(limit: 2))->from($staff)->orderBy($staff->salary, desc: true)->orderBy($staff->id);
+            $rich = (new Rows(limit: 2))->from($staff)->orderBy($staff->salary, desc: true)->orderBy($staff->id);
             self::assertSame(['Boss', 'Dev'], $names($rich));
-            self::assertSame(2, $this->db()->execute($rich->delete($staff)));
-            self::assertSame(['Jr', 'Ops!', 'QA!'], $names((new SelectQuery())->from($staff)->orderBy($staff->id)));
+            self::assertSame(2, $this->db()->execute(new DeleteQuery($staff, $rich)));
+            self::assertSame(['Jr', 'Ops!', 'QA!'], $names((new Rows())->from($staff)->orderBy($staff->id)));
 
-            $rows = Sql::query("FROM {$staff} s WHERE s.team = 'b'");
-            self::assertSame(2, $this->db()->execute($rows->delete($staff)));
-            self::assertSame(['Jr'], $names((new SelectQuery())->from($staff)));
+            $rows = Sql::rows("FROM {$staff} s WHERE s.team = 'b'");
+            self::assertSame(2, $this->db()->execute(new DeleteQuery($staff, $rows)));
+            self::assertSame(['Jr'], $names((new Rows())->from($staff)));
         } finally {
             $this->db()->rollBack();
             $this->db()->execute(new DropTable([$team]));
         }
 
-        $counted = (new SelectQuery())->from($staff);
+        $counted = (new Rows())->from($staff);
 
         foreach ([
-            'it is grouped' => (new SelectQuery())->from($staff)->groupBy($staff->team),
+            'it is grouped' => (new Rows())->from($staff)->groupBy($staff->team),
             'row of it is of several' => $counted->where($counted->count()->greater(1)),
-            'DISTINCT' => (new SelectQuery(distinct: true))->from($staff),
-            'no offset' => (new SelectQuery(offset: 1))->from($staff),
-            'rows of the join' => (new SelectQuery(limit: 1))->from($staff)->from($team),
-            'may have no row' => (new SelectQuery())->from($team)->from($staff, $staff->team->equals($team->name), JoinType::Left),
-            'not in its own from()' => (new SelectQuery())->from((new SelectQuery())->from($staff)),
-            'a copy' => (new SelectQuery())->from($staff)->copy(),
-            'locks its rows by itself' => (new SelectQuery())->from($staff)->lock(),
+            'DISTINCT' => (new Rows(distinct: true))->from($staff),
+            'no offset' => (new Rows(offset: 1))->from($staff),
+            'rows of the join' => (new Rows(limit: 1))->from($staff)->from($team),
+            'may have no row' => (new Rows())->from($team)->from($staff, $staff->team->equals($team->name), JoinType::Left),
+            'not in its own from()' => (new Rows())->from((new Rows())->from($staff)),
+            'a copy' => (new Rows())->from($staff)->copy(),
+            'locks its rows by itself' => (new Rows())->from($staff)->lock(),
         ] as $message => $rows) {
             try {
-                self::fail($message . ': ' . $rows->delete($staff)::class);
+                self::fail($message . ': ' . (new DeleteQuery($staff, $rows))::class);
             } catch (\LogicException $e) {
                 self::assertStringContainsString($message, $e->getMessage());
             }
@@ -277,11 +333,11 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testListIsOutside(): void
     {
         $staff = self::staff();
-        $list = (new SelectQuery())->from($staff)->select(['id' => $staff->id]);
+        $list = new SelectQuery(['id' => $staff->id], (new Rows())->from($staff));
 
         foreach ([
             'Which columns' => static fn () => Sql::select('FROM staff s'),
-            'needs no SELECT' => static fn () => Sql::query('SELECT s.id FROM staff s'),
+            'needs no SELECT' => static fn () => Sql::rows('SELECT s.id FROM staff s'),
             'not a source' => static fn () => Sql::select("SELECT x.id FROM {$list} x"),
             'said once' => static fn () => (new InsertQuery($staff, $list))->set(['id' => 1]),
         ] as $message => $wrong) {
@@ -298,13 +354,12 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testCte(): void
     {
         $staff = self::staff();
-        $teams = (new SelectQuery())->from($staff)->groupBy($staff->team);
+        $teams = (new Rows())->from($staff)->groupBy($staff->team);
         $other = $teams->copy();
         $otherStaff = $other->of($staff);
-        $query = (new SelectQuery())->from($teams)
+        $query = new SelectQuery(['team' => $staff->team, 'other' => $otherStaff->team, 'diff' => $teams->count()->minus($other->count())], (new Rows())->from($teams)
             ->from($other, $otherStaff->team->notEquals($staff->team))
-            ->orderBy($staff->team)
-            ->select(['team' => $staff->team, 'other' => $otherStaff->team, 'diff' => $teams->count()->minus($other->count())]);
+            ->orderBy($staff->team));
         self::assertSame(
             [['team' => 'a', 'other' => 'b', 'diff' => 1], ['team' => 'b', 'other' => 'a', 'diff' => -1]],
             $this->db()->fetchAll($query),
@@ -312,29 +367,27 @@ abstract class QueriesResultsTestCase extends TestCase
 
         $staff = self::staff();
         $chain = Recursive::of(
-            (new SelectQuery())->from($staff)->where($staff->name->equals('Jr'))
-                ->select(['id' => $staff->id, 'boss_id' => $staff->boss_id, 'depth' => Sql::value(0)]),
-            static function (Recursive $chain): Selection {
+            new SelectQuery(['id' => $staff->id, 'boss_id' => $staff->boss_id, 'depth' => Sql::value(0)], (new Rows())->from($staff)->where($staff->name->equals('Jr'))),
+            static function (Recursive $chain): SelectQuery {
                 $boss = self::staff();
 
-                return (new SelectQuery())->from($boss)->from($chain, $boss->id->equals($chain->getInteger('boss_id')))
-                    ->select(['depth' => $chain->getInteger('depth')->plus(1), 'id' => $boss->id, 'boss_id' => $boss->boss_id]);
+                return new SelectQuery(['depth' => $chain->getInteger('depth')->plus(1), 'id' => $boss->id, 'boss_id' => $boss->boss_id], (new Rows())->from($boss)->from($chain, $boss->id->equals($chain->getInteger('boss_id'))));
             },
         );
-        $query = (new SelectQuery())->from($chain)
-            ->orderBy($chain->getInteger('depth'))->select(['id' => $chain->getInteger('id'), 'depth' => $chain->getInteger('depth')]);
+        $query = new SelectQuery(['id' => $chain->getInteger('id'), 'depth' => $chain->getInteger('depth')], (new Rows())->from($chain)
+            ->orderBy($chain->getInteger('depth')));
         self::assertSame([['id' => 3, 'depth' => 0], ['id' => 2, 'depth' => 1], ['id' => 1, 'depth' => 2]], $this->db()->fetchAll($query));
     }
 
     #[TestDox('A random draw: copy() draws again, reuse() reads the same draw')]
     public function testCopyAndReuse(): void
     {
-        $draws = static function (bool $same): Selection {
+        $draws = static function (bool $same): SelectQuery {
             $staff = self::staff();
-            $draw = (new SelectQuery(limit: 1))->from($staff)->orderBy(Sql::random());
+            $draw = (new Rows(limit: 1))->from($staff)->orderBy(Sql::random());
             $again = $same ? $draw->reuse() : $draw->copy();
 
-            return (new SelectQuery())->from($draw)->from($again)->select(['a' => $staff->id, 'b' => $again->of($staff)->id]);
+            return new SelectQuery(['a' => $staff->id, 'b' => $again->of($staff)->id], (new Rows())->from($draw)->from($again));
         };
         $differ = 0;
 
@@ -352,7 +405,7 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testJsonBuilding(): void
     {
         $s = self::staff();
-        $read = fn (Selection $q): array => array_map(
+        $read = fn (SelectQuery $q): array => array_map(
             static fn (array $row): array => array_map(static fn (mixed $v): mixed => is_string($v) ? json_decode($v, true, flags: JSON_THROW_ON_ERROR) : $v, $row),
             $this->db()->fetchAll($q),
         );
@@ -394,10 +447,10 @@ abstract class QueriesResultsTestCase extends TestCase
             ),
         );
         // the same in objects; digits a double would lose
-        $q = (new SelectQuery())->from($s)->where($s->team->equals('b'));
+        $q = (new Rows())->from($s)->where($s->team->equals('b'));
         self::assertEquals(
             [['j' => [['n' => 5, 't' => 'b'], ['n' => 4, 't' => 'b']]]],
-            $read($q->select(['j' => $q->jsonArrayAgg(Sql::jsonObject(['n' => $s->id, 't' => $s->team]), [[$s->id, true]])])),
+            $read(new SelectQuery(['j' => $q->jsonArrayAgg(Sql::jsonObject(['n' => $s->id, 't' => $s->team]), [[$s->id, true]])], $q)),
         );
         $long = $this->db()->fetchAll(Sql::select("SELECT JSON_ARRAYAGG(CAST('12345678901234567890.0123456789' AS numeric) ORDER BY id) j FROM {$s} WHERE id = 1"))[0]['j'];
         self::assertIsString($long);
@@ -408,7 +461,7 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testPercentiles(): void
     {
         $s = self::staff();
-        $all = fn (Selection $q): array => $this->db()->fetchAll($q);
+        $all = fn (SelectQuery $q): array => $this->db()->fetchAll($q);
 
         // salaries: a — 10, 30, 50; b — 20, 30
         self::assertEquals(
@@ -419,16 +472,16 @@ abstract class QueriesResultsTestCase extends TestCase
                 FROM {$s} GROUP BY team HAVING PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary) > 20 ORDER BY team
                 SQL)),
         );
-        $q = (new SelectQuery())->from($s);
+        $q = (new Rows())->from($s);
         self::assertEquals(
             [['m' => 30, 'low' => 20, 'high' => 40, 'few' => 20, 'none' => null]],
-            $all($q->select([
+            $all(new SelectQuery([
                 'm' => $q->median($s->salary),
                 'low' => $q->percentileDisc($s->salary, 0.4),
                 'high' => $q->percentileCont($s->salary, 0.125, desc: true),
                 'few' => $q->median($s->salary, $s->salary->less(30)->and($s->salary->greater(10))),
                 'none' => $q->median($s->salary, $s->salary->greater(100)),
-            ])),
+            ], $q)),
         );
         self::assertEquals(
             [['name' => 'Boss', 'm' => 30, 'd' => 'Ops'], ['name' => 'Dev', 'm' => 10, 'd' => 'Jr'], ['name' => 'Jr', 'm' => null, 'd' => null]],
@@ -450,16 +503,16 @@ abstract class QueriesResultsTestCase extends TestCase
             [['name' => 'Boss', 'm' => 30], ['name' => 'Dev', 'm' => 10], ['name' => 'Jr', 'm' => null]],
             $this->db()->fetchAll(Sql::select("SELECT s.name, x.mode(x.salary) m FROM {$s} s CORRELATE {$s->copy()} x ON x.boss_id = s.id WHERE s.team = 'a' ORDER BY s.id")),
         );
-        $q = (new SelectQuery())->from($s);
+        $q = (new Rows())->from($s);
         $up = $s->salary->times(3)->plus(7);
-        $row = $this->db()->fetchAll($q->select([
+        $row = $this->db()->fetchAll(new SelectQuery([
             'up' => $q->corr($s->salary, $up),
             'down' => $q->corr($s->salary, Sql::value(0)->minus($s->salary)),
             'same' => $q->corr($s->salary, Sql::value(5)),
             'float' => $q->corr($s->salary->to(Column::float()), $up->to(Column::float())),
             'cov' => $q->covariance($s->salary, $up),
             'few' => $q->covariance($s->salary, $up, $s->salary->less(20)),
-        ]))[0];
+        ], $q))[0];
         self::assertNull($row['same']);
         self::assertNull($row['few']);
         // the variance of the sample is 220
@@ -470,27 +523,27 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testAggregatesToldApart(): void
     {
         $s = self::staff();
-        $team = (new SelectQuery())->from($s)->groupBy($s->team);
-        self::assertEquals([['all' => 90, 'big' => 80, 'middle' => 30, 'low' => 10, 'names' => 'Boss/Dev/Jr', 'list' => 'Boss,Dev,Jr'], ['all' => 50, 'big' => 30, 'middle' => 25, 'low' => 20, 'names' => 'Ops/QA', 'list' => 'Ops,QA']], $this->db()->fetchAll((new SelectQuery())->from($team)->orderBy($s->team)->select([
+        $team = (new Rows())->from($s)->groupBy($s->team);
+        self::assertEquals([['all' => 90, 'big' => 80, 'middle' => 30, 'low' => 10, 'names' => 'Boss/Dev/Jr', 'list' => 'Boss,Dev,Jr'], ['all' => 50, 'big' => 30, 'middle' => 25, 'low' => 20, 'names' => 'Ops/QA', 'list' => 'Ops,QA']], $this->db()->fetchAll(new SelectQuery([
             'all' => $team->sum($s->salary),
             'big' => $team->sum($s->salary, filter: $s->salary->greater(20)),
             'middle' => $team->median($s->salary),
             'low' => $team->percentileCont($s->salary, 0),
             'names' => $team->stringAgg($s->name, '/', [$s->id]),
             'list' => $team->stringAgg($s->name, ',', [$s->id]),
-        ])));
+        ], (new Rows())->from($team)->orderBy($s->team))));
     }
 
     #[TestDox('INTERSECT and EXCEPT, DISTINCT and ALL; MySQL before 8.0.31 by [NOT] EXISTS')]
     public function testSetOperators(): void
     {
-        $part = static function (string $team): Selection {
+        $part = static function (string $team): SelectQuery {
             $staff = self::staff();
 
-            return (new SelectQuery())->from($staff)->where($staff->team->equals($team))->select(['salary' => $staff->salary]);
+            return new SelectQuery(['salary' => $staff->salary], (new Rows())->from($staff)->where($staff->team->equals($team)));
         };
         $read = function (Union $union, ?Compiler $compiler = null): array {
-            $query = (new SelectQuery())->from($union)->orderBy($union->getInteger('salary'))->select(['salary' => $union->getInteger('salary')]);
+            $query = new SelectQuery(['salary' => $union->getInteger('salary')], (new Rows())->from($union)->orderBy($union->getInteger('salary')));
 
             return array_column((new Connection($this->pdo ?? throw new \LogicException('No PDO.'), $compiler))->fetchAll($query), 'salary');
         };
@@ -508,22 +561,22 @@ abstract class QueriesResultsTestCase extends TestCase
     public function testWindows(): void
     {
         $staff = self::staff();
-        $ranked = (new SelectQuery())->from($staff);
+        $ranked = (new Rows())->from($staff);
         $byTeam = $ranked->window()->partitionBy($staff->team)->orderBy($staff->salary, desc: true);
         $rank = $byTeam->rowNumber();
-        $top = (new SelectQuery())->from($ranked)->where($rank->equals(1))->orderBy($staff->name)->select(['name' => $staff->name]);
+        $top = new SelectQuery(['name' => $staff->name], (new Rows())->from($ranked)->where($rank->equals(1))->orderBy($staff->name));
         self::assertSame([['name' => 'Boss'], ['name' => 'Ops']], $this->db()->fetchAll($top));
 
         $staff = self::staff();
-        $query = (new SelectQuery())->from($staff);
+        $query = (new Rows())->from($staff);
         $w = $query->window()->partitionBy($staff->team)->orderBy($staff->id);
-        $query = $query->orderBy($staff->id)->select([
+        $query = new SelectQuery([
             'id' => $staff->id,
             'running' => $w->sum($staff->salary),
             'previous' => $w->lag($staff->salary, 1, 0),
             'last' => $w->rows(null, null)->lastValue($staff->name),
             'rank' => $query->window()->orderBy($staff->salary, desc: true)->denseRank(),
-        ]);
+        ], $query->orderBy($staff->id));
 
         self::assertSame([
             ['id' => 1, 'running' => '50', 'previous' => 0, 'last' => 'Jr', 'rank' => 1],
@@ -564,9 +617,9 @@ abstract class QueriesResultsTestCase extends TestCase
             ['name' => 'New', 'team' => 'c', 'salary' => 5, 'boss_id' => null],
             ['name' => 'Ops', 'team' => 'b', 'salary' => 30, 'boss_id' => 1],
             ['name' => 'QA', 'team' => 'b', 'salary' => 20, 'boss_id' => 4],
-        ], $this->db()->fetchAll((new SelectQuery())->from($staff)->orderBy($staff->name)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'name' => $staff->name, 'team' => $staff->team, 'salary' => $staff->salary, 'boss_id' => $staff->boss_id,
-        ])));
+        ], (new Rows())->from($staff)->orderBy($staff->name))));
     }
 
     #[TestDox('Several rows from Values: INSERT … VALUES (…), (…), with an upsert; the same from the string syntax')]
@@ -591,15 +644,14 @@ abstract class QueriesResultsTestCase extends TestCase
         self::assertSame(
             [['name' => 'A', 'salary' => 1], ['name' => 'B', 'salary' => 2], ['name' => 'C', 'salary' => 3], ['name' => 'D', 'salary' => 4],
                 ['name' => 'Dev', 'salary' => 99], ['name' => 'E', 'salary' => 5], ['name' => 'F', 'salary' => 6]],
-            $this->db()->fetchAll((new SelectQuery())->from($staff)->where($staff->name->in('A', 'B', 'C', 'D', 'Dev', 'E', 'F'))->orderBy($staff->name)
-                ->select(['name' => $staff->name, 'salary' => $staff->salary])),
+            $this->db()->fetchAll(new SelectQuery(['name' => $staff->name, 'salary' => $staff->salary], (new Rows())->from($staff)->where($staff->name->in('A', 'B', 'C', 'D', 'Dev', 'E', 'F'))->orderBy($staff->name))),
         );
     }
 
     #[TestDox('FULL JOIN, native or made of two readings; NULLs after an outer join go where they are asked')]
     public function testFullJoin(): void
     {
-        $rows = fn (Selection $query): array => array_map(static fn (array $row): array => array_values($row), $this->db()->fetchAll($query));
+        $rows = fn (SelectQuery $query): array => array_map(static fn (array $row): array => array_values($row), $this->db()->fetchAll($query));
         $staff = self::staff();
         $other = self::staff();
 
@@ -646,8 +698,7 @@ abstract class QueriesResultsTestCase extends TestCase
             ['id' => null, 'left' => null, 'right' => 'big', 'tags' => ['x', 'z']],
             ['id' => 2, 'left' => 'big', 'right' => 'huge', 'tags' => ['x', 'z']],
             ['id' => 1, 'left' => 'huge', 'right' => null, 'tags' => null],
-        ], $this->db()->fetchAll((new SelectQuery())->from($a)->from($b, $b->id->equals($a->id), JoinType::Full)->orderBy($b->size)
-            ->select(['id' => $a->id, 'left' => $a->size, 'right' => $b->size, 'tags' => $b->tags])));
+        ], $this->db()->fetchAll(new SelectQuery(['id' => $a->id, 'left' => $a->size, 'right' => $b->size, 'tags' => $b->tags], (new Rows())->from($a)->from($b, $b->id->equals($a->id), JoinType::Full)->orderBy($b->size))));
 
         foreach ([$a, $b] as $t) {
             $this->db()->execute(new DropTable([$t]));

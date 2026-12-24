@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Placement;
 
-use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -17,7 +18,7 @@ final class ErrorsTest extends PlacementTestCase
     public function testE1SourceUsedTwice(): void
     {
         $emp = new Table('employees');
-        $q = (new SelectQuery())->from($emp)->from($emp)->select(['name' => $emp->getString('name')]);
+        $q = new SelectQuery(['name' => $emp->getString('name')], (new Rows())->from($emp)->from($emp));
 
         $this->assertRefuses(PlacementError::SourceUsedTwice, $q);
     }
@@ -27,7 +28,7 @@ final class ErrorsTest extends PlacementTestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $q = (new SelectQuery())->from($users)->select(['total' => $orders->getNumeric('total')]);
+        $q = new SelectQuery(['total' => $orders->getNumeric('total')], (new Rows())->from($users));
 
         $this->assertRefuses(PlacementError::SourceNotInQuery, $q);
     }
@@ -37,9 +38,9 @@ final class ErrorsTest extends PlacementTestCase
     {
         $ta = new Table('a');
         $tb = new Table('b');
-        $a = (new SelectQuery())->from($ta, $ta->getInteger('b_id')->equals($tb->getInteger('id')));
-        $b = (new SelectQuery())->from($tb, $tb->getInteger('a_id')->equals($ta->getInteger('id')));
-        $q = (new SelectQuery())->from($a)->from($b)->select(['id' => $ta->getInteger('id')]);
+        $a = (new Rows())->from($ta, $ta->getInteger('b_id')->equals($tb->getInteger('id')));
+        $b = (new Rows())->from($tb, $tb->getInteger('a_id')->equals($ta->getInteger('id')));
+        $q = new SelectQuery(['id' => $ta->getInteger('id')], (new Rows())->from($a)->from($b));
 
         $this->assertRefuses(PlacementError::DependencyCycle, $q);
     }
@@ -48,8 +49,8 @@ final class ErrorsTest extends PlacementTestCase
     public function testE4LiftThroughDistinct(): void
     {
         $orders = new Table('orders');
-        $d = (new SelectQuery(distinct: true))->from($orders);
-        $q = (new SelectQuery())->from($d)->select(['total' => $orders->getNumeric('total')]);
+        $d = (new Rows(distinct: true))->from($orders);
+        $q = new SelectQuery(['total' => $orders->getNumeric('total')], (new Rows())->from($d));
 
         $this->assertRefuses(PlacementError::LiftThroughDistinctOrGroup, $q);
     }
@@ -58,8 +59,8 @@ final class ErrorsTest extends PlacementTestCase
     public function testE5UngroupedNextToAggregate(): void
     {
         $orders = new Table('orders');
-        $q = (new SelectQuery())->from($orders);
-        $q = $q->select(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()]);
+        $q = (new Rows())->from($orders);
+        $q = new SelectQuery(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()], $q);
 
         $this->assertRefuses(PlacementError::UngroupedNextToAggregate, $q);
     }
@@ -69,9 +70,9 @@ final class ErrorsTest extends PlacementTestCase
     {
         $orders = new Table('orders');
         $items = new Table('order_items');
-        $q = (new SelectQuery())->from($orders);
-        $sub = (new SelectQuery())->from($items)->where($q->count()->greater(1));
-        $q = $q->from($sub)->select(['id' => $orders->getInteger('id')]);
+        $q = (new Rows())->from($orders);
+        $sub = (new Rows())->from($items)->where($q->count()->greater(1));
+        $q = new SelectQuery(['id' => $orders->getInteger('id')], $q->from($sub));
 
         $this->assertRefuses(PlacementError::AggregateInsideOwnContext, $q);
     }
@@ -83,10 +84,10 @@ final class ErrorsTest extends PlacementTestCase
         $partners = new Table('partners');
         $u = new Union(
             false,
-            (new SelectQuery())->from($clients)->select(['name' => $clients->getString('name')]),
-            (new SelectQuery())->from($partners)->select(['name' => $partners->getString('name')]),
+            new SelectQuery(['name' => $clients->getString('name')], (new Rows())->from($clients)),
+            new SelectQuery(['name' => $partners->getString('name')], (new Rows())->from($partners)),
         );
-        $q = (new SelectQuery())->from($u)->select(['phone' => $u->getString('phone')]);
+        $q = new SelectQuery(['phone' => $u->getString('phone')], (new Rows())->from($u));
 
         $this->assertRefuses(PlacementError::NoSuchUnionColumn, $q);
     }
@@ -98,11 +99,10 @@ final class ErrorsTest extends PlacementTestCase
         $partners = new Table('partners');
         $u = new Union(
             true,
-            (new SelectQuery())->from($clients)->select(['name' => $clients->getString('name')]),
-            (new SelectQuery())->from($partners)
-                ->select(['name' => $partners->getString('name'), 'inn' => $partners->getString('inn')]),
+            new SelectQuery(['name' => $clients->getString('name')], (new Rows())->from($clients)),
+            new SelectQuery(['name' => $partners->getString('name'), 'inn' => $partners->getString('inn')], (new Rows())->from($partners)),
         );
-        $q = (new SelectQuery())->from($u)->select(['inn' => $u->part(2)->getString('inn')]);
+        $q = new SelectQuery(['inn' => $u->part(2)->getString('inn')], (new Rows())->from($u));
 
         $this->assertRefuses(PlacementError::AutoColumnInDistinctUnion, $q);
     }

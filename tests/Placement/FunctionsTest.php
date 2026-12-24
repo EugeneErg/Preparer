@@ -7,8 +7,8 @@ namespace Tests\Placement;
 use DateTimeImmutable;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -22,11 +22,10 @@ final class FunctionsTest extends TestCase
     {
         $users = new Table('users');
         $payments = new Table('payments');
-        $payers = (new SelectQuery())->from($payments);
-        $q = (new SelectQuery())->from($users)
+        $payers = (new Rows())->from($payments);
+        $q = new SelectQuery(['name' => $users->getString('name')], (new Rows())->from($users)
             ->where($users->getInteger('id')->in(1, 2))
-            ->where($payers->some($payments->getInteger('user_id')->equals($users->getInteger('id')))->not())
-            ->select(['name' => $users->getString('name')]);
+            ->where($payers->some($payments->getInteger('user_id')->equals($users->getInteger('id')))->not()));
 
         $this->assertBoth(
             'SELECT "t1"."name" AS "name" FROM "users" AS "t1"
@@ -43,10 +42,9 @@ final class FunctionsTest extends TestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $q = (new SelectQuery())->from($users)->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+        $q = new SelectQuery(['id' => $orders->getInteger('id')], (new Rows())->from($users)->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->where($users->getString('name')->lower()->like('a%'))
-            ->where($orders->getNumeric('total')->between(5, 8))
-            ->select(['id' => $orders->getInteger('id')]);
+            ->where($orders->getNumeric('total')->between(5, 8)));
 
         $this->assertBoth(
             'SELECT "t2"."id" AS "id" FROM "users" AS "t1" INNER JOIN "orders" AS "t2" ON "t2"."user_id" = "t1"."id"
@@ -69,13 +67,12 @@ final class FunctionsTest extends TestCase
     {
         $orders = new Table('orders');
         $users = new Table('users');
-        $q = (new SelectQuery())->from($orders)->from($users, $users->getInteger('id')->equals($orders->getInteger('user_id')))
-            ->select([
+        $q = new SelectQuery([
                 'size' => Sql::case()->when($orders->getNumeric('total')->greater(6), 'big')->else('small'),
                 'who' => $users->getString('name')->concat('!'),
                 'status' => $orders->getString('status')->coalesce('none'),
                 'len' => $users->getString('name')->length(),
-            ]);
+            ], (new Rows())->from($orders)->from($users, $users->getInteger('id')->equals($orders->getInteger('user_id'))));
 
         $this->assertBoth(
             'SELECT CASE WHEN "t1"."total" > $1 THEN $2 ELSE $3 END AS "size", "t2"."name" || $4 AS "who",
@@ -115,10 +112,9 @@ final class FunctionsTest extends TestCase
     {
         $events = new Table('events');
         $at = $events->getDateTime('at');
-        $q = (new SelectQuery())->from($events)
+        $q = new SelectQuery(['y' => $at->year(), 'm' => $at->month()], (new Rows())->from($events)
             ->where($at->less(Sql::now()))
-            ->where($at->greaterOrEquals(new DateTimeImmutable('2026-01-01')))
-            ->select(['y' => $at->year(), 'm' => $at->month()]);
+            ->where($at->greaterOrEquals(new DateTimeImmutable('2026-01-01'))));
 
         $this->assertBoth(
             'SELECT CAST(FLOOR(EXTRACT(YEAR FROM "t1"."at")) AS integer) AS "y", CAST(FLOOR(EXTRACT(MONTH FROM "t1"."at")) AS integer) AS "m"
@@ -139,7 +135,7 @@ final class FunctionsTest extends TestCase
     }
 
     /** @param list<int|float|string|bool|null> $params */
-    private function assertBoth(string $postgres, string $mysql, array $params, Selection $query): void
+    private function assertBoth(string $postgres, string $mysql, array $params, SelectQuery $query): void
     {
         foreach ([[$postgres, new PostgresCompiler()], [$mysql, new MySqlCompiler()]] as [$expected, $compiler]) {
             $compiled = $compiler->compile($query);
@@ -148,7 +144,7 @@ final class FunctionsTest extends TestCase
         }
     }
 
-    private function assertSameAs(Selection $objects, Selection $string): void
+    private function assertSameAs(SelectQuery $objects, SelectQuery $string): void
     {
         $a = (new PostgresCompiler())->compile($objects);
         $b = (new PostgresCompiler())->compile($string);

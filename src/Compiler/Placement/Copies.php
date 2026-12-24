@@ -10,7 +10,7 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Equals;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 
 /**
@@ -91,7 +91,7 @@ final class Copies
             }
 
             if (Walk::counted($context->query())) {
-                throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, 'An aggregate over a subquery with limit, offset or distinct that is joined and multiplies the rows: attach it as Correlate, or aggregate (new SelectQuery())->from($sub).');
+                throw new PlacementException(PlacementError::LiftThroughDistinctOrGroup, 'An aggregate over a subquery with limit, offset or distinct that is joined and multiplies the rows: attach it as Correlate, or aggregate (new Rows())->from($sub).');
             }
 
             // The ON it was joined with becomes its keys: the copy is grouped by them, one row per match.

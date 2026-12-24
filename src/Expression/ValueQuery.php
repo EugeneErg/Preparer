@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use LogicException;
 
 /**
@@ -17,7 +17,7 @@ final readonly class ValueQuery implements Expression
     /** What the query selects: it says the type. */
     public Expression $value;
 
-    public function __construct(public SelectQuery $query)
+    public function __construct(public Rows $query)
     {
         $select = array_values($query->getSelect());
 

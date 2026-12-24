@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\PegParser\Nodes\Node;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 
@@ -16,7 +16,7 @@ use EugeneErg\Preparer\Source\Recursive;
  */
 final class CteEntry
 {
-    public SelectQuery|Recursive|Changed|null $built = null;
+    public Rows|Recursive|Changed|null $built = null;
 
     public int $uses = 0;
 

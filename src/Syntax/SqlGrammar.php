@@ -1221,7 +1221,7 @@ final class SqlGrammar
             'column' => Peg::node('column', Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'), Peg::optional(self::sym('.'), Peg::ref('member name')))),
             // after a dot any word is a name: {$t}.order, {$q}.count()
             'member name' => self::ws(Peg::token('name', Peg::pattern('[A-Za-z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`'))),
-            'object' => self::ws(Peg::token('object', Peg::expected('an object', Peg::pattern(Registry::PATTERN)))),
+            'object' => self::ws(Peg::token('object', Peg::expected('an object', Peg::pattern(Registry::pattern())))),
             'name' => Peg::expected('a name', self::ws(Peg::token('name', Peg::choice(
                 Peg::pattern('(?!(?:' . self::KEYWORDS . ')\b)[A-Za-z_]\w*', 'i'),
                 Peg::pattern('"(?:[^"]|"")+"|`(?:[^`]|``)+`'),

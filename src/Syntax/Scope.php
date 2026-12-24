@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\Preparer\Expression\Expression;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Window;
 use EugeneErg\Preparer\Source\Source;
 
@@ -22,7 +22,7 @@ final class Scope
     /** @var list<Source> */
     public array $sources = [];
 
-    /** @var array<int, SelectQuery> source id => the rows it is attached with by CORRELATE: what o.count() counts */
+    /** @var array<int, Rows> source id => the rows it is attached with by CORRELATE: what o.count() counts */
     private array $rows = [];
 
     /** @var array<string, Expression> lower-case name => a column of the select list, for GROUP BY, HAVING, ORDER BY */
@@ -50,7 +50,7 @@ final class Scope
     private array $children = [];
 
     public function __construct(
-        public readonly ?SelectQuery $query = null,
+        public readonly ?Rows $query = null,
         public readonly ?Scope $parent = null,
     ) {
         if ($parent !== null) {
@@ -86,13 +86,13 @@ final class Scope
         return $this->aliases[strtolower($alias)] ?? null;
     }
 
-    public function correlated(Source $source, SelectQuery $rows): void
+    public function correlated(Source $source, Rows $rows): void
     {
         $this->rows[spl_object_id($source)] = $rows;
     }
 
     /** The rows a source stands for in o.count(), EXISTS o: attached by CORRELATE, or a query itself; null for a plain one. */
-    public function rowsOf(Source $source): ?SelectQuery
+    public function rowsOf(Source $source): ?Rows
     {
         for ($scope = $this; $scope !== null; $scope = $scope->parent) {
             if (isset($scope->rows[spl_object_id($source)])) {
@@ -100,7 +100,7 @@ final class Scope
             }
         }
 
-        return $source instanceof SelectQuery ? $source : null;
+        return $source instanceof Rows ? $source : null;
     }
 
     /**

@@ -15,7 +15,7 @@ use EugeneErg\Preparer\Expression\Function\Drawn;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 
@@ -32,7 +32,7 @@ final class Repeat
      *
      * @param array<int, true> $seen recursive queries being looked into
      */
-    public static function differs(SelectQuery $query, array $seen = []): bool
+    public static function differs(Rows $query, array $seen = []): bool
     {
         foreach (Walk::allSources($query) as $source) {
             if ($source instanceof Recursive) {
@@ -49,7 +49,7 @@ final class Repeat
                 }
             }
 
-            if (!$source instanceof SelectQuery) {
+            if (!$source instanceof Rows) {
                 continue;
             }
 
@@ -109,7 +109,7 @@ final class Repeat
     }
 
     /** @param list<Expression> $order the rows of $query are fully ordered: the order holds a key of its only table */
-    public static function fullOrder(SelectQuery $query, array $order): bool
+    public static function fullOrder(Rows $query, array $order): bool
     {
         $joins = $query->getJoins();
 

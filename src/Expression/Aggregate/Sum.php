@@ -6,12 +6,12 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /** Always numeric: PostgreSQL sums bigints (and COUNTs) into numeric. NULL over an empty set, as in SQL. */
 final readonly class Sum extends Aggregate
 {
-    public function __construct(SelectQuery $context, Expression $value, bool $distinct = false, ?Expression $filter = null)
+    public function __construct(Rows $context, Expression $value, bool $distinct = false, ?Expression $filter = null)
     {
         parent::__construct($context, $value, $distinct, $filter);
     }

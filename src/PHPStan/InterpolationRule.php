@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\PHPStan;
 use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Schema\SessionVariable;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\UnionPart;
 use EugeneErg\Preparer\Sql;
@@ -90,7 +90,7 @@ final class InterpolationRule implements Rule
     {
         $type = $scope->getType($part);
 
-        foreach ([Source::class, Selection::class, UnionPart::class, AbstractType::class, DbFunction::class, DbProcedure::class, SessionVariable::class] as $class) {
+        foreach ([Source::class, SelectQuery::class, UnionPart::class, AbstractType::class, DbFunction::class, DbProcedure::class, SessionVariable::class] as $class) {
             if ((new ObjectType($class))->isSuperTypeOf($type)->yes()) {
                 return true;
             }

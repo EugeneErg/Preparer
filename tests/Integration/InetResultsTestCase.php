@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Inet;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
@@ -74,7 +75,7 @@ abstract class InetResultsTestCase extends TestCase
 
         self::assertSame(
             [['ip' => '10.0.0.1', 'net' => '10.0.0.1'], ['ip' => '10.0.0.1/24', 'net' => '10.0.0.0/24'], ['ip' => '::1', 'net' => '2001:db8::1']],
-            self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['ip' => $t->ip, 'net' => $t->net]))),
+            self::show($this->db()->fetchAll(new SelectQuery(['ip' => $t->ip, 'net' => $t->net], (new Rows())->from($t)->orderBy($t->id)))),
         );
 
         $this->expectException(QueryException::class);
@@ -99,14 +100,14 @@ abstract class InetResultsTestCase extends TestCase
             ['ip' => '10.0.0.10', 'net' => '10.0.0.0/8', 'within' => true, 'in 10/8' => true, 'holds' => true, 'overlaps' => false, 'host' => '10.0.0.10', 'masklen' => 32, 'family' => 4, 'same' => true],
             ['ip' => '2001:db8::1', 'net' => '2001:db8::/32', 'within' => true, 'in 10/8' => false, 'holds' => false, 'overlaps' => false, 'host' => '2001:db8::1', 'masklen' => 128, 'family' => 6, 'same' => false],
             ['ip' => '10.0.0.9', 'net' => null, 'within' => null, 'in 10/8' => true, 'holds' => null, 'overlaps' => false, 'host' => '10.0.0.9', 'masklen' => 32, 'family' => 4, 'same' => false],
-        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], self::show($this->db()->fetchAll(new SelectQuery([
             'ip' => $t->ip, 'net' => $t->net, 'within' => $t->ip->within($t->net), 'in 10/8' => $t->ip->within('10.0.0.0/8'), 'holds' => $t->net->containsOrEquals('10.0.0.0/8'),
             'overlaps' => $t->ip->overlaps('192.168.0.0/16'), 'host' => $t->ip->host(), 'masklen' => $t->ip->masklen(), 'family' => $t->ip->family(),
             'same' => $t->ip->equals(Inet::of('10.0.0.10/32')),
-        ]))));
+        ], (new Rows())->from($t)->orderBy($t->id)))));
 
         // IPv4 first; 10.0.0.9 before 10.0.0.10 — as numbers, not as text
-        self::assertSame([['id' => 4], ['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->ip)->select(['id' => $t->id])));
+        self::assertSame([['id' => 4], ['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->ip))));
 
         $columns = $this->db()->schema()->table('i_rows')?->getColumns() ?? [];
         self::assertSame([TypeKind::Inet, TypeKind::Cidr], [$columns['ip']->type->kind, $columns['net']->type->kind]);
@@ -133,7 +134,7 @@ abstract class InetResultsTestCase extends TestCase
             'network' => '192.168.1.0/24', 'broadcast' => '192.168.1.255/24', 'netmask' => '255.255.255.0', 'hostmask' => '0.0.0.255', 'masklen 16' => '192.168.1.5/16',
             'plus' => '192.168.2.49/24', 'minus' => '10.0.0.2/8', 'distance' => 7, 'network 6' => '2001:db8::/32', 'broadcast 6' => '2001:db8::ff/120',
             'past 64 bits' => '0:0:0:1::', 'netmask 6' => 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ff00',
-        ]], self::show($this->db()->fetchAll((new SelectQuery())->select([
+        ]], self::show($this->db()->fetchAll(new SelectQuery([
             'network' => $a->network(), 'broadcast' => $a->broadcast(), 'netmask' => $a->netmask(), 'hostmask' => $a->hostmask(), 'masklen 16' => $a->withMasklen(16),
             'plus' => $a->plus(300), 'minus' => InetType::value('10.0.0.5/8')->minus(3), 'distance' => InetType::value('10.0.0.1')->distance('9.255.255.250'),
             'network 6' => InetType::value('2001:db8::1/32')->network(), 'broadcast 6' => InetType::value('2001:db8::1/120')->broadcast(),
@@ -146,7 +147,7 @@ abstract class InetResultsTestCase extends TestCase
             'cannot subtract inet values of different sizes' => InetType::value('::1')->distance('1.2.3.4'),
         ] as $message => $value) {
             try {
-                $this->db()->fetchAll((new SelectQuery())->select(['x' => $value]));
+                $this->db()->fetchAll(new SelectQuery(['x' => $value]));
                 self::fail("No error: $message.");
             } catch (QueryException $e) {
                 self::assertStringContainsString($message, $e->getMessage());

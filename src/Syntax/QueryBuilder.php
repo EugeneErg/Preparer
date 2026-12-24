@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -15,7 +15,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\Join;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
@@ -40,21 +40,21 @@ final class QueryBuilder
     }
 
     /** A query to run, and any other that has its own list. */
-    public function topQuery(Node $node): Selection
+    public function topQuery(Node $node): SelectQuery
     {
         return $this->selection($this->asQuery($this->query($node, null)), $node);
     }
 
     /** What is read of the rows is said: a query to run, a view, a loop. */
-    public function selection(SelectQuery $query, Node $at): Selection
+    public function selection(Rows $query, Node $at): SelectQuery
     {
-        return $query->getSelect() !== [] ? new Selection($query) : throw $this->tree->error(
+        return $query->getSelect() !== [] ? SelectQuery::of($query) : throw $this->tree->error(
             $at,
-            'Which columns? Write SELECT …. Rows without a list are read by another query: Sql::query(\'FROM orders o WHERE …\').',
+            'Which columns? Write SELECT …. Rows without a list are read by another query: Sql::rows(\'FROM orders o WHERE …\').',
         );
     }
 
-    public function query(Node $node, ?Scope $outer): SelectQuery|Union
+    public function query(Node $node, ?Scope $outer): Rows|Union
     {
         $pushed = $this->builder->with->pushWith($this->tree->first($node, 'with', false));
 
@@ -69,12 +69,12 @@ final class QueryBuilder
     }
 
     /** Where a query is needed and a union is given: SELECT * FROM (… UNION …). */
-    public function asQuery(SelectQuery|Union $source): SelectQuery
+    public function asQuery(Rows|Union $source): Rows
     {
-        return $source instanceof SelectQuery ? $source : (new SelectQuery())->from($source)->listed($source->all());
+        return $source instanceof Rows ? $source : (new Rows())->from($source)->listed($source->all());
     }
 
-    private function setOf(Node $node, ?Scope $outer): SelectQuery|Union
+    private function setOf(Node $node, ?Scope $outer): Rows|Union
     {
         $parts = [$this->tree->nodes($node)[$this->tree->first($node, 'with', false) === null ? 0 : 1]];
         $operators = [];
@@ -158,10 +158,10 @@ final class QueryBuilder
      * a UNION b INTERSECT c: INTERSECT first, then the others from left to right, as the standard has it. Neighbours of
      * one kind are one union.
      *
-     * @param non-empty-list<SelectQuery> $queries
+     * @param non-empty-list<Rows> $queries
      * @param list<array{string, bool}> $operators what stands between them, and whether it is DISTINCT
      */
-    private function joined(array $queries, array $operators): SelectQuery|Union
+    private function joined(array $queries, array $operators): Rows|Union
     {
         foreach ([['INTERSECT'], ['UNION', 'EXCEPT']] as $now) {
             $result = [[$queries[0]]];
@@ -186,7 +186,7 @@ final class QueryBuilder
                 $by[$last] = $operator;
             }
 
-            $done = array_map(fn (array $of, ?array $operator): SelectQuery|Union => $operator === null ? $of[0] : $this->together($of, $operator), $result, $by);
+            $done = array_map(fn (array $of, ?array $operator): Rows|Union => $operator === null ? $of[0] : $this->together($of, $operator), $result, $by);
             $operators = $between;
 
             if (count($done) === 1) {
@@ -200,13 +200,13 @@ final class QueryBuilder
     }
 
     /**
-     * @param list<SelectQuery> $queries
+     * @param list<Rows> $queries
      * @param array{string, bool} $operator
      */
     private function together(array $queries, array $operator): Union
     {
         [$name, $distinct] = $operator;
-        $parts = array_map(static fn (SelectQuery $q): Selection => new Selection($q), $queries);
+        $parts = array_map(static fn (Rows $q): SelectQuery => SelectQuery::of($q), $queries);
 
         return match ($name) {
             'INTERSECT' => Union::intersect($distinct, ...$parts),
@@ -219,9 +219,9 @@ final class QueryBuilder
      * The columns of a set of queries go by their places and are named by the first, as the standard has it: a part
      * whose names differ is read through a query that names them so.
      *
-     * @param non-empty-list<SelectQuery> $queries
+     * @param non-empty-list<Rows> $queries
      * @param non-empty-list<Node> $parts
-     * @return non-empty-list<SelectQuery>
+     * @return non-empty-list<Rows>
      */
     private function aligned(array $queries, array $parts, string $operator, bool $distinct): array
     {
@@ -267,7 +267,7 @@ final class QueryBuilder
     }
 
     /** ORDER BY and LIMIT of a whole union, or of a query in brackets: a query over it. */
-    private function ordered(SelectQuery|Union $source, Node $tail, ?Scope $outer): SelectQuery
+    private function ordered(Rows|Union $source, Node $tail, ?Scope $outer): Rows
     {
         $this->paging($tail);
         $query = $this->empty($tail)->from($source);
@@ -286,9 +286,9 @@ final class QueryBuilder
         return $query->listed($all);
     }
 
-    private function empty(Node $node, bool $unordered = false): SelectQuery
+    private function empty(Node $node, bool $unordered = false): Rows
     {
-        return new SelectQuery(
+        return new Rows(
             $node->get('distinct') !== null && $this->tree->first($node, 'distinctOn', false) === null,
             !$unordered && ($limit = $node->get('limit')) instanceof Token ? (int) $limit->value : null,
             !$unordered && ($offset = $node->get('offset')) instanceof Token ? (int) $offset->value : 0,
@@ -296,7 +296,7 @@ final class QueryBuilder
         );
     }
 
-    private function orderBy(Node $node, SelectQuery $query, Scope $scope): void
+    private function orderBy(Node $node, Rows $query, Scope $scope): void
     {
         foreach ($this->tree->all($this->tree->first($node, 'order', false), 'orderItem') as $order) {
             $direction = $order->get('direction');
@@ -350,7 +350,7 @@ final class QueryBuilder
      * @param-out list<array{AbstractType, ?string}>|null $items
      * @param bool $unordered its ORDER BY and LIMIT are of the union it ends
      */
-    public function select(Node $node, ?Scope $outer, ?array &$items = null, bool $unordered = false): SelectQuery
+    public function select(Node $node, ?Scope $outer, ?array &$items = null, bool $unordered = false): Rows
     {
         $this->paging($node);
         $query = $this->empty($node, $unordered);
@@ -584,7 +584,7 @@ final class QueryBuilder
         }
     }
 
-    private function lock(Node $node, SelectQuery $query, Scope $scope): void
+    private function lock(Node $node, Rows $query, Scope $scope): void
     {
         $mode = (string) preg_replace('/\s+/', ' ', strtoupper($this->tree->token($node, 'mode')->value));
         $wait = $node->get('wait');

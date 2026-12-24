@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -11,7 +12,7 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Point;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -74,7 +75,7 @@ abstract class GeneratedResultsTestCase extends TestCase
     /** @return array<string, mixed>|null */
     private function row(Table $t): ?array
     {
-        return $this->db()->fetchOne((new SelectQuery())->from($t)->select(['total' => $t->total, 'low' => $t->low, 'dear' => $t->dear, 'kind' => $t->kind]));
+        return $this->db()->fetchOne(new SelectQuery(['total' => $t->total, 'low' => $t->low, 'dear' => $t->dear, 'kind' => $t->kind], (new Rows())->from($t)));
     }
 
     #[TestDox('the database computes it, the column is read back with its expression, and the same table is made of it')]
@@ -138,7 +139,7 @@ abstract class GeneratedResultsTestCase extends TestCase
         self::assertNotNull($read);
         self::assertNull($read->getColumns()['dear']->generated);
         self::assertNotNull($read->getColumns()['total']->generated);
-        self::assertSame(['total' => '121.0', 'half' => '30.25', 'dear' => false], $this->db()->fetchOne((new SelectQuery())->from($read)->select(['total' => $read->total, 'half' => $read->half, 'dear' => $read->dear])));
+        self::assertSame(['total' => '121.0', 'half' => '30.25', 'dear' => false], $this->db()->fetchOne(new SelectQuery(['total' => $read->total, 'half' => $read->half, 'dear' => $read->dear], (new Rows())->from($read))));
 
         ($this->pdo ?? throw new LogicException('No connection.'))->exec($this->mysql
             ? 'ALTER TABLE n_items ADD hash char(32) GENERATED ALWAYS AS (MD5(name)) VIRTUAL'
@@ -165,7 +166,7 @@ abstract class GeneratedResultsTestCase extends TestCase
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $this->db()->execute((new InsertQuery($t))->set(['a' => 4]));
-        self::assertSame(['b' => 5], $this->db()->fetchOne((new SelectQuery())->from($t)->select(['b' => $t->b])));
+        self::assertSame(['b' => 5], $this->db()->fetchOne(new SelectQuery(['b' => $t->b], (new Rows())->from($t))));
         self::assertFalse($this->db()->schema()->table('n_virtual')?->getColumns()['b']->stored);
     }
 
@@ -177,7 +178,7 @@ abstract class GeneratedResultsTestCase extends TestCase
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute($create);
         $this->db()->execute((new InsertQuery($t))->set(['id' => 1, 'a' => 4]));
-        self::assertSame(['b' => 9], $this->db()->fetchOne((new SelectQuery())->from($t)->select(['b' => $t->b])));
+        self::assertSame(['b' => 9], $this->db()->fetchOne(new SelectQuery(['b' => $t->b], (new Rows())->from($t))));
 
         foreach (['(a + 1) NOT NULL' => 'STORED — kept in the row, or VIRTUAL', '(z + 1) STORED NOT NULL' => 'no column "z"'] as $rest => $message) {
             try {
@@ -202,6 +203,6 @@ abstract class GeneratedResultsTestCase extends TestCase
         $this->db()->execute(new DropTable([$p], ifExists: true));
         $this->db()->execute(new CreateTable($p));
         $this->db()->execute((new InsertQuery($p))->set(['zone' => \EugeneErg\Preparer\Circle::of([1, 2], 3)]));
-        self::assertEquals(['c' => Point::of(1, 2)], $this->db()->fetchOne((new SelectQuery())->from($p)->select(['c' => $p->center])));
+        self::assertEquals(['c' => Point::of(1, 2)], $this->db()->fetchOne(new SelectQuery(['c' => $p->center], (new Rows())->from($p))));
     }
 }

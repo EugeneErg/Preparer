@@ -8,8 +8,8 @@ use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
@@ -39,30 +39,29 @@ final class Cases
     public static function cte(): Statement
     {
         $orders = new Table('orders');
-        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
+        $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
         $again = $paid->copy();
         $ordersAgain = $again->of($orders);
         $users = new Table('users');
 
-        return (new SelectQuery())->from($users)
-            ->from($paid, $orders->getInteger('user_id')->equals($users->getInteger('id')))
-            ->from($again, $ordersAgain->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Left)
-            ->select([
+        return new SelectQuery([
                 'name' => $users->getString('name'),
                 'paid' => $orders->getNumeric('total'),
                 'again' => $ordersAgain->getNumeric('total'),
                 'status' => $ordersAgain->getString('status'), // lifted through WITH
                 'n' => $again->count(),
-            ]);
+            ], (new Rows())->from($users)
+            ->from($paid, $orders->getInteger('user_id')->equals($users->getInteger('id')))
+            ->from($again, $ordersAgain->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Left));
     }
 
     /** Used once: a subquery as always. */
     public static function once(): Statement
     {
         $orders = new Table('orders');
-        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
+        $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
 
-        return (new SelectQuery())->from($paid)->select(['total' => $orders->getNumeric('total')]);
+        return new SelectQuery(['total' => $orders->getNumeric('total')], (new Rows())->from($paid));
     }
 
     /** The query reads its outside (this user), so WITH cannot hold it: each occurrence is written in place. */
@@ -70,39 +69,35 @@ final class Cases
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $mine = (new SelectQuery())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        $mine = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
         $again = $mine->copy();
 
-        return (new SelectQuery())->from($users)->from($mine)->from($again)
-            ->select(['a' => $orders->getInteger('id'), 'b' => $again->of($orders)->getInteger('id')]);
+        return new SelectQuery(['a' => $orders->getInteger('id'), 'b' => $again->of($orders)->getInteger('id')], (new Rows())->from($users)->from($mine)->from($again));
     }
 
     /** Two draws of a random prize: copy() — two draws, reuse() — the same prize twice. */
     public static function draw(bool $same): Statement
     {
         $prizes = new Table('prizes');
-        $draw = (new SelectQuery(limit: 1))->from($prizes)->orderBy(Sql::random());
+        $draw = (new Rows(limit: 1))->from($prizes)->orderBy(Sql::random());
         $again = $same ? $draw->reuse() : $draw->copy();
 
-        return (new SelectQuery())->from($draw)->from($again)
-            ->select(['a' => $prizes->getInteger('id'), 'b' => $again->of($prizes)->getInteger('id')]);
+        return new SelectQuery(['a' => $prizes->getInteger('id'), 'b' => $again->of($prizes)->getInteger('id')], (new Rows())->from($draw)->from($again));
     }
 
     public static function recursive(): Statement
     {
         $staff = new Table('staff');
         $tree = Recursive::of(
-            (new SelectQuery())->from($staff)->where($staff->getInteger('boss_id')->isNull())
-                ->select(['id' => $staff->getInteger('id'), 'depth' => Sql::value(0)]),
-            static function (Recursive $tree): Selection {
+            new SelectQuery(['id' => $staff->getInteger('id'), 'depth' => Sql::value(0)], (new Rows())->from($staff)->where($staff->getInteger('boss_id')->isNull())),
+            static function (Recursive $tree): SelectQuery {
                 $staff = new Table('staff');
 
-                return (new SelectQuery())->from($staff)->from($tree, $staff->getInteger('boss_id')->equals($tree->id))
-                    ->select(['depth' => $tree->getInteger('depth')->plus(1), 'id' => $staff->getInteger('id')]);
+                return new SelectQuery(['depth' => $tree->getInteger('depth')->plus(1), 'id' => $staff->getInteger('id')], (new Rows())->from($staff)->from($tree, $staff->getInteger('boss_id')->equals($tree->id)));
             },
         );
 
-        return (new InsertQuery(new Table('levels'), (new SelectQuery())->from($tree)->select(['id' => $tree->id, 'depth' => $tree->depth])));
+        return (new InsertQuery(new Table('levels'), new SelectQuery(['id' => $tree->id, 'depth' => $tree->depth], (new Rows())->from($tree))));
     }
 
     public static function except(): Statement
@@ -111,26 +106,25 @@ final class Cases
         $b = new Table('b');
         $except = Union::except(
             true,
-            (new SelectQuery())->from($a)->select(['x' => $a->getInteger('x'), 'y' => $a->getString('y')]),
-            (new SelectQuery())->from($b)->select(['y' => $b->getString('y'), 'x' => $b->getInteger('x')]),
+            new SelectQuery(['x' => $a->getInteger('x'), 'y' => $a->getString('y')], (new Rows())->from($a)),
+            new SelectQuery(['y' => $b->getString('y'), 'x' => $b->getInteger('x')], (new Rows())->from($b)),
         );
 
-        return (new SelectQuery())->from($except)->select(['x' => $except->getInteger('x')]);
+        return new SelectQuery(['x' => $except->getInteger('x')], (new Rows())->from($except));
     }
 
     public static function window(): Statement
     {
         $orders = new Table('orders');
-        $ranked = (new SelectQuery())->from($orders);
+        $ranked = (new Rows())->from($orders);
         $w = $ranked->window()->partitionBy($orders->getInteger('user_id'))->orderBy($orders->getNumeric('total'), desc: true);
 
-        return (new SelectQuery())->from($ranked)
-            ->where($w->rowNumber()->lessOrEquals(3))
-            ->select([
+        return new SelectQuery([
                 'id' => $orders->getInteger('id'),
                 'previous' => $w->lag($orders->getNumeric('total'), 1, 0),
                 'average' => $w->rows(-2, 0)->avg($orders->getNumeric('total')),
-            ]);
+            ], (new Rows())->from($ranked)
+            ->where($w->rowNumber()->lessOrEquals(3)));
     }
 
     public static function upsert(): Statement
@@ -162,8 +156,8 @@ final class Cases
         $jobs = new Table('jobs');
         $users = new Table('users');
 
-        return (new SelectQuery())->from($jobs)->from($users, $users->getInteger('id')->equals($jobs->getInteger('user_id')))
+        return new SelectQuery(['id' => $jobs->getInteger('id')], (new Rows())->from($jobs)->from($users, $users->getInteger('id')->equals($jobs->getInteger('user_id')))
             ->where($jobs->getString('state')->equals('new'))
-            ->lock(LockMode::Update, LockWait::SkipLocked, $jobs)->select(['id' => $jobs->getInteger('id')]);
+            ->lock(LockMode::Update, LockWait::SkipLocked, $jobs));
     }
 }

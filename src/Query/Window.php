@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Source\Rows;
 use DateInterval;
 use EugeneErg\Preparer\Enum\Exclude;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -20,7 +21,7 @@ use InvalidArgumentException;
  * on, as aggregates are counted over the query they were called on (docs/queries.md, §3).
  *
  *     $w = $q->window()->partitionBy($orders->user_id)->orderBy($orders->created_at);
- *     $q->select(['n' => $w->rowNumber(), 'running' => $w->sum($orders->total)]);
+ *     new SelectQuery(['n' => $w->rowNumber(), 'running' => $w->sum($orders->total)], $q);
  *
  * Used in another query, the value is lifted out of $context like a column. In $context's own WHERE,
  * GROUP BY or HAVING it does not exist yet (E17): filter on it in a query that reads $context.
@@ -33,7 +34,7 @@ final readonly class Window
      * @param list<Order> $order
      */
     public function __construct(
-        public SelectQuery $context,
+        public Rows $context,
         public array $partition = [],
         public array $order = [],
         public ?Frame $frame = null,

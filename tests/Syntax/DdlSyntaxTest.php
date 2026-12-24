@@ -21,8 +21,8 @@ use EugeneErg\Preparer\Ddl\DropIndex;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -141,7 +141,7 @@ final class DdlSyntaxTest extends TestCase
             static function () use ($users): Statement {
                 $u = $users();
 
-                return new CreateTableAs(new Table('rich'), (new SelectQuery())->from($u)->where($u->balance->greater(100))->select(['email' => $u->email]));
+                return new CreateTableAs(new Table('rich'), new SelectQuery(['email' => $u->email], (new Rows())->from($u)->where($u->balance->greater(100))));
             },
             static fn (): Statement => Sql::statement("CREATE TABLE rich AS SELECT u.email FROM {$users()} u WHERE u.balance > 100"),
         );
@@ -161,7 +161,7 @@ final class DdlSyntaxTest extends TestCase
             static function () use ($users): Statement {
                 $u = $users();
 
-                return new CreateView(new View('big', (new SelectQuery())->from($u)->where($u->balance->greater(10))->select(['id' => $u->id])), orReplace: true);
+                return new CreateView(new View('big', new SelectQuery(['id' => $u->id], (new Rows())->from($u)->where($u->balance->greater(10)))), orReplace: true);
             },
             static fn (): Statement => Sql::statement("CREATE OR REPLACE VIEW big AS SELECT u.id FROM {$users()} u WHERE u.balance > 10"),
         );
@@ -255,10 +255,10 @@ final class DdlSyntaxTest extends TestCase
     public function testFromOthers(): void
     {
         $users = static fn (): Table => new Table('users', columns: ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()]);
-        $all = static function (?array $names = null) use ($users): Selection {
+        $all = static function (?array $names = null) use ($users): SelectQuery {
             $u = $users();
 
-            return (new SelectQuery())->from($u)->select(array_combine($names ?? ['id', 'name'], [$u->id, $u->name]));
+            return new SelectQuery(array_combine($names ?? ['id', 'name'], [$u->id, $u->name]), (new Rows())->from($u));
         };
 
         foreach ([

@@ -14,7 +14,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\ColumnType;
 
@@ -29,7 +29,7 @@ final class ResultColumns
     public static function of(Statement $statement): array
     {
         $values = match (true) {
-            $statement instanceof Selection => $statement->getSelect(),
+            $statement instanceof SelectQuery => $statement->getSelect(),
             $statement instanceof InsertQuery, $statement instanceof ModifyingQuery => $statement->getReturning(),
             $statement instanceof CallProcedure => $statement->returned(),
             default => [],

@@ -32,7 +32,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Value\Intervals;
 use EugeneErg\Preparer\Enum\Exclude;
 use EugeneErg\Preparer\Query\Frame;
@@ -52,7 +52,7 @@ final class CallBuilder
     }
 
     /** WINDOW w AS (…), v AS (w ORDER BY …): each may stand on the ones before it, as the standard says. */
-    public function windows(Node $node, SelectQuery $query, Scope $scope): void
+    public function windows(Node $node, Rows $query, Scope $scope): void
     {
         foreach ($this->tree->all($node, 'namedWindow') as $named) {
             $name = $this->tree->unquote($this->tree->token($named, 'name')->value);
@@ -71,7 +71,7 @@ final class CallBuilder
     }
 
     /** (PARTITION BY … ORDER BY … frame), or (w …): of w its partition and order, the rest said here. */
-    private function over(Node $node, SelectQuery $query, Scope $scope): Window
+    private function over(Node $node, Rows $query, Scope $scope): Window
     {
         $base = $node->get('base');
         $of = $base instanceof Token ? $this->named($base, $this->tree->unquote($base->value), $scope) : new Window($query);
@@ -117,7 +117,7 @@ final class CallBuilder
             $rows = $this->tree->unquote($this->tree->token($of, 'name')->value);
             $query = $this->builder->names->sourceNamed($node, $rows, $scope);
 
-            if (!$query instanceof SelectQuery) {
+            if (!$query instanceof Rows) {
                 throw $this->tree->error($node, sprintf('"%s" is a table of this query, its windows are over the rows of the query: %s(…) OVER (…). x.row_number() is of a query x of FROM: (FROM orders o WHERE …) x.', $rows, $name));
             }
         }
@@ -399,7 +399,7 @@ final class CallBuilder
     }
 
     /** @param list<Order> $order */
-    private function arrayAgg(Node $node, SelectQuery $query, Expression $value, array $order, bool $distinct, ?Expression $filter): ArrayAgg
+    private function arrayAgg(Node $node, Rows $query, Expression $value, array $order, bool $distinct, ?Expression $filter): ArrayAgg
     {
         try {
             return new ArrayAgg($query, $value, ArrayOf::ofElement($value), $order, $distinct, $filter);
@@ -408,7 +408,7 @@ final class CallBuilder
         }
     }
 
-    private function percentile(Node $node, SelectQuery $query, Order $order, ?Expression $fraction, bool $continuous, ?Expression $filter = null): Percentile
+    private function percentile(Node $node, Rows $query, Order $order, ?Expression $fraction, bool $continuous, ?Expression $filter = null): Percentile
     {
         if (!$fraction instanceof Literal || !is_int($fraction->value) && !is_float($fraction->value)) {
             throw $this->tree->error($node, 'The fraction of a percentile is a number from 0 to 1: 0.5 is the median.');
@@ -421,7 +421,7 @@ final class CallBuilder
         }
     }
 
-    private function aggregate(string $function, SelectQuery $query, ?Expression $value, bool $distinct, Node $node, ?Expression $filter = null): Expression
+    private function aggregate(string $function, Rows $query, ?Expression $value, bool $distinct, Node $node, ?Expression $filter = null): Expression
     {
         if ($function !== 'count' && $value === null) {
             throw $this->tree->error($node, strtoupper($function) . ' needs a value.');
@@ -447,7 +447,7 @@ final class CallBuilder
         };
     }
 
-    public function method(SelectQuery $object, string $name, Node $member, Scope $scope): Expression
+    public function method(Rows $object, string $name, Node $member, Scope $scope): Expression
     {
         $arguments = $this->builder->comparisons->each(array_values(array_filter(
             $this->tree->nodes($member),

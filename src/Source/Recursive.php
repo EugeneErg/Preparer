@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Source;
 use Closure;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use InvalidArgumentException;
@@ -16,9 +16,8 @@ use InvalidArgumentException;
  * A recursive query: $anchor UNION [ALL] the step, which reads the rows found so far (docs/queries.md, §1).
  * Read like a table; WITH RECURSIVE is the compiler's business.
  *
- *     $tree = Recursive::of($roots, fn (Recursive $tree) => (new SelectQuery())
- *         ->from($children)->from($tree, $children->parent_id->equals($tree->id))
- *         ->select([...]));
+ *     $tree = Recursive::of($roots, fn (Recursive $tree) => new SelectQuery([…], (new Rows())
+ *         ->from($children)->from($tree, $children->parent_id->equals($tree->id))));
  *
  * Its columns are the anchor's select list, typed by it. The parts are queries of their own: they cannot
  * refer to the query that reads the result (E2), and values from inside them are taken through its columns.
@@ -38,11 +37,11 @@ final class Recursive implements Source
     /**
      * Both parts select the same columns; the step's are taken by name, in the anchor's order.
      *
-     * @param Closure(self): Selection $step reads the rows found so far through the object it is given
+     * @param Closure(self): SelectQuery $step reads the rows found so far through the object it is given
      * @param bool $distinct UNION instead of UNION ALL: a row found again is dropped (stops cycles)
      * @param string|null $name the name in WITH; w1, w2… otherwise
      */
-    public static function of(Selection $anchor, Closure $step, bool $distinct = false, ?string $name = null): self
+    public static function of(SelectQuery $anchor, Closure $step, bool $distinct = false, ?string $name = null): self
     {
         $definition = new RecursiveDefinition($anchor->query, $distinct, $name);
         $self = new self($definition);

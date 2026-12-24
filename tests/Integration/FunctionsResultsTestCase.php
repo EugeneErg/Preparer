@@ -23,8 +23,8 @@ use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Schema\Column;
@@ -105,7 +105,7 @@ abstract class FunctionsResultsTestCase extends TestCase
                     }
 
                     $date = Series::dates($from, $to, $step);
-                    $rows = $this->rows((new SelectQuery())->from($date)->orderBy($date->value(), desc: $back)->select(['d' => $date->value()]));
+                    $rows = $this->rows(new SelectQuery(['d' => $date->value()], (new Rows())->from($date)->orderBy($date->value(), desc: $back)));
                     self::assertSame($expected, array_map(static fn (array $row): string => is_string($row['d']) ? substr($row['d'], 0, 19) : '', $rows), "$text $days");
                 }
             }
@@ -113,7 +113,7 @@ abstract class FunctionsResultsTestCase extends TestCase
 
         $this->expectExceptionMessage('no such date: 2026-01-31');
         $month = Series::dates(new DateTimeImmutable('2026-01-31'), new DateTimeImmutable('2026-03-31'), new DateInterval('P1M'));
-        $this->rows((new SelectQuery())->from($month)->select(['d' => $month->value()]));
+        $this->rows(new SelectQuery(['d' => $month->value()], (new Rows())->from($month)));
     }
 
     #[TestDox('Bits: 64 of them, the first is the sign, the same in both; BIT_AND, BIT_OR, BIT_XOR are NULL over no rows')]
@@ -161,20 +161,20 @@ abstract class FunctionsResultsTestCase extends TestCase
             self::assertSame($expected, array_column($db->fetchAll(Sql::select("SELECT {$sql} AS x FROM {$t} ORDER BY id")), 'x'), $sql);
         }
 
-        $q = (new SelectQuery())->from($t);
+        $q = (new Rows())->from($t);
         self::assertSame(
             [['id' => 1, 'x' => -31]],
-            $db->fetchAll($q->where($t->a->bitAnd(12)->equals(12))->where($t->n->less(3))->orderBy($t->id)->select(['id' => $t->id, 'x' => $t->a->bitXor($t->n)->bitOr(1)->shiftLeft(2)->shiftRight(1)->bitNot()])),
+            $db->fetchAll(new SelectQuery(['id' => $t->id, 'x' => $t->a->bitXor($t->n)->bitOr(1)->shiftLeft(2)->shiftRight(1)->bitNot()], $q->where($t->a->bitAnd(12)->equals(12))->where($t->n->less(3))->orderBy($t->id))),
         );
         self::assertSame([['x' => 5]], $db->fetchAll(Sql::select("SELECT a & :mask AS x FROM {$t} WHERE id = 1"), ['mask' => 7]));
 
-        $q = (new SelectQuery())->from($t)->groupBy($t->g)->orderBy($t->g);
+        $q = (new Rows())->from($t)->groupBy($t->g)->orderBy($t->g);
         $rows = [
             ['g' => 1, 'every' => 1, 'some' => -1, 'odd' => -2, 'positive' => 13],
             ['g' => 2, 'every' => 2147483647, 'some' => 2147483647, 'odd' => 2147483647, 'positive' => 2147483647],
             ['g' => 3, 'every' => null, 'some' => null, 'odd' => null, 'positive' => null],
         ];
-        self::assertSame($rows, $db->fetchAll($q->select(['g' => $t->g, 'every' => $q->bitAnd($t->a), 'some' => $q->bitOr($t->a), 'odd' => $q->bitXor($t->a), 'positive' => $q->bitOr($t->a, $t->a->greater(0))])));
+        self::assertSame($rows, $db->fetchAll(new SelectQuery(['g' => $t->g, 'every' => $q->bitAnd($t->a), 'some' => $q->bitOr($t->a), 'odd' => $q->bitXor($t->a), 'positive' => $q->bitOr($t->a, $t->a->greater(0))], $q)));
         self::assertSame($rows, $db->fetchAll(Sql::select("SELECT g, BIT_AND(a) AS \"every\", BIT_OR(a) AS \"some\", BIT_XOR(a) AS odd, BIT_OR(a) FILTER (WHERE a > 0) AS positive FROM {$t} GROUP BY g ORDER BY g")));
 
         $this->expectExceptionMessage('a shift is from 0 to 63 bits, not 91');
@@ -205,11 +205,11 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testNumbers(): void
     {
         $t = self::table();
-        $q = (new SelectQuery())->from($t)->where($t->id->less(3))->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'round' => $t->n->round(), 'round1' => $t->n->round(1), 'abs' => $t->n->abs(), 'floor' => $t->n->floor(),
             'ceil' => $t->n->ceil(), 'mod' => $t->id->mod(2), 'pow' => $t->id->power(2), 'sign' => $t->n->sign(),
             'int' => $t->n->toInteger(), 'text' => $t->id->toString()->padLeft(3, '0'),
-        ]);
+        ], (new Rows())->from($t)->where($t->id->less(3))->orderBy($t->id));
 
         self::assertSame([
             ['round' => 3.0, 'round1' => 2.5, 'abs' => 2.5, 'floor' => 2.0, 'ceil' => 3.0, 'mod' => 1.0, 'pow' => 1.0, 'sign' => 1.0, 'int' => 3.0, 'text' => '001'],
@@ -223,7 +223,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         $x = Sql::value(-2.567);
         $n = Sql::value(1234);
         $double = $n->minus(1228.71)->sqrt(); // 2.3
-        self::assertSame([['floor' => -2.57, 'ceil' => -2.56, 'cut' => -2.56, 'whole' => -2.0, 'hundreds' => 1200.0, 'up' => 1300.0, 'dropped' => 1200.0, 'double' => 2.3, 'half' => 3.0]], $this->rows((new SelectQuery())->select([
+        self::assertSame([['floor' => -2.57, 'ceil' => -2.56, 'cut' => -2.56, 'whole' => -2.0, 'hundreds' => 1200.0, 'up' => 1300.0, 'dropped' => 1200.0, 'double' => 2.3, 'half' => 3.0]], $this->rows(new SelectQuery([
             'floor' => $x->floor(2), 'ceil' => $x->ceil(2), 'cut' => $x->truncate(2), 'whole' => $x->truncate(),
             'hundreds' => $n->floor(-2), 'up' => $n->ceil(-2), 'dropped' => $n->truncate(-2),
             'double' => $double->floor(1), 'half' => $n->minus(1227.75)->sqrt()->round(),
@@ -272,7 +272,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         ] as [$object, $string, $expected]) {
             $row = $this->rows(Sql::select("SELECT $string AS s")); // @phpstan-ignore preparer.rawInterpolation (the strings are here)
             self::assertEqualsWithDelta($expected, $row[0]['s'], 1e-12, $string);
-            self::assertSame($row, $this->rows((new SelectQuery())->select(['s' => $object])), $string);
+            self::assertSame($row, $this->rows(new SelectQuery(['s' => $object])), $string);
         }
 
         foreach (['LN(0)', 'LOG(10, -1)', 'LOG(1, 5)', 'SQRT(-1)', 'ROOT(-16, 4)', 'ASIN(2)', 'ACOS(-1.5)', 'EXP(1000)'] as $string) {
@@ -299,11 +299,11 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testStrings(): void
     {
         $t = self::table();
-        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'sub' => $t->s->substring(3, 4), 'trim' => $t->s->trim(), 'rep' => $t->s->replace('b', 'X'),
             'pos' => $t->s->position('c'), 'left' => $t->s->left(3), 'rev' => $t->s->reverse(), 'il' => $t->s->ilike('%WORLD%'),
             'nullif' => $t->g->nullIf('a'),
-        ]);
+        ], (new Rows())->from($t)->orderBy($t->id));
 
         self::assertSame([
             ['sub' => 'Hell', 'trim' => 'Hello World', 'rep' => '  Hello World ', 'pos' => 0.0, 'left' => '  H', 'rev' => ' dlroW olleH  ', 'il' => true, 'nullif' => null],
@@ -325,8 +325,8 @@ abstract class FunctionsResultsTestCase extends TestCase
             $this->db->execute(Sql::insert('INSERT INTO h_rows (id, s, b) VALUES (:id, :s, :b)'), ['id' => $id, 's' => $text, 'b' => $id === 1 ? 'abc' : null]);
         }
 
-        $q = (new SelectQuery())->from($t)->orderBy($t->id);
-        $q = $q->select(['md5' => $t->s->md5(), 'sha224' => $t->s->sha2(224), 'sha256' => $t->s->sha2(), 'sha384' => $t->s->sha2(384), 'sha512' => $t->s->sha2(512)]);
+        $q = (new Rows())->from($t)->orderBy($t->id);
+        $q = new SelectQuery(['md5' => $t->s->md5(), 'sha224' => $t->s->sha2(224), 'sha256' => $t->s->sha2(), 'sha384' => $t->s->sha2(384), 'sha512' => $t->s->sha2(512)], $q);
         $of = static fn (string $algo): array => array_map(static fn (?string $text): ?string => $text === null ? null : hash($algo, $text), array_values($texts));
         $rows = $this->db->fetchAll($q);
 
@@ -336,7 +336,7 @@ abstract class FunctionsResultsTestCase extends TestCase
 
         self::assertSame(
             ['m' => md5('abc'), 's' => hash('sha256', 'abc')],
-            $this->db->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['m' => $t->b->md5(), 's' => $t->b->sha2()])),
+            $this->db->fetchOne(new SelectQuery(['m' => $t->b->md5(), 's' => $t->b->sha2()], (new Rows())->from($t)->where($t->id->equals(1)))),
         );
         self::assertSame(hash('sha512', 'a'), $this->db->fetchValue(Sql::select("SELECT SHA2('a', 512) AS x")));
 
@@ -381,7 +381,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             self::assertEqualsWithDelta($before, hexdec(substr(str_replace('-', '', $row['id']), 0, 12)), 60000);
         }
 
-        $two = $this->db->fetchOne((new SelectQuery())->select(['a' => Sql::randomUuid(), 'b' => Sql::randomUuid()]));
+        $two = $this->db->fetchOne(new SelectQuery(['a' => Sql::randomUuid(), 'b' => Sql::randomUuid()]));
         self::assertNotNull($two);
         self::assertNotSame($two['a'], $two['b']);
 
@@ -395,9 +395,9 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testGreatestAndCasts(): void
     {
         $t = self::table();
-        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'greatest' => Sql::greatest($t->n, $t->id), 'least' => Sql::least($t->n, $t->id), 'b' => $t->b->toString(),
-        ]);
+        ], (new Rows())->from($t)->orderBy($t->id));
 
         self::assertSame([
             ['greatest' => 2.5, 'least' => 1.0, 'b' => 'true'],
@@ -429,10 +429,10 @@ abstract class FunctionsResultsTestCase extends TestCase
         $zone(false);
 
         $three = new DateTimeImmutable('2026-01-02 03:00:00+03:00');
-        $row = $db->fetchAll((new SelectQuery())->from($t)->select([
+        $row = $db->fetchAll(new SelectQuery([
             'm' => $t->m, 'w' => $t->w, 'equal' => $t->m->equals($three), 'later' => $t->m->greater($three->modify('-1 second')),
             'between' => $t->m->between($three->modify('-1 hour'), $three), 'clock' => $t->w->equals(new DateTimeImmutable('2026-01-02 00:00:00+05:00')),
-        ]))[0] ?? [];
+        ], (new Rows())->from($t)))[0] ?? [];
         $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s') : 'not a date';
 
         self::assertSame(
@@ -446,12 +446,12 @@ abstract class FunctionsResultsTestCase extends TestCase
     {
         $t = self::table();
         $from = new DateTimeImmutable('2026-01-01 23:00:00');
-        $q = (new SelectQuery())->from($t)->where($t->id->less(3))->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'month' => $t->d->truncate(TimeUnit::Month), 'week' => $t->d->truncate(TimeUnit::Week),
             'quarter' => $t->d->truncate(TimeUnit::Quarter), 'plus' => $t->d->plus(2, TimeUnit::Month),
             'minus' => $t->d->minus(2, TimeUnit::Day), 'dow' => $t->d->dayOfWeek(),
             'days' => $t->d->diff($from, TimeUnit::Day), 'calendarDays' => $t->d->calendarDiff($from, TimeUnit::Day), 'hours' => $t->d->diff($from, TimeUnit::Hour), 'text' => $t->d->toString(),
-        ]);
+        ], (new Rows())->from($t)->where($t->id->less(3))->orderBy($t->id));
 
         self::assertSame([
             ['month' => '2026-01-01 00:00:00', 'week' => '2026-01-26 00:00:00', 'quarter' => '2026-01-01 00:00:00', 'plus' => '2026-03-31 13:45:10',
@@ -465,11 +465,11 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testAggregates(): void
     {
         $t = self::table();
-        $q = (new SelectQuery())->from($t);
-        $q = $q->groupBy($t->g)->orderBy($t->g)->select([
+        $q = (new Rows())->from($t);
+        $q = new SelectQuery([
             'g' => $t->g, 'agg' => $q->stringAgg($t->s, '|', [[$t->id, true]]), 'all' => $q->boolAnd($t->b), 'any' => $q->boolOr($t->b),
             'pos' => $q->count(filter: $t->n->greater(0)), 'neg' => $q->sum($t->n, filter: $t->n->less(0)),
-        ]);
+        ], $q->groupBy($t->g)->orderBy($t->g));
 
         self::assertSame([
             ['g' => 'a', 'agg' => 'abcabc|  Hello World ', 'all' => false, 'any' => true, 'pos' => 1.0, 'neg' => -2.5],
@@ -485,9 +485,8 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testRollup(): void
     {
         $t = self::table();
-        $q = (new SelectQuery())->from($t);
-        $q = $q->groupByRollup($t->g)->orderBy($q->grouping($t->g))->orderBy($t->g)
-            ->select(['g' => $t->g, 'total' => $q->grouping($t->g), 'n' => $q->count()]);
+        $q = (new Rows())->from($t);
+        $q = new SelectQuery(['g' => $t->g, 'total' => $q->grouping($t->g), 'n' => $q->count()], $q->groupByRollup($t->g)->orderBy($q->grouping($t->g))->orderBy($t->g));
 
         self::assertSame([
             ['g' => 'a', 'total' => 0.0, 'n' => 2.0],
@@ -516,7 +515,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         foreach ($cases as [$a, $b, $months, $years, $calendar]) {
             $value = Sql::value(new DateTimeImmutable($a));
             $other = new DateTimeImmutable($b);
-            $q = (new SelectQuery())->select([
+            $q = new SelectQuery([
                 'months' => $value->diff($other, TimeUnit::Month),
                 'years' => $value->diff($other, TimeUnit::Year),
                 'calendar' => $value->calendarDiff($other, TimeUnit::Month),
@@ -533,20 +532,20 @@ abstract class FunctionsResultsTestCase extends TestCase
         $rows = static function (string $g): array {
             $x = self::table();
 
-            return [(new SelectQuery())->from($x)->where($x->g->equals($g)), $x];
+            return [(new Rows())->from($x)->where($x->g->equals($g)), $x];
         };
         [$b, $xb] = $rows('b');
         [$a, $xa] = $rows('a');
         [$z, $xz] = $rows('z');
         [$a2, $xa2] = $rows('a');
-        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'id' => $t->id,
             'below_b' => $b->every($t->id->less($xb->id)),
             'below_a_n' => $a->every($t->n->less($xa->n)), // NULLs on either side: unknown, so not every
             'none' => $z->every($t->id->less($xz->id)),
             'any_a' => $a2->some($t->id->equals($xa2->id)),
             'same_n' => $t->n->same(null),
-        ]);
+        ], (new Rows())->from($t)->orderBy($t->id));
 
         self::assertSame([
             ['id' => 1.0, 'below_b' => true, 'below_a_n' => false, 'none' => true, 'any_a' => true, 'same_n' => false],
@@ -563,16 +562,14 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testCube(): void
     {
         $t = self::table();
-        $q = (new SelectQuery())->from($t);
-        $q = $q->groupByCube($t->g, $t->b)->orderBy($q->grouping($t->g))->orderBy($q->grouping($t->b))->orderBy($q->count(), true)
-            ->select(['g' => $t->g, 'b' => $t->b, 'n' => $q->count(), 'total_g' => $q->grouping($t->g)]);
+        $q = (new Rows())->from($t);
+        $q = new SelectQuery(['g' => $t->g, 'b' => $t->b, 'n' => $q->count(), 'total_g' => $q->grouping($t->g)], $q->groupByCube($t->g, $t->b)->orderBy($q->grouping($t->g))->orderBy($q->grouping($t->b))->orderBy($q->count(), true));
         $rows = $this->rows($q);
         self::assertCount(9, $rows); // 3 pairs, 2 by g, 3 by b (true, false, NULL), the total
         self::assertSame(['g' => null, 'b' => null, 'n' => 3.0, 'total_g' => 1.0], $rows[8]);
 
-        $sets = (new SelectQuery())->from($t);
-        $sets = $sets->groupingSets([$t->g], [])->orderBy($sets->grouping($t->g))->orderBy($t->g)
-            ->select(['g' => $t->g, 'n' => $sets->count()]);
+        $sets = (new Rows())->from($t);
+        $sets = new SelectQuery(['g' => $t->g, 'n' => $sets->count()], $sets->groupingSets([$t->g], [])->orderBy($sets->grouping($t->g))->orderBy($t->g));
         self::assertSame([['g' => 'a', 'n' => 2.0], ['g' => 'b', 'n' => 1.0], ['g' => null, 'n' => 3.0]], $this->rows($sets));
     }
 
@@ -580,7 +577,7 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testRegex(): void
     {
         $s = Sql::value('Order-12, order-345 and ORDER-6');
-        $q = (new SelectQuery())->select([
+        $q = new SelectQuery([
             'm' => $s->matches('order-\\d+'), 'case' => $s->matches('^order'), 'nocase' => $s->matches('^order', true),
             'r' => $s->replaceMatches('order-(\\d+)', '#$1'), 'all' => $s->replaceMatches('order-\\d+', '[$0]', true),
             'f' => $s->firstMatch('o(r)der-\\d+'), 'none' => $s->firstMatch('xyz'),
@@ -604,8 +601,8 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testNullsOrder(): void
     {
         $t = self::table();
-        $ids = fn (Selection $q): array => array_column($this->rows($q), 'id');
-        $order = static fn (bool $desc, ?Nulls $nulls): Selection => (new SelectQuery())->from($t)->orderBy($t->n, $desc, $nulls)->select(['id' => $t->id]);
+        $ids = fn (SelectQuery $q): array => array_column($this->rows($q), 'id');
+        $order = static fn (bool $desc, ?Nulls $nulls): SelectQuery => new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->n, $desc, $nulls));
 
         self::assertSame([2.0, 1.0, 3.0], $ids($order(false, null)));
         self::assertSame([3.0, 1.0, 2.0], $ids($order(true, null)));
@@ -614,9 +611,9 @@ abstract class FunctionsResultsTestCase extends TestCase
         self::assertSame([3.0, 2.0, 1.0], $ids(Sql::select('SELECT id FROM f_rows ORDER BY n NULLS FIRST')));
         self::assertSame([2.0, 1.0, 3.0], $ids(Sql::select('SELECT id FROM f_rows ORDER BY n ASC')));
 
-        $q = (new SelectQuery())->from($t);
+        $q = (new Rows())->from($t);
         $rank = $q->window()->orderBy($t->n, true)->rowNumber();
-        self::assertSame([3.0, 1.0, 2.0], $ids($q->orderBy($rank)->select(['id' => $t->id])));
+        self::assertSame([3.0, 1.0, 2.0], $ids(new SelectQuery(['id' => $t->id], $q->orderBy($rank))));
     }
 
     #[TestDox('Intervals of the standard: months and durations stored, read back as DateInterval, compared, added, multiplied; the schema keeps them')]
@@ -636,19 +633,19 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['id' => 2, 'term' => Sql::months(-3), 'pause' => Sql::seconds(0.5), 'at' => new DateTimeImmutable('2026-03-15 00:00:00')],
         ))));
 
-        $rows = $this->db->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['term' => $t->term, 'pause' => $t->pause]));
+        $rows = $this->db->fetchAll(new SelectQuery(['term' => $t->term, 'pause' => $t->pause], (new Rows())->from($t)->orderBy($t->id)));
         self::assertSame(['+P1Y2M0DT0H0M0S', '+P0Y0M1DT2H3M4S', '-P0Y3M0DT0H0M0S', '+P0Y0M0DT0H0M0S.500000'], [
             self::interval($rows[0]['term'] ?? null), self::interval($rows[0]['pause'] ?? null),
             self::interval($rows[1]['term'] ?? null), self::interval($rows[1]['pause'] ?? null),
         ]);
 
-        $q = (new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+        $q = new SelectQuery([
             'twice' => $t->term->times(2), 'half' => $t->pause->divide(2), 'sum' => $t->pause->plus(new DateInterval('PT1H')),
             'months' => $t->term->toMonths(), 'seconds' => $t->pause->toSeconds(), 'fits' => $t->pause->divide(new DateInterval('PT1H')),
             'longer' => $t->pause->greater(new DateInterval('P1D')), 'later' => $t->at->plus($t->pause),
             'back' => $t->at->plus($t->pause)->minus($t->pause), 'since' => $t->at->plus($t->pause)->since($t->at)->equals($t->pause),
             'march' => $t->at->plus(2, TimeUnit::Month), 'year' => $t->at->plus(new DateInterval('P1Y')),
-        ]);
+        ], (new Rows())->from($t)->where($t->id->equals(1)));
         $row = $this->db->fetchAll($q)[0] ?? [];
         self::assertSame(['+P2Y4M0DT0H0M0S', '+P0Y0M0DT13H1M32S', '+P0Y0M1DT3H3M4S'], [self::interval($row['twice']), self::interval($row['half']), self::interval($row['sum'])]);
         self::assertSame([14, 93784.0, 26.051, true, true], [(int) $row['months'], (float) $row['seconds'], round((float) $row['fits'], 3), $row['longer'], $row['since']]);
@@ -678,8 +675,8 @@ abstract class FunctionsResultsTestCase extends TestCase
         $t = self::table();
 
         foreach ([
-            'no such date: 2026-01-31 + 1 month' => (new SelectQuery())->from($t)->where($t->id->equals(1))->select(['x' => $t->d->plus(Sql::months(1))]),
-            'not a whole number of months' => (new SelectQuery())->from($t)->where($t->id->equals(1))->select(['x' => Sql::months(3)->times($t->n)]),
+            'no such date: 2026-01-31 + 1 month' => new SelectQuery(['x' => $t->d->plus(Sql::months(1))], (new Rows())->from($t)->where($t->id->equals(1))),
+            'not a whole number of months' => new SelectQuery(['x' => Sql::months(3)->times($t->n)], (new Rows())->from($t)->where($t->id->equals(1))),
         ] as $reason => $q) {
             try {
                 $this->db->fetchAll($q);
@@ -708,14 +705,14 @@ abstract class FunctionsResultsTestCase extends TestCase
         )));
         $at = static fn (mixed $d): string => $d instanceof DateTimeInterface ? $d->format('Y-m-d H:i:s.u') : '?';
 
-        $rows = $this->db->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        $rows = $this->db->fetchAll(new SelectQuery([
             'span' => $t->span, 'later' => $t->at->plus($t->span), 'back' => $t->at->plus($t->span)->minus($t->span),
             'negated' => $t->at->plus($t->span)->plus($t->span->negate()), 'period' => $t->to->intervalSince($t->at),
             'again' => $t->at->plus($t->to->intervalSince($t->at)), 'before' => $t->at->intervalSince($t->to), 'again before' => $t->to->plus($t->at->intervalSince($t->to)),
             'thrice' => $t->span->times(3), 'months' => $t->span->months(), 'time' => $t->span->time(),
             'over 27 days' => $t->span->greater(new DateInterval('P27D')), 'over 31 days' => $t->span->greater(new DateInterval('P31D')),
             'under 70 days' => $t->span->less(new DateInterval('P70D')), 'same' => $t->span->equals(new DateInterval('P1M2DT3H')),
-        ]));
+        ], (new Rows())->from($t)->orderBy($t->id)));
         self::assertSame(['+P0Y1M2DT3H0M0S', '2026-03-03 02:00:00.000000', '2026-01-28 23:00:00.000000', '2026-01-28 23:00:00.000000', '+P0Y2M1DT1H0M0S',
             '2026-03-30 00:00:00.000000', '-P0Y2M1DT1H0M0S', '2026-01-28 23:00:00.000000', '+P0Y3M6DT9H0M0S', '+P0Y1M0DT0H0M0S', '+P0Y0M2DT3H0M0S', true, null, true, true], [
             self::interval($rows[0]['span']), $at($rows[0]['later']), $at($rows[0]['back']), $at($rows[0]['negated']), self::interval($rows[0]['period']),
@@ -754,7 +751,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             $other = [mt_rand(-3, 3), mt_rand(-100, 100) * 86_400_000_000 + 1];
             $span = Intervals::mixed(Intervals::code($months, $micro));
             $value = new IntervalType(IntervalType::literal($span));
-            $q = (new SelectQuery())->select([
+            $q = new SelectQuery([
                 'period' => Sql::value($to)->intervalSince($from),
                 'less' => $value->less(Intervals::mixed(Intervals::code(...$other))),
                 'at most' => $value->lessOrEquals(Intervals::mixed(Intervals::code(...$other))),
@@ -766,7 +763,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             $got = ['period' => $row['period'] instanceof DateInterval ? Intervals::of($row['period'])[1] : null, 'less' => $row['less'], 'at most' => $row['at most']];
 
             try {
-                $sum = $this->db->fetchAll((new SelectQuery())->select(['x' => Sql::value($from)->plus($span)]))[0]['x'] ?? null;
+                $sum = $this->db->fetchAll(new SelectQuery(['x' => Sql::value($from)->plus($span)]))[0]['x'] ?? null;
             } catch (\EugeneErg\Preparer\Exception\QueryException $e) {
                 $sum = str_contains($e->getMessage(), 'no such date') ? 'no such date' : $e->getMessage();
             }
@@ -864,10 +861,10 @@ abstract class FunctionsResultsTestCase extends TestCase
         $db->execute(Sql::statement("INSERT INTO {$t} (id, j) VALUES (2, CAST('[0.30000000000000004, 2.0]' AS jsonb))"));
 
         $want = '{"a": 1.50, "b": 0.1, "c": 3.141592653589793238462643, "d": 12345678901234567890.5, "e": 9223372036854775807, "f": 99999999999999999999, "g": 1000, "h": [1, -0.0250, {"x y": 1.0}], "k": 7.25}';
-        self::assertSame([['j' => $want, 'c' => '3.141592653589793238462643'], ['j' => '[0.30000000000000004, 2.0]', 'c' => null]], $db->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        self::assertSame([['j' => $want, 'c' => '3.141592653589793238462643'], ['j' => '[0.30000000000000004, 2.0]', 'c' => null]], $db->fetchAll(new SelectQuery([
             'j' => $t->j, 'c' => $t->j->get('c')->number(),
-        ])));
-        self::assertSame([['j' => '{"p": 1.0}']], $db->fetchAll((new SelectQuery())->select(['j' => Sql::json(['p' => 1.0])])));
+        ], (new Rows())->from($t)->orderBy($t->id))));
+        self::assertSame([['j' => '{"p": 1.0}']], $db->fetchAll(new SelectQuery(['j' => Sql::json(['p' => 1.0])])));
 
         if (($this->pdo ?? throw new \LogicException('No connection.'))->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
             $this->expectException(\EugeneErg\Preparer\Exception\PlacementException::class);
@@ -879,7 +876,7 @@ abstract class FunctionsResultsTestCase extends TestCase
     public function testJson(): void
     {
         $t = $this->jsonTable();
-        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'kind' => $t->doc->get('user', 'age')->kind(),
             'name' => $t->text->json('user', 'name')->kind(),
             'tag' => $t->doc->get('user', 'tags', 1),
@@ -887,7 +884,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             'index of an object' => $t->doc->get('user', 0),
             'ok' => $t->doc->get('ok')->kind(),
             'same' => $t->text->json()->equals($t->doc),
-        ]);
+        ], (new Rows())->from($t)->orderBy($t->id));
 
         self::assertSame([
             ['kind' => 'number', 'name' => 'string', 'tag' => '"b"', 'none' => null, 'index of an object' => null, 'ok' => 'boolean', 'same' => true],
@@ -895,14 +892,13 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['kind' => 'number', 'name' => null, 'tag' => null, 'none' => null, 'index of an object' => null, 'ok' => null, 'same' => true],
         ], $this->rows($q));
 
-        $adults = (new SelectQuery())->from($t)->where($t->id->in(1, 3))
+        $adults = new SelectQuery(['id' => $t->id, 'age' => $t->doc->get('user', 'age')->number(), 'ok' => $t->doc->get('ok')->bool()], (new Rows())->from($t)->where($t->id->in(1, 3))
             ->where($t->doc->get('user', 'age')->number()->greater(17))
             ->where($t->text->json('user', 'tags')->equals(['a', 'b'])->or($t->id->equals(3)))
-            ->orderBy($t->id)->select(['id' => $t->id, 'age' => $t->doc->get('user', 'age')->number(), 'ok' => $t->doc->get('ok')->bool()]);
+            ->orderBy($t->id));
         self::assertSame([['id' => 1.0, 'age' => 18.0, 'ok' => true], ['id' => 3.0, 'age' => 30.5, 'ok' => null]], $this->rows($adults));
 
-        $object = (new SelectQuery())->from($t)->where($t->id->equals(1))
-            ->select(['user' => $t->doc->get('user'), 'php' => Sql::json(['b' => 1.5, 'a' => 'é'])]);
+        $object = new SelectQuery(['user' => $t->doc->get('user'), 'php' => Sql::json(['b' => 1.5, 'a' => 'é'])], (new Rows())->from($t)->where($t->id->equals(1)));
         self::assertSame([['user' => '{"age": 18, "name": "Ann", "tags": ["a", "b"]}', 'php' => '{"a": "é", "b": 1.5}']], $this->rows($object));
     }
 
@@ -911,14 +907,14 @@ abstract class FunctionsResultsTestCase extends TestCase
     {
         $t = $this->jsonTable();
         $this->expectExceptionMessage('cannot cast jsonb string to type numeric');
-        $this->rows((new SelectQuery())->from($t)->where($t->id->equals(2))->select(['age' => $t->doc->get('user', 'age')->number()]));
+        $this->rows(new SelectQuery(['age' => $t->doc->get('user', 'age')->number()], (new Rows())->from($t)->where($t->id->equals(2))));
     }
 
     #[TestDox('SQL/JSON: JSON_VALUE converts as the standard (a string of digits is a number), a lax path reads members of array elements, JSON_EXISTS, IS JSON')]
     public function testJsonStandard(): void
     {
         $t = $this->jsonTable();
-        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'age' => $t->doc->path('user', 'age')->value(SqlType::Integer),
             'name' => $t->text->json()->path('user', 'name')->value(SqlType::String),
             'first tag' => $t->doc->path('user', 'tags', 0)->value(SqlType::String),
@@ -927,7 +923,7 @@ abstract class FunctionsResultsTestCase extends TestCase
             'ok' => $t->doc->path('ok')->value(SqlType::Boolean),
             'has tags' => $t->doc->path('user', 'tags')->exists(),
             'is json' => $t->text->isJson(JsonShape::Object),
-        ]);
+        ], (new Rows())->from($t)->orderBy($t->id));
 
         self::assertSame([
             ['age' => 18.0, 'name' => 'Ann', 'first tag' => 'a', 'tag of a scalar' => 18.0, 'two tags' => null, 'ok' => true, 'has tags' => true, 'is json' => true],
@@ -936,21 +932,21 @@ abstract class FunctionsResultsTestCase extends TestCase
         ], $this->rows($q));
 
         $this->expectExceptionMessage('JSON_VALUE: an array is not a scalar');
-        $this->rows((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['tags' => $t->doc->path('user', 'tags')->value(SqlType::String)]));
+        $this->rows(new SelectQuery(['tags' => $t->doc->path('user', 'tags')->value(SqlType::String)], (new Rows())->from($t)->where($t->id->equals(1))));
     }
 
     #[TestDox('JSON_QUERY: the one item a path finds, or all in an array with a wrapper, the same in both databases')]
     public function testJsonQuery(): void
     {
         $t = $this->jsonTable();
-        $q = (new SelectQuery())->from($t)->orderBy($t->id)->select([
+        $q = new SelectQuery([
             'user' => $t->doc->path('user')->query(),
             'tags' => $t->doc->path('user', 'tags')->query(),
             'age' => $t->doc->path('user', 'age')->query(),
             'wrapped' => $t->doc->path('user', 'age')->query(JsonWrapper::Unconditional),
             'kept' => $t->doc->path('user', 'tags')->query(JsonWrapper::Conditional),
             'ok' => $t->doc->path('ok')->query(),
-        ]);
+        ], (new Rows())->from($t)->orderBy($t->id));
 
         // rows() reads text of digits as a number: the JSON 18 is '18'
         self::assertSame([
@@ -961,14 +957,14 @@ abstract class FunctionsResultsTestCase extends TestCase
 
         // a lax path through an array finds an item in each element: one item expected without a wrapper
         $two = Sql::json(['list' => [['n' => 1], ['n' => 2]]]);
-        self::assertSame([['all' => '[1, 2]', 'none' => null]], $this->rows((new SelectQuery())->select([
+        self::assertSame([['all' => '[1, 2]', 'none' => null]], $this->rows(new SelectQuery([
             'all' => $two->path('list', 'n')->query(JsonWrapper::Unconditional),
             'none' => $two->path('list', 'n')->query(nullOnError: true),
         ])));
         self::assertSame([['x' => '[1, 2]']], $this->rows(Sql::select("SELECT JSON_QUERY(CAST('{\"a\": [{\"n\": 1}, {\"n\": 2}]}' AS jsonb), '$.a.n' WITH WRAPPER ERROR ON ERROR) AS x")));
 
         $this->expectExceptionMessage('JSON_QUERY: 2 items, one expected');
-        $this->rows((new SelectQuery())->select(['x' => $two->path('list', 'n')->query()]));
+        $this->rows(new SelectQuery(['x' => $two->path('list', 'n')->query()]));
     }
 
     #[TestDox('JSON in the string syntax: -> and casts as in PostgreSQL, JSON_VALUE / JSON_EXISTS / IS JSON of the standard')]
@@ -1009,7 +1005,7 @@ abstract class FunctionsResultsTestCase extends TestCase
     }
 
     /** @return list<array<string, mixed>> numbers as floats and dates as text, so both databases compare alike */
-    private function rows(Selection $q): array
+    private function rows(SelectQuery $q): array
     {
         self::assertNotNull($this->db);
 

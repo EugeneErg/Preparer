@@ -17,7 +17,7 @@ use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Coalesce;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Unnest;
@@ -87,7 +87,7 @@ final class SourceBuilder
         }
 
         // the rows of each row: what o.count() counts and EXISTS o asks of
-        if ($joinType === JoinType::Correlate && ($rows = SelectQuery::attached($source, $condition)) !== $source) {
+        if ($joinType === JoinType::Correlate && ($rows = Rows::attached($source, $condition)) !== $source) {
             $scope->correlated($source, $rows);
             $add($rows, $condition, $joinType);
 
@@ -96,7 +96,7 @@ final class SourceBuilder
 
         // CORRELATE (FROM orders o WHERE …): o.count() is of these rows
         if ($joinType === JoinType::Correlate && $source->getOrigin() === null && count($source->getJoins()) === 1
-            && !$source->getJoins()[0]->source instanceof SelectQuery && !Walk::aggregates($source)) {
+            && !$source->getJoins()[0]->source instanceof Rows && !Walk::aggregates($source)) {
             $scope->correlated($source->getJoins()[0]->source, $source);
         }
 
@@ -178,7 +178,7 @@ final class SourceBuilder
             $alias = $named === null ? null : $this->tree->unquote($this->tree->token($named, 'name')->value);
         } elseif ($first instanceof Node && $first->name === 'joined') {
             // their names are seen outside, as those of any subquery
-            $source = new SelectQuery();
+            $source = new Rows();
             $this->sources($first, new Scope($source, $scope), static fn (Source $s, ?BooleanType $on, JoinType $type) => $source->from($s, $on, $type));
         } elseif ($first instanceof Node && $first->name === 'subquery' && ($columns = $this->tree->first($first, 'columns', false)) !== null) {
             $this->tree->withoutList($this->tree->first($first, 'query'));
@@ -215,10 +215,10 @@ final class SourceBuilder
 
     /** (VALUES (1, 'a'), (2, 'b')) AS v (id, name): each database would name the columns its own way, so the names are said. */
     /** VALUES (1, 2), (3, 4) by itself: a query of its rows. */
-    public function valuesQuery(Node $node, ?Scope $outer): SelectQuery
+    public function valuesQuery(Node $node, ?Scope $outer): Rows
     {
         $rows = $this->tree->all($node, 'row');
-        $query = new SelectQuery();
+        $query = new Rows();
         $values = $this->rowsNamed($rows, array_map(static fn (int $i): string => 'column' . ($i + 1), array_keys($this->tree->nodes($rows[0]))), new Scope($query, $outer));
 
         $list = [];

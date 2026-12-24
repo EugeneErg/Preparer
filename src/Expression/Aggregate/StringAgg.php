@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * The values joined by a separator, in the given order (NULLs skipped); NULL over no rows.
@@ -17,7 +17,7 @@ final readonly class StringAgg extends Aggregate
 {
     /** @param list<Order> $order */
     public function __construct(
-        SelectQuery $context,
+        Rows $context,
         Expression $value,
         public string $separator,
         public array $order = [],

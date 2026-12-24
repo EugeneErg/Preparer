@@ -8,7 +8,7 @@ use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Union;
 
@@ -91,9 +91,9 @@ final class Node
         $this->place = new Plain\Place($alias ?? '');
     }
 
-    public function query(): SelectQuery
+    public function query(): Rows
     {
-        if (!$this->source instanceof SelectQuery) {
+        if (!$this->source instanceof Rows) {
             throw new \LogicException('Not a query node.');
         }
 
@@ -102,7 +102,7 @@ final class Node
 
     public function isQuery(): bool
     {
-        return $this->source instanceof SelectQuery;
+        return $this->source instanceof Rows;
     }
 
     public function isUnion(): bool

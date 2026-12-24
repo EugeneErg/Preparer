@@ -14,7 +14,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Not;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\TypeKind;
 
 /**
@@ -104,7 +104,7 @@ final readonly class FullJoin
         $rows->bare = true;
         $rows->from = $from;
         $rows->where = $on;
-        $exists = new Exists(new SelectQuery());
+        $exists = new Exists(new Rows());
 
         return new Plain\Applied(new Not($exists), [new Plain\Nested($exists, $rows)]);
     }

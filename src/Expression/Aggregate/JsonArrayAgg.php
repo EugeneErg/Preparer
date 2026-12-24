@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * JSON_ARRAYAGG(x ORDER BY …) of the standard: the values as a JSON array; NULLs are left out, or null with $nulls. NULL
@@ -16,7 +16,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 final readonly class JsonArrayAgg extends Aggregate
 {
     /** @param list<Order> $order */
-    public function __construct(SelectQuery $context, Expression $value, public array $order = [], public bool $nulls = false, ?Expression $filter = null)
+    public function __construct(Rows $context, Expression $value, public array $order = [], public bool $nulls = false, ?Expression $filter = null)
     {
         parent::__construct($context, $value, false, $filter);
     }

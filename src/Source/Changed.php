@@ -40,7 +40,7 @@ final class Changed implements Source
         return new self($this->change);
     }
 
-    /** @return array<string, AbstractType> every column, for select() */
+    /** @return array<string, AbstractType> every column, for a list */
     public function all(): array
     {
         $all = [];

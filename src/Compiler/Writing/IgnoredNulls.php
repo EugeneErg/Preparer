@@ -15,7 +15,7 @@ use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Window;
 
 /**
@@ -190,7 +190,7 @@ final class IgnoredNulls
      * @param list<Plain\Order> $order
      * @param list<int> $numbers
      */
-    private static function windowed(string $name, SqlType $type, SelectQuery $context, array $arguments, array $partition, array $order, ?Frame $frame = null, array $numbers = [], ?Plain\Value $default = null): Plain\Windowed
+    private static function windowed(string $name, SqlType $type, Rows $context, array $arguments, array $partition, array $order, ?Frame $frame = null, array $numbers = [], ?Plain\Value $default = null): Plain\Windowed
     {
         $of = static fn (Plain\Value $v): Expression => $v->of;
         $window = new Window($context, array_map($of, $partition), array_map(static fn (Plain\Order $o): Order => new Order($o->value->of, $o->descending, $o->nulls), $order), $frame);

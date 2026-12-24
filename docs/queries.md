@@ -4,24 +4,34 @@
 
 ## 0. Источник и список
 
-`SelectQuery` — это строки: откуда, какие, в каком порядке. Списка колонок у него нет, он такой же источник, как `Table`, `Union` и `Values`. Что из строк взять, говорят последним: `select()` возвращает готовый запрос, `Selection`, а сам `SelectQuery` не меняется.
+`Rows` — это строки: откуда, какие, в каком порядке. Списка колонок у него нет, он такой же источник, как `Table`, `Union` и `Values`.
+Что из строк взять, говорит запрос, `SelectQuery`: сначала список, потом строки, как в самом SQL.
 
 ```php
-$big = (new SelectQuery())->from($orders)->where($orders->total->greater(100));
+$big = (new Rows())->from($orders)->where($orders->total->greater(100));
 
-$db->fetchAll($big->select(['id' => $orders->id]));
-$db->fetchAll($big->select(['n' => $big->count(), 'sum' => $big->sum($orders->total)]));
+$db->fetchAll(new SelectQuery(['id' => $orders->id], $big));
+$db->fetchAll(new SelectQuery(['n' => $big->count(), 'sum' => $big->sum($orders->total)], $big));
+$db->fetchAll(new SelectQuery(['id' => $orders->id], $orders));   // всей таблицы; так же — объединения, Values
+$db->fetchAll(new SelectQuery(['now' => Sql::now()]));            // ни из чего: одна строка
 
-$q->from($big);                                    // источник для другого запроса
-$q->from($big->select(['id' => $orders->id]));     // нельзя: список внутри не нужен, это видит PHPStan
+$q->from($big);                                                   // источник для другого запроса
+$q->from(new SelectQuery(['id' => $orders->id], $big));           // нельзя: запрос — не источник, это видит PHPStan
 ```
 
-`select()` — всегда готовый запрос. Он не источник и не значение, внутрь другого запроса он не попадает. Дают его только тому, кому нужен весь запрос, или где строки сходятся по колонкам:
+| | Что это | Список |
+|---|---|---|
+| `Rows`, `Table`, `Union`, `Values`, `View`, `Recursive` | строки, их читают | нет |
+| `SelectQuery`, `InsertQuery`, `UpdateQuery`, `DeleteQuery`, `MergeQuery` | запрос, его выполняют | есть |
+
+В конце цепочки то же пишется короче: `$rows->select([…])`, `$rows->update($t, […])`, `$rows->delete($t)` — это те же `new SelectQuery([…], $rows)` и остальные.
+
+Запрос не источник и не значение, внутрь другого он не попадает: его не берут ни `from()` и `correlate()`, ни `in()`, `equals()` и список, ни строка. Дают его только тому, кому нужен весь запрос, или где строки сходятся по колонкам:
 
 | Где | |
 |---|---|
-| `new Union(false, $big->select(…), $old->select(…))`, `Recursive::of(…)` | части сходятся по колонкам; из одного `$big` можно взять и две части |
-| `new InsertQuery($t, $big->select(…))`, `new View('v', $big->select(…))`, тело функции | это и есть весь запрос |
+| `new Union(false, new SelectQuery(…, $big), new SelectQuery(…, $old))`, `Recursive::of(…)` | части сходятся по колонкам; из одного `$big` можно взять и две части |
+| `new InsertQuery($t, new SelectQuery(…))`, `new View('v', new SelectQuery(…))`, тело функции | это и есть весь запрос |
 
 Что в SQL пишут вложенным `SELECT` в условии или в списке, спрашивают у самих строк:
 
@@ -33,22 +43,22 @@ $q->from($big->select(['id' => $orders->id]));     // нельзя: список
 
 `$users->id->in($orders->user_id)` о присоединённых строках — ошибка: `in()` берёт значения.
 
-`$q->select([…]);` отдельной строкой ничего не делает: PHPStan и PHP 8.5 об этом скажут. Порядок, предел и блокировку ставят до `select()`: они о строках.
+Порядок, предел и блокировка — о строках, поэтому стоят у `Rows`.
 
-Строкой то же: `Sql::select('SELECT …')` — запрос, `Sql::query("FROM {$orders} o WHERE o.total > 100")` — источник.
+Строкой то же: `Sql::select('SELECT …')` — запрос, `Sql::rows("FROM {$orders} o WHERE o.total > 100")` — источник.
 
 ### Те же строки изменить или удалить
 
 ```php
-$old = (new SelectQuery())->from($orders)->where($orders->created_at->less($date));
+$old = (new Rows())->from($orders)->where($orders->created_at->less($date));
 
-$db->fetchAll($old->select(['id' => $orders->id]));             // показать
-$db->execute($old->update($orders, ['archived' => true]));      // изменить
-$db->execute($old->delete($orders));                            // удалить
+$db->fetchAll(new SelectQuery(['id' => $orders->id], $old));             // показать
+$db->execute((new UpdateQuery($orders, $old))->set(['archived' => true]));      // изменить
+$db->execute(new DeleteQuery($orders, $old));                                 // удалить
 ```
 
 - Таблицу называют всегда: в запросе их бывает несколько. Каждая её строка меняется один раз, сколько бы строк ни дал `JOIN`.
-- Возвращаются обычные `UpdateQuery` и `DeleteQuery`: можно добавить `returning()`. Они сделаны из того, что в запросе есть сейчас: что добавите в него потом, в них не попадёт.
+- Это обычные `UpdateQuery` и `DeleteQuery`: можно добавить `returning()`. Строки берутся такими, какие они сейчас: что добавите в `$old` потом, сюда не попадёт.
 - `limit` и `orderBy()` переходят. Чтобы удалились ровно показанные строки, порядок должен быть полным: добавьте в конец ключ.
 - Где строка запроса — не одна строка таблицы, будет ошибка: `groupBy()`, агрегаты самого запроса, `distinct`, `offset`, `limit` вместе с `JOIN`, `LEFT JOIN` самой таблицы.
 
@@ -59,19 +69,18 @@ WITH сам по себе не нужен: запросы — объекты, и
 **`copy()` — то же определение, вычисленное ещё раз** (как если бы запрос написали в SQL дважды). **`reuse()` — те же строки, прочитанные ещё раз** (вычислить один раз).
 
 ```php
-$paid = (new SelectQuery())->from($orders)->where($orders->status->equals('paid'));
+$paid = (new Rows())->from($orders)->where($orders->status->equals('paid'));
 $again = $paid->copy();
 $o2 = $again->of($orders);                     // $orders внутри копии — типизированная Table
 
-$q->from($users)
-  ->from($paid, $orders->user_id->equals($users->id))
-  ->from($again, $o2->user_id->equals($users->id), JoinType::Left)
-  ->select([
+new SelectQuery([
       'paid' => $orders->total,                 // из самого запроса
       'again' => $o2->total,                    // из копии
       'status' => $o2->status,                  // любое поле копии поднимется, как у оригинала
       'n' => $again->count(),                   // агрегаты и окна копии — тоже
-  ]);
+  ], $q->from($users)
+  ->from($paid, $orders->user_id->equals($users->id))
+  ->from($again, $o2->user_id->equals($users->id), JoinType::Left));
 // WITH "w1" AS NOT MATERIALIZED (SELECT … "status" AS "c1" … ) SELECT … FROM "users" … JOIN "w1" AS "t2" … LEFT JOIN "w1" AS "t4" …
 ```
 
@@ -97,17 +106,18 @@ $q->from($users)
 **Рекурсия** — единственное, что без WITH не выразить, поэтому это отдельный объект:
 
 ```php
+$s = new Table('staff');
 $tree = Recursive::of(
-    (new SelectQuery())->from($staff)->where($staff->boss_id->isNull())
-        ->select(['id' => $staff->id, 'depth' => Sql::value(0)]),
-    fn (Recursive $tree) => (new SelectQuery())->from($s = new Table('staff'))
-        ->from($tree, $s->boss_id->equals($tree->getInteger('id')))
-        ->select(['depth' => $tree->getInteger('depth')->plus(1), 'id' => $s->id]),
+    new SelectQuery(['id' => $staff->id, 'depth' => Sql::value(0)], (new Rows())->from($staff)->where($staff->boss_id->isNull())),
+    fn (Recursive $tree) => new SelectQuery(
+        ['depth' => $tree->getInteger('depth')->plus(1), 'id' => $s->id],
+        (new Rows())->from($s)->from($tree, $s->boss_id->equals($tree->getInteger('id'))),
+    ),
     distinct: false,                              // UNION ALL; true — UNION, повтор строки отбрасывается
 );
 ```
 
-- Читается только по своим колонкам (список `select()` якоря, с их типами): строки приходят из разных итераций, поднять «поле шага» однозначно нельзя.
+- Читается только по своим колонкам (список якоря, с их типами): строки приходят из разных итераций, поднять «поле шага» однозначно нельзя.
 - Шаг выбирает те же колонки, что и якорь; порядок неважен — берутся по имени в порядке якоря.
 - Голое значение в частях (`Sql::value(0)`) приводится к своему типу (`CAST`): иначе PostgreSQL примет параметр за текст.
 - Не может ссылаться на внешний запрос (E2).
@@ -142,12 +152,11 @@ MySQL умеет их с 8.0.31. Раньше форма DISTINCT пишется
 Окно принадлежит запросу, над строками которого считается, — как агрегат (`$q->count()`):
 
 ```php
-$ranked = (new SelectQuery())->from($orders);
+$ranked = (new Rows())->from($orders);
 $w = $ranked->window()->partitionBy($orders->user_id)->orderBy($orders->total, desc: true);
 
-$top3 = (new SelectQuery())->from($ranked)
-    ->where($w->rowNumber()->lessOrEquals(3))       // значение поднимается из $ranked, фильтр — снаружи
-    ->select(['id' => $orders->id, 'prev' => $w->lag($orders->total, 1, 0)]);
+$top3 = new SelectQuery(['id' => $orders->id, 'prev' => $w->lag($orders->total, 1, 0)], (new Rows())->from($ranked)
+    ->where($w->rowNumber()->lessOrEquals(3)));
 ```
 
 - Функции: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile(n)`, `lag/lead(значение, сдвиг, по умолчанию)`, `firstValue`, `lastValue`, `nthValue(значение, n)`, `count`, `sum`, `avg`, `min`, `max`. Тип результата — тип значения, для номеров — целое.
@@ -208,7 +217,7 @@ $rows = new Values(['email' => 'a@x', 'visits' => 1], ['email' => 'b@x', 'visits
 ## 5. Блокировки
 
 ```php
-$jobs = (new SelectQuery(limit: 10))->from($queue)->where($queue->state->equals('new'))
+$jobs = (new Rows(limit: 10))->from($queue)->where($queue->state->equals('new'))
     ->lock(LockMode::Update, LockWait::SkipLocked, $queue);   // FOR UPDATE OF "t1" SKIP LOCKED
 ```
 
@@ -243,8 +252,8 @@ FROM orders
 ORDER BY user_id, total DESC
 ```
 ```php
-$q = (new SelectQuery(limit: 10))->from($o)->distinctOn($o->user_id)
-    ->orderBy($o->user_id)->orderBy($o->total, desc: true)->select([…]);   // предел — уже отобранных строк
+$q = new SelectQuery([…], (new Rows(limit: 10))->from($o)->distinctOn($o->user_id)
+    ->orderBy($o->user_id)->orderBy($o->total, desc: true));   // предел — уже отобранных строк
 ```
 
 - В скобках — на что одна строка; `ORDER BY` начинается с того же, а дальше говорит, какая из строк первая. Иначе — ошибка.
@@ -261,7 +270,7 @@ $q = (new SelectQuery(limit: 10))->from($o)->distinctOn($o->user_id)
 FROM orders o ORDER BY o.total DESC FETCH FIRST 3 ROWS WITH TIES
 ```
 ```php
-$q = (new SelectQuery(limit: 3, ties: true))->from($o)->orderBy($o->total, desc: true);
+$q = (new Rows(limit: 3, ties: true))->from($o)->orderBy($o->total, desc: true);
 ```
 
 | total | `ONLY` | `WITH TIES` |
@@ -302,8 +311,8 @@ GROUP BY d.day
 ```
 ```php
 $day = Series::dates($from, $to, new DateInterval('P1D'));
-$q->from($day)->from($o, $o->day->equals($day->value()), JoinType::Left)
-    ->groupBy($day->value())->select(['day' => $day->value(), 'n' => $q->count($o->id)]);
+new SelectQuery(['day' => $day->value(), 'n' => $q->count($o->id)], $q->from($day)->from($o, $o->day->equals($day->value()), JoinType::Left)
+    ->groupBy($day->value()));
 ```
 
 - Числа: `GENERATE_SERIES(1, 10)`, `GENERATE_SERIES(10, 0, -2)`, `Series::numbers(10, 0, -2)`. Оба конца входят; если до второго не дойти или один из них NULL — строк нет.

@@ -7,12 +7,12 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /** JSON_OBJECTAGG(key VALUE x) of the standard: a JSON object of the rows, NULL values as null; NULL over no rows. */
 final readonly class JsonObjectAgg extends Aggregate
 {
-    public function __construct(SelectQuery $context, public Expression $key, Expression $value, ?Expression $filter = null)
+    public function __construct(Rows $context, public Expression $key, Expression $value, ?Expression $filter = null)
     {
         parent::__construct($context, $value, false, $filter);
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -12,7 +13,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Inet;
 use EugeneErg\Preparer\Point;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -65,7 +66,7 @@ abstract class ConversionsResultsTestCase extends TestCase
 
     private function read(Table $table, AbstractType $value): mixed
     {
-        $value = ($this->db()->fetchOne((new SelectQuery())->from($table)->select(['v' => $value])) ?? [])['v'] ?? null;
+        $value = ($this->db()->fetchOne(new SelectQuery(['v' => $value], (new Rows())->from($table))) ?? [])['v'] ?? null;
 
         return $value instanceof \DateTimeInterface ? $value->format('Y-m-d H:i:s.u') : $value;
     }

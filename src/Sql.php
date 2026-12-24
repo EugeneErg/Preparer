@@ -6,7 +6,7 @@ namespace EugeneErg\Preparer;
 
 use EugeneErg\Preparer\Expression\Function\Widest;
 use EugeneErg\Preparer\Expression\Expression;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\PegParser\Exceptions\ParseException;
 use EugeneErg\PegParser\Parser;
 use EugeneErg\Preparer\Expression\Function\Now;
@@ -14,7 +14,7 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Syntax\Builder;
@@ -316,18 +316,18 @@ final class Sql
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function select(string $sql, array $bindings = []): Selection
+    public static function select(string $sql, array $bindings = []): SelectQuery
     {
-        return self::expect(self::statement($sql, $bindings), Selection::class);
+        return self::expect(self::statement($sql, $bindings), SelectQuery::class);
     }
 
     /**
-     * Rows for other queries to read, a source as a table is: Sql::query("FROM {$orders} o WHERE o.total > 100"). What is
-     * taken of them is said there, or by its select().
+     * Rows for other queries to read, a source as a table is: Sql::rows("FROM {$orders} o WHERE o.total > 100"). What is
+     * taken of them is said there, or by new SelectQuery([…], $rows).
      *
      * @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as ***
      */
-    public static function query(string $sql, array $bindings = []): SelectQuery
+    public static function rows(string $sql, array $bindings = []): Rows
     {
         return (new Builder($sql, $bindings))->source(self::parse($sql, SqlGrammar::statement()));
     }
@@ -382,9 +382,9 @@ final class Sql
      *
      * @internal
      */
-    public static function readBack(string $sql): Selection
+    public static function readBack(string $sql): SelectQuery
     {
-        return self::expect((new Builder($sql, [], native: true))->statement(self::parse($sql, SqlGrammar::statement())), Selection::class);
+        return self::expect((new Builder($sql, [], native: true))->statement(self::parse($sql, SqlGrammar::statement())), SelectQuery::class);
     }
 
     /**

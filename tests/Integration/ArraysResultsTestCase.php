@@ -9,8 +9,8 @@ use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -91,21 +91,21 @@ abstract class ArraysResultsTestCase extends TestCase
         self::assertSame([
             ['tags' => ['a', 'b c', null, 'D"e'], 'nums' => ['1.00', '12345678901234567890123.45', null], 'flags' => [true, false, null]],
             ['tags' => [], 'nums' => null, 'flags' => []],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['tags' => $t->tags, 'nums' => $t->nums, 'flags' => $t->flags])));
+        ], $this->db()->fetchAll(new SelectQuery(['tags' => $t->tags, 'nums' => $t->nums, 'flags' => $t->flags], (new Rows())->from($t)->orderBy($t->id))));
     }
 
     #[TestDox('The standard\'s operations: a[i] from 1, CARDINALITY, ARRAY_MAX_CARDINALITY, TRIM_ARRAY, ||, CAST, = with NULL where a NULL decides; has, contains, overlaps as IN')]
     public function testOperations(): void
     {
         $t = self::table();
-        $row = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+        $row = $this->db()->fetchAll(new SelectQuery([
             'second' => $t->tags->at(2), 'count' => $t->tags->count(), 'max' => $t->tags->maxCount(), 'trim' => $t->tags->trim(2),
             'concat' => $t->tags->concat(['z']), 'number' => $t->nums->at(2), 'cast' => $t->flags->cast(ColumnType::text()),
             'has' => $t->tags->has('b c'), 'has not' => $t->tags->has('zz'), 'equal' => $t->flags->equals([true, false, null]),
             'unequal' => $t->flags->equals([false, false, null]), 'shorter' => $t->flags->equals([true]),
             'contains' => $t->tags->contains(['a']), 'contains not' => $t->tags->contains(['q']), 'overlaps' => $t->tags->overlaps(['q', 'D"e']),
             'built' => Sql::array(1, 2, 3)->concat([4]),
-        ]))[0] ?? [];
+        ], (new Rows())->from($t)->where($t->id->equals(1))))[0] ?? [];
 
         self::assertSame([
             'second' => 'b c', 'count' => 4, 'max' => 5, 'trim' => ['a', 'b c'], 'concat' => ['a', 'b c', null, 'D"e', 'z'],
@@ -126,7 +126,7 @@ abstract class ArraysResultsTestCase extends TestCase
 
         foreach (['index 0' => $t->tags->at(0), 'index 5' => $t->tags->at(5), 'trim 5' => $t->tags->trim(5)] as $case => $value) {
             try {
-                $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['x' => $value]));
+                $this->db()->fetchAll(new SelectQuery(['x' => $value], (new Rows())->from($t)->where($t->id->equals(1))));
                 self::fail('No error: ' . $case);
             } catch (QueryException $e) {
                 self::assertStringContainsString('array element error', $e->getMessage(), $case);
@@ -148,11 +148,11 @@ abstract class ArraysResultsTestCase extends TestCase
             ['id' => 2, 'g' => 1, 'n' => null, 's' => null, 'b' => false],
             ['id' => 3, 'g' => 2, 'n' => '7', 's' => 'z', 'b' => true],
         )));
-        $q = (new SelectQuery())->from($g)->groupBy($g->g)->orderBy($g->g);
-        $q = $q->select([
+        $q = (new Rows())->from($g)->groupBy($g->g)->orderBy($g->g);
+        $q = new SelectQuery([
             'n' => $q->arrayAgg($g->n, [[$g->id, true]]), 's' => $q->arrayAgg($g->s, [$g->id]),
             'b' => $q->arrayAgg($g->b, [$g->id], filter: $g->id->greater(1)), 'ids' => $q->arrayAgg($g->id, [[$g->id, true]]),
-        ]);
+        ], $q);
 
         self::assertSame([
             ['n' => [null, '12345678901234567890123.45'], 's' => ['x"y', null], 'b' => [false], 'ids' => [2, 1]],
@@ -160,10 +160,10 @@ abstract class ArraysResultsTestCase extends TestCase
         ], $this->db()->fetchAll($q));
 
         $rows = $g->copy();
-        $none = (new SelectQuery())->from($rows)->where($rows->id->greater(5));
-        self::assertSame([['null' => null, 'none' => [], 'given' => [7]]], $this->db()->fetchAll($none->select([
+        $none = (new Rows())->from($rows)->where($rows->id->greater(5));
+        self::assertSame([['null' => null, 'none' => [], 'given' => [7]]], $this->db()->fetchAll(new SelectQuery([
             'null' => $none->arrayAgg($rows->id), 'none' => $none->arrayAgg($rows->id)->coalesce([]), 'given' => $none->arrayAgg($rows->id)->coalesce([7]),
-        ])));
+        ], $none)));
         self::assertSame([['id' => 2, 'ids' => [2, 1]], ['id' => 3, 'ids' => [3]]], $this->db()->fetchAll(Sql::select("SELECT {$g}.id, x.array_agg(x.id ORDER BY x.id DESC) AS ids FROM {$g} CORRELATE {$g->copy()} x ON x.g = {$g}.g WHERE {$g}.id > 1 ORDER BY {$g}.id")));
     }
 
@@ -227,15 +227,14 @@ abstract class ArraysResultsTestCase extends TestCase
     {
         $t = self::table();
         $tag = Unnest::of($t->tags);
-        $q = (new SelectQuery())->from($t)->from($tag)->orderBy($t->id)->orderBy($tag->ordinality())
-            ->select(['id' => $t->id, 'tag' => $tag->value(), 'n' => $tag->ordinality()]);
+        $q = new SelectQuery(['id' => $t->id, 'tag' => $tag->value(), 'n' => $tag->ordinality()], (new Rows())->from($t)->from($tag)->orderBy($t->id)->orderBy($tag->ordinality()));
 
         self::assertSame([
             ['id' => 1, 'tag' => 'a', 'n' => 1], ['id' => 1, 'tag' => 'b c', 'n' => 2], ['id' => 1, 'tag' => null, 'n' => 3], ['id' => 1, 'tag' => 'D"e', 'n' => 4],
         ], $this->db()->fetchAll($q));
 
         $pair = Unnest::of($t->nums, $t->flags);
-        $q = (new SelectQuery())->from($t)->from($pair)->orderBy($pair->ordinality())->select(['num' => $pair->value(), 'flag' => $pair->value(1)]);
+        $q = new SelectQuery(['num' => $pair->value(), 'flag' => $pair->value(1)], (new Rows())->from($t)->from($pair)->orderBy($pair->ordinality()));
         self::assertSame([
             ['num' => '1.00', 'flag' => true], ['num' => '12345678901234567890123.45', 'flag' => false], ['num' => null, 'flag' => null],
         ], $this->db()->fetchAll($q));
@@ -260,7 +259,7 @@ abstract class ArraysResultsTestCase extends TestCase
         self::assertSame([
             ['tags' => ['A', 'b c', null, 'D"e', 'z'], 'flags' => [true, false, true]],
             ['tags' => [], 'flags' => [null, false]],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['tags' => $t->tags, 'flags' => $t->flags])));
+        ], $this->db()->fetchAll(new SelectQuery(['tags' => $t->tags, 'flags' => $t->flags], (new Rows())->from($t)->orderBy($t->id))));
 
         foreach (['a NULL array' => [$t->nums->with(1, 1), 2], 'index 0' => [$t->nums->with(0, 1), 1]] as $case => [$value, $id]) {
             try {
@@ -283,7 +282,7 @@ abstract class ArraysResultsTestCase extends TestCase
             $select["at most $i"] = Sql::value($a)->lessOrEquals($b);
         }
 
-        $row = $this->db()->fetchAll((new SelectQuery())->select($select))[0] ?? [];
+        $row = $this->db()->fetchAll(new SelectQuery($select))[0] ?? [];
         self::assertSame([true, true, true, true, false, false, null, null, false, true, false, false, false, false], array_values($row));
 
         $s = new Table('a_sorted', columns: ['id' => Column::integer()->primaryKey(), 'a' => Column::array(Column::decimal(30, 2))->nullable(), 's' => Column::array(Column::text())]);
@@ -293,11 +292,11 @@ abstract class ArraysResultsTestCase extends TestCase
             ['id' => 1, 'a' => [1, null], 's' => ['b']], ['id' => 2, 'a' => [1, 2], 's' => ['a', 'z']], ['id' => 3, 'a' => [], 's' => []],
             ['id' => 4, 'a' => null, 's' => ['ab']], ['id' => 5, 'a' => ['-12345678901234567890.5'], 's' => ['a']], ['id' => 6, 'a' => ['-0.5'], 's' => ['a', null]],
         )));
-        $ids = fn (SelectQuery $q): array => array_column($this->db()->fetchAll($q->select(["id" => $s->id])), 'id');
+        $ids = fn (Rows $q): array => array_column($this->db()->fetchAll(new SelectQuery(["id" => $s->id], $q)), 'id');
 
-        self::assertSame([3, 5, 6, 2, 1, 4], $ids((new SelectQuery())->from($s)->orderBy($s->a)));
-        self::assertSame([4, 1, 2, 6, 5, 3], $ids((new SelectQuery())->from($s)->orderBy($s->a, true)));
-        self::assertSame([3, 5, 2, 6, 4, 1], $ids((new SelectQuery())->from($s)->orderBy($s->s)));
+        self::assertSame([3, 5, 6, 2, 1, 4], $ids((new Rows())->from($s)->orderBy($s->a)));
+        self::assertSame([4, 1, 2, 6, 5, 3], $ids((new Rows())->from($s)->orderBy($s->a, true)));
+        self::assertSame([3, 5, 2, 6, 4, 1], $ids((new Rows())->from($s)->orderBy($s->s)));
 
         try {
             Sql::value(['a'])->less(['b']);
@@ -336,20 +335,20 @@ abstract class ArraysResultsTestCase extends TestCase
             ['id' => 4, 'has' => false, 'empty' => false, 'none' => false, 'all' => false, 'some' => false, 'less' => true, 'more' => true, 'cast' => [[1, 2]]],
             // [1, NULL] against [1, 2]: unknown, as the standard says
             ['id' => 5, 'has' => false, 'empty' => false, 'none' => false, 'all' => false, 'some' => false, 'less' => null, 'more' => null, 'cast' => [[1, null]]],
-        ], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->id)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'id' => $n->id, 'has' => $n->m->has([3]), 'empty' => $n->m->has([]), 'none' => $n->m->has([9]),
             'all' => $n->m->contains([[1, 2], [3]]), 'some' => $n->m->overlaps([[4], [7]]),
             'less' => $n->m->less([[1, 2], [4]]), 'more' => $n->m->greaterOrEquals([[1, 2]]),
             'cast' => $n->m->cast(ColumnType::array(ColumnType::integer())),
-        ])));
+        ], (new Rows())->from($n)->orderBy($n->id))));
 
         // the shorter first, a NULL after all — inner arrays as elements: [1] < [1, 2] < [1, NULL]
-        self::assertSame([['id' => 3], ['id' => 4], ['id' => 1], ['id' => 2], ['id' => 5]], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->m)->select(['id' => $n->id])));
-        self::assertSame([['id' => 5], ['id' => 2], ['id' => 4], ['id' => 1], ['id' => 3]], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->s)->orderBy($n->id)->select(['id' => $n->id])));
+        self::assertSame([['id' => 3], ['id' => 4], ['id' => 1], ['id' => 2], ['id' => 5]], $this->db()->fetchAll(new SelectQuery(['id' => $n->id], (new Rows())->from($n)->orderBy($n->m))));
+        self::assertSame([['id' => 5], ['id' => 2], ['id' => 4], ['id' => 1], ['id' => 3]], $this->db()->fetchAll(new SelectQuery(['id' => $n->id], (new Rows())->from($n)->orderBy($n->s)->orderBy($n->id))));
 
-        $all = (new SelectQuery())->from($copy = $n->copy());
+        $all = (new Rows())->from($copy = $n->copy());
         self::assertSame([['all' => [[['1.00', '2.00'], ['4.00']], [['1.00']]]]], $this->db()->fetchAll(
-            $all->where($copy->id->in(2, 3))->select(['all' => $all->arrayAgg($copy->m, [$copy->id])]),
+            new SelectQuery(['all' => $all->arrayAgg($copy->m, [$copy->id])], $all->where($copy->id->in(2, 3))),
         ));
 
         try {
@@ -381,11 +380,11 @@ abstract class ArraysResultsTestCase extends TestCase
         $show = static fn (mixed $v): mixed => is_array($v)
             ? array_map(static fn (mixed $e): mixed => $e instanceof DateTimeInterface ? $e->format('Y-m-d H:i:s.v') : $e, $v)
             : ($v instanceof DateTimeInterface ? $v->format('Y-m-d H:i:s.v') : $v);
-        $rows = $this->db()->fetchAll((new SelectQuery())->from($d)->orderBy($d->id)->select([
+        $rows = $this->db()->fetchAll(new SelectQuery([
             'days' => $d->days, 'times' => $d->times, 'ids' => $d->ids, 'first' => $d->days->at(1),
             'has' => $d->days->has(new DateTimeImmutable('2025-12-31')),
             'uuid' => $d->ids->has('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'),
-        ]));
+        ], (new Rows())->from($d)->orderBy($d->id)));
         self::assertSame([
             ['days' => ['2026-01-02 00:00:00.000', null, '2025-12-31 00:00:00.000'], 'times' => ['2026-01-02 03:04:05.678'],
                 'ids' => ['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'], 'first' => '2026-01-02 00:00:00.000', 'has' => true, 'uuid' => true],
@@ -395,23 +394,23 @@ abstract class ArraysResultsTestCase extends TestCase
         $rows = Unnest::of($d->days);
         self::assertSame(['2025-12-31 00:00:00.000', '2026-01-02 00:00:00.000'], array_map(
             static fn (array $r): mixed => $show($r['v']),
-            $this->db()->fetchAll((new SelectQuery())->from($d)->from($rows)->where($rows->value()->isNull()->not())->orderBy($rows->value())->select(['v' => $rows->value()])),
+            $this->db()->fetchAll(new SelectQuery(['v' => $rows->value()], (new Rows())->from($d)->from($rows)->where($rows->value()->isNull()->not())->orderBy($rows->value()))),
         ));
 
-        $all = (new SelectQuery())->from($copy = $d->copy());
+        $all = (new Rows())->from($copy = $d->copy());
         self::assertSame([['all' => [['2026-01-02 03:04:05.678'], null]]], array_map(
             static fn (array $r): array => ['all' => array_map($show, $r['all'])],
-            $this->db()->fetchAll($all->select(['all' => $all->arrayAgg($copy->times, [$copy->id])])),
+            $this->db()->fetchAll(new SelectQuery(['all' => $all->arrayAgg($copy->times, [$copy->id])], $all)),
         ));
 
         $day = static fn (string $s): DateTimeImmutable => new DateTimeImmutable($s);
-        $ops = (new SelectQuery())->from($d)->where($d->id->equals(1))->select([
+        $ops = new SelectQuery([
             'less' => $d->days->less([$day('2026-01-02'), $day('2026-01-01')]), 'uuid' => $d->ids->less(['b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11']),
             'moment' => $d->moments->at(1), 'later' => $d->moments->greater([$day('2026-01-02 03:04:05')]), 'found' => $d->moments->has($day('2026-01-02 03:04:05')),
             'sorted' => $d->moments->cast(ColumnType::dateTime()), 'contains' => $d->days->contains([$day('2026-01-02')]),
             'overlaps' => $d->days->overlaps([$day('2020-01-01')]), 'with' => $d->days->with(2, $day('2030-01-01')),
             'concat' => $d->times->concat([$day('2027-01-01')]), 'built' => Sql::array($day('2026-05-06')),
-        ]);
+        ], (new Rows())->from($d)->where($d->id->equals(1)));
         self::assertSame([[
             // the NULL second day decides both: unknown
             'less' => null, 'uuid' => true,
@@ -422,7 +421,7 @@ abstract class ArraysResultsTestCase extends TestCase
         ]], array_map(static fn (array $r): array => array_map($show, $r), $this->db()->fetchAll($ops)));
 
         // a moment comes back as the same moment, whatever zone it is shown in
-        $back = $this->db()->fetchAll((new SelectQuery())->from($d)->where($d->id->equals(1))->select(['m' => $d->moments]))[0]['m'] ?? [];
+        $back = $this->db()->fetchAll(new SelectQuery(['m' => $d->moments], (new Rows())->from($d)->where($d->id->equals(1))))[0]['m'] ?? [];
         self::assertIsArray($back);
         self::assertSame(['2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.000000'], array_map(
             static fn (mixed $e): string => $e instanceof DateTimeImmutable ? $e->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s.u') : 'not a date',
@@ -431,17 +430,17 @@ abstract class ArraysResultsTestCase extends TestCase
         $moments = Unnest::of($d->moments);
         self::assertSame([['v' => '2026-01-02 03:04:05.000'], ['v' => '2026-01-02 03:04:05.123']], array_map(
             static fn (array $r): array => ['v' => $show($r['v'])],
-            $this->db()->fetchAll((new SelectQuery())->from($d)->from($moments)->orderBy($moments->value())->select(['v' => $moments->value()])),
+            $this->db()->fetchAll(new SelectQuery(['v' => $moments->value()], (new Rows())->from($d)->from($moments)->orderBy($moments->value()))),
         ));
-        $every = (new SelectQuery())->from($copy = $d->copy());
+        $every = (new Rows())->from($copy = $d->copy());
         self::assertSame([['all' => [['2026-01-02 03:04:05.123', '2026-01-02 03:04:05.000'], null]]], array_map(
             static fn (array $r): array => ['all' => array_map(static fn (mixed $a): mixed => is_array($a) ? array_map($show, $a) : $a, (array) $r['all'])],
-            $this->db()->fetchAll($every->select(['all' => $every->arrayAgg($copy->moments, [$copy->id])])),
+            $this->db()->fetchAll(new SelectQuery(['all' => $every->arrayAgg($copy->moments, [$copy->id])], $every)),
         ));
-        self::assertSame([['id' => 1], ['id' => 2]], $this->db()->fetchAll((new SelectQuery())->from($d)->orderBy($d->moments)->select(['id' => $d->id])));
+        self::assertSame([['id' => 1], ['id' => 2]], $this->db()->fetchAll(new SelectQuery(['id' => $d->id], (new Rows())->from($d)->orderBy($d->moments))));
 
         // an array of uuids sorts by their text: the empty one first
-        self::assertSame([['id' => 2], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($d)->orderBy($d->ids)->select(['id' => $d->id])));
+        self::assertSame([['id' => 2], ['id' => 1]], $this->db()->fetchAll(new SelectQuery(['id' => $d->id], (new Rows())->from($d)->orderBy($d->ids))));
 
         $read = $this->db()->schema()->table('a_dates')?->getColumns() ?? [];
         self::assertSame([TypeKind::Date, TypeKind::DateTime, TypeKind::Uuid, true], [
@@ -473,13 +472,12 @@ abstract class ArraysResultsTestCase extends TestCase
         $zone('+00:00');
         $this->db()->execute(new InsertQuery($m, new Values(['id' => 2, 'm' => [new DateTimeImmutable('2026-01-02 00:00:00')], 'n' => [[new DateTimeImmutable('2026-01-02 00:00:00')], []]])));
 
-        $row = $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(1))->select(['m' => $m->m, 'at' => $m->m->at(1)]))[0] ?? [];
+        $row = $this->db()->fetchAll(new SelectQuery(['m' => $m->m, 'at' => $m->m->at(1)], (new Rows())->from($m)->where($m->id->equals(1))))[0] ?? [];
         $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s') : 'not a date';
         self::assertSame(['2026-01-02 00:00:00', '2026-01-02 00:00:00'], [$utc(is_array($row['m'] ?? null) ? $row['m'][0] : null), $utc($row['at'] ?? null)]);
 
         $other = $m->copy();
-        self::assertSame([['m' => true, 'n' => true]], $this->db()->fetchAll((new SelectQuery())->from($m)->from($other)->where($m->id->equals(1))->where($other->id->equals(2))
-            ->select(['m' => $m->m->equals($other->m), 'n' => $m->n->equals($other->n)])));
+        self::assertSame([['m' => true, 'n' => true]], $this->db()->fetchAll(new SelectQuery(['m' => $m->m->equals($other->m), 'n' => $m->n->equals($other->n)], (new Rows())->from($m)->from($other)->where($m->id->equals(1))->where($other->id->equals(2)))));
     }
 
     /** PostgreSQL's matrix (docs/arrays.md): an array of arrays as T[] of two dimensions keeps it. */
@@ -509,13 +507,13 @@ abstract class ArraysResultsTestCase extends TestCase
 
         self::assertSame([
             ['g' => [[1, 2], [3, null]]], ['g' => []], ['g' => [[7, 8], [9, 10]]],
-        ], $this->db()->fetchAll((new SelectQuery())->from($m)->orderBy($m->id)->select(['g' => $m->g])));
+        ], $this->db()->fetchAll(new SelectQuery(['g' => $m->g], (new Rows())->from($m)->orderBy($m->id))));
 
-        $row = $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(3))->select([
+        $row = $this->db()->fetchAll(new SelectQuery([
             'row' => $m->g->at(2), 'cell' => $m->g->at(2)->at(1), 'count' => $m->g->count(), 'width' => $m->g->at(1)->count(),
             'trim' => $m->g->trim(1), 'concat' => $m->g->concat([[11]]), 'with' => $m->g->with(1, [0]),
             'equal' => $m->g->equals([[7, 8], [9, 10]]), 'unequal' => $m->g->equals([[7, 8]]),
-        ]))[0] ?? [];
+        ], (new Rows())->from($m)->where($m->id->equals(3))))[0] ?? [];
         self::assertSame([
             'row' => [9, 10], 'cell' => 9, 'count' => 2, 'width' => 2, 'trim' => [[7, 8]],
             // what may break the rows' one length is the standard's array of arrays
@@ -524,20 +522,20 @@ abstract class ArraysResultsTestCase extends TestCase
         ], $row);
 
         // what is no matrix's own goes through the standard's array of arrays: has, <, ORDER BY, CAST
-        self::assertSame([['has' => true, 'less' => true, 'cast' => [['7', '8'], ['9', '10']]]], $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(3))->select([
+        self::assertSame([['has' => true, 'less' => true, 'cast' => [['7', '8'], ['9', '10']]]], $this->db()->fetchAll(new SelectQuery([
             'has' => $m->g->has([9, 10]), 'less' => $m->g->less([[7, 9]]), 'cast' => $m->g->cast(ColumnType::array(ColumnType::text())),
-        ])));
-        self::assertSame([['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll((new SelectQuery())->from($m)->orderBy($m->g)->select(['id' => $m->id])));
+        ], (new Rows())->from($m)->where($m->id->equals(3)))));
+        self::assertSame([['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll(new SelectQuery(['id' => $m->id], (new Rows())->from($m)->orderBy($m->g))));
 
         $rows = Unnest::of($m->g);
         self::assertSame([['v' => [7, 8], 'n' => 1], ['v' => [9, 10], 'n' => 2]], $this->db()->fetchAll(
-            (new SelectQuery())->from($m)->from($rows)->where($m->id->equals(3))->orderBy($rows->ordinality())->select(['v' => $rows->value(), 'n' => $rows->ordinality()]),
+            new SelectQuery(['v' => $rows->value(), 'n' => $rows->ordinality()], (new Rows())->from($m)->from($rows)->where($m->id->equals(3))->orderBy($rows->ordinality())),
         ));
 
         // between a matrix and the standard's array of arrays: converted both ways, the matrix's rules checked
         $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['j' => $m->g])->where($m->id->equals(3)));
         $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['g' => $m->j->concat([[1, 2]])])->where($m->id->equals(3)));
-        self::assertSame([['g' => [[7, 8], [9, 10], [1, 2]], 'j' => [[7, 8], [9, 10]]]], $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(3))->select(['g' => $m->g, 'j' => $m->j])));
+        self::assertSame([['g' => [[7, 8], [9, 10], [1, 2]], 'j' => [[7, 8], [9, 10]]]], $this->db()->fetchAll(new SelectQuery(['g' => $m->g, 'j' => $m->j], (new Rows())->from($m)->where($m->id->equals(3)))));
 
         foreach ([[[1], [2, 3]], [[1], []]] as $bad) {
             try {
@@ -561,7 +559,7 @@ abstract class ArraysResultsTestCase extends TestCase
         $this->db()->execute(Sql::statement("INSERT INTO a_matrix (id, g) VALUES (5, '{1,2}')"));
 
         try {
-            $this->db()->fetchAll((new SelectQuery())->from($m)->where($m->id->equals(5))->select(['c' => $m->g->count()]));
+            $this->db()->fetchAll(new SelectQuery(['c' => $m->g->count()], (new Rows())->from($m)->where($m->id->equals(5))));
             self::fail('A one-dimensional array was counted as a matrix.');
         } catch (QueryException $e) {
             self::assertStringContainsString('not a matrix', $e->getMessage());
@@ -595,24 +593,24 @@ abstract class ArraysResultsTestCase extends TestCase
             ['n' => '[1.50, null]', 'd' => '["2026-01-02"]', 't' => '["2026-01-02T03:04:05.500000"]', 'm' => '["2026-01-02T03:00:00.000000+00:00"]',
                 'u' => '["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"]', 'b' => '[true, false, null]', 'g' => '[[1], null, []]'],
             ['n' => null, 'd' => null, 't' => null, 'm' => null, 'u' => null, 'b' => null, 'g' => null],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'n' => $t->n->toJson(), 'd' => $t->d->toJson(), 't' => $t->t->toJson(), 'm' => $t->m->toJson(),
             'u' => $t->u->toJson(), 'b' => $t->b->toJson(), 'g' => $t->g->toJson(),
-        ])));
+        ], (new Rows())->from($t)->orderBy($t->id))));
 
         // there and back: the same arrays
-        self::assertSame([['n' => true, 'm' => true, 'g' => true]], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+        self::assertSame([['n' => true, 'm' => true, 'g' => true]], $this->db()->fetchAll(new SelectQuery([
             'n' => $t->n->toJson()->asArray(ColumnType::decimal(10, 2))->equals([1.5, 7])->isNull(),
             'm' => $t->m->toJson()->asArray(ColumnType::dateTime(timeZone: true))->equals($t->m),
             'g' => $t->g->toJson()->asArray(ColumnType::array(ColumnType::integer()))->equals([[1], null, [2]])->not(),
-        ])));
+        ], (new Rows())->from($t)->where($t->id->equals(1)))));
 
-        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+        $read = $this->db()->fetchAll(new SelectQuery([
             'days' => $t->j->get('days')->asArray(ColumnType::date())->count(), 'none' => $t->j->get('none')->asArray(ColumnType::integer()),
             'numbers' => Sql::json([1, 2.0, null])->asArray(ColumnType::integer()), 'decimals' => Sql::json([0.1, 2])->asArray(ColumnType::decimal(10, 2)),
             'uuids' => Sql::json(['A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'])->asArray(ColumnType::uuid()),
             'nested' => Sql::json([[1, 2], null, []])->asArray(ColumnType::array(ColumnType::integer())),
-        ]))[0] ?? [];
+        ], (new Rows())->from($t)->where($t->id->equals(1))))[0] ?? [];
         self::assertSame(['days' => 2, 'none' => null, 'numbers' => [1, 2, null], 'decimals' => ['0.10', '2.00'],
             'uuids' => ['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'], 'nested' => [[1, 2], null, []]], $read);
 
@@ -625,7 +623,7 @@ abstract class ArraysResultsTestCase extends TestCase
             [Sql::json(null), ColumnType::integer()],
         ] as $i => [$json, $type]) {
             try {
-                $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['x' => $json->asArray($type)]));
+                $this->db()->fetchAll(new SelectQuery(['x' => $json->asArray($type)], (new Rows())->from($t)->where($t->id->equals(1))));
                 self::fail('Read as an array: case ' . $i);
             } catch (QueryException) {
             }
@@ -650,10 +648,10 @@ abstract class ArraysResultsTestCase extends TestCase
         self::assertSame([
             ['id' => 2, 'a' => [], 'g' => null, 'has' => false, 'less' => true, 'json' => '[]'],
             ['id' => 1, 'a' => ['03:04:05', null, '23:59:59'], 'g' => [['10:00:00'], null], 'has' => true, 'less' => true, 'json' => '["03:04:05", null, "23:59:59"]'],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->a)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'id' => $t->id, 'a' => $t->a, 'g' => $t->g, 'has' => $t->a->has('03:04:05'), 'less' => $t->a->less(['04:00:00']), 'json' => $t->a->toJson(),
-        ])));
-        self::assertSame([['x' => ['01:02:03', null], 'y' => ['01:02:03.250000']]], $this->db()->fetchAll((new SelectQuery())->select([
+        ], (new Rows())->from($t)->orderBy($t->a))));
+        self::assertSame([['x' => ['01:02:03', null], 'y' => ['01:02:03.250000']]], $this->db()->fetchAll(new SelectQuery([
             'x' => Sql::json(['01:02:03', null])->asArray(Column::time()), 'y' => Sql::json(['01:02:03.25'])->asArray(ColumnType::time(6)),
         ])));
 
@@ -682,7 +680,7 @@ abstract class ArraysResultsTestCase extends TestCase
             ['id' => 4, 'm' => ['sad', 'happy'], 'sad' => true],
             ['id' => 2, 'm' => ['ok'], 'sad' => false],
             ['id' => 1, 'm' => ['happy', 'sad'], 'sad' => true],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->m)->select(['id' => $t->id, 'm' => $t->m, 'sad' => $t->m->contains(['sad'])])));
+        ], $this->db()->fetchAll(new SelectQuery(['id' => $t->id, 'm' => $t->m, 'sad' => $t->m->contains(['sad'])], (new Rows())->from($t)->orderBy($t->m))));
 
         try {
             $this->db()->execute(new InsertQuery($t, new Values(['id' => 9, 'm' => ['angry']])));
@@ -696,7 +694,7 @@ abstract class ArraysResultsTestCase extends TestCase
         $this->db()->execute(new \EugeneErg\Preparer\Ddl\AlterTable($t, ['m' => Column::array(Column::enum(['meh', 'sad', 'ok', 'happy']))->nullable()->change()]));
         $t = $this->db()->schema()->table('a_enums') ?? throw new \LogicException('No table.');
         self::assertSame([['meh', 'sad', 'ok', 'happy'], [['m' => ['happy', 'sad']], ['m' => ['ok']], ['m' => []], ['m' => ['sad', 'happy']]]], [
-            $t->getColumns()['m']->type->element?->values, $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['m' => $t->m])),
+            $t->getColumns()['m']->type->element?->values, $this->db()->fetchAll(new SelectQuery(['m' => $t->m], (new Rows())->from($t)->orderBy($t->id))),
         ]);
         $this->db()->execute(new DropTable([$t]));
     }
@@ -730,25 +728,25 @@ abstract class ArraysResultsTestCase extends TestCase
         self::assertSame([
             ['m' => '["P1Y2M", null, "-P1M"]', 'd' => '["PT26H3M4S", "PT0S"]', 'x' => '["P1M", "P1MT-24H", "-P1MT26H", "PT1H"]', 'g' => '[["P1M"], null]'],
             ['m' => '[]', 'd' => null, 'x' => '["P1M", "PT720H"]', 'g' => null],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'm' => $t->m->toJson(), 'd' => $t->d->toJson(), 'x' => $t->x->toJson(), 'g' => $t->g->toJson(),
-        ])));
+        ], (new Rows())->from($t)->orderBy($t->id))));
 
         // a month less a day against 29 days: 27 days after February 1, 30 after March 1 — unknown
         self::assertSame([
             ['has' => true, 'less' => null, 'shorter' => true, 'back' => true, 'month' => '+1 0'],
             ['has' => true, 'less' => false, 'shorter' => null, 'back' => true, 'month' => '+1 0'],
         ], array_map(static fn (array $r): array => [...$r, 'month' => $r['month'] instanceof DateInterval ? $r['month']->format('%R%m %d') : null], $this->db()->fetchAll(
-            (new SelectQuery())->from($t)->orderBy($t->id)->select([
+            new SelectQuery([
                 'has' => $t->x->has(new DateInterval('P1M')), 'less' => $t->x->less([new DateInterval('P1M'), new DateInterval('P29D')]),
                 'shorter' => $t->d->less([new DateInterval('PT27H')]), 'back' => $t->x->toJson()->asArray(ColumnType::interval())->equals($t->x),
                 'month' => $t->x->at(1),
-            ]),
+            ], (new Rows())->from($t)->orderBy($t->id)),
         )));
         // ORDER BY as a column of them sorts: months first, then the time
-        self::assertSame([['id' => 2], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->x)->select(['id' => $t->id])));
+        self::assertSame([['id' => 2], ['id' => 1]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->x))));
 
-        $read = $this->db()->fetchAll((new SelectQuery())->select([
+        $read = $this->db()->fetchAll(new SelectQuery([
             'm' => Sql::json(['P1Y2M', '-P3M', null])->asArray(ColumnType::months())->toJson(),
             'd' => Sql::json(['PT26H3M4.5S', '-PT1S'])->asArray(ColumnType::duration())->toJson(),
             'x' => Sql::json(['P1MT-24H'])->asArray(ColumnType::interval())->toJson(),
@@ -758,7 +756,7 @@ abstract class ArraysResultsTestCase extends TestCase
         // what is not of its family, or no ISO 8601 of ours (P1D: a day of a calendar), fails
         foreach ([['PT1H', ColumnType::months()], ['P1D', ColumnType::duration()], ['P', ColumnType::interval()], [1, ColumnType::duration()]] as [$text, $type]) {
             try {
-                $this->db()->fetchAll((new SelectQuery())->select(['x' => Sql::json([$text])->asArray($type)]));
+                $this->db()->fetchAll(new SelectQuery(['x' => Sql::json([$text])->asArray($type)]));
                 self::fail('Read as an interval: ' . json_encode($text));
             } catch (QueryException) {
             }
@@ -787,14 +785,14 @@ abstract class ArraysResultsTestCase extends TestCase
         self::assertSame([
             ['m' => [['1.00', '2.00'], ['3.00'], [], null, [null]], 's' => [['a', 'b c'], ['D"e']]],
             ['m' => [], 's' => null],
-        ], $this->db()->fetchAll((new SelectQuery())->from($n)->orderBy($n->id)->select(['m' => $n->m, 's' => $n->s])));
+        ], $this->db()->fetchAll(new SelectQuery(['m' => $n->m, 's' => $n->s], (new Rows())->from($n)->orderBy($n->id))));
 
-        $row = $this->db()->fetchAll((new SelectQuery())->from($n)->where($n->id->equals(1))->select([
+        $row = $this->db()->fetchAll(new SelectQuery([
             'second' => $n->m->at(2), 'cell' => $n->m->at(1)->at(2), 'none' => $n->m->at(4), 'count' => $n->m->count(), 'inner' => $n->m->at(1)->count(),
             'trim' => $n->m->trim(3), 'concat' => $n->m->concat([[9]]), 'equal' => $n->s->equals([['a', 'b c'], ['D"e']]),
             'unequal' => $n->s->equals([['a', 'x'], ['D"e']]), 'unknown' => $n->m->equals([[1, 2], [3], [], null, [null]]),
             'set' => $n->s->with(4, ['z']), 'built' => Sql::array(Sql::array(1, 2), Sql::array(3)),
-        ]))[0] ?? [];
+        ], (new Rows())->from($n)->where($n->id->equals(1))))[0] ?? [];
 
         self::assertSame([
             'second' => ['3.00'], 'cell' => '2.00', 'none' => null, 'count' => 5, 'inner' => 2,
@@ -807,11 +805,11 @@ abstract class ArraysResultsTestCase extends TestCase
         $rows = Unnest::of($n->m);
         self::assertSame(
             [['v' => ['1.00', '2.00'], 'n' => 1], ['v' => ['3.00'], 'n' => 2], ['v' => [], 'n' => 3], ['v' => null, 'n' => 4], ['v' => [null], 'n' => 5]],
-            $this->db()->fetchAll((new SelectQuery())->from($n)->from($rows)->where($n->id->equals(1))->orderBy($rows->ordinality())->select(['v' => $rows->value(), 'n' => $rows->ordinality()])),
+            $this->db()->fetchAll(new SelectQuery(['v' => $rows->value(), 'n' => $rows->ordinality()], (new Rows())->from($n)->from($rows)->where($n->id->equals(1))->orderBy($rows->ordinality()))),
         );
 
-        $all = (new SelectQuery())->from($copy = $n->copy());
-        self::assertSame([['all' => [[['a', 'b c'], ['D"e']], null]]], $this->db()->fetchAll($all->select(['all' => $all->arrayAgg($copy->s, [$copy->id])])));
+        $all = (new Rows())->from($copy = $n->copy());
+        self::assertSame([['all' => [[['a', 'b c'], ['D"e']], null]]], $this->db()->fetchAll(new SelectQuery(['all' => $all->arrayAgg($copy->s, [$copy->id])], $all)));
 
         $read = $this->db()->schema()->table('a_nested')?->getColumns() ?? [];
         self::assertSame([TypeKind::Array, TypeKind::Array, TypeKind::Decimal, 3], [

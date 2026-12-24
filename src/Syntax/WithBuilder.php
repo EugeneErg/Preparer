@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -75,7 +75,7 @@ final class WithBuilder
      * A WITH name read in FROM: the query the first time, its reuse() after — the same rows, as the
      * databases compute a WITH entry read twice (docs/syntax.md). Null when no WITH has the name.
      */
-    public function cte(string $name, Node $at): SelectQuery|Recursive|Changed|null
+    public function cte(string $name, Node $at): Rows|Recursive|Changed|null
     {
         $key = strtolower($name);
 
@@ -106,7 +106,7 @@ final class WithBuilder
         return null;
     }
 
-    private function buildCte(CteEntry $entry, string $key): SelectQuery|Recursive|Changed
+    private function buildCte(CteEntry $entry, string $key): Rows|Recursive|Changed
     {
         $cte = $entry->node;
         $columns = ($list = $this->tree->first($cte, 'columns', false)) === null
@@ -134,12 +134,12 @@ final class WithBuilder
             $step = $parts[1];
 
             return Recursive::of(
-                new Selection($anchor),
-                function (Recursive $self) use ($entry, $step, $names): Selection {
+                SelectQuery::of($anchor),
+                function (Recursive $self) use ($entry, $step, $names): SelectQuery {
                     $entry->self = $self;
 
                     try {
-                        return new Selection($this->named($step, $names));
+                        return SelectQuery::of($this->named($step, $names));
                     } finally {
                         $entry->self = null;
                     }
@@ -172,7 +172,7 @@ final class WithBuilder
      *
      * @param list<string>|null $columns
      */
-    public function columnsNamed(Node $body, ?array $columns, ?Scope $outer): SelectQuery
+    public function columnsNamed(Node $body, ?array $columns, ?Scope $outer): Rows
     {
         $select = $this->tree->nodes($body)[0];
 
@@ -208,7 +208,7 @@ final class WithBuilder
     }
 
     /** @param list<string>|null $names the columns, in the order of the select list; null — as written */
-    private function named(Node $select, ?array $names, ?Scope $outer = null): SelectQuery
+    private function named(Node $select, ?array $names, ?Scope $outer = null): Rows
     {
         if ($names === null) {
             return $this->builder->queries->select($select, $outer);

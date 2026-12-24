@@ -14,7 +14,7 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
 
@@ -94,7 +94,7 @@ final class Lifting
 
         $selectedBy = array_keys(array_filter(
             $source->parts,
-            static fn (SelectQuery $part): bool => isset($part->getSelect()[$field->name]),
+            static fn (Rows $part): bool => isset($part->getSelect()[$field->name]),
         ));
 
         if ($field->part === null ? $selectedBy === [] : !in_array($field->part - 1, $selectedBy, true)) {
@@ -151,7 +151,7 @@ final class Lifting
     }
 
     /** @param Node|null $node where fields are resolved: a handle from of() and its original are one column */
-    private function userAlias(SelectQuery $query, Expression $expression, ?Node $node = null): ?string
+    private function userAlias(Rows $query, Expression $expression, ?Node $node = null): ?string
     {
         foreach ($query->getSelect() as $alias => $value) {
             if ($node === null ? $value->expression->identity() === $expression->identity() : $this->sameValue($node, $value->expression, $expression)) {

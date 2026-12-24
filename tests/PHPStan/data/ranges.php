@@ -25,7 +25,7 @@ function ranges(): void
     $t->busy->contains(3)->and($t->busy->overlaps($t->span), $t->span->multi()->isEmpty());
     $t->busy->merge()->lower()->round();
     \EugeneErg\Preparer\Source\Unnest::ranges($t->busy)->value()->upper()->round();
-    (new \EugeneErg\Preparer\Query\SelectQuery())->rangeAgg($t->days)->lower()->year();
+    (new \EugeneErg\Preparer\Source\Rows())->rangeAgg($t->days)->lower()->year();
     $t->span->lower()->lower(); // error
     $t->busy->upper()->lower(); // error
     $t->days->union($t->days)->upper()->round(); // error

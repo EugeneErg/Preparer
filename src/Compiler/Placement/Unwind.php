@@ -11,8 +11,8 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SetVariable;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Source\Table;
@@ -50,7 +50,7 @@ final class Unwind
 
         $unwinding = $this->begin();
         $body = match (true) {
-            $statement instanceof Selection => $unwinding->queries->build($unwinding->tree->tree($statement->query)),
+            $statement instanceof SelectQuery => $unwinding->queries->build($unwinding->tree->tree($statement->query)),
             $statement instanceof InsertQuery => $unwinding->changes->insert($statement),
             $statement instanceof MergeQuery => $unwinding->changes->merge($statement),
             $statement instanceof ModifyingQuery => $unwinding->changes->modify($statement),
@@ -64,7 +64,7 @@ final class Unwind
     public function expression(Expression $expression, ?Table $table = null): Plain\Statement
     {
         $unwinding = $this->begin();
-        $scope = $unwinding->tree->tree($table === null ? (new SelectQuery())->listed(['value' => \EugeneErg\Preparer\Type\AbstractType::of($expression)]) : (new SelectQuery())->from($table));
+        $scope = $unwinding->tree->tree($table === null ? (new Rows())->listed(['value' => \EugeneErg\Preparer\Type\AbstractType::of($expression)]) : (new Rows())->from($table));
 
         foreach ($scope->children as $child) {
             $child->place = new Plain\Place();
@@ -77,7 +77,7 @@ final class Unwind
     {
         $unwinding = $this->begin();
         $values = Into::parameters($call->procedure->name, $call->procedure->in, $call->values);
-        $scope = $unwinding->tree->tree((new SelectQuery())->listed(array_map(AbstractType::of(...), $values)));
+        $scope = $unwinding->tree->tree((new Rows())->listed(array_map(AbstractType::of(...), $values)));
 
         foreach ($scope->children as $child) {
             $child->place = new Plain\Place();

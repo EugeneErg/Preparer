@@ -10,7 +10,7 @@ use EugeneErg\Preparer\Ddl\RefreshMaterializedView;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\RawSql;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 
 /**
  * Views and materialized views.
@@ -62,9 +62,9 @@ final class ViewsDdl
         return $this->text->need(DdlFeature::MaterializedViews) . 'REFRESH MATERIALIZED VIEW ' . $this->text->name($statement->view);
     }
 
-    private function query(Selection|RawSql $query): string
+    private function query(SelectQuery|RawSql $query): string
     {
-        if ($query instanceof Selection) {
+        if ($query instanceof SelectQuery) {
             return $this->text->select($query);
         }
 
