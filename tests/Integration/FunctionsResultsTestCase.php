@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Enum\JsonStep;
 use EugeneErg\Preparer\Source\Unnest;
 use InvalidArgumentException;
 use EugeneErg\Preparer\Query\UpdateQuery;
@@ -1026,6 +1027,77 @@ abstract class FunctionsResultsTestCase extends TestCase
             ['id' => 1.0, 'age' => 18.0, 'ok' => 'boolean', 'tag' => 'b', 'rounded' => 18.0],
             ['id' => 3.0, 'age' => 30.5, 'ok' => null, 'tag' => null, 'rounded' => 31.0],
         ], $rows);
+    }
+
+    #[TestDox('JSON_TABLE: items as rows, columns of every kind, NESTED below and beside, joined, by itself; the errors that are said')]
+    public function testJsonTable(): void
+    {
+        $db = $this->db ?? self::fail();
+        $o = new Table('j_table', columns: ['id' => Column::integer(), 'd' => Column::json()->nullable()]);
+        $db->execute(new DropTable([$o], ifExists: true));
+        $db->execute(new CreateTable($o));
+        $items = '{"items":[{"name":"pen","price":"1.5","at":"2026-01-02","tags":["a","b"],"sizes":[1,2]},{"name":"ink","price":7,"tags":[],"sizes":[]},{"name":"nib","sizes":[5]},null]}';
+
+        foreach ([1 => $items, 2 => '{"items":{"name":"one","price":2}}', 3 => null, 4 => '{}'] as $id => $doc) {
+            $db->execute((new InsertQuery($o))->set(['id' => $id, 'd' => $doc]));
+        }
+
+        $rows = static function (string $columns, string $rest, string $list) use ($db, $o): array {
+            $sql = "SELECT $list FROM {$o} o JOIN JSON_TABLE(o.d, '$.items[*]' COLUMNS ($columns) ERROR ON ERROR) AS t $rest";
+
+            return array_map(array_values(...), $db->fetchAll(Sql::select($sql))); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+        };
+        self::assertSame(
+            [[1, 1, 'pen', '1.50'], [1, 2, 'ink', '7.00'], [1, 3, 'nib', null], [1, 4, null, null], [2, 1, 'one', '2.00']],
+            $rows("n FOR ORDINALITY, name varchar(20), cost numeric(10, 2) PATH '$.price'", 'ON TRUE ORDER BY o.id, t.n', 'o.id, t.n, t.name, t.cost'),
+        );
+        self::assertSame(
+            [['["a", "b"]', 2, true, 1, 1, '[1, 2]'], ['[]', null, true, 0, null, null], [null, null, false, 0, 5, '[5]'], [null, null, false, 0, null, null]],
+            $rows(
+                "n FOR ORDINALITY, tags json, at date, has boolean EXISTS PATH '$.tags', two integer EXISTS PATH '$.tags[1]', first smallint PATH '$.sizes[0]', sizes json PATH '$.sizes[*]' WITH WRAPPER",
+                'ON o.id = 1 ORDER BY t.n',
+                'CAST(t.tags AS text) AS a, EXTRACT(DAY FROM t.at) AS b, t.has, t.two, t.first, CAST(t.sizes AS text) AS c',
+            ),
+        );
+        $tags = "NESTED PATH '$.tags[*]' COLUMNS (i FOR ORDINALITY, tag text PATH '$')";
+        self::assertSame(
+            [['pen', 1, 'a'], ['pen', 2, 'b'], ['ink', null, null], ['nib', null, null], [null, null, null]],
+            $rows("n FOR ORDINALITY, name text, $tags", 'ON o.id = 1 ORDER BY t.n, t.i', 't.name, t.i, t.tag'),
+        );
+        self::assertSame(
+            [['pen', 'a', null], ['pen', 'b', null], ['pen', null, 1], ['pen', null, 2], ['ink', null, null], ['nib', null, 5], [null, null, null]],
+            $rows("n FOR ORDINALITY, name text, $tags, NESTED '$.sizes[*]' COLUMNS (k FOR ORDINALITY, size integer PATH '$')", 'ON o.id = 1 ORDER BY t.n, t.i, t.k', 't.name, t.tag, t.size'),
+        );
+        self::assertSame([[1, 4], [2, 1]], $rows('name text', 'ON TRUE GROUP BY o.id ORDER BY o.id', 'o.id, COUNT(*) AS n'));
+        self::assertSame([['id' => 1]], $db->fetchAll(Sql::select("SELECT o.id FROM {$o} o WHERE EXISTS (FROM JSON_TABLE(o.d, '$.items[*]' COLUMNS (price numeric) ERROR ON ERROR) t WHERE t.price > 5)")));
+        self::assertSame([['a' => 1], ['a' => 3], ['a' => null]], $db->fetchAll(Sql::select("SELECT x.a FROM JSON_TABLE(CAST('[1,\"x\",3]' AS json), '$[*]' COLUMNS (a integer PATH '$' NULL ON ERROR)) x ORDER BY x.a")));
+        self::assertSame(['a' => 1, 'b' => 'q'], $db->fetchOne(Sql::select("SELECT x.a, x.b FROM JSON_TABLE(CAST('{\"a\":1,\"b\":\"q\"}' AS json), '$' COLUMNS (a integer, b text) ERROR ON ERROR) x")));
+
+        // [*] in any path, and in objects
+        $sizes = $db->fetchAll((new Rows())->from($o)->orderBy($o->id)->select([
+            's' => $o->d->path('items', JsonStep::Each, 'sizes', JsonStep::Each)->query(JsonWrapper::Unconditional),
+            'e' => $o->d->path('items', JsonStep::Each, 'price')->exists(),
+        ]));
+        self::assertSame([['s' => '[1, 2, 5]', 'e' => true], ['s' => null, 'e' => true], ['s' => null, 'e' => null], ['s' => null, 'e' => false]], $sizes);
+
+        foreach ([
+            '"a" needs ERROR ON ERROR or NULL ON ERROR' => "JSON_TABLE(CAST('[1]' AS json), '$[*]' COLUMNS (a integer PATH '$')) x",
+            'JSON_TABLE is named' => "JSON_TABLE(CAST('[1]' AS json), '$[*]' COLUMNS (a integer PATH '$') ERROR ON ERROR)",
+            'Write integer' => "JSON_TABLE(CAST('[1]' AS json), '$[*]' COLUMNS (a int PATH '$') ERROR ON ERROR) x",
+            'Two columns of JSON_TABLE are named "A"' => "JSON_TABLE(CAST('[1]' AS json), '$[*]' COLUMNS (a integer, A text) ERROR ON ERROR) x",
+            'Only NULL ON EMPTY' => "JSON_TABLE(CAST('[1]' AS json), '$[*]' COLUMNS (a integer DEFAULT 0 ON EMPTY) ERROR ON ERROR) x",
+            'is cast after it is read' => "JSON_TABLE(CAST('[1]' AS json), '$[*]' COLUMNS (a date NULL ON ERROR)) x",
+            'Part of JSON is a column of json' => "JSON_TABLE(CAST('[1]' AS json), '$[*]' COLUMNS (a text WITH WRAPPER) ERROR ON ERROR) x",
+        ] as $message => $source) {
+            try {
+                Sql::select('SELECT 1 AS a FROM ' . $source);
+                self::fail($message);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        $db->execute(new DropTable([$o]));
     }
 
     #[TestDox('Two values alike in all but a key or a number are two: in AND, GROUP BY and ORDER BY (MySQL compares only the beginning of a subquery)')]

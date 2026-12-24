@@ -19,6 +19,7 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresArrays;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresColumns;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresDates;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresFigures;
+use EugeneErg\Preparer\Compiler\Dialect\JsonSteps;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresJson;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresRanges;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
@@ -403,9 +404,9 @@ final class PostgresWriter extends Writer
             )) . ')',
             Func::JsonNumber => "CAST($a AS numeric)",
             Func::JsonBool => "CAST($a AS boolean)",
-            Func::JsonValue => PostgresJson::jsonValue($a, array_slice($args, 1), array_slice($types, 1), PostgresJson::jsonOption($option)),
-            Func::JsonExists => PostgresJson::jsonExists($a, array_slice($args, 1), array_slice($types, 1), PostgresJson::jsonOption($option)),
-            Func::JsonQuery => PostgresJson::jsonQuery($a, array_slice($args, 1), array_slice($types, 1), PostgresJson::jsonOption($option)),
+            Func::JsonValue => PostgresJson::jsonValue($a, JsonSteps::of($args, $types, PostgresJson::jsonOption($option)), PostgresJson::jsonOption($option)),
+            Func::JsonExists => PostgresJson::jsonExists($a, JsonSteps::of($args, $types, PostgresJson::jsonOption($option)), PostgresJson::jsonOption($option)),
+            Func::JsonQuery => PostgresJson::jsonQuery($a, JsonSteps::of($args, $types, PostgresJson::jsonOption($option)), PostgresJson::jsonOption($option)),
             Func::IsJson => "$a IS JSON " . strtoupper((string) $option),
             Func::JsonKind => "jsonb_typeof($a)",
             Func::Round, Func::Floor, Func::Ceil, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => PostgresNumbers::call($fn, $option, $args),

@@ -40,10 +40,8 @@ final class MySqlJson
      * of each of its elements, an element of what is not an array is [0] of it. MySQL's [*] does the first,
      * its own wrapping of [0] the second. A strict path is refused (E15): MySQL cannot tell its errors.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
      */
-    public static function jsonItems(string $json, array $steps, array $types, bool $strict): string
+    public static function jsonItems(string $json, JsonSteps $steps, bool $strict): string
     {
         if ($strict) {
             throw new PlacementException(PlacementError::FeatureNotSupported, 'A strict JSON path is not read in MySQL: its errors are not told apart.');
@@ -51,10 +49,13 @@ final class MySqlJson
 
         $items = "JSON_ARRAY($json)";
 
-        foreach ($steps as $i => $step) {
-            $items = $types[$i] === SqlType::Integer
-                ? "COALESCE(JSON_EXTRACT($items, CONCAT('\$[*][', $step, ']')), JSON_ARRAY())"
-                : "COALESCE(JSON_EXTRACT($items, CONCAT('\$[*].', JSON_QUOTE($step)), CONCAT('\$[*][*].', JSON_QUOTE($step))), JSON_ARRAY())";
+        foreach ($steps->steps as $i => $step) {
+            $items = match ($steps->types[$i]) {
+                // a range takes what is not an array as an array of it, [*] would not
+                null => "COALESCE(JSON_EXTRACT($items, '\$[*][0 to last]'), JSON_ARRAY())",
+                SqlType::Integer => "COALESCE(JSON_EXTRACT($items, CONCAT('\$[*][', $step, ']')), JSON_ARRAY())",
+                default => "COALESCE(JSON_EXTRACT($items, CONCAT('\$[*].', JSON_QUOTE($step)), CONCAT('\$[*][*].', JSON_QUOTE($step))), JSON_ARRAY())",
+            };
         }
 
         return $items;
@@ -63,11 +64,9 @@ final class MySqlJson
     /**
      * JSON_VALUE: one scalar, converted as the standard casts it; anything else fails, or is NULL ON ERROR.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
-     * @param array{strict: bool, type?: string, null?: bool} $option
+     * @param array{strict: bool, each?: list<int>, type?: string, null?: bool} $option
      */
-    public static function jsonValue(string $json, array $steps, array $types, array $option): string
+    public static function jsonValue(string $json, JsonSteps $steps, array $option): string
     {
         $type = SqlType::from((string) ($option['type'] ?? 'string'));
         $null = (bool) ($option['null'] ?? false);
@@ -100,17 +99,15 @@ final class MySqlJson
         return "(SELECT CASE WHEN json.missing OR $count = 0 OR $kind = 'null' THEN NULL"
             . " WHEN $count > 1 THEN " . $fail("CONCAT('JSON_VALUE: ', $count, ' items, one expected')")
             . " WHEN $kind IN ('object', 'array') THEN " . $fail("CONCAT('JSON_VALUE: an ', $kind, ' is not a scalar')")
-            . " ELSE $scalar END FROM (SELECT (SELECT $json IS NULL) AS missing, (SELECT " . self::jsonItems($json, $steps, $types, $option['strict']) . ') AS items) AS json)';
+            . " ELSE $scalar END FROM (SELECT (SELECT $json IS NULL) AS missing, (SELECT " . self::jsonItems($json, $steps, $option['strict']) . ') AS items) AS json)';
     }
 
     /**
      * JSON_QUERY: the items of the path, one or wrapped (JsonWrapper); none — NULL.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
      * @param array{strict: bool, wrapper?: string, null?: bool} $option
      */
-    public static function jsonQuery(string $json, array $steps, array $types, array $option): string
+    public static function jsonQuery(string $json, JsonSteps $steps, array $option): string
     {
         $null = (bool) ($option['null'] ?? false);
         $items = 'json.items';
@@ -121,19 +118,17 @@ final class MySqlJson
             'unconditional' => "ELSE $items",
             'conditional' => "WHEN $count = 1 AND JSON_TYPE($item) IN ('OBJECT', 'ARRAY') THEN $item ELSE $items",
             default => "WHEN $count > 1 THEN " . ($null ? 'NULL' : MySqlRefusal::fail("CONCAT('JSON_QUERY: ', $count, ' items, one expected: a wrapper puts them in an array')", 'JSON')) . " ELSE $item",
-        } . " END FROM (SELECT (SELECT $json IS NULL) AS missing, (SELECT " . self::jsonItems($json, $steps, $types, $option['strict']) . ') AS items) AS json)';
+        } . " END FROM (SELECT (SELECT $json IS NULL) AS missing, (SELECT " . self::jsonItems($json, $steps, $option['strict']) . ') AS items) AS json)';
     }
 
     /**
      * JSON_EXISTS, FALSE ON ERROR; NULL for NULL.
      *
-     * @param list<string> $steps
-     * @param list<SqlType> $types
-     * @param array{strict: bool} $option
+     * @param array{strict: bool, each?: list<int>} $option
      */
-    public static function jsonExists(string $json, array $steps, array $types, array $option): string
+    public static function jsonExists(string $json, JsonSteps $steps, array $option): string
     {
-        return "CASE WHEN $json IS NULL THEN NULL ELSE JSON_LENGTH(" . self::jsonItems($json, $steps, $types, $option['strict']) . ') > 0 END';
+        return "CASE WHEN $json IS NULL THEN NULL ELSE JSON_LENGTH(" . self::jsonItems($json, $steps, $option['strict']) . ') > 0 END';
     }
 
     /** IS JSON of the standard: JSON_VALID, and the shape by JSON_TYPE. */
@@ -149,10 +144,10 @@ final class MySqlJson
         };
     }
 
-    /** @return array{strict: bool, type?: string, null?: bool, wrapper?: string} */
+    /** @return array{strict: bool, each?: list<int>, type?: string, null?: bool, wrapper?: string} */
     public static function jsonOption(?string $option): array
     {
-        /** @var array{strict: bool, type?: string, null?: bool, wrapper?: string} */
+        /** @var array{strict: bool, each?: list<int>, type?: string, null?: bool, wrapper?: string} */
         return json_decode((string) $option, true, flags: JSON_THROW_ON_ERROR);
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Type;
 
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\JsonStep;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
@@ -19,7 +20,7 @@ use InvalidArgumentException;
  */
 final readonly class JsonPath
 {
-    /** @param list<string|int> $steps */
+    /** @param list<string|int|JsonStep> $steps */
     public function __construct(private Expression $json, private array $steps, private bool $strict = false)
     {
         foreach ($steps as $step) {
@@ -74,11 +75,11 @@ final readonly class JsonPath
     }
 
     /**
-     * A path as the string syntax writes it: [lax | strict] $ then .name, ."any name", [0].
-     * Wildcards, filters, last and item methods are refused.
+     * A path as the string syntax writes it: [lax | strict] $ then .name, ."any name", [0], [*].
+     * Filters, .*, last and item methods are refused.
      *
      * @internal
-     * @return array{bool, list<string|int>} strict, steps
+     * @return array{bool, list<string|int|JsonStep>} strict, steps
      */
     public static function parse(string $path): array
     {
@@ -97,9 +98,12 @@ final readonly class JsonPath
                 $steps[] = is_string($key) ? $key : throw new InvalidArgumentException(sprintf('A key of a JSON path is a JSON string: %s', $s[1]));
             } elseif (preg_match('/^\s*\[\s*(\d+)\s*\](.*)$/s', $rest, $s)) {
                 $steps[] = (int) $s[1];
+            } elseif (preg_match('/^\s*\[\s*\*\s*\](.*)$/s', $rest, $s)) {
+                $steps[] = JsonStep::Each;
+                $s[2] = $s[1];
             } else {
                 throw new InvalidArgumentException(sprintf(
-                    'Only members (.name, ."name") and elements ([0]) are read in a JSON path; wildcards, filters, last and methods are not: %s',
+                    'Only members (.name, ."name") and elements ([0], [*]) are read in a JSON path; .*, filters, last and methods are not: %s',
                     $path,
                 ));
             }
@@ -113,9 +117,11 @@ final readonly class JsonPath
     /** @param array<string, mixed> $option */
     private function call(Func $fn, SqlType $type, array $option): Call
     {
-        return new Call($fn, $type, json_encode(['strict' => $this->strict] + $option, JSON_THROW_ON_ERROR), $this->json, ...array_map(
+        $each = array_keys($this->steps, JsonStep::Each, true);
+
+        return new Call($fn, $type, json_encode(['strict' => $this->strict] + ($each === [] ? [] : ['each' => $each]) + $option, JSON_THROW_ON_ERROR), $this->json, ...array_map(
             static fn (string|int $step): Literal => new Literal($step, is_int($step) ? SqlType::Integer : SqlType::String),
-            $this->steps,
+            array_values(array_filter($this->steps, static fn (string|int|JsonStep $s): bool => !$s instanceof JsonStep)),
         ));
     }
 }
