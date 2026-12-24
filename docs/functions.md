@@ -483,6 +483,10 @@ $item = Unnest::of($o->data->items);    // the list as rows
 - It says how JSON is read. What is written is not checked, and the database knows nothing of it: the column is created as any JSON one.
 - An array of JSON is read, by `at()`, `count()`, `trim()` and `Unnest`; a column of such arrays is `Column::json()` itself.
 
+**Joined**: `->merge($json)`, `doc || CAST('{"a": 1}' AS json)`. Of two objects — one with the members of both, the
+second's instead of the first's (a member that is an object is taken whole); else one array of the elements of both,
+what is not an array as one element: `[1] || 2` is `[1, 2]`. JSON `||` a text is refused: `CAST(doc AS text) || 'x'`.
+
 **SQL/JSON of the standard.**
 
 | Object | String |

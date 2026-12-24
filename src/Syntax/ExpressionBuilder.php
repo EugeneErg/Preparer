@@ -31,6 +31,7 @@ use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\InetType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\RangeType;
 use EugeneErg\Preparer\Type\StringType;
@@ -245,6 +246,14 @@ final class ExpressionBuilder
             $value = $this->expr($child, $scope);
             if ($result !== null && $op === '||' && ($result->sqlType() === SqlType::Array || $value->sqlType() === SqlType::Array)) {
                 $result = $this->builder->arrays->array($child, $result)->concat($this->builder->arrays->array($child, $value))->expression;
+                continue;
+            }
+
+            // two of JSON are joined as JSON; with a text it would be the text of JSON or JSON of the text
+            if ($result !== null && $op === '||' && ($result->sqlType() === SqlType::Json || $value->sqlType() === SqlType::Json)) {
+                $result = $result->sqlType() === $value->sqlType()
+                    ? (new JsonType($result))->merge(new JsonType($value))->expression
+                    : throw $this->tree->error($child, "JSON || JSON joins two of JSON: doc || CAST('{\"a\": 1}' AS json). As texts: CAST(doc AS text) || 'x'.");
                 continue;
             }
 

@@ -24,6 +24,22 @@ final class MySqlJson
     }
 
     /**
+     * jsonb || jsonb of PostgreSQL: the members of two objects, the second's instead of the first's; else two arrays one
+     * after another, what is not an array as an array of it. Of MySQL's own, JSON_MERGE_PATCH goes into the members and
+     * drops those that are null, JSON_MERGE_PRESERVE makes arrays of members of one name.
+     */
+    public static function merge(string $first, string $second): string
+    {
+        $list = static fn (string $json): string => "CASE WHEN JSON_TYPE($json) = 'ARRAY' THEN $json ELSE JSON_ARRAY($json) END";
+        $path = "CONCAT('\$.', CAST(k.name AS CHAR))"; // JSON's text of a name is quoted as a path needs it
+
+        return "(SELECT CASE WHEN m.a IS NULL OR m.b IS NULL THEN NULL WHEN JSON_TYPE(m.a) = 'OBJECT' AND JSON_TYPE(m.b) = 'OBJECT' THEN COALESCE("
+            . "(SELECT JSON_OBJECTAGG(JSON_UNQUOTE(k.name), CASE WHEN JSON_CONTAINS_PATH(m.b, 'one', $path) THEN JSON_EXTRACT(m.b, $path) ELSE JSON_EXTRACT(m.a, $path) END)"
+            . " FROM JSON_TABLE(JSON_MERGE_PRESERVE(JSON_KEYS(m.a), JSON_KEYS(m.b)), '\$[*]' COLUMNS (name JSON PATH '\$')) AS k), JSON_OBJECT())"
+            . ' ELSE JSON_MERGE_PRESERVE(' . $list('m.a') . ', ' . $list('m.b') . ") END FROM (SELECT $first AS a, $second AS b) AS m)";
+    }
+
+    /**
      * (json)::numeric / ::boolean of PostgreSQL: the value of that kind; any other, JSON null too, fails as there.
      * UUID_TO_BIN of the reason fails with the reason in its text: MySQL has no other way to fail inside an expression.
      */

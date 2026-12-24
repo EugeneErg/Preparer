@@ -127,6 +127,18 @@ final readonly class JsonType extends AbstractType
         return new JsonPath($this->expression, array_values($steps));
     }
 
+    /**
+     * Joined with another, || of PostgreSQL: of two objects one with the members of both, the other's instead of its own
+     * (a member that is an object is taken whole, not joined in turn); else one array of the elements of both, what is
+     * not an array as one element. A PHP value is the JSON it encodes to.
+     *
+     * @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface $value
+     */
+    public function merge(AbstractType|array|int|float|string|bool|DateTimeInterface $value): self
+    {
+        return new self(new Call(Func::JsonMerge, SqlType::Json, null, $this->expression, $this->operand($value)));
+    }
+
     /** 'object', 'array', 'string', 'number', 'boolean' or 'null' (JSON null); NULL when there is no value. */
     public function kind(): StringType
     {
