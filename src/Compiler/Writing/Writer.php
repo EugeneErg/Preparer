@@ -17,6 +17,7 @@ use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Compiler\Plain\Place;
 use EugeneErg\Preparer\Compiler\Plain\Value;
 use EugeneErg\Preparer\Enum\DatePart;
+use EugeneErg\Preparer\Enum\Language;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
@@ -1488,6 +1489,19 @@ abstract class Writer
 
     /** A random number from 0 to 1, new per row. */
     abstract protected function random(): string;
+
+    /** @param string|null $option of Func::Collate */
+    protected function collated(string $value, ?string $option): string
+    {
+        [$kind, $name] = explode(':', (string) $option, 2);
+
+        // COLLATE holds tighter than any operator
+        return (preg_match('/^[\w"`.$?]+$/D', $value) === 1 ? $value : '(' . $value . ')')
+            . ' COLLATE ' . $this->spelling->quote($kind === 'language' ? $this->rulesOf(Language::from($name)) : $name);
+    }
+
+    /** The rules of a language as the database names them. */
+    abstract protected function rulesOf(Language $language): string;
 
     /** A new uuid per row, version 4. */
     abstract protected function randomUuid(): string;

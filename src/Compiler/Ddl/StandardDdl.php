@@ -11,7 +11,9 @@ use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateDatabase;
 use EugeneErg\Preparer\Ddl\CreateFunction;
 use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Ddl\CreateCollation;
 use EugeneErg\Preparer\Ddl\CreateSchema;
+use EugeneErg\Preparer\Ddl\DropCollation;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
@@ -91,6 +93,8 @@ final readonly class StandardDdl
             $statement instanceof RefreshMaterializedView => $this->views->refresh($statement),
             $statement instanceof CreateSchema => $this->schemas->create($statement),
             $statement instanceof DropSchema => $this->schemas->drop($statement),
+            $statement instanceof CreateCollation => $this->schemas->createCollation($statement),
+            $statement instanceof DropCollation => $this->schemas->dropCollation($statement),
             $statement instanceof CreateDatabase => $this->schemas->createDatabase($statement),
             $statement instanceof DropDatabase => $this->schemas->dropDatabase($statement),
             $statement instanceof RawDdl => $statement->family === $this->text->spelling->family()

@@ -28,7 +28,10 @@ use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\ColumnChange;
 use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Compiler\Dialect\Collations;
+use EugeneErg\Preparer\Ddl\CreateCollation;
 use EugeneErg\Preparer\Ddl\CreateSchema;
+use EugeneErg\Preparer\Ddl\DropCollation;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateDatabase;
@@ -102,8 +105,32 @@ final class DdlBuilder
             'dropDatabase' => new DropDatabase($this->name($node), $node->get('ifExists') !== null),
             'createSchema' => new CreateSchema($this->name($node), $node->get('ifNotExists') !== null),
             'dropSchema' => new DropSchema($this->name($node), $node->get('ifExists') !== null, $node->get('cascade') !== null),
+            'createCollation' => $this->createCollation($node),
+            'dropCollation' => new DropCollation($this->name($node), $node->get('ifExists') !== null, $node->get('cascade') !== null),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
         };
+    }
+
+    private function createCollation(Node $node): CreateCollation
+    {
+        $said = ['provider' => 'icu', 'deterministic' => 'true'];
+
+        foreach ($this->tree->all($node, 'collationOption') as $option) {
+            $text = $option->get('text');
+            $said[strtolower($this->tree->token($option, 'option')->value)] = $text instanceof Token ? substr(trim($text->value), 1, -1) : strtolower($this->tree->token($option, 'word')->value);
+        }
+
+        $rules = Collations::read($said['locale'] ?? '');
+
+        if ($said['provider'] !== 'icu' || $rules === null || array_diff_key($said, ['provider' => 1, 'deterministic' => 1, 'locale' => 1]) !== []) {
+            throw $this->tree->error($node, "CREATE COLLATION is of a language of ICU: (provider = icu, locale = 'en-u-kn-true'), where kn-true counts numbers, ks-level2 ignores case, ks-level1 accents too, ks-level1-kc-true accents alone, kf-upper puts capitals first.");
+        }
+
+        if (($said['deterministic'] === 'false') !== ($rules['ignoreCase'] || $rules['ignoreAccents'])) {
+            throw $this->tree->error($node, 'deterministic = false goes with rules that ignore case or accents, and with them alone: else equal strings are of the same bytes.');
+        }
+
+        return new CreateCollation($this->name($node), ...$rules, ifNotExists: $node->get('ifNotExists') !== null);
     }
 
     // ------------------------------------------------------------ tables

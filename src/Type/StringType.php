@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Type;
 
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Enum\Language;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Bytes;
 use EugeneErg\Preparer\Expression\Function\Call;
@@ -81,6 +82,19 @@ final readonly class StringType extends AbstractType
     public function searchRank(string $search, string $language = 'simple'): NumericType
     {
         return new NumericType(new \EugeneErg\Preparer\Expression\Function\TextScore(\EugeneErg\Preparer\Expression\TextSearch::parse($search, $language), 'rank', $this->expression));
+    }
+
+    /**
+     * This string compared by the rules of a language: Ä stands beside A in German and after Z in Swedish. In what it is compared
+     * or sorted, orderBy(), less(), equals(), like(), groupBy(), max(). A string is the name of the rules in your database.
+     */
+    public function collate(Language|string $rules): self
+    {
+        if ($rules === '') {
+            throw new \InvalidArgumentException('Rules of comparing have a name: collate(Language::Swedish), collate(\'my_rules\').');
+        }
+
+        return new self(new Call(Func::Collate, SqlType::String, $rules instanceof Language ? 'language:' . $rules->value : 'name:' . $rules, $this->expression));
     }
 
     /** LIKE without regard to case, in both databases (MySQL's LIKE otherwise follows the collation). */
