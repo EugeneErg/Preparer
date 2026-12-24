@@ -24,7 +24,7 @@ final class Tree
     private array $usedBindings = [];
 
     /**
-     * @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret> $bindings
+     * @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret|array<mixed>> $bindings
      * @param bool $native the text a database wrote (a view, a default): its own spellings are read too;
      *     a program's string has one spelling per operation (docs/syntax.md, C5)
      */
@@ -141,6 +141,10 @@ final class Tree
 
         if (array_key_exists($name, $this->bindings)) {
             $this->usedBindings[$name] = true;
+
+            if (is_array($this->bindings[$name])) {
+                throw $this->error($node, sprintf('A list is given for :%s, and a parameter is one value. A list for IN goes by the object: {$t->id->in(...$%1$s)}.', $name));
+            }
 
             return new Literal($this->bindings[$name]);
         }

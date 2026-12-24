@@ -53,7 +53,7 @@ final class Builder
     public readonly IntervalBuilder $intervals;
 
     /**
-     * @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret> $bindings
+     * @param array<string, int|float|string|bool|null|\EugeneErg\Preparer\Secret|array<mixed>> $bindings
      * @param bool $native the text a database wrote (a view, a default): its own spellings are read too;
      *     a program's string has one spelling per operation (docs/syntax.md, C5)
      */

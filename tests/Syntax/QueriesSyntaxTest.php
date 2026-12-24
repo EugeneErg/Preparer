@@ -27,6 +27,52 @@ use PHPUnit\Framework\TestCase;
  */
 final class QueriesSyntaxTest extends TestCase
 {
+    #[TestDox('-- and /* */ are spaces, wherever a space may stand; what is quoted is no comment')]
+    public function testComments(): void
+    {
+        $this->assertSame2(
+            static fn (): Statement => Sql::statement("SELECT o.id AS x, 'a /* no */ -- b' AS s FROM orders o WHERE o.id = 1 GROUP BY o.id"),
+            static fn (): Statement => Sql::statement(<<<'SQL'
+                /* first */ SELECT o.id/* c */AS x, 'a /* no */ -- b' AS s -- it's
+                FROM orders o /* it's /* one inside */ too
+                */ WHERE o.id = 1 GROUP /**/ BY o.id /* last */
+                SQL),
+        );
+        $this->assertSame2(
+            static fn (): Statement => Sql::statement('TRUNCATE TABLE orders'),
+            static fn (): Statement => Sql::statement("-- first\n/* a */ TRUNCATE /* b */ TABLE orders"),
+        );
+
+        foreach ([
+            "SELECT o.id\nFROM orders o /* x" => 'The comment is not closed: */ is missing. At line 2, column 15.',
+            'SELECT /*+ NO_ICP(o) */ o.id FROM orders o' => '/*! … */ and /*+ … */ are commands to a database, not comments, and are not supported. At line 1, column 8.',
+            'SELECT /*! STRAIGHT_JOIN */ o.id FROM orders o' => 'not supported. At line 1, column 8.',
+            "SELECT /* тут\nи тут */ o.id FRM orders o" => 'At line 2, column',
+        ] as $sql => $message) {
+            try {
+                Sql::statement($sql);
+                self::fail('Not refused: ' . $sql);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
+
+    #[TestDox('A list is no value of a :name; into IN it goes by the object')]
+    public function testListOfIn(): void
+    {
+        $orders = new Table('orders', columns: ['id' => Column::integer()]);
+        $ids = [1, 2];
+        $this->assertSame2(
+            static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE o.id IN (1, 2)"),
+            static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE {$orders->id->in(...$ids)}"),
+        );
+        $this->expectException(SyntaxException::class);
+        $this->expectExceptionMessage('A list is given for :ids, and a parameter is one value. A list for IN goes by the object: {$t->id->in(...$ids)}. At line 1');
+        /** @phpstan-ignore argument.type (what is refused) */
+        Sql::select("SELECT o.id FROM {$orders} o WHERE o.id IN (:ids)", ['ids' => $ids]);
+    }
+
     #[TestDox('WITH read twice is reuse(): the same rows, one WITH entry; read once it is a subquery')]
     public function testWith(): void
     {

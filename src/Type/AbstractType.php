@@ -48,7 +48,10 @@ abstract readonly class AbstractType
         return new BooleanType(new IsNull($this->expression));
     }
 
-    /** IN (a, b, …), or IN (SELECT one column …) when given a query. NOT IN: ->in(…)->not(). */
+    /**
+     * IN (a, b, …), or IN (SELECT one column …) when given a query. NOT IN: ->in(…)->not().
+     * A list of no values, ->in(...[]), is FALSE: nothing is in it; and NOT of it is TRUE, for a NULL too.
+     */
     public function in(self|int|float|string|bool|DateTimeInterface|Selection ...$values): BooleanType
     {
         $values = array_values($values);
@@ -58,7 +61,7 @@ abstract readonly class AbstractType
         }
 
         if ($values === []) {
-            throw new InvalidArgumentException('IN needs at least one value.');
+            return new BooleanType(new Literal(false));
         }
 
         return new BooleanType(new In($this->expression, ...array_map(function ($v): Expression {

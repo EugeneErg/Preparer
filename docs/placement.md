@@ -427,6 +427,7 @@ JOIN employees b ON b.id = e.boss_id
 | Объекты | Строкой | PostgreSQL | MySQL |
 |---|---|---|---|
 | `->in(1, 2)`, `->in($query)`, `->in(…)->not()` | `x [NOT] IN (1, 2)`, `x IN (SELECT …)` | `IN (…)` | `IN (…)` |
+| `->in(...$ids)` пустого списка | `{$t->id->in(...$ids)}` | `FALSE`, а `->not()` — истина, и для NULL | `FALSE` |
 | `->like('a%')` | `x [NOT] LIKE 'a%'` | `LIKE` (с учётом регистра) | `LIKE` (по collation) |
 | `->between(a, b)` | `x [NOT] BETWEEN a AND b` | `BETWEEN` | `BETWEEN` |
 | `Sql::case()->when(c, v)->else(e)` | `CASE WHEN … THEN … ELSE … END`, `CASE x WHEN v THEN …` | `CASE` | `CASE` |

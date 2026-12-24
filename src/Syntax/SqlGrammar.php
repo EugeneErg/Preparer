@@ -1228,7 +1228,7 @@ final class SqlGrammar
 
     private static function ws(Expression|string ...$expressions): Expression
     {
-        return Peg::seq(Peg::pattern('(?:\s++|--[^\n]*+)*+'), ...$expressions);
+        return Peg::seq(Peg::pattern('\s*+'), ...$expressions);
     }
 
     private static function kw(string $word): Expression
