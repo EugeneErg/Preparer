@@ -269,6 +269,8 @@ $q = new SelectQuery([…], (new Rows(limit: 10))->from($o)->distinctOn($o->user
 ```sql
 FROM orders o ORDER BY o.total DESC FETCH FIRST 3 ROWS WITH TIES
 ```
+Число строк может быть параметром, тогда запрос один на все страницы: `new Rows(limit: Sql::param('n'), offset: Sql::param('from'))`, строкой `LIMIT :n OFFSET :from`; значения — при выполнении, `fetchAll($q, ['n' => 20, 'from' => 40])`. Так же у `DeleteQuery` и `UpdateQuery` и у `WITH TIES`.
+
 ```php
 $q = (new Rows(limit: 3, ties: true))->from($o)->orderBy($o->total, desc: true);
 ```

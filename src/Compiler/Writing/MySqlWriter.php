@@ -512,14 +512,14 @@ final class MySqlWriter extends Writer
         return 'DELETE ' . $alias . ' FROM ' . $table . ' AS ' . $alias;
     }
 
-    protected function limitOffset(?int $limit, int $offset): string
+    protected function limitOffset(int|Param|null $limit, int|Param $offset): string
     {
         if ($offset === 0) {
-            return $limit === null ? '' : ' LIMIT ' . $limit;
+            return $limit === null ? '' : ' LIMIT ' . $this->rowCount($limit);
         }
 
         // MySQL has no OFFSET without LIMIT; this is the documented "no limit" value.
-        return ' LIMIT ' . ($limit ?? '18446744073709551615') . ' OFFSET ' . $offset;
+        return ' LIMIT ' . ($limit === null ? '18446744073709551615' : $this->rowCount($limit)) . ' OFFSET ' . $this->rowCount($offset);
     }
 
     protected function values(array $rows, array $columns): array

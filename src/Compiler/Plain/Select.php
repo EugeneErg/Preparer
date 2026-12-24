@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Plain;
 
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Expression\Param;
 
 /**
  * An ordinary SELECT: its columns are of the sources of its own FROM or of queries around it.
@@ -52,9 +53,9 @@ final class Select
 
     public bool $distinct = false;
 
-    public ?int $limit = null;
+    public int|Param|null $limit = null;
 
-    public int $offset = 0;
+    public int|Param $offset = 0;
 
     /** With all that are equal to the last of them by the order. */
     public bool $ties = false;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The number of rows may be a parameter**: `new Rows(limit: Sql::param('n'), offset: Sql::param('from'))`, `LIMIT :n OFFSET :from`, `FETCH FIRST :n ROWS WITH TIES`, `new DeleteQuery($t, limit: Sql::param('n'))`: one query for every page.
+
 - Fixed: a date and time written into a `DATE` in MySQL, `2026-12-31 23:59:59.9`, became the next day: MySQL rounds it. Its day is written, as in PostgreSQL.
 
 - **More parts of a date**: `->extract(DatePart::Week)`, `Quarter`, `IsoYear`, `DayOfYear`, `Epoch`, `Microsecond`, in a string `EXTRACT(WEEK FROM at)`, `QUARTER`, `ISOYEAR`, `DOY`, `EPOCH`, `MICROSECOND`. Weeks are of ISO in both databases.

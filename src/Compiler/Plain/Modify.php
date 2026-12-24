@@ -26,7 +26,7 @@ final readonly class Modify
         public array $where,
         public array $returning,
         public array $orderBy = [],
-        public ?int $limit = null,
+        public int|\EugeneErg\Preparer\Expression\Param|null $limit = null,
     ) {
     }
 }

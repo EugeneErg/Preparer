@@ -645,15 +645,15 @@ final class SqlGrammar
             // [ORDER BY …] [LIMIT n [OFFSET m] | OFFSET n ROWS FETCH FIRST n ROWS ONLY]: the latter of the standard
             'ordering' => Peg::seq(
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
-                Peg::optional(Peg::token('limitWord', self::kw('limit')), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
-                Peg::optional(self::kw('offset'), self::ws(Peg::token('offset', Peg::pattern('\d+'))), Peg::optional(self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))))),
+                Peg::optional(Peg::token('limitWord', self::kw('limit')), self::ws(Peg::token('limit', Peg::pattern(self::rowCount())))),
+                Peg::optional(self::kw('offset'), self::ws(Peg::token('offset', Peg::pattern(self::rowCount()))), Peg::optional(self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))))),
                 Peg::optional(
                     self::kw('fetch'),
                     self::ws(Peg::token('first', Peg::pattern('(?:first|next)\b', 'i'))),
                     Peg::choice(
-                        self::ws(Peg::token('limit', Peg::pattern('\d+'))),
+                        self::ws(Peg::token('limit', Peg::pattern(self::rowCount()))),
                         // as PostgreSQL writes a view back
-                        Peg::seq(Peg::token('bracket', self::sym('(')), self::ws(Peg::token('limit', Peg::pattern('\d+'))), self::sym(')')),
+                        Peg::seq(Peg::token('bracket', self::sym('(')), self::ws(Peg::token('limit', Peg::pattern(self::rowCount()))), self::sym(')')),
                     ),
                     self::ws(Peg::token('rows', Peg::pattern('rows?\b', 'i'))),
                     Peg::choice(self::kw('only'), Peg::token('ties', Peg::seq(self::kw('with'), self::kw('ties')))),
@@ -875,7 +875,7 @@ final class SqlGrammar
             // UPDATE … | DELETE … ORDER BY x LIMIT n of MySQL: the standard has none
             'firstRows' => Peg::seq(
                 Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
-                Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern('\d+')))),
+                Peg::optional(self::kw('limit'), self::ws(Peg::token('limit', Peg::pattern(self::rowCount())))),
             ),
             'jsonItem' => Peg::node('jsonItem', Peg::ref('expr'), Peg::optional(self::kw('value'), Peg::ref('expr'))),
             // shop.users: the table's name in a query is still users
@@ -1262,6 +1262,12 @@ final class SqlGrammar
     private static function ws(Expression|string ...$expressions): Expression
     {
         return Peg::seq(Peg::pattern('\s*+'), ...$expressions);
+    }
+
+    /** 5, :n or {$n} of Sql::param() */
+    private static function rowCount(): string
+    {
+        return '\d+|:[A-Za-z_]\w*|' . Registry::pattern();
     }
 
     private static function kw(string $word): Expression

@@ -54,7 +54,7 @@ final class Repeat
             }
 
             // with all that are equal to the last, the first rows are always the same
-            if (($source->limit !== null && !$source->ties || $source->offset > 0 || $source->getDistinctOn() !== [])
+            if (($source->limit !== null && !$source->ties || $source->offset !== 0 || $source->getDistinctOn() !== [])
                 && !self::fullOrder($source, array_map(static fn (Order $o): Expression => $o->value, $source->getOrderBy()))
             ) {
                 return true;

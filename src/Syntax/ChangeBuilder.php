@@ -182,7 +182,7 @@ final class ChangeBuilder
         $scope = new Scope();
         [$table] = $this->target($this->tree->first($node, 'target'), $scope);
         $limit = $node->get('limit');
-        $limit = $limit instanceof Token ? (int) $limit->value : null;
+        $limit = $limit instanceof Token ? $this->tree->rowCount($limit) : null;
         $statement = $node->name === 'update' ? new UpdateQuery($table, limit: $limit) : new DeleteQuery($table, limit: $limit);
         $add = static fn (Source $s, ?BooleanType $on, JoinType $t) => $statement->from($s, $on, $t);
 
