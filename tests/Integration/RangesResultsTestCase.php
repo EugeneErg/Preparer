@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use DateTimeImmutable;
 use DateTimeInterface;
 use Tests\Connection;
@@ -12,7 +13,7 @@ use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\Bounds;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\MultiRange;
 use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\Column;
@@ -97,7 +98,7 @@ abstract class RangesResultsTestCase extends TestCase
             ['i' => '[1,4)', 'n' => '(1.50,2.25]', 'd' => '[2026-01-01 00:00:00,2026-02-01 00:00:00)', 'ts' => '[2026-01-01 10:00:00,)'],
             ['i' => 'empty', 'n' => 'empty', 'd' => null, 'ts' => null],
             ['i' => '(,6)', 'n' => '[1.00,1.00]', 'd' => null, 'ts' => null],
-        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['i' => $t->i, 'n' => $t->n, 'd' => $t->d, 'ts' => $t->ts]))));
+        ], self::show($this->db()->fetchAll(new SelectQuery(['i' => $t->i, 'n' => $t->n, 'd' => $t->d, 'ts' => $t->ts], (new Rows())->from($t)->orderBy($t->id)))));
 
         self::assertSame([
             ['has 3' => true, 'has 4' => false, 'holds' => true, 'within' => true, 'overlaps' => true, 'lower' => 1, 'upper' => 4, 'lower in' => true,
@@ -106,17 +107,17 @@ abstract class RangesResultsTestCase extends TestCase
                 'upper in' => false, 'no lower' => false, 'empty' => true, 'decimal' => false, 'day' => null],
             ['has 3' => true, 'has 4' => true, 'holds' => true, 'within' => false, 'overlaps' => true, 'lower' => null, 'upper' => 6, 'lower in' => false,
                 'upper in' => false, 'no lower' => true, 'empty' => false, 'decimal' => false, 'day' => null],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'has 3' => $t->i->contains(3), 'has 4' => $t->i->contains(4), 'holds' => $t->i->contains(Range::of(2, 3)), 'within' => $t->i->within(Range::of(0, 10)),
             'overlaps' => $t->i->overlaps(Range::of(3, 10)), 'lower' => $t->i->lower(), 'upper' => $t->i->upper(), 'lower in' => $t->i->lowerIn(),
             'upper in' => $t->i->upperIn(), 'no lower' => $t->i->lowerEndless(), 'empty' => $t->i->isEmpty(), 'decimal' => $t->n->contains('1.5'),
             'day' => $t->d->contains($day('2026-01-31')),
-        ])));
+        ], (new Rows())->from($t)->orderBy($t->id))));
 
         // the empty first, then by the lower end — none first
-        self::assertSame([['id' => 2], ['id' => 3], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->i)->select(['id' => $t->id])));
+        self::assertSame([['id' => 2], ['id' => 3], ['id' => 1]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->i))));
         // [1, 3] and [1, 4) of integers: one range
-        self::assertSame([['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->i->equals(RangeType::make(1, 4)))->select(['id' => $t->id])));
+        self::assertSame([['id' => 1]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->i->equals(RangeType::make(1, 4))))));
 
         $columns = $this->db()->schema()->table('r_rows')?->getColumns() ?? [];
         self::assertSame([TypeKind::Range, TypeKind::Integer, TypeKind::Decimal, TypeKind::Date, TypeKind::DateTime], [
@@ -124,7 +125,7 @@ abstract class RangesResultsTestCase extends TestCase
         ]);
 
         try {
-            $this->db()->fetchAll((new SelectQuery())->select(['x' => RangeType::make(5, 1)]));
+            $this->db()->fetchAll(new SelectQuery(['x' => RangeType::make(5, 1)]));
             self::fail('A range of a lower end after its upper was made.');
         } catch (QueryException $e) {
             self::assertStringContainsString('range lower bound must be less than or equal to range upper bound', $e->getMessage());
@@ -138,9 +139,9 @@ abstract class RangesResultsTestCase extends TestCase
         $this->db()->execute(new DropTable([$t], ifExists: true));
         $this->db()->execute(new CreateTable($t));
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'm' => Range::of(new DateTimeImmutable('2026-01-01 00:00+03:00'), new DateTimeImmutable('2026-01-02 00:00+00:00'))])));
-        $row = $this->db()->fetchAll((new SelectQuery())->from($t)->select([
+        $row = $this->db()->fetchAll(new SelectQuery([
             'm' => $t->m, 'lower' => $t->m->lower(), 'has' => $t->m->contains(new DateTimeImmutable('2025-12-31 23:30+03:00')),
-        ]))[0] ?? [];
+        ], (new Rows())->from($t)))[0] ?? [];
         $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s') : 'not a date';
         $range = $row['m'] ?? null;
 
@@ -159,7 +160,7 @@ abstract class RangesResultsTestCase extends TestCase
         self::assertSame([[
             'before' => true, 'touching is not before' => false, 'after' => true, 'no ends' => true, 'empty' => false,
             'adjacent' => true, 'both in' => false, 'one in' => true, 'ends not after' => true, 'ends after' => false, 'starts not before' => true, 'starts before' => false,
-        ]], $this->db()->fetchAll((new SelectQuery())->select([
+        ]], $this->db()->fetchAll(new SelectQuery([
             'before' => $int(1, 3)->before($int(3, 5)), 'touching is not before' => $int(1, 4)->before($int(3, 5)), 'after' => $int(5, 6)->after($int(1, 5)),
             'no ends' => $int(null, 3)->before($int(5, null)), 'empty' => $int(1, 1)->before($int(5, 6)),
             'adjacent' => $int(1, 3)->adjacent($int(3, 5)), 'both in' => $num('1', '3', Bounds::Closed)->adjacent($num('3', '5', Bounds::Closed)),
@@ -171,7 +172,7 @@ abstract class RangesResultsTestCase extends TestCase
             'union' => '[1,5)', 'union of bounds' => '[1.00,5.00]', 'endless' => '(,)', 'with empty' => '[5,6)', 'intersection' => '[3,5)', 'nothing common' => 'empty',
             'cut right' => '[1.00,3.00)', 'cut left' => '(3.00,5.00]', 'all taken' => 'empty', 'apart' => '[1,5)', 'one point' => '[1.00,1.00]',
             'days' => '[2026-01-01 00:00:00,2026-01-15 00:00:00)', 'moments' => '[2026-01-01 00:00:00,2026-01-01 12:00:00)',
-        ]], self::show($this->db()->fetchAll((new SelectQuery())->select([
+        ]], self::show($this->db()->fetchAll(new SelectQuery([
             'union' => $int(1, 3)->union($int(3, 5)), 'union of bounds' => $num('1', '3')->union($num('2', '5', Bounds::OpenClosed)),
             'endless' => $int(null, 5)->union($int(3, null)), 'with empty' => $int(1, 1)->union($int(5, 6)),
             'intersection' => $int(1, 5)->intersect($int(3, 9)), 'nothing common' => $int(1, 3)->intersect($int(5, 9)),
@@ -186,7 +187,7 @@ abstract class RangesResultsTestCase extends TestCase
             'difference' => $int(1, 9)->minus($int(4, 5)),
         ] as $what => $range) {
             try {
-                $this->db()->fetchAll((new SelectQuery())->select(['x' => $range]));
+                $this->db()->fetchAll(new SelectQuery(['x' => $range]));
                 self::fail("A range $what of two pieces was made.");
             } catch (QueryException $e) {
                 self::assertStringContainsString("result of range $what would not be contiguous", $e->getMessage());
@@ -233,10 +234,10 @@ abstract class RangesResultsTestCase extends TestCase
             ['m' => '{[1,4),[5,8)}', 'n' => '{[1.50,3.00)}'],
             ['m' => '{}', 'n' => '{(,0.00)}'],
             ['m' => '{[1,9)}', 'n' => null],
-        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['m' => $t->m, 'n' => $t->n]))));
+        ], self::show($this->db()->fetchAll(new SelectQuery(['m' => $t->m, 'n' => $t->n], (new Rows())->from($t)->orderBy($t->id)))));
 
         $utc = static fn (mixed $v): string => $v instanceof DateTimeImmutable ? $v->setTimezone(new \DateTimeZone('UTC'))->format('H:i') : 'not a date';
-        $w = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['w' => $t->w]))[0]['w'] ?? null;
+        $w = $this->db()->fetchAll(new SelectQuery(['w' => $t->w], (new Rows())->from($t)->where($t->id->equals(1))))[0]['w'] ?? null;
         self::assertInstanceOf(MultiRange::class, $w);
         self::assertSame([['08:00', '10:00']], array_map(static fn (Range $r): array => [$utc($r->lower), $utc($r->upper)], $w->ranges));
 
@@ -247,17 +248,17 @@ abstract class RangesResultsTestCase extends TestCase
                 'overlaps' => false, 'lower' => null, 'upper' => null, 'empty' => true, 'same' => false],
             ['minus' => '{[1,4),[6,9)}', 'union' => '{[0,10)}', 'inter' => '{[2,6)}', 'has 7' => true, 'has 4' => true, 'holds' => true, 'within' => true,
                 'overlaps' => true, 'lower' => 1, 'upper' => 9, 'empty' => false, 'same' => false],
-        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], self::show($this->db()->fetchAll(new SelectQuery([
             'minus' => $t->m->minus(Range::of(4, 6)), 'union' => $t->m->union(MultiRange::of(Range::of(8, 10), Range::of(0, 1))), 'inter' => $t->m->intersect(Range::of(2, 6)),
             'has 7' => $t->m->contains(7), 'has 4' => $t->m->contains(4), 'holds' => $t->m->contains(Range::of(1, 3)), 'within' => $t->m->within(Range::of(0, 10)),
             'overlaps' => $t->m->overlaps(Range::of(3, 5)), 'lower' => $t->m->lower(), 'upper' => $t->m->upper(), 'empty' => $t->m->isEmpty(),
             'same' => $t->m->equals(\EugeneErg\Preparer\Type\MultiRangeType::value(MultiRange::of(Range::of(1, 4), Range::of(5, 8)), \EugeneErg\Preparer\Schema\ColumnType::integer())),
-        ]))));
+        ], (new Rows())->from($t)->orderBy($t->id)))));
 
         // what a range cannot answer, its multirange can
-        self::assertSame([['x' => '{[1,4),[5,9)}']], self::show($this->db()->fetchAll((new SelectQuery())->select(['x' => RangeType::make(1, 9)->multi()->minus(Range::of(4, 5))]))));
+        self::assertSame([['x' => '{[1,4),[5,9)}']], self::show($this->db()->fetchAll(new SelectQuery(['x' => RangeType::make(1, 9)->multi()->minus(Range::of(4, 5))]))));
         // {} first, then range by range
-        self::assertSame([['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->m)->select(['id' => $t->id])));
+        self::assertSame([['id' => 2], ['id' => 1], ['id' => 3]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->m))));
 
         $columns = $this->db()->schema()->table('r_multi')?->getColumns() ?? [];
         self::assertSame([TypeKind::MultiRange, TypeKind::Integer], [$columns['m']->type->kind, $columns['m']->type->element?->kind]);
@@ -286,27 +287,27 @@ abstract class RangesResultsTestCase extends TestCase
             ['before' => false, 'after' => true, 'adjacent' => true, 'ends' => false, 'starts' => true, 'merged' => '[10,12)'],
             ['before' => false, 'after' => false, 'adjacent' => false, 'ends' => false, 'starts' => false, 'merged' => 'empty'],
             ['before' => null, 'after' => null, 'adjacent' => null, 'ends' => null, 'starts' => null, 'merged' => null],
-        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], self::show($this->db()->fetchAll(new SelectQuery([
             'before' => $t->m->before(Range::of(9, 10)), 'after' => $t->m->after(Range::of(0, 1)), 'adjacent' => $t->m->adjacent(Range::of(8, 10)),
             'ends' => $t->m->endsNotAfter(Range::of(0, 8)), 'starts' => $t->m->startsNotBefore(Range::of(1, 2)), 'merged' => $t->m->merge(),
-        ]))));
+        ], (new Rows())->from($t)->orderBy($t->id)))));
 
-        $q = (new SelectQuery())->from($t)->groupBy($t->g)->orderBy($t->g);
+        $q = (new Rows())->from($t)->groupBy($t->g)->orderBy($t->g);
         self::assertSame([
             ['g' => 1, 'ranges' => '{[1,5),[7,9)}', 'multiranges' => '{[1,3),[5,8),[10,12)}', 'some' => '{[2,5),[7,9)}'],
             ['g' => 2, 'ranges' => null, 'multiranges' => null, 'some' => null],
-        ], self::show($this->db()->fetchAll($q->select([
+        ], self::show($this->db()->fetchAll(new SelectQuery([
             'g' => $t->g, 'ranges' => $q->rangeAgg($t->r), 'multiranges' => $q->rangeAgg($t->m), 'some' => $q->rangeAgg($t->r, $t->id->greater(1)),
-        ]))));
+        ], $q))));
 
         $u = Unnest::ranges($t->m);
         self::assertSame([
             ['id' => 1, 'range' => '[1,3)', 'n' => 1, 'lower' => 1],
             ['id' => 1, 'range' => '[5,8)', 'n' => 2, 'lower' => 5],
             ['id' => 2, 'range' => '[10,12)', 'n' => 1, 'lower' => 10],
-        ], self::show($this->db()->fetchAll((new SelectQuery())->from($t)->from($u)->orderBy($t->id)->orderBy($u->ordinality())->select([
+        ], self::show($this->db()->fetchAll(new SelectQuery([
             'id' => $t->id, 'range' => $u->value(), 'n' => $u->ordinality(), 'lower' => $u->value()->lower(),
-        ]))));
+        ], (new Rows())->from($t)->from($u)->orderBy($t->id)->orderBy($u->ordinality())))));
 
         // the same in the string syntax
         self::assertSame([

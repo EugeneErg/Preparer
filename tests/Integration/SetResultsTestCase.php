@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -62,16 +63,16 @@ abstract class SetResultsTestCase extends TestCase
             ['tags' => ['b'], 'a' => false, 'b or c' => true, 'a and c' => false, 'with b' => ['b'], 'without a' => ['b'], 'count' => 1, 'c,a' => false, 'empty' => false],
             ['tags' => [], 'a' => false, 'b or c' => false, 'a and c' => false, 'with b' => ['b'], 'without a' => [], 'count' => 0, 'c,a' => false, 'empty' => true],
             ['tags' => null, 'a' => null, 'b or c' => null, 'a and c' => null, 'with b' => null, 'without a' => null, 'count' => null, 'c,a' => null, 'empty' => null],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'tags' => $t->tags, 'a' => $t->tags->has('a'), 'b or c' => $t->tags->has(['b', 'c']), 'a and c' => $t->tags->hasAll(['a', 'c']),
             'with b' => $t->tags->with('b'), 'without a' => $t->tags->without(['a']), 'count' => $t->tags->count(), 'c,a' => $t->tags->equals('c,a'), 'empty' => $t->tags->isEmpty(),
-        ])));
+        ], (new Rows())->from($t)->orderBy($t->id))));
 
         // by the bits: '' 0, 'b' 2, 'a,c' 5 — NULL last
-        self::assertSame([['id' => 3], ['id' => 2], ['id' => 1], ['id' => 4]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->tags)->select(['id' => $t->id])));
+        self::assertSame([['id' => 3], ['id' => 2], ['id' => 1], ['id' => 4]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->tags))));
 
         $this->db()->execute((new UpdateQuery($t))->set(['tags' => $t->tags->with('b')])->where($t->id->equals(1)));
-        self::assertSame([['tags' => ['a', 'b', 'c']]], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->equals(1))->select(['tags' => $t->tags])));
+        self::assertSame([['tags' => ['a', 'b', 'c']]], $this->db()->fetchAll(new SelectQuery(['tags' => $t->tags], (new Rows())->from($t)->where($t->id->equals(1)))));
 
         $read = $this->db()->schema()->table('s_rows')?->getColumns()['tags']->type;
         self::assertSame([TypeKind::Set, ['a', 'b', 'c']], [$read?->kind, $read?->values]);
@@ -80,7 +81,7 @@ abstract class SetResultsTestCase extends TestCase
         $this->db()->execute(new AlterTable($t, ['tags' => Column::set(['x', 'a', 'b', 'c'])->nullable()->change()]));
         $t = $this->db()->schema()->table('s_rows') ?? throw new \LogicException('No table.');
         self::assertSame([['x', 'a', 'b', 'c'], [['tags' => ['a', 'b', 'c']], ['tags' => ['b']], ['tags' => []], ['tags' => null]]], [
-            $t->getColumns()['tags']->type->values, $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['tags' => $t->tags])),
+            $t->getColumns()['tags']->type->values, $this->db()->fetchAll(new SelectQuery(['tags' => $t->tags], (new Rows())->from($t)->orderBy($t->id))),
         ]);
         $this->db()->execute(new DropTable([$t]));
     }
@@ -95,7 +96,7 @@ abstract class SetResultsTestCase extends TestCase
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'tags' => ['v63']], ['id' => 2, 'tags' => ['v0', 'v62']])));
 
         self::assertSame([['id' => 2, 'tags' => ['v0', 'v62'], 'n' => 2], ['id' => 1, 'tags' => ['v63'], 'n' => 1]],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->tags)->select(['id' => $t->id, 'tags' => $t->tags, 'n' => $t->tags->count()])));
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id, 'tags' => $t->tags, 'n' => $t->tags->count()], (new Rows())->from($t)->orderBy($t->tags))));
         $this->db()->execute(new DropTable([$t]));
     }
 

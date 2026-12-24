@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
 use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Ddl\DropProcedure;
 use EugeneErg\Preparer\Ddl\CreateProcedure;
-use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Access\AccessStatement;
 use EugeneErg\Preparer\Compiler\Access\MySqlAccess;
@@ -211,7 +211,7 @@ final class MySqlPlanner extends StandardPlanner
             return new Result([], 0);
         }
 
-        $query = $this->mysql->compile((new SelectQuery())->select($returned));
+        $query = $this->mysql->compile(new SelectQuery($returned));
 
         return new Result(Result::of(yield $query, $query, $this->mysql->schema())->rows(), 0);
     }

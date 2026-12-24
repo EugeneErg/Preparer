@@ -9,7 +9,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\ColumnType;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
 use InvalidArgumentException;
@@ -25,7 +25,7 @@ final class View implements Source
 
     private readonly string $viewName;
 
-    private readonly Selection|RawSql $viewQuery;
+    private readonly SelectQuery|RawSql $viewQuery;
 
     /** @var array<string, ColumnType> the columns as the database has them (a view read back) */
     private readonly array $viewColumns;
@@ -44,7 +44,7 @@ final class View implements Source
      *
      * @param array<string, ColumnType> $columns
      */
-    public function __construct(string $name, Selection|RawSql $query, ?string $schema = null, bool $materialized = false, array $columns = [], ?CheckOption $checkOption = null)
+    public function __construct(string $name, SelectQuery|RawSql $query, ?string $schema = null, bool $materialized = false, array $columns = [], ?CheckOption $checkOption = null)
     {
         if ($query instanceof RawSql && $columns === []) {
             throw new InvalidArgumentException(sprintf('View "%s" of raw SQL needs its columns.', $name));
@@ -74,7 +74,7 @@ final class View implements Source
         return $this->viewSchema;
     }
 
-    public function getQuery(): Selection|RawSql
+    public function getQuery(): SelectQuery|RawSql
     {
         return $this->viewQuery;
     }
@@ -97,13 +97,13 @@ final class View implements Source
     }
 
     /**
-     * Every column, for select(): SELECT * — $q->select($view->all()).
+     * Every column, for a list: SELECT * — new SelectQuery($view->all(), $view).
      *
      * @return array<string, AbstractType>
      */
     public function all(): array
     {
-        $names = $this->viewColumns !== [] || !$this->viewQuery instanceof Selection ? $this->viewColumns : $this->viewQuery->getSelect();
+        $names = $this->viewColumns !== [] || !$this->viewQuery instanceof SelectQuery ? $this->viewColumns : $this->viewQuery->getSelect();
         $all = [];
 
         foreach (array_keys($names) as $name) {
@@ -124,7 +124,7 @@ final class View implements Source
             return ($this->viewColumns[$column] ?? null)?->sqlType();
         }
 
-        return $this->viewQuery instanceof Selection ? ($this->viewQuery->getSelect()[$column] ?? null)?->expression->sqlType() : null;
+        return $this->viewQuery instanceof SelectQuery ? ($this->viewQuery->getSelect()[$column] ?? null)?->expression->sqlType() : null;
     }
 
     protected function field(string $name, SqlType $type): Field

@@ -10,7 +10,7 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use InvalidArgumentException;
@@ -135,7 +135,7 @@ final class Entries
      *
      * @param list<string> $columns
      */
-    private function part(SelectQuery $query, array $columns): Plain\Select
+    private function part(Rows $query, array $columns): Plain\Select
     {
         $child = new Unwinding($this->aliases, $this);
         $node = $child->tree->tree($query);

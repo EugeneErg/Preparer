@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use DateInterval;
 use Tests\Connection;
 use EugeneErg\Preparer\Enum\Exclude;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -59,7 +60,7 @@ abstract class FramesResultsTestCase extends TestCase
         foreach (['ROWS', 'GROUPS', 'RANGE', 'DAYS'] as $kind) {
             foreach ($bounds as [$start, $end]) {
                 foreach ([null, ...Exclude::cases()] as $exclude) {
-                    $q = (new SelectQuery())->from($f);
+                    $q = (new Rows())->from($f);
                     $w = $q->window()->orderBy($kind === 'DAYS' ? $f->getDateTime('d') : $f->getInteger('k'));
                     $w = $kind === 'ROWS' ? $w->orderBy($f->getInteger('id')) : $w;
                     $days = static function (?int $n): DateInterval|int|null {
@@ -75,7 +76,7 @@ abstract class FramesResultsTestCase extends TestCase
                         'DAYS' => $w->range($days($start), $days($end), $exclude),
                     };
                     $v = $f->getInteger('v');
-                    $q = $q->orderBy($f->getInteger('id'))->select(['id' => $f->getInteger('id'), 'n' => $w->count(), 'c' => $w->count($v), 's' => $w->sum($v), 'a' => $w->avg($v), 'lo' => $w->min($v), 'hi' => $w->max($v), 'big' => $w->sum($v, $v->greater(9))]);
+                    $q = new SelectQuery(['id' => $f->getInteger('id'), 'n' => $w->count(), 'c' => $w->count($v), 's' => $w->sum($v), 'a' => $w->avg($v), 'lo' => $w->min($v), 'hi' => $w->max($v), 'big' => $w->sum($v, $v->greater(9))], $q->orderBy($f->getInteger('id')));
 
                     try {
                         $rows = $this->db()->fetchAll($q);
@@ -110,21 +111,21 @@ abstract class FramesResultsTestCase extends TestCase
 
         foreach (['ROWS', 'GROUPS', 'RANGE'] as $kind) {
             foreach ([[null, 0], [null, -1], [-2, 2], [-1, 1], [0, null], [1, 3], [null, null]] as [$start, $end]) {
-                $q = (new SelectQuery())->from($f);
+                $q = (new Rows())->from($f);
                 $w = $q->window()->orderBy($id);
                 $w = match ($kind) {
                     'ROWS' => $w->rows($start, $end),
                     'GROUPS' => $w->groups($start, $end),
                     'RANGE' => $w->range($start, $end),
                 };
-                $q = $q->orderBy($id)->select([
+                $q = new SelectQuery([
                     'id' => $id,
                     'first' => $w->firstValue($v, ignoreNulls: true),
                     'last' => $w->lastValue($v, ignoreNulls: true),
                     'second' => $w->nthValue($v, 2, ignoreNulls: true),
                     'before' => $w->lag($v, ignoreNulls: true),
                     'after' => $w->lead($v, 2, -1, ignoreNulls: true),
-                ]);
+                ], $q->orderBy($id));
                 $expected = [];
 
                 foreach (array_keys($values) as $i) {
@@ -151,15 +152,15 @@ abstract class FramesResultsTestCase extends TestCase
     public function testOthers(): void
     {
         $f = $this->table();
-        $q = (new SelectQuery())->from($f)->where($f->getInteger('id')->lessOrEquals(4));
+        $q = (new Rows())->from($f)->where($f->getInteger('id')->lessOrEquals(4));
         $w = $q->window()->orderBy($f->getInteger('id'))->rows(-1, 1, Exclude::CurrentRow);
-        $q = $q->orderBy($f->getInteger('id'))->select(['id' => $f->getInteger('id'), 'a' => $w->firstValue($f->getInteger('id')), 'b' => $w->lastValue($f->getInteger('id'))]);
+        $q = new SelectQuery(['id' => $f->getInteger('id'), 'a' => $w->firstValue($f->getInteger('id')), 'b' => $w->lastValue($f->getInteger('id'))], $q->orderBy($f->getInteger('id')));
         self::assertEquals([[1, 2, 2], [2, 1, 3], [3, 2, 4], [4, 3, 3]], array_map('array_values', $this->db()->fetchAll($q)));
 
-        $q = (new SelectQuery())->from($f);
+        $q = (new Rows())->from($f);
         $w = $q->window()->orderBy($f->getInteger('k'), nulls: Nulls::First)->range(null, -1);
         self::assertEquals([[1, 2], [5, 5], [10, 2]], array_map('array_values', array_values(array_filter(
-            $this->db()->fetchAll($q->orderBy($f->getInteger('id'))->select(['id' => $f->getInteger('id'), 'n' => $w->count()])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $f->getInteger('id'), 'n' => $w->count()], $q->orderBy($f->getInteger('id')))),
             static fn (array $row): bool => in_array($row['id'], [1, 5, 10], true),
         ))));
 

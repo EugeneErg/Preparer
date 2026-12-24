@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Enum\LockMode;
@@ -22,7 +22,7 @@ use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeClause;
 use EugeneErg\Preparer\Query\MergeQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
@@ -136,7 +136,7 @@ final class MySqlMerge
      *
      * @param list<Field> $fields
      */
-    private function pairs(MergeQuery $merge, array $fields, ?BooleanType $when): Selection
+    private function pairs(MergeQuery $merge, array $fields, ?BooleanType $when): SelectQuery
     {
         $select = [];
 
@@ -144,9 +144,9 @@ final class MySqlMerge
             $select[MySqlReturning::KEY . $i] = AbstractType::of($field);
         }
 
-        $query = (new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->lock(LockMode::Update, LockWait::Wait, $merge->into);
+        $query = (new Rows())->from($merge->into)->from($merge->using, $merge->on)->lock(LockMode::Update, LockWait::Wait, $merge->into);
 
-        return ($when === null ? $query : $query->where($when))->select($select);
+        return new SelectQuery($select, $when === null ? $query : $query->where($when));
     }
 
     /** @return Generator<int, CompiledQuery, Answer, int> */
@@ -158,7 +158,7 @@ final class MySqlMerge
             return 0;
         }
 
-        $rows = (new SelectQuery())->from($merge->using)->where((new SelectQuery())->from($merge->into)->where($merge->on)->exists()->not());
+        $rows = (new Rows())->from($merge->using)->where((new Rows())->from($merge->into)->where($merge->on)->exists()->not());
         $set = $clauses[0][0]->set ?? [];
 
         if (count($clauses) === 1) {
@@ -203,7 +203,7 @@ final class MySqlMerge
             throw new \LogicException('A MERGE without WHEN does nothing.');
         }
 
-        $sources = $merge->using instanceof SelectQuery ? Walk::allSources($merge->using) : [$merge->using];
+        $sources = $merge->using instanceof Rows ? Walk::allSources($merge->using) : [$merge->using];
         $itself = array_filter($sources, static fn ($s): bool => $s instanceof Table && $s->getName() === $merge->into->getName() && $s->getSchema() === $merge->into->getSchema());
         $changes = array_filter($merge->getClauses(), static fn (MergeClause $c): bool => $c->set !== null);
 

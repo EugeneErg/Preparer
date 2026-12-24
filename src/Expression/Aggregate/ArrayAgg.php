@@ -8,7 +8,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * ARRAY_AGG(x ORDER BY …) of the standard (docs/arrays.md): the values as an array, in the given order,
@@ -18,7 +18,7 @@ final readonly class ArrayAgg extends Aggregate
 {
     /** @param list<Order> $order */
     public function __construct(
-        SelectQuery $context,
+        Rows $context,
         Expression $value,
         public ArrayOf $of,
         public array $order = [],

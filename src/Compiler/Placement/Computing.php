@@ -21,7 +21,7 @@ use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Join;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Type\AbstractType;
 
 /**
@@ -36,7 +36,7 @@ use EugeneErg\Preparer\Type\AbstractType;
  */
 final class Computing
 {
-    /** @var \WeakMap<SelectQuery, array<string, int>> how many times each costly value is computed for every row of a query */
+    /** @var \WeakMap<Rows, array<string, int>> how many times each costly value is computed for every row of a query */
     private \WeakMap $reads;
 
     public function __construct(private readonly Unwinding $unwinding)
@@ -147,7 +147,7 @@ final class Computing
     }
 
     /** @return array<string, int> */
-    private function readsOf(SelectQuery $query): array
+    private function readsOf(Rows $query): array
     {
         if (!isset($this->reads[$query])) {
             $reads = [];

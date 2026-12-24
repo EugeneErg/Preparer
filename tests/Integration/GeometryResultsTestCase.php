@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Box;
 use EugeneErg\Preparer\Circle;
 use Tests\Connection;
@@ -17,7 +18,7 @@ use EugeneErg\Preparer\Line;
 use EugeneErg\Preparer\Path;
 use EugeneErg\Preparer\Point;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Segment;
 use EugeneErg\Preparer\SolidPolygon;
@@ -102,7 +103,7 @@ abstract class GeometryResultsTestCase extends TestCase
         }
 
         $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
-        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['id' => $t->id, 'at' => $t->at, 'shape' => $t->shape]));
+        $read = $this->db()->fetchAll(new SelectQuery(['id' => $t->id, 'at' => $t->at, 'shape' => $t->shape], (new Rows())->from($t)->orderBy($t->id)));
 
         foreach ($read as $row) {
             $id = (int) $row['id'];
@@ -113,12 +114,12 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertSame('SRID=4326;POINT(38.6 55.75)', (string) $read[0]['at']);
         self::assertSame([2], array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->at->equals('SRID=4326;POINT(39.6 55.75)'))->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->at->equals('SRID=4326;POINT(39.6 55.75)')))),
         ));
-        self::assertSame([], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->at->equals('POINT(39.6 55.75)'))->select(['id' => $t->id])), 'another SRID');
+        self::assertSame([], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->at->equals('POINT(39.6 55.75)')))), 'another SRID');
 
         $this->expectException(PlacementException::class);
-        $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->shape)->select(['id' => $t->id]));
+        $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->shape)));
     }
 
     #[TestDox('functions: on a plane the same in both; on the Earth metres, edges along the Earth, x the longitude; the sphere the same to a millimetre')]
@@ -135,7 +136,7 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $shape);
         self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $at);
         $box = 'SRID=4326;POLYGON((0 0, 90 0, 90 60, 0 60, 0 0))';
-        $row = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+        $row = $this->db()->fetchOne(new SelectQuery([
             'plane_distance' => $shape->distance('POINT(7 7)'),
             'area' => $shape->area(),
             'length' => $shape->length(),
@@ -152,7 +153,7 @@ abstract class GeometryResultsTestCase extends TestCase
             'border' => \EugeneErg\Preparer\Type\GeometryType::value($box)->contains('SRID=4326;POINT(90 30)'),
             'earth_area' => \EugeneErg\Preparer\Type\GeometryType::value($box)->area(),
             'earth_length' => \EugeneErg\Preparer\Type\GeometryType::value('SRID=4326;LINESTRING(37.6 55.75, 30.3 59.94)')->length(),
-        ]));
+        ], (new Rows())->from($t)->where($t->id->equals(1))));
 
         self::assertNotNull($row);
         self::assertEqualsWithDelta(5.0, (float) $row['plane_distance'], 1e-9);
@@ -185,10 +186,10 @@ abstract class GeometryResultsTestCase extends TestCase
         $at = \EugeneErg\Preparer\Type\GeometryType::of($t->at->expression);
         self::assertInstanceOf(\EugeneErg\Preparer\Type\GeometryType::class, $at);
         $center = Geometry::point(37.0, 55.95, 4326);
-        $near = (new SelectQuery())->from($t)->where($at->withinDistance($center, 20000))->orderBy($t->id)->select(['id' => $t->id]);
+        $near = new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($at->withinDistance($center, 20000))->orderBy($t->id));
         $ids = array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll($near));
         $exact = array_map(static fn (array $r): int => (int) $r['id'], $this->db()->fetchAll(
-            (new SelectQuery())->from($t)->where($at->distance($center)->lessOrEquals(20000))->orderBy($t->id)->select(['id' => $t->id]),
+            new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($at->distance($center)->lessOrEquals(20000))->orderBy($t->id)),
         ));
 
         self::assertSame($exact, $ids);
@@ -222,10 +223,10 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertInstanceOf(PointType::class, $was);
         $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($where)->orderBy($t->id))),
         );
 
-        $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['at' => $t->at, 'was' => $t->was]));
+        $rows = $this->db()->fetchAll(new SelectQuery(['at' => $t->at, 'was' => $t->was], (new Rows())->from($t)->orderBy($t->id)));
         self::assertEquals([Point::of(1.0000001, 2), Point::of(0.1 + 0.2, -1e-7)], array_values($rows[1]), 'every digit');
         self::assertNull($rows[0]['was']);
 
@@ -237,11 +238,11 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertSame([1, 2, 4], $ids($at->withinDistance('POINT(1 2)', 4.9)));
         self::assertSame([1, 2, 3, 4], $ids($at->withinDistance('POINT(1 2)', 5)));
         self::assertSame([1, 4], $ids($at->withinDistance('POINT(1 2)', 0)), 'exact, not by the circle\'s tolerance');
-        self::assertCount(3, $this->db()->fetchAll((new SelectQuery())->from($t)->groupBy($t->at)->select(['at' => $t->at])));
+        self::assertCount(3, $this->db()->fetchAll(new SelectQuery(['at' => $t->at], (new Rows())->from($t)->groupBy($t->at))));
 
-        $row = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select([
+        $row = $this->db()->fetchOne(new SelectQuery([
             'd' => $at->distance('POINT(4 6)'), 'x' => $at->x(), 'y' => $at->y(), 'none' => $was->x(), 'far' => $was->distance($at),
-        ]));
+        ], (new Rows())->from($t)->where($t->id->equals(1))));
         self::assertNotNull($row);
         self::assertSame([5.0, 1.0, 2.0, null, null], [(float) $row['d'], (float) $row['x'], (float) $row['y'], $row['none'], $row['far']]);
 
@@ -272,9 +273,9 @@ abstract class GeometryResultsTestCase extends TestCase
         $shape = GeometryType::of($t->shape->expression);
         self::assertInstanceOf(PointType::class, $at);
         self::assertInstanceOf(GeometryType::class, $shape);
-        $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->lessOrEquals(3))->orderBy($t->id)->select([
+        $rows = $this->db()->fetchAll(new SelectQuery([
             'in' => $shape->contains($at), 'same' => $at->figure()->equals($shape), 'far' => $at->distance($shape),
-        ]));
+        ], (new Rows())->from($t)->where($t->id->lessOrEquals(3))->orderBy($t->id)));
         self::assertSame(
             [[true, false, 0.0], [false, false, 0.0], [true, true, 0.0]],
             array_map(static fn (array $r): array => [(bool) $r['in'], (bool) $r['same'], (float) $r['far']], $rows),
@@ -285,7 +286,7 @@ abstract class GeometryResultsTestCase extends TestCase
         $this->db()->execute(Sql::statement("UPDATE {$t} SET at = CAST(shape AS point) WHERE id = 3"));
         self::assertEquals(
             [Geometry::point(1, 1), Geometry::point(7, 8)],
-            array_column($this->db()->fetchAll((new SelectQuery())->from($t)->where($t->id->in(1, 3))->orderBy($t->id)->select(['shape' => $t->shape])), 'shape'),
+            array_column($this->db()->fetchAll(new SelectQuery(['shape' => $t->shape], (new Rows())->from($t)->where($t->id->in(1, 3))->orderBy($t->id))), 'shape'),
         );
 
         try {
@@ -327,7 +328,7 @@ abstract class GeometryResultsTestCase extends TestCase
         $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
         $shape = GeometryType::of($t->shape->expression);
         self::assertInstanceOf(GeometryType::class, $shape);
-        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['area' => $shape->area(), 'length' => $shape->length()]));
+        $read = $this->db()->fetchAll(new SelectQuery(['area' => $shape->area(), 'length' => $shape->length()], (new Rows())->from($t)->orderBy($t->id)));
 
         self::assertSame(
             [...array_values($figures), [null, null]],
@@ -338,7 +339,7 @@ abstract class GeometryResultsTestCase extends TestCase
             $this->db()->execute(new InsertQuery($t, new Values(['id' => 200, 'at' => Geometry::point(1, 1, 4326), 'shape' => Geometry::of('GEOMETRYCOLLECTION(LINESTRING(0 0, 3 4))')])));
             $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class);
             $this->expectExceptionMessage('no length of a GEOMETRYCOLLECTION');
-            $this->db()->fetchAll((new SelectQuery())->from($t)->select(['length' => $shape->length()]));
+            $this->db()->fetchAll(new SelectQuery(['length' => $shape->length()], (new Rows())->from($t)));
         }
     }
 
@@ -363,10 +364,10 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertInstanceOf(PointType::class, $at);
         $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($where)->orderBy($t->id))),
         );
 
-        $rows = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['zone' => $t->zone, 'shape' => $t->shape]));
+        $rows = $this->db()->fetchAll(new SelectQuery(['zone' => $t->zone, 'shape' => $t->shape], (new Rows())->from($t)->orderBy($t->id)));
         self::assertEquals([$square, $fine, SolidPolygon::of([[4, 0], [4, 4], [0, 4], [0, 0]])], array_column($rows, 'zone'));
         self::assertEquals($square->geometry(), $rows[1]['shape'], 'into a column of any figure — as the polygon it is');
 
@@ -427,10 +428,10 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertInstanceOf(SegmentType::class, $part);
         $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($where)->orderBy($t->id))),
         );
 
-        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['way' => $t->way, 'part' => $t->part, 'figure' => $way->figure(), 'closed' => $way->isClosed(), 'length' => $way->length()]));
+        $read = $this->db()->fetchAll(new SelectQuery(['way' => $t->way, 'part' => $t->part, 'figure' => $way->figure(), 'closed' => $way->isClosed(), 'length' => $way->length()], (new Rows())->from($t)->orderBy($t->id)));
         self::assertEquals($ways, array_column($read, 'way'));
         self::assertEquals($parts, array_column($read, 'part'));
         self::assertEquals(array_map(static fn (Path $p): Geometry => $p->geometry(), $ways), array_column($read, 'figure'));
@@ -483,10 +484,10 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertInstanceOf(BoxType::class, $area);
         $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($where)->orderBy($t->id))),
         );
 
-        $read = $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['area' => $t->area, 'figure' => $area->figure(), 'shape' => $t->shape]));
+        $read = $this->db()->fetchAll(new SelectQuery(['area' => $t->area, 'figure' => $area->figure(), 'shape' => $t->shape], (new Rows())->from($t)->orderBy($t->id)));
         self::assertEquals([...$boxes, Box::of([5, 5], [9, 9])], array_column($read, 'area'));
         self::assertEquals(array_map(static fn (Box $b): Geometry => $b->geometry(), [...$boxes, Box::of([5, 5], [9, 9])]), array_column($read, 'figure'));
         self::assertEquals($boxes[1]->geometry(), $read[0]['shape']);
@@ -555,8 +556,8 @@ abstract class GeometryResultsTestCase extends TestCase
 
             foreach ([
                 new CreateTable($t),
-                (new SelectQuery())->select(['v' => GeometryType::value(Geometry::point(1, 2, z: 3))]),
-                (new SelectQuery())->from($bare)->select(['v' => $shape->z()]),
+                new SelectQuery(['v' => GeometryType::value(Geometry::point(1, 2, z: 3))]),
+                new SelectQuery(['v' => $shape->z()], (new Rows())->from($bare)),
             ] as $i => $query) {
                 try {
                     $this->db()->compile($query);
@@ -586,9 +587,9 @@ abstract class GeometryResultsTestCase extends TestCase
         ];
         $this->db()->execute((new InsertQuery($t))->set($row));
         $this->db()->execute((new InsertQuery($t))->set(['id' => 2, 'some' => Geometry::point(1, 2), 'shape' => Geometry::point(4, 6)] + $row));
-        self::assertEquals($row, $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(1))->select(array_map(static fn (string $n) => $t->{$n}, array_combine(array_keys($row), array_keys($row))))));
+        self::assertEquals($row, $this->db()->fetchOne(new SelectQuery(array_map(static fn (string $n) => $t->{$n}, array_combine(array_keys($row), array_keys($row))), (new Rows())->from($t)->where($t->id->equals(1)))));
 
-        $one = fn (\EugeneErg\Preparer\Type\AbstractType $v, int $id = 1): mixed => ($this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals($id))->select(['v' => $v])) ?? [])['v'] ?? null;
+        $one = fn (\EugeneErg\Preparer\Type\AbstractType $v, int $id = 1): mixed => ($this->db()->fetchOne(new SelectQuery(['v' => $v], (new Rows())->from($t)->where($t->id->equals($id)))) ?? [])['v'] ?? null;
         $high = $t->column('shape', Column::geometry('Point', null, Dimension::XYZ));
         self::assertSame(8848.86, $one($t->peak->z()));
         self::assertSame(7.0, $one($t->mark->m()));
@@ -601,7 +602,7 @@ abstract class GeometryResultsTestCase extends TestCase
         self::assertEqualsWithDelta(0, $one(GeometryType::value('SRID=4326;LINESTRING Z (0 0 0, 0 0 100)')->length()), 1e-9);
         self::assertTrue($one($t->shape->withinDistance(Geometry::point(1, 3), 1)));
         // said to be of a dimension, the column stays itself where it does not matter: its index serves
-        self::assertStringContainsString('ST_DWithin("t1"."shape",', $this->db()->compile((new SelectQuery())->from($t)->select(['v' => $high->withinDistance(Geometry::point(1, 3), 1)]))->sql);
+        self::assertStringContainsString('ST_DWithin("t1"."shape",', $this->db()->compile(new SelectQuery(['v' => $high->withinDistance(Geometry::point(1, 3), 1)], (new Rows())->from($t)))->sql);
         self::assertTrue($one($t->peak->equals($row['peak'])));
         self::assertEquals($row['flat'], $one($t->flat->to(Column::point())->to(Column::geometry())));
 
@@ -672,9 +673,9 @@ abstract class GeometryResultsTestCase extends TestCase
             ['id' => 4, 'c' => Circle::of([1, 1], 0), 'l' => Line::of(0, 0.5, 1e20), 'at' => Point::of(1, 1), 'shape' => null],
         ];
         $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
-        self::assertEquals($rows, $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['id' => $t->id, 'c' => $t->c, 'l' => $t->l, 'at' => $t->at, 'shape' => $t->shape])));
+        self::assertEquals($rows, $this->db()->fetchAll(new SelectQuery(['id' => $t->id, 'c' => $t->c, 'l' => $t->l, 'at' => $t->at, 'shape' => $t->shape], (new Rows())->from($t)->orderBy($t->id))));
 
-        $of = fn (\EugeneErg\Preparer\Type\AbstractType $v): array => array_map(static fn (array $r): mixed => $r['v'], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['v' => $v])));
+        $of = fn (\EugeneErg\Preparer\Type\AbstractType $v): array => array_map(static fn (array $r): mixed => $r['v'], $this->db()->fetchAll(new SelectQuery(['v' => $v], (new Rows())->from($t)->orderBy($t->id))));
         $near = static function (array $expected, array $actual, string $what): void {
             foreach ($expected as $i => $value) {
                 self::assertEqualsWithDelta($value, $actual[$i], 1e-9, "$what #$i");
@@ -751,7 +752,7 @@ abstract class GeometryResultsTestCase extends TestCase
         $pdo->exec('SET enable_seqscan = off');
 
         foreach ([$t->c->contains(Point::of(1, 1)), $t->c->withinDistance(Point::of(1, 1), 3), $t->c->intersects($circle), $t->c->contains($circle)] as $i => $condition) {
-            $query = $this->db()->compile((new SelectQuery())->from($t)->where($condition)->select(['id' => $t->id]));
+            $query = $this->db()->compile(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($condition)));
             $plan = $pdo->prepare('EXPLAIN ' . $query->sql);
             $plan->execute($query->params);
             self::assertStringContainsString('g_round_c', implode("\n", $plan->fetchAll(PDO::FETCH_COLUMN)), '#' . $i);
@@ -759,7 +760,7 @@ abstract class GeometryResultsTestCase extends TestCase
 
         $pdo->exec('SET enable_seqscan = on');
         $pdo->exec("INSERT INTO g_round (id, c, l, at) VALUES (9, '<(NaN,1),Infinity>', '{1,NaN,0}', '(0,0)')");
-        $odd = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(9))->select(['c' => $t->c]));
+        $odd = $this->db()->fetchOne(new SelectQuery(['c' => $t->c], (new Rows())->from($t)->where($t->id->equals(9))));
         self::assertInstanceOf(Circle::class, $odd['c'] ?? null);
         self::assertInfinite($odd['c']->radius);
     }
@@ -783,9 +784,9 @@ abstract class GeometryResultsTestCase extends TestCase
             [[true, true, false, null], [true, false, true, null], [false, true, false, null]],
             array_map(
                 static fn (array $r): array => [(bool) $r['both'], (bool) $r['one'], (bool) $r['none'], $r['gone']],
-                $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+                $this->db()->fetchAll(new SelectQuery([
                     'both' => $at->figure()->same($shape), 'one' => $at->same(Point::of(1, 1)), 'none' => $at->same(null), 'gone' => $at->nullIf(Point::of(1, 1)),
-                ])),
+                ], (new Rows())->from($t)->orderBy($t->id))),
             ),
         );
     }

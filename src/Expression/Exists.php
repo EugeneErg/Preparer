@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * EXISTS (subquery). The subquery is not in any from(): it lives inside the expression and may refer
@@ -13,7 +13,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
  */
 final readonly class Exists implements Expression
 {
-    public function __construct(public SelectQuery $query)
+    public function __construct(public Rows $query)
     {
     }
 

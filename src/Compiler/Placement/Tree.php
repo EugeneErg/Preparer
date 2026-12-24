@@ -11,7 +11,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Not;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
@@ -41,7 +41,7 @@ final class Tree
     }
 
     /** @param list<Expression> $more what the statement reads besides its query: SET, RETURNING */
-    public function tree(SelectQuery $root, array $more = []): Node
+    public function tree(Rows $root, array $more = []): Node
     {
         foreach ([...Walk::subtreeExpressions($root), ...$more] as $expression) {
             foreach (Walk::contexts($expression) as $context) {
@@ -72,7 +72,7 @@ final class Tree
     /** Somewhere in the statement an aggregate over its rows is taken. */
     public function isAggregated(Source $source): bool
     {
-        return isset($this->aggregated[spl_object_id($source instanceof SelectQuery ? $source->rows() : $source)]) || isset($this->aggregated[spl_object_id($source)]);
+        return isset($this->aggregated[spl_object_id($source instanceof Rows ? $source->rows() : $source)]) || isset($this->aggregated[spl_object_id($source)]);
     }
 
     /** @return list<Node> */
@@ -95,7 +95,7 @@ final class Tree
         if ($source instanceof Union) {
             // UNION compares whole rows: also by the columns nobody reads outside
             foreach ($source->distinct && $source->getOperator() === SetOperator::Union ? $source->all() : [] as $name => $value) {
-                if (array_filter($source->parts, static fn (SelectQuery $part): bool => !isset($part->getSelect()[$name])) === []) {
+                if (array_filter($source->parts, static fn (Rows $part): bool => !isset($part->getSelect()[$name])) === []) {
                     $node->unionColumns[$name] = $value->expression->sqlType();
                 }
             }
@@ -119,14 +119,14 @@ final class Tree
             return;
         }
 
-        if (!$source instanceof SelectQuery) {
+        if (!$source instanceof Rows) {
             return;
         }
 
         foreach ($source->getJoins() as $join) {
-            if ($join->type === JoinType::Correlate && !$join->source instanceof SelectQuery) {
+            if ($join->type === JoinType::Correlate && !$join->source instanceof Rows) {
                 // A table attached as Correlate: its condition goes inside, one value per parent row.
-                $wrapper = (new SelectQuery())->from($join->source, $join->on === null ? null : new BooleanType($join->on));
+                $wrapper = (new Rows())->from($join->source, $join->on === null ? null : new BooleanType($join->on));
                 $child = $this->register(new Node($wrapper, $node, $this->nextAlias(), JoinType::Correlate), $scope);
             } else {
                 $within = $join->type === JoinType::Correlate && $join->on !== null
@@ -134,7 +134,7 @@ final class Tree
 
                 if ($join->type === JoinType::Correlate && $this->isAggregated($join->source) && Walk::counted($join->source)) {
                     // COUNT of the last three orders: over a query of them, not in it, where it would count them all
-                    $child = $this->register(new Node((new SelectQuery())->from($join->source), $node, $this->nextAlias(), JoinType::Correlate, $within === null ? $join->on : null), $scope);
+                    $child = $this->register(new Node((new Rows())->from($join->source), $node, $this->nextAlias(), JoinType::Correlate, $within === null ? $join->on : null), $scope);
                     $node->children[] = $child;
                     $this->buildChildren($child, $child->occurrence ? $child : $scope);
                     $child->children[0]->within = $within;
@@ -179,7 +179,7 @@ final class Tree
      * it goes inside $sub, as its WHERE does (C8). Null — it stays outside: of one row ($sub's limit: 1) it asks
      * whether that very row fits.
      */
-    private function within(SelectQuery $query, Expression $on): ?Expression
+    private function within(Rows $query, Expression $on): ?Expression
     {
         if ($query->isOne() && $query->offset === 0) {
             return null;
@@ -220,11 +220,11 @@ final class Tree
     {
         $id = spl_object_id($node->source);
 
-        if ($node->source instanceof SelectQuery && $node->source->isHandle()) {
+        if ($node->source instanceof Rows && $node->source->isHandle()) {
             throw new InvalidArgumentException('A source from of() is read, not put into from(): put the copy itself there.');
         }
 
-        if ($node->source instanceof SelectQuery && $node->source->getOrigin() !== null) {
+        if ($node->source instanceof Rows && $node->source->getOrigin() !== null) {
             $node->occurrence = true;
             $node->copyNodes[spl_object_id($node->source->getOrigin())] = $node; // its own aggregates and windows
             $node->copyNodes[spl_object_id($node->source->getListed())] = $node;
@@ -238,7 +238,7 @@ final class Tree
         }
 
         // the rows of a query with a list are what its values point at
-        $rows = $node->source instanceof SelectQuery ? spl_object_id($node->source->rows()) : $id;
+        $rows = $node->source instanceof Rows ? spl_object_id($node->source->rows()) : $id;
 
         if ($scope === null) {
             $this->nodes[$rows] ??= $node;

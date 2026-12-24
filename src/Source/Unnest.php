@@ -22,7 +22,7 @@ use InvalidArgumentException;
  * elements. It reads the arrays of the query it is joined to, written before it:
  *
  *     $tag = Unnest::of($t->tags);
- *     $q->from($t)->from($tag)->select(['tag' => $tag->value(), 'n' => $tag->ordinality()]);
+ *     new SelectQuery(['tag' => $tag->value(), 'n' => $tag->ordinality()], (new Rows())->from($t)->from($tag));
  *
  * A multirange gives its ranges, in order (docs/ranges.md): Unnest::ranges($t->busy).
  *

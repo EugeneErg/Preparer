@@ -9,7 +9,7 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Equals;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 
 /**
@@ -31,7 +31,7 @@ final class Attaching
         foreach (Walk::subtreeSources($source) as $one) {
             $own[spl_object_id($one)] = true;
 
-            foreach ($one instanceof SelectQuery ? [$one->getListed(), ...$one->getHandles()] : [] as $named) {
+            foreach ($one instanceof Rows ? [$one->getListed(), ...$one->getHandles()] : [] as $named) {
                 $own[spl_object_id($named)] = true;
             }
         }
@@ -108,7 +108,7 @@ final class Attaching
      *
      * @return list<Expression>
      */
-    private function conditions(SelectQuery $query): array
+    private function conditions(Rows $query): array
     {
         $result = [];
         $first = $query->getJoins()[0] ?? null;

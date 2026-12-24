@@ -122,7 +122,7 @@ $pay = new DbProcedure('pay',
     out: ['rest' => Column::decimal(10, 2)],
     body: function ($args, $body) use ($accounts) {
         $body->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($args->amount)])->where($accounts->id->equals($args->id)));
-        $body->set($args->rest, (new SelectQuery())->from($accounts)->where($accounts->id->equals($args->id))->select(['r' => $accounts->rest]));
+        $body->set($args->rest, new SelectQuery(['r' => $accounts->rest], (new Rows())->from($accounts)->where($accounts->id->equals($args->id))));
         $body->if($args->rest->less(0), fn () => $body->fail('Не хватает денег'));
     },
 );

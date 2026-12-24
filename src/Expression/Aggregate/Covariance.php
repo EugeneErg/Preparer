@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * CORR, COVAR_POP, COVAR_SAMP of the standard: how two values go together, over the rows that have both. CORR is from -1
@@ -19,7 +19,7 @@ final readonly class Covariance extends Aggregate
     public const POPULATION = 'COVAR_POP';
     public const SAMPLE = 'COVAR_SAMP';
 
-    public function __construct(SelectQuery $context, public string $function, Expression $value, public Expression $other, ?Expression $filter = null)
+    public function __construct(Rows $context, public string $function, Expression $value, public Expression $other, ?Expression $filter = null)
     {
         parent::__construct($context, $value, false, $filter);
     }

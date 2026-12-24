@@ -12,8 +12,8 @@ use EugeneErg\Preparer\Ddl\DropFunction;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Routine\Arguments;
 use EugeneErg\Preparer\Routine\Body;
@@ -72,8 +72,8 @@ abstract class RoutinesResultsTestCase extends TestCase
             Sql::statement('CREATE OR REPLACE FUNCTION discount (price numeric(12, 2), percent integer) RETURNS numeric(12, 2) RETURN price - price * percent / 100'),
         ] as $create) {
             $this->db()->execute($create);
-            self::assertSame([['a' => '185.99', 'b' => '2.70']], $this->db()->fetchAll((new SelectQuery())->from($goods)
-                ->where($goods->amount->equals(3))->select(['a' => $discount(199.99, 7), 'b' => $discount($goods->amount, 10)])));
+            self::assertSame([['a' => '185.99', 'b' => '2.70']], $this->db()->fetchAll(new SelectQuery(['a' => $discount(199.99, 7), 'b' => $discount($goods->amount, 10)], (new Rows())->from($goods)
+                ->where($goods->amount->equals(3)))));
         }
 
         self::assertSame(
@@ -87,10 +87,10 @@ abstract class RoutinesResultsTestCase extends TestCase
     public function testQuery(): void
     {
         $goods = $this->goods();
-        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::bigInt(), body: static function (Arguments $a) use ($goods): Selection {
-            $query = (new SelectQuery())->from($goods);
+        $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::bigInt(), body: static function (Arguments $a) use ($goods): SelectQuery {
+            $query = (new Rows())->from($goods);
 
-            return $query->where($goods->id->equals($a->id))->select(['s' => $query->sum($goods->amount)]);
+            return new SelectQuery(['s' => $query->sum($goods->amount)], $query->where($goods->id->equals($a->id)));
         });
 
         foreach ([new CreateFunction($spent), Sql::statement('CREATE FUNCTION spent (u integer) RETURNS bigint RETURN (SELECT SUM(g.amount) FROM goods g WHERE g.id = u)')] as $create) {
@@ -107,7 +107,7 @@ abstract class RoutinesResultsTestCase extends TestCase
             ->and($a->code->equals('11111111-1111-1111-1111-111111111111'), $a->name->equals('ab')));
         $this->db()->execute(new CreateFunction($late));
         $q = static fn (string $at, string $name) => $late(new DateTimeImmutable($at), '11111111-1111-1111-1111-111111111111', $name);
-        self::assertSame([['before' => true, 'zone' => false, 'case' => false]], $this->db()->fetchAll((new SelectQuery())->select([
+        self::assertSame([['before' => true, 'zone' => false, 'case' => false]], $this->db()->fetchAll(new SelectQuery([
             'before' => $q('2026-01-01T02:00:00+03:00', 'ab'),
             'zone' => $q('2025-12-31T23:30:00-03:00', 'ab'),
             'case' => $q('2025-01-01T00:00:00Z', 'AB'),
@@ -157,7 +157,7 @@ abstract class RoutinesResultsTestCase extends TestCase
         $goods = $this->goods();
         $spent = new DbFunction('spent', ['id' => Column::integer()], returns: Column::text(), body: static function (Arguments $a, Body $b) use ($goods): void {
             $t = $b->variable(Column::text(), '');
-            $rows = (new SelectQuery())->from($goods)->orderBy($goods->id)->orderBy($goods->amount)->select(['id' => $goods->id, 'twice' => $goods->amount->times(2)]);
+            $rows = new SelectQuery(['id' => $goods->id, 'twice' => $goods->amount->times(2)], (new Rows())->from($goods)->orderBy($goods->id)->orderBy($goods->amount));
             $b->forEach($rows, static function (NumericType $of, NumericType $twice) use ($a, $b, $t): void {
                 $b->if($twice->equals(0), static fn () => $b->continue());
                 $b->if($of->greater($a->getNumeric('id')), static fn () => $b->break());
@@ -187,8 +187,8 @@ abstract class RoutinesResultsTestCase extends TestCase
         $goods = $this->goods();
         $f = new DbFunction('late', ['n' => Column::integer()], returns: Column::integer(), body: static function (Arguments $a, Body $b) use ($goods): void {
             $n = $a->getNumeric('n');
-            $query = (new SelectQuery())->from($goods);
-            $sum = $b->variable(Column::integer(), $query->select(['m' => $query->max($goods->amount)])); // 10
+            $query = (new Rows())->from($goods);
+            $sum = $b->variable(Column::integer(), new SelectQuery(['m' => $query->max($goods->amount)], $query)); // 10
             $i = $b->variable(Column::integer(), 0);
             $b->while($i->less($n), static function () use ($b, $sum, $i, $n): void {
                 $b->set($i, $i->plus(1));
@@ -203,7 +203,7 @@ abstract class RoutinesResultsTestCase extends TestCase
             $b->return($sum);
         });
         $this->db()->execute(new CreateFunction($f));
-        self::assertSame([['a' => 19, 'b' => 100]], $this->db()->fetchAll((new SelectQuery())->select(['a' => $f(3), 'b' => $f(50)])));
+        self::assertSame([['a' => 19, 'b' => 100]], $this->db()->fetchAll(new SelectQuery(['a' => $f(3), 'b' => $f(50)])));
     }
 
     #[TestDox('Mistakes of a body are told where they are')]
@@ -238,7 +238,7 @@ abstract class RoutinesResultsTestCase extends TestCase
             'mysql' => 'DETERMINISTIC BEGIN DECLARE r BIGINT DEFAULT 1; WHILE n > 1 DO SET r = r * n; SET n = n - 1; END WHILE; RETURN r; END',
         ]);
         $this->db()->execute(new CreateFunction($factorial));
-        self::assertSame([['f' => 120]], $this->db()->fetchAll((new SelectQuery())->select(['f' => $factorial(5)])));
+        self::assertSame([['f' => 120]], $this->db()->fetchAll(new SelectQuery(['f' => $factorial(5)])));
         $this->expectException(PlacementException::class);
         $this->db()->execute(new CreateFunction(new DbFunction('factorial_of', [], Column::integer(), ['oracle' => '…'])));
     }
@@ -264,7 +264,7 @@ abstract class RoutinesResultsTestCase extends TestCase
         self::assertTrue($read->volatile);
         self::assertSame(['sides' => TypeKind::Integer, 'name' => TypeKind::String], array_map(static fn (Column $c) => $c->type->kind, $read->parameters));
         self::assertSame(TypeKind::Integer, $read->returns->type->kind);
-        self::assertContains($db->fetchAll((new SelectQuery())->select(['x' => $read(6, 'a')]))[0]['x'], range(0, 5));
+        self::assertContains($db->fetchAll(new SelectQuery(['x' => $read(6, 'a')]))[0]['x'], range(0, 5));
         self::assertNull($db->schema()->function('nothing'));
     }
 
@@ -314,7 +314,7 @@ abstract class RoutinesResultsTestCase extends TestCase
         ] as $i => $create) {
             $db->execute($create);
             $db->execute($user->set(40 + $i));
-            self::assertSame(100 + $i, $db->fetchValue((new SelectQuery())->select(['x' => $kept(100 + $i)])));
+            self::assertSame(100 + $i, $db->fetchValue(new SelectQuery(['x' => $kept(100 + $i)])));
             self::assertSame([['id' => 100 + $i, 'amount' => 41 + $i]], $db->fetchAll(Sql::select('SELECT id, amount FROM goods')));
         }
 
@@ -338,7 +338,7 @@ abstract class RoutinesResultsTestCase extends TestCase
             'at' => [Column::timestamp(), new DateTimeImmutable('2026-01-02 03:04:05.123456')], 'day' => [Column::date(), new DateTimeImmutable('2026-01-02')],
         ] as $name => [$type, $value]) {
             $variable = new SessionVariable('app.' . $name, $type);
-            $read = static fn (): mixed => $db->fetchValue((new SelectQuery())->select(['x' => $variable()]));
+            $read = static fn (): mixed => $db->fetchValue(new SelectQuery(['x' => $variable()]));
             $db->execute($variable->set(null));
             self::assertNull($read(), $name);
             $db->execute($variable->set($value));

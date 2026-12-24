@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -25,7 +25,7 @@ use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\OnConflict;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Source;
@@ -52,7 +52,7 @@ final class Changes
         $set = $insert->getSet();
         $rows = $this->valuesRows($insert);
         $source = $insert->source;
-        $selectsItself = $set === [] && $source instanceof Selection;
+        $selectsItself = $set === [] && $source instanceof SelectQuery;
         $names = array_map('strval', match (true) {
             $selectsItself => array_keys($source->getSelect()),
             $set === [] && $source instanceof Values => $source->columns,
@@ -64,7 +64,7 @@ final class Changes
         }
 
         if ($rows !== null) {
-            $scope = $this->unwinding->tree->tree(self::withSubqueries(new SelectQuery(), array_merge(...$rows)));
+            $scope = $this->unwinding->tree->tree(self::withSubqueries(new Rows(), array_merge(...$rows)));
             $body = array_map(fn (array $row): array => array_map(
                 fn (string $column, Expression $value): Plain\Value => $this->unwinding->values->at($scope, Into::into($into, $column, $value)),
                 $names,
@@ -80,15 +80,15 @@ final class Changes
                 $list[$column] = AbstractType::of(Into::into($into, (string) $column, $value->expression));
             }
 
-            $body = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($source instanceof Source ? $source : throw new LogicException('An insert without rows.'))->listed($list)));
+            $body = $this->unwinding->queries->build($this->unwinding->tree->tree((new Rows())->from($source instanceof Source ? $source : throw new LogicException('An insert without rows.'))->listed($list)));
         }
 
         $returning = [];
 
         if ($insert->getReturning() !== []) {
-            $scope = $this->unwinding->tree->tree(self::withSubqueries((new SelectQuery())->from($into), self::expressions($insert->getReturning())));
+            $scope = $this->unwinding->tree->tree(self::withSubqueries((new Rows())->from($into), self::expressions($insert->getReturning())));
             // a subquery may have a column of the same name
-            $scope->children[0]->place = $scope->source instanceof SelectQuery && $scope->source->getSelect() !== [] ? new Plain\Place(null, $into) : new Plain\Place();
+            $scope->children[0]->place = $scope->source instanceof Rows && $scope->source->getSelect() !== [] ? new Plain\Place(null, $into) : new Plain\Place();
             $returning = array_map(fn (AbstractType $v): Plain\Value => $this->unwinding->values->at($scope, $v->expression), $insert->getReturning());
         }
 
@@ -117,7 +117,7 @@ final class Changes
             }
         }
 
-        $select = $this->unwinding->queries->build($this->unwinding->tree->tree((new SelectQuery())->from($merge->into)->from($merge->using, $merge->on)->listed($list)));
+        $select = $this->unwinding->queries->build($this->unwinding->tree->tree((new Rows())->from($merge->into)->from($merge->using, $merge->on)->listed($list)));
 
         if (count($select->from) !== 2 || $select->from[0]->source !== $merge->into || $select->where !== [] || $select->from[1]->lateral) {
             throw new PlacementException(PlacementError::JoinTypeNotSupported, 'MERGE is of two sources: put what it needs into the query of USING.');
@@ -141,7 +141,7 @@ final class Changes
     private function conflict(Table $into, OnConflict $conflict): Plain\Conflict
     {
         $child = $this->unwinding->apart();
-        $scope = $child->tree->tree(self::withSubqueries((new SelectQuery())->from($into), self::expressions($conflict->set ?? [])));
+        $scope = $child->tree->tree(self::withSubqueries((new Rows())->from($into), self::expressions($conflict->set ?? [])));
         $place = $scope->children[0]->place = new Plain\Place(null, $into);
 
         return new Plain\Conflict(
@@ -186,9 +186,9 @@ final class Changes
             $used[spl_object_id($source)] = true;
         }
 
-        $root = (new SelectQuery())->from($statement->target);
-        $filter = new SelectQuery();
-        /** @var array<int, SelectQuery> $owners source id => the query its conditions go to */
+        $root = (new Rows())->from($statement->target);
+        $filter = new Rows();
+        /** @var array<int, Rows> $owners source id => the query its conditions go to */
         $owners = [];
         $dropped = [];
 
@@ -198,14 +198,14 @@ final class Changes
             $isValue = array_filter($sources, static fn (Source $s): bool => isset($used[spl_object_id($s)])) !== [];
 
             if ($join->type === JoinType::Inner && $isValue) {
-                $owner = (new SelectQuery())->from($join->source, $on);
+                $owner = (new Rows())->from($join->source, $on);
                 $root->from($owner, joinType: JoinType::Correlate)->where($owner->exists());
             } elseif ($join->type === JoinType::Correlate || $join->type === JoinType::Left && $isValue) {
                 // of LEFT JOIN too: its value, NULL where there is no row
                 $owner = $root;
                 $root->from($join->source, $on, JoinType::Correlate);
             } elseif ($join->type === JoinType::Left && $on !== null && self::unmatched($statement, $join->source, $on)) {
-                $root->where((new SelectQuery())->from($join->source, $on)->exists()->not());
+                $root->where((new Rows())->from($join->source, $on)->exists()->not());
                 $dropped[] = $join->source;
                 continue;
             } elseif (in_array($join->type, [JoinType::Inner, JoinType::Left], true)) {
@@ -235,7 +235,7 @@ final class Changes
             }
 
             $targets = array_map(
-                static fn (Source $s): ?SelectQuery => $owners[spl_object_id($s)] ?? null,
+                static fn (Source $s): ?Rows => $owners[spl_object_id($s)] ?? null,
                 Walk::sources($condition->expression),
             );
             $owner = in_array($filter, $targets, true) ? $filter : (array_values(array_filter($targets))[0] ?? $root);
@@ -377,7 +377,7 @@ final class Changes
      *
      * @param array<Expression> $values
      */
-    private static function withSubqueries(SelectQuery $query, array $values): SelectQuery
+    private static function withSubqueries(Rows $query, array $values): Rows
     {
         $select = [];
 

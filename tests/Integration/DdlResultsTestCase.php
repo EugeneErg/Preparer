@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\AlterTable;
@@ -18,7 +19,7 @@ use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Source\Table;
@@ -76,8 +77,7 @@ abstract class DdlResultsTestCase extends TestCase
         // identity and defaults
         $db->execute((new InsertQuery($users))->set(['email' => 'ann@x.test', 'name' => 'Ann']));
         $db->execute((new InsertQuery($users))->set(['email' => 'bob@x.test', 'name' => 'Bob', 'balance' => 10]));
-        $ann = $db->fetchOne((new SelectQuery())->from($users)->where($users->email->equals('ann@x.test'))
-            ->select(['id' => $users->id, 'balance' => $users->balance, 'active' => $users->active, 'created' => $users->created_at]));
+        $ann = $db->fetchOne(new SelectQuery(['id' => $users->id, 'balance' => $users->balance, 'active' => $users->active, 'created' => $users->created_at], (new Rows())->from($users)->where($users->email->equals('ann@x.test'))));
         self::assertSame([1, '0.00', true], [$ann['id'] ?? null, $ann['balance'] ?? null, $ann['active'] ?? null]);
         self::assertInstanceOf(\DateTimeImmutable::class, $ann['created'] ?? null);
 
@@ -108,28 +108,25 @@ abstract class DdlResultsTestCase extends TestCase
         $db->execute((new InsertQuery($altered))->set(['email' => 'cid@x.test', 'full_name' => 'Cid', 'phone' => '+1']));
         self::assertSame(
             [['full_name' => 'Bob', 'balance' => '10.00'], ['full_name' => 'Cid', 'balance' => '1.00']],
-            $db->fetchAll((new SelectQuery())->from($altered)->orderBy($altered->id)
-                ->select(['full_name' => $altered->full_name, 'balance' => $altered->balance])),
+            $db->fetchAll(new SelectQuery(['full_name' => $altered->full_name, 'balance' => $altered->balance], (new Rows())->from($altered)->orderBy($altered->id))),
         );
 
         // index, view, copy
         $db->execute(new CreateIndex('ddl_users_name', $altered, [$altered->email->lower()]));
         $db->execute(new DropIndex('ddl_users_name', $altered));
-        $view = new View('ddl_rich', (new SelectQuery())->from($altered)->where($altered->balance->greater(5))
-            ->select(['name' => $altered->full_name]));
+        $view = new View('ddl_rich', new SelectQuery(['name' => $altered->full_name], (new Rows())->from($altered)->where($altered->balance->greater(5))));
         $db->execute(new CreateView($view));
-        self::assertSame([['name' => 'Bob']], $db->fetchAll((new SelectQuery())->from($view)->select(['name' => $view->name])));
+        self::assertSame([['name' => 'Bob']], $db->fetchAll(new SelectQuery(['name' => $view->name], (new Rows())->from($view))));
         $db->execute(new DropView($view));
         $copy = new Table('ddl_copy');
-        $db->execute(new CreateTableAs($copy, (new SelectQuery())->from($altered)->where($altered->phone->equals('+1'))
-            ->select(['email' => $altered->email])));
+        $db->execute(new CreateTableAs($copy, new SelectQuery(['email' => $altered->email], (new Rows())->from($altered)->where($altered->phone->equals('+1')))));
         self::assertSame([['email' => 'cid@x.test']], $db->fetchAll(Sql::select("SELECT {$copy}.email FROM {$copy}")));
 
         // truncate restarts the numbering; rename; drop
         $db->execute(new DropTable([$orders]));
         $db->execute(new TruncateTable($altered));
         $db->execute((new InsertQuery($altered))->set(['email' => 'new@x.test']));
-        self::assertSame(1, $db->fetchValue((new SelectQuery())->from($altered)->select(['id' => $altered->id])));
+        self::assertSame(1, $db->fetchValue(new SelectQuery(['id' => $altered->id], (new Rows())->from($altered))));
         $db->execute(new RenameTable($altered, 'ddl_people'));
         $people = new Table('ddl_people');
         self::assertSame('new@x.test', $db->fetchValue(Sql::select("SELECT {$people->getString('email')} AS email FROM {$people}")));

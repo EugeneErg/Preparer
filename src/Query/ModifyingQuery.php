@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\Nulls;
 use EugeneErg\Preparer\Source\Changed;
@@ -33,9 +34,30 @@ abstract class ModifyingQuery implements Statement
     /** @var list<Order> */
     private array $orderBy = [];
 
-    /** @param int|null $limit change that many rows at most: the first by orderBy(), or any (docs/queries.md) */
-    public function __construct(public readonly Table $target, public readonly ?int $limit = null)
+    public readonly ?int $limit;
+
+    /**
+     * With $rows it changes the rows of $target that are in them, each once — the very ones a SelectQuery of them shows:
+     *
+     *     $old = (new Rows())->from($orders)->where($orders->created_at->less($date));
+     *     $db->fetchAll(new SelectQuery(['id' => $orders->id], $old));
+     *     $db->execute(new DeleteQuery($orders, $old));
+     *
+     * They are taken as they are now: later changes of $rows are not in it. Their limit and order are those of the change.
+     *
+     * @param int|null $limit change that many rows at most: the first by orderBy(), or any (docs/queries.md)
+     */
+    public function __construct(public readonly Table $target, ?Rows $rows = null, ?int $limit = null)
     {
+        if ($rows !== null && $limit !== null) {
+            throw new LogicException('A limit is of the rows: new Rows(limit: 1000).');
+        }
+
+        $this->limit = $rows === null ? $limit : $rows->limit;
+
+        if ($rows !== null) {
+            RowsOfTable::into($this, $rows, $target);
+        }
     }
 
     public function from(Source $source, ?BooleanType $on = null, JoinType $joinType = JoinType::Inner): static
@@ -47,16 +69,16 @@ abstract class ModifyingQuery implements Statement
 
     /**
      * The rows of $source that are of each row of this query: attached, they neither filter it nor multiply it. What is
-     * returned is these rows, to be asked in select() and where():
+     * returned is these rows, to be asked in a list and in where():
      *
      *     $orders = $q->correlate($o, $o->user_id->equals($u->id));
-     *     $q->where($orders->exists())->select(['orders' => $orders->count(), 'spent' => $orders->sum($o->total)]);
+     *     new SelectQuery(['orders' => $orders->count(), 'spent' => $orders->sum($o->total)], $q->where($orders->exists()));
      *
-     * Rows of an order and a number — a SelectQuery with orderBy() and limit, its link in its own where() (docs/queries.md).
+     * Rows of an order and a number — a Rows with orderBy() and limit, its link in its own where() (docs/queries.md).
      */
-    public function correlate(Source $source, ?BooleanType $on = null): SelectQuery
+    public function correlate(Source $source, ?BooleanType $on = null): Rows
     {
-        $rows = SelectQuery::attached($source, $on);
+        $rows = Rows::attached($source, $on);
         $this->from($rows, $on, JoinType::Correlate);
 
         return $rows;

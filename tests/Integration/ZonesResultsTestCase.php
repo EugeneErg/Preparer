@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use DateTimeImmutable;
 use DateTimeZone;
 use EugeneErg\Preparer\Ddl\CreateTable;
@@ -12,7 +13,7 @@ use EugeneErg\Preparer\Enum\TimeUnit;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -86,7 +87,7 @@ abstract class ZonesResultsTestCase extends TestCase
                 3 => [[$e->at->atTimeZone('UTC'), "e.at AT TIME ZONE 'UTC'", '2026-10-25 01:30:00']],
             ] as $id => $cases) {
                 foreach ($cases as [$object, $string, $expected]) {
-                    self::assertSame($expected, $this->db()->fetchValue((new SelectQuery())->from($e)->where($e->id->equals($id))->select(['a' => $text($object)])), "$session: $string");
+                    self::assertSame($expected, $this->db()->fetchValue(new SelectQuery(['a' => $text($object)], (new Rows())->from($e)->where($e->id->equals($id)))), "$session: $string");
                     self::assertSame($expected, $this->db()->fetchValue(Sql::select("SELECT CAST($string AS text FORMAT 'YYYY-MM-DD HH24:MI:SS') AS a FROM {$e} e WHERE e.id = $id")), "$session: $string"); // @phpstan-ignore preparer.rawInterpolation, preparer.rawInterpolation (the strings are here)
                 }
             }
@@ -113,7 +114,7 @@ abstract class ZonesResultsTestCase extends TestCase
         }
 
         try {
-            $this->db()->fetchAll((new SelectQuery())->from($e)->select(['a' => $e->at->atTimeZone($e->zone->replace('UTC', 'No/Where'))]));
+            $this->db()->fetchAll(new SelectQuery(['a' => $e->at->atTimeZone($e->zone->replace('UTC', 'No/Where'))], (new Rows())->from($e)));
             self::fail('There is no such zone.');
         } catch (QueryException $x) {
             self::assertStringContainsString('time zone', $x->getMessage());
@@ -149,7 +150,7 @@ abstract class ZonesResultsTestCase extends TestCase
         $local = new DateTimeImmutable('2026-07-01 12:05:06.123456');
 
         foreach (['d.m.Y H:i', 'j/n/y g:i A', 'H\hi \"100%\" \'\\\\', 's.v u v', 'o-W', 'G', 'Y г.'] as $format) {
-            self::assertSame($local->format($format), $this->db()->fetchValue((new SelectQuery())->from($e)->where($e->id->equals(1))->select(['a' => $e->local->format($format)])), $format);
+            self::assertSame($local->format($format), $this->db()->fetchValue(new SelectQuery(['a' => $e->local->format($format)], (new Rows())->from($e)->where($e->id->equals(1)))), $format);
         }
 
         self::assertSame("01.07.2026 12:05 at 1's \"", $this->db()->fetchValue(Sql::select("SELECT CAST(e.local AS text FORMAT 'DD.MM.YYYY HH24:MI \"at\" FMDD''\"s\" ') AS a FROM {$e} e WHERE e.id = 1")) . '"');

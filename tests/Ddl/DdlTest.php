@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Ddl;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Ddl\AlterTable;
@@ -20,7 +21,7 @@ use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\Constraint;
@@ -149,8 +150,7 @@ final class DdlTest extends TestCase
         );
         $this->assertBoth('DROP INDEX "users_email_lower"', 'DROP INDEX `users_email_lower` ON `users`', new DropIndex('users_email_lower', $users));
 
-        $active = new View('active_users', (new SelectQuery())->from($users)->where($users->active)
-            ->select(['id' => $users->id, 'email' => $users->email]));
+        $active = new View('active_users', new SelectQuery(['id' => $users->id, 'email' => $users->email], (new Rows())->from($users)->where($users->active)));
         $this->assertBoth(
             'CREATE OR REPLACE VIEW "active_users" AS SELECT "t1"."id" AS "id", "t1"."email" AS "email" FROM "users" AS "t1" WHERE "t1"."active"',
             'CREATE OR REPLACE VIEW `active_users` AS SELECT `t1`.`id` AS `id`, `t1`.`email` AS `email` FROM `users` AS `t1` WHERE `t1`.`active`',
@@ -158,7 +158,7 @@ final class DdlTest extends TestCase
         );
         self::assertSame(
             'SELECT "t1"."email" AS "email" FROM "active_users" AS "t1" WHERE "t1"."id" > $1',
-            (new PostgresCompiler())->compile((new SelectQuery())->from($active)->where($active->getInteger('id')->greater(5))->select(['email' => $active->email]))->sql,
+            (new PostgresCompiler())->compile(new SelectQuery(['email' => $active->email], (new Rows())->from($active)->where($active->getInteger('id')->greater(5))))->sql,
         );
         $this->assertBoth('DROP VIEW IF EXISTS "active_users"', 'DROP VIEW IF EXISTS `active_users`', new DropView($active, ifExists: true));
 
@@ -166,8 +166,8 @@ final class DdlTest extends TestCase
         $this->assertBoth(
             'CREATE TABLE "rich" AS SELECT "t1"."email" AS "email" FROM "users" AS "t1" WHERE "t1"."balance" > 100 AND "t1"."name" = \'VIP\'',
             'CREATE TABLE `rich` AS SELECT `t1`.`email` AS `email` FROM `users` AS `t1` WHERE `t1`.`balance` > 100 AND `t1`.`name` = \'VIP\'',
-            new CreateTableAs(new Table('rich'), (new SelectQuery())->from($users)
-                ->where($users->balance->greater(100))->where($users->name->equals('VIP'))->select(['email' => $users->email])),
+            new CreateTableAs(new Table('rich'), new SelectQuery(['email' => $users->email], (new Rows())->from($users)
+                ->where($users->balance->greater(100))->where($users->name->equals('VIP')))),
         );
     }
 
@@ -230,7 +230,7 @@ final class DdlTest extends TestCase
             new DropTable([$users], cascade: true),
             new TruncateTable($users, restartIdentity: false),
             new DropSchema('app'),
-            new CreateView(new View('mv', (new SelectQuery())->from($users)->select(['id' => $users->id]), materialized: true)),
+            new CreateView(new View('mv', new SelectQuery(['id' => $users->id], (new Rows())->from($users)), materialized: true)),
             new CreateIndex('i', $users, [$users->name]),
             new CreateIndex('i', $users, [$users->name->lower()]),
             new CreateTable(new Table('t', columns: ['body' => Column::text()->unique()])),
@@ -242,7 +242,7 @@ final class DdlTest extends TestCase
         $this->assertRefused(
             PlacementError::ParamInDdl,
             new PostgresCompiler(),
-            new CreateView(new View('v', (new SelectQuery())->from($users)->where($users->name->equals(Sql::param('n')))->select(['id' => $users->id]))),
+            new CreateView(new View('v', new SelectQuery(['id' => $users->id], (new Rows())->from($users)->where($users->name->equals(Sql::param('n')))))),
         );
     }
 

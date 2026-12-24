@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -112,7 +113,7 @@ abstract class BytesResultsTestCase extends TestCase
         self::assertStringContainsString('610062ff', $this->db()->compile(Sql::select("SELECT id FROM {$files} WHERE b = :x", ['x' => self::VALUES[1]]))->printable());
         self::assertStringContainsString("X'6100'", $this->db()->compile(Sql::select('SELECT id FROM bytes_files WHERE b = :x', ['x' => "a\0"]))->printable(), 'not known to be bytes');
 
-        $secret = (new SelectQuery())->from($files)->where($files->b->equals(Sql::secret(self::VALUES[1])))->select(['id' => $files->id]);
+        $secret = new SelectQuery(['id' => $files->id], (new Rows())->from($files)->where($files->b->equals(Sql::secret(self::VALUES[1]))));
         self::assertStringContainsString("'***'", $this->db()->compile($secret)->printable());
         self::assertSame(1, $this->db()->fetchValue($secret));
 

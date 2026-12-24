@@ -12,7 +12,7 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\AllOf;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\WindowFunction;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Union;
 
@@ -24,7 +24,7 @@ use EugeneErg\Preparer\Source\Union;
 final class Walk
 {
     /** @return list<Expression> the expressions written in this query itself (not in its subqueries) */
-    public static function ownExpressions(SelectQuery $query): array
+    public static function ownExpressions(Rows $query): array
     {
         $result = [];
 
@@ -59,7 +59,7 @@ final class Walk
             return array_merge([], ...array_map(static fn (Source $s): array => self::subtreeExpressions($s), $source->parts));
         }
 
-        if (!$source instanceof SelectQuery) {
+        if (!$source instanceof Rows) {
             return [];
         }
 
@@ -84,7 +84,7 @@ final class Walk
         $result = [$source];
         $children = match (true) {
             $source instanceof Union => $source->parts,
-            $source instanceof SelectQuery => array_map(static fn ($j) => $j->source, $source->getJoins()),
+            $source instanceof Rows => array_map(static fn ($j) => $j->source, $source->getJoins()),
             default => [],
         };
 
@@ -131,7 +131,7 @@ final class Walk
     }
 
     /** A window function of $context somewhere in the expression. */
-    public static function windowsOf(Expression $expression, SelectQuery $context): bool
+    public static function windowsOf(Expression $expression, Rows $context): bool
     {
         return match (true) {
             $expression instanceof WindowFunction => self::isOf($expression->window->context, $context)
@@ -145,12 +145,12 @@ final class Walk
     }
 
     /** What points at $context is of $query: at it, or at the rows a list or a copy of it is of. */
-    private static function isOf(SelectQuery $context, SelectQuery $query): bool
+    private static function isOf(Rows $context, Rows $query): bool
     {
         return $context === $query || $context === $query->rows();
     }
 
-    /** @return list<SelectQuery> subqueries that live inside the expression (EXISTS) */
+    /** @return list<Rows> subqueries that live inside the expression (EXISTS) */
     public static function subqueries(Expression $expression): array
     {
         return match (true) {
@@ -166,7 +166,7 @@ final class Walk
         };
     }
 
-    public static function countsOf(Expression $expression, SelectQuery $context): bool
+    public static function countsOf(Expression $expression, Rows $context): bool
     {
         return match (true) {
             $expression instanceof Aggregate => self::isOf($expression->context, $context),
@@ -194,7 +194,7 @@ final class Walk
     /**
      * The queries whose aggregates the expression takes, itself or in its parts.
      *
-     * @return list<SelectQuery>
+     * @return list<Rows>
      */
     public static function contexts(Expression $expression): array
     {
@@ -210,13 +210,13 @@ final class Walk
     }
 
     /** Its rows are not all the matching ones: an aggregate over them is one of a query around it. */
-    public static function counted(SelectQuery $query): bool
+    public static function counted(Rows $query): bool
     {
         return ($query->limit !== null || $query->offset !== 0 || $query->distinct || $query->getDistinctOn() !== []) && !self::aggregates($query);
     }
 
     /** Uses an aggregate of itself, or groups: its rows collapse. */
-    public static function aggregates(SelectQuery $query): bool
+    public static function aggregates(Rows $query): bool
     {
         if ($query->getGroupBy() !== []) {
             return true;
@@ -262,14 +262,14 @@ final class Walk
     }
 
     /** @return list<Source> every source inside the query: its from() tree and the subqueries of its expressions */
-    public static function allSources(SelectQuery $query): array
+    public static function allSources(Rows $query): array
     {
         $result = [];
 
         foreach (self::subtreeSources($query) as $source) {
             $result[] = $source;
 
-            if ($source instanceof SelectQuery) {
+            if ($source instanceof Rows) {
                 foreach (self::ownExpressions($source) as $expression) {
                     foreach (self::subqueries($expression) as $subquery) {
                         array_push($result, ...self::allSources($subquery));

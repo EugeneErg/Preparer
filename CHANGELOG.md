@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Changed: rows and a query are two classes.** What was `SelectQuery` is `Source\Rows`: rows, a source as a table is, without a list and without `select()`. `SelectQuery` is the query to run, as `InsertQuery`, `UpdateQuery` and `DeleteQuery` are: `new SelectQuery(['id' => $orders->id], $rows)`; of a table, a union, `Values` as they are, `new SelectQuery(['id' => $orders->id], $orders)` (docs/queries.md, §0).
+
+  | Was | Is |
+  |---|---|
+  | `(new SelectQuery(limit: 5))->from(…)` | `(new Rows(limit: 5))->from(…)` |
+  | `$q->select([…])` | `new SelectQuery([…], $q)` |
+  | `Selection` | `SelectQuery` |
+  | `$q->update($t, […])`, `$q->delete($t)` | `(new UpdateQuery($t, $q))->set([…])`, `new DeleteQuery($t, $q)` |
+  | `Sql::query("FROM …")` | `Sql::rows("FROM …")` |
+  | `new DeleteQuery($t, 1000)` | `new DeleteQuery($t, limit: 1000)` |
+
 - **Bits**: `->bitAnd(4)`, `->bitOr()`, `->bitXor()`, `->bitNot()`, `->shiftLeft(2)`, `->shiftRight(2)`, in a string `flags & 4`, `|`, `#`, `~`, `<<`, `>>`; aggregates `BIT_AND`, `BIT_OR`, `BIT_XOR`. The same 64 bits with a sign in both databases (docs/functions.md, Bits).
 
 - **Changed: `->in(...[])` of an empty list is FALSE**, and `->not()` of it is TRUE; it was an exception.

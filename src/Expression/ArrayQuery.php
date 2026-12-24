@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * ARRAY(SELECT x … ORDER BY …) of the standard: the values of a query's rows, in its order; an empty array
@@ -14,7 +14,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
  */
 final readonly class ArrayQuery implements Expression
 {
-    public function __construct(public SelectQuery $query, public ArrayOf $of)
+    public function __construct(public Rows $query, public ArrayOf $of)
     {
     }
 

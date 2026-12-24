@@ -8,12 +8,12 @@ Objects and the string syntax give the same SQL. The string syntax has one spell
 standard's, else PostgreSQL's, else ours (docs/syntax.md, C5):
 
 ```php
-$q = (new SelectQuery())->from($orders);
-$q->groupBy($orders->status)->select([
+$q = (new Rows())->from($orders);
+new SelectQuery([
     'status' => $orders->status,
     'items'  => $q->stringAgg($orders->code, ', ', [[$orders->id, true]]),
     'big'    => $q->count(filter: $orders->total->greater(100)),
-]);
+], $q->groupBy($orders->status));
 
 Sql::select("SELECT status, LISTAGG(code, ', ') WITHIN GROUP (ORDER BY id DESC) AS items,
     count(*) FILTER (WHERE total > 100) AS big FROM orders GROUP BY status");
@@ -158,7 +158,7 @@ an address, an array the query itself depends on what the column is, so its type
 
 ```php
 $b = new Table('books');
-$books = (new SelectQuery())->from($b)->where($b->category->equals('book'));
+$books = (new Rows())->from($b)->where($b->category->equals('book'));
 
 $books->every($t->price->less($b->price))   // cheaper than every book
 $books->some($t->price->equals($b->price))  // costs as much as some book

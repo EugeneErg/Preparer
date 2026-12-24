@@ -10,8 +10,8 @@ use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
@@ -111,7 +111,7 @@ abstract class SearchResultsTestCase extends TestCase
     {
         return array_map(
             static fn (array $row): int => (int) $row['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->getString('body')->search($search))->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->getString('body')->search($search))->orderBy($t->id))),
         );
     }
 
@@ -125,11 +125,11 @@ abstract class SearchResultsTestCase extends TestCase
         // as a value: false for NULL text, so NOT finds it
         self::assertSame(
             [[1, true], [2, false], [3, false], [4, false], [5, false], [6, false], [7, true]],
-            array_map(static fn (array $r): array => [(int) $r['id'], (bool) $r['found']], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['id' => $t->id, 'found' => $t->getString('body')->search('серый кот')]))),
+            array_map(static fn (array $r): array => [(int) $r['id'], (bool) $r['found']], $this->db()->fetchAll(new SelectQuery(['id' => $t->id, 'found' => $t->getString('body')->search('серый кот')], (new Rows())->from($t)->orderBy($t->id)))),
         );
         self::assertSame([[2], [3], [4], [5], [6]], array_map(
             static fn (array $r): array => [(int) $r['id']],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->getString('body')->search('серый кот')->not())->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->getString('body')->search('серый кот')->not())->orderBy($t->id))),
         ));
     }
 
@@ -170,7 +170,7 @@ abstract class SearchResultsTestCase extends TestCase
     public function testTransaction(): void
     {
         $t = $this->docs();
-        $outside = $this->db()->compile((new SelectQuery())->from($t)->where($t->getString('body')->search('ёжик'))->select(['id' => $t->id]));
+        $outside = $this->db()->compile(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->getString('body')->search('ёжик'))));
 
         $db = $this->db();
         $db->begin();
@@ -202,7 +202,7 @@ abstract class SearchResultsTestCase extends TestCase
     public function testLanguage(): void
     {
         $t = $this->docs();
-        $search = static fn (string $text): Selection => (new SelectQuery())->from($t)->where($t->getString('body')->search($text, 'russian'))->orderBy($t->id)->select(['id' => $t->id]);
+        $search = static fn (string $text): SelectQuery => new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->getString('body')->search($text, 'russian'))->orderBy($t->id));
 
         if ($this->driver === 'mysql') {
             $this->expectException(PlacementException::class);
@@ -238,21 +238,21 @@ abstract class SearchResultsTestCase extends TestCase
 
         self::assertSame(
             [[1, 1, 1], [2, 1, 1], [3, 0, 0], [4, 0, 0], [5, 1, 0], [6, 0, 0], [7, 1, 0], [8, 3, 0], [9, 2, 3]],
-            array_map(static fn (array $r): array => [(int) $r['id'], (int) $r['cat'], (int) $r['phrase']], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+            array_map(static fn (array $r): array => [(int) $r['id'], (int) $r['cat'], (int) $r['phrase']], $this->db()->fetchAll(new SelectQuery([
                 'id' => $t->id, 'cat' => $body->occurrences('кот'), 'phrase' => $body->occurrences('"серый кот" or собака -мышь'),
-            ]))),
+            ], (new Rows())->from($t)->orderBy($t->id)))),
         );
         // what search() found, the most mentions first
         self::assertSame([8, 9, 1, 2, 5, 7], array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($body->search('кот'))->orderBy($body->occurrences('кот'), true)->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($body->search('кот'))->orderBy($body->occurrences('кот'), true)->orderBy($t->id))),
         ));
         self::assertSame([['n' => 3]], array_map(
             static fn (array $r): array => ['n' => (int) $r['n']],
             $this->db()->fetchAll(Sql::select("SELECT occurrences(body, 'кот') AS n FROM {$t} WHERE id = 8")),
         ));
 
-        $ranked = (new SelectQuery())->from($t)->where($body->search('кот'))->orderBy($body->searchRank('кот'), true)->orderBy($t->id)->select(['id' => $t->id]);
+        $ranked = new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($body->search('кот'))->orderBy($body->searchRank('кот'), true)->orderBy($t->id));
 
         if ($this->driver === 'mysql') {
             $this->expectException(PlacementException::class);
@@ -279,7 +279,7 @@ abstract class SearchResultsTestCase extends TestCase
         $texts = [$t->getString('title'), $t->getString('body')];
         $found = fn (string $search): array => array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where(Sql::search($texts, $search))->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where(Sql::search($texts, $search))->orderBy($t->id))),
         );
         $expected = ['серый кот' => [1, 2], '"серый кот"' => [2], '-мышь' => [1, 2, 3], 'собака or мышь' => [3, 5]];
 
@@ -297,7 +297,7 @@ abstract class SearchResultsTestCase extends TestCase
 
         self::assertSame([[1, 1], [2, 1], [3, 0], [4, 0], [5, 2]], array_map(
             static fn (array $r): array => [(int) $r['id'], (int) $r['n']],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select(['id' => $t->id, 'n' => Sql::occurrences($texts, 'кот')])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id, 'n' => Sql::occurrences($texts, 'кот')], (new Rows())->from($t)->orderBy($t->id))),
         ));
         self::assertSame([['id' => 2]], array_map(
             static fn (array $r): array => ['id' => (int) $r['id']],
@@ -336,7 +336,7 @@ abstract class SearchResultsTestCase extends TestCase
         $doc = $t->doc;
         $ids = fn (string $search): array => array_map(
             static fn (array $r): int => (int) $r['id'],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($doc->search($search, 'russian'))->orderBy($t->id)->select(['id' => $t->id])),
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($doc->search($search, 'russian'))->orderBy($t->id))),
         );
 
         self::assertSame([1, 2], $ids('серый кот'));
@@ -344,13 +344,13 @@ abstract class SearchResultsTestCase extends TestCase
         self::assertSame([], $ids('"коты спят"')); // a phrase stays inside one column
         self::assertSame([3], $ids('-кот'));
 
-        $row = $this->db()->fetchOne((new SelectQuery())->from($t)->where($t->id->equals(2))->select(['doc' => $doc, 'rank' => $doc->searchRank('кот', 'russian')]));
+        $row = $this->db()->fetchOne(new SelectQuery(['doc' => $doc, 'rank' => $doc->searchRank('кот', 'russian')], (new Rows())->from($t)->where($t->id->equals(2))));
         self::assertInstanceOf(\EugeneErg\Preparer\TextVector::class, $row['doc'] ?? null);
         self::assertSame(['кот' => [3], 'сер' => [2], 'собак' => [5]], $row['doc']->words);
         self::assertGreaterThan(0, $row['rank']);
 
         try {
-            $this->db()->fetchAll((new SelectQuery())->from($t)->where($doc->search('кот'))->select(['id' => $t->id]));
+            $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($doc->search('кот'))));
             self::fail('a search in another language');
         } catch (\LogicException $e) {
             self::assertStringContainsString("made in 'russian'", $e->getMessage());

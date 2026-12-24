@@ -6,7 +6,7 @@ namespace EugeneErg\Preparer\Expression\Aggregate;
 
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * An aggregate over the rows of $context — the query it was called on (docs/placement.md, Р1).
@@ -15,7 +15,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 abstract readonly class Aggregate implements Expression
 {
     public function __construct(
-        public SelectQuery $context,
+        public Rows $context,
         public ?Expression $value = null,
         public bool $distinct = false,
         /** Only the rows where it holds: FILTER (WHERE …), or CASE inside the aggregate where there is none. */

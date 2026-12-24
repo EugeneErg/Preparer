@@ -6,12 +6,12 @@ namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Function\Operator;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /** value IN (SELECT one column …). Like EXISTS, the query lives inside the expression. */
 final readonly class InQuery implements Expression, Operator
 {
-    public function __construct(public Expression $value, public SelectQuery $query)
+    public function __construct(public Expression $value, public Rows $query)
     {
     }
 

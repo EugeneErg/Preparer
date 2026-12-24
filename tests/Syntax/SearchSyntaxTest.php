@@ -8,8 +8,8 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\TextSearch;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
@@ -39,7 +39,7 @@ final class SearchSyntaxTest extends TestCase
     public function testSql(): void
     {
         $t = new Table('docs');
-        $objects = (new SelectQuery())->from($t)->where($t->getString('body')->search('серый кот -"чёрный кот" or мышь'))->select(['id' => $t->getNumeric('id')]);
+        $objects = new SelectQuery(['id' => $t->getNumeric('id')], (new Rows())->from($t)->where($t->getString('body')->search('серый кот -"чёрный кот" or мышь')));
         $string = Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('simple', 'серый кот -\"чёрный кот\" or мышь')");
 
         foreach ([new PostgresCompiler(), new MySqlCompiler()] as $compiler) {
@@ -62,14 +62,14 @@ final class SearchSyntaxTest extends TestCase
         self::assertStringContainsString("to_tsvector('simple', \"t1\".\"body\") @@ ", $pg->sql);
         self::assertSame(['серый', 'кот', 'чёрный кот', 'мышь'], $pg->params);
         self::assertTrue($pg->searchSeesUncommitted);
-        self::assertNull((new PostgresCompiler())->compile((new SelectQuery())->from($t)->select(['id' => $t->getNumeric('id')]))->searchSeesUncommitted);
+        self::assertNull((new PostgresCompiler())->compile(new SelectQuery(['id' => $t->getNumeric('id')], (new Rows())->from($t)))->searchSeesUncommitted);
     }
 
     #[TestDox('In a language: the configuration written into the SQL (an index on it serves), the same from the string; E15 in MySQL')]
     public function testLanguage(): void
     {
         $t = new Table('docs');
-        $objects = (new SelectQuery())->from($t)->where($t->getString('body')->search('коты', 'russian'))->select(['id' => $t->getNumeric('id')]);
+        $objects = new SelectQuery(['id' => $t->getNumeric('id')], (new Rows())->from($t)->where($t->getString('body')->search('коты', 'russian')));
         $string = Sql::select("SELECT id FROM {$t} WHERE to_tsvector('russian', body) @@ websearch_to_tsquery('russian', 'коты')");
         $pg = (new PostgresCompiler())->compile($objects);
 
@@ -92,7 +92,7 @@ final class SearchSyntaxTest extends TestCase
     {
         $t = new Table('docs');
         $body = $t->getString('body');
-        $objects = (new SelectQuery())->from($t)->select(['n' => $body->occurrences('кот'), 'r' => $body->searchRank('коты', 'russian')]);
+        $objects = new SelectQuery(['n' => $body->occurrences('кот'), 'r' => $body->searchRank('коты', 'russian')], (new Rows())->from($t));
         $string = Sql::select("SELECT occurrences(body, 'кот') AS n, ts_rank(to_tsvector('russian', body), websearch_to_tsquery('russian', 'коты')) AS r FROM {$t}");
         $pg = (new PostgresCompiler())->compile($objects);
 
@@ -101,11 +101,11 @@ final class SearchSyntaxTest extends TestCase
         self::assertStringContainsString("COALESCE(ts_rank(to_tsvector('russian', \"t1\".\"body\"), (phraseto_tsquery('russian', ", $pg->sql);
         self::assertStringContainsString('FROM regexp_matches(', (new PostgresCompiler(false, '14'))->compile($objects)->sql);
 
-        $mysql = (new MySqlCompiler())->compile((new SelectQuery())->from($t)->select(['n' => $body->occurrences('кот')]));
+        $mysql = (new MySqlCompiler())->compile(new SelectQuery(['n' => $body->occurrences('кот')], (new Rows())->from($t)));
         self::assertStringContainsString("REGEXP_REPLACE(`t1`.`body`, ?, _utf8mb4 X'EE8080', 1, 0, 'i')", $mysql->sql);
 
         $this->expectException(PlacementException::class);
-        (new MySqlCompiler())->compile((new SelectQuery())->from($t)->select(['r' => $body->searchRank('кот')]));
+        (new MySqlCompiler())->compile(new SelectQuery(['r' => $body->searchRank('кот')], (new Rows())->from($t)));
     }
 
     #[TestDox('A tsvector column: generated of its columns in PostgreSQL, the same document as Sql::search(); tsvector in the string; E15 in MySQL')]
@@ -134,11 +134,11 @@ final class SearchSyntaxTest extends TestCase
         $t = new Table('docs');
 
         foreach ([
-            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector(body) @@ websearch_to_tsquery('simple', 'кот')"),
-            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('english', body) @@ websearch_to_tsquery('simple', 'кот')"),
-            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('кот')"),
-            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE body @@ websearch_to_tsquery('simple', 'кот')"),
-            static fn (): Selection => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector(body) @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('english', body) @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE body @@ websearch_to_tsquery('simple', 'кот')"),
+            static fn (): SelectQuery => Sql::select("SELECT id FROM {$t} WHERE to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"),
         ] as $i => $build) {
             try {
                 $build();
@@ -148,7 +148,7 @@ final class SearchSyntaxTest extends TestCase
             }
         }
 
-        $short = (new SelectQuery())->from($t)->where($t->getString('body')->search('кот и пёс'))->select(['id' => $t->getNumeric('id')]);
+        $short = new SelectQuery(['id' => $t->getNumeric('id')], (new Rows())->from($t)->where($t->getString('body')->search('кот и пёс')));
         self::assertStringContainsString('AGAINST', (new MySqlCompiler('8.0.19', [1, 84]))->compile($short)->sql);
 
         try {
@@ -159,6 +159,6 @@ final class SearchSyntaxTest extends TestCase
         }
 
         $this->expectException(PlacementException::class);
-        (new MySqlCompiler())->compile((new SelectQuery())->from($t)->where($t->getString('body')->lower()->search('кот'))->select(['id' => $t->getNumeric('id')]));
+        (new MySqlCompiler())->compile(new SelectQuery(['id' => $t->getNumeric('id')], (new Rows())->from($t)->where($t->getString('body')->lower()->search('кот'))));
     }
 }

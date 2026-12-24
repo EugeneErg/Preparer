@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Enum\Change;
 use EugeneErg\Preparer\Ddl\DropFunction;
@@ -16,7 +17,7 @@ use EugeneErg\Preparer\Ddl\DropProcedure;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\DbProcedure;
@@ -70,7 +71,7 @@ abstract class ProceduresResultsTestCase extends TestCase
         $accounts = $this->accounts();
         $pay = new DbProcedure('pay', in: ['id' => Column::integer(), 'amount' => Column::decimal(10, 2)], out: ['rest' => Column::decimal(10, 2)], body: static function ($a, $b) use ($accounts): void {
             $b->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($a->amount)])->where($accounts->id->equals($a->id)));
-            $b->set($a->rest, (new SelectQuery())->from($accounts)->where($accounts->id->equals($a->id))->select(['r' => $accounts->rest]));
+            $b->set($a->rest, new SelectQuery(['r' => $accounts->rest], (new Rows())->from($accounts)->where($accounts->id->equals($a->id))));
             $b->if($a->rest->less(0), static fn () => $b->fail('Not enough'));
         });
 
@@ -139,7 +140,7 @@ abstract class ProceduresResultsTestCase extends TestCase
         $accounts = $this->accounts();
         $pay = new DbProcedure('pay', in: ['id' => Column::integer(), 'amount' => Column::decimal(10, 2)], out: ['rest' => Column::decimal(10, 2), 'amount' => Column::decimal(10, 2)], body: static function ($args, $body) use ($accounts): void {
             $body->execute((new UpdateQuery($accounts))->set(['rest' => $accounts->rest->minus($args->amount)])->where($accounts->id->equals($args->id)));
-            $body->set($args->rest, (new SelectQuery())->from($accounts)->where($accounts->id->equals($args->id))->select(['r' => $accounts->rest]));
+            $body->set($args->rest, new SelectQuery(['r' => $accounts->rest], (new Rows())->from($accounts)->where($accounts->id->equals($args->id))));
             $body->set($args->amount, $args->amount->times(2));
         });
         $db->execute(new CreateProcedure($pay));
@@ -148,8 +149,8 @@ abstract class ProceduresResultsTestCase extends TestCase
 
         foreach ([
             new CreateFunction($of(static function ($args, $body) use ($pay, $accounts): void {
-                $biggest = (new SelectQuery())->from($accounts);
-                $left = $body->call($pay($biggest->select(['id' => $biggest->max($accounts->id)]), $args->getNumeric('id')->minus(4)));
+                $biggest = (new Rows())->from($accounts);
+                $left = $body->call($pay(new SelectQuery(['id' => $biggest->max($accounts->id)], $biggest), $args->getNumeric('id')->minus(4)));
                 $again = $body->call($pay($args->id, 10));
                 $body->return($left->rest->toString()->concat(' ', $again->rest->toString(), ' ', $again->amount->toString()));
             }), orReplace: true),
@@ -161,13 +162,13 @@ abstract class ProceduresResultsTestCase extends TestCase
             END"),
         ] as $i => $create) {
             $db->execute($create);
-            self::assertSame($i === 0 ? '6.00 110.00 20.00' : '5.00 100.00 20.00', $db->fetchValue((new SelectQuery())->select(['x' => $paid(5)])));
+            self::assertSame($i === 0 ? '6.00 110.00 20.00' : '5.00 100.00 20.00', $db->fetchValue(new SelectQuery(['x' => $paid(5)])));
         }
 
         // by a procedure, in a loop: a value of each turn
         $kept = new DbProcedure('kept', out: ['total' => Column::decimal(10, 2)], body: static function ($args, $body) use ($pay, $accounts): void {
             $body->set($args->total, 0);
-            $body->forEach((new SelectQuery())->from($accounts)->orderBy($accounts->id)->select(['id' => $accounts->id]), static function (NumericType $id) use ($args, $body, $pay): void {
+            $body->forEach(new SelectQuery(['id' => $accounts->id], (new Rows())->from($accounts)->orderBy($accounts->id)), static function (NumericType $id) use ($args, $body, $pay): void {
                 $left = $body->call($pay($id, 1));
                 $body->set($args->total, $args->total->plus($left->rest));
             });

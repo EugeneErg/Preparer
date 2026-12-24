@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Plan\Result;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresColumns;
 use EugeneErg\Preparer\Value\Types;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Expression\Returned;
-use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Compiler;
@@ -99,7 +99,7 @@ final class PostgresPlanner extends StandardPlanner
         }
 
         if ($read !== []) {
-            $row = [...$row, ...(yield $this->compiler->compile((new SelectQuery())->select($read)))->rows()[0]];
+            $row = [...$row, ...(yield $this->compiler->compile(new SelectQuery($read)))->rows()[0]];
         }
 
         return new Result($row === [] ? [] : [Types::row($row, $query->columns)], 0);

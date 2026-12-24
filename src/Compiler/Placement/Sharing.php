@@ -8,7 +8,7 @@ use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 
 /**
  * Which occurrences of one query are computed once, in WITH (docs/queries.md, §1).
@@ -96,7 +96,7 @@ final class Sharing
     }
 
     /** The query reads nothing outside itself: it can be computed apart, in WITH. */
-    private function readsOnlyItself(SelectQuery $query): bool
+    private function readsOnlyItself(Rows $query): bool
     {
         $inside = [];
 

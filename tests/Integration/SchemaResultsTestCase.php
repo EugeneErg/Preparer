@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
@@ -196,7 +197,7 @@ abstract class SchemaResultsTestCase extends TestCase
         foreach (['a' => 'high', 'b' => 'low', 'c' => 'mid'] as $email => $level) {
             $db->execute(Sql::insert('INSERT INTO s_users (email, level) VALUES (:email, :level)', ['email' => $email, 'level' => $level]));
         }
-        $q = (new \EugeneErg\Preparer\Query\SelectQuery())->from($users)->orderBy($users->level)->select(['level' => $users->level]);
+        $q = new SelectQuery(['level' => $users->level], (new \EugeneErg\Preparer\Source\Rows())->from($users)->orderBy($users->level));
 
         self::assertSame(['low', 'mid', 'high'], array_column($db->fetchAll($q), 'level'));
         self::assertSame(['high'], array_column($db->fetchAll(Sql::select("SELECT level FROM {$users} WHERE level < 'l'")), 'level'));
@@ -215,9 +216,9 @@ abstract class SchemaResultsTestCase extends TestCase
             'email' => 'a', 'mask' => 5, 'price' => '12.5', 'mac' => '08-00-2B-01-02-0A', 'mac8' => '08-00-2B-01-02-03', 'doc' => '{"b":1,  "a":2, "a":3}',
         ]));
         $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'b', 'mac' => '0800.2b01.0203', 'mac8' => '0800.2b01.0203.0405']));
-        $q = (new \EugeneErg\Preparer\Query\SelectQuery())->from($users)->orderBy($users->email)->select([
+        $q = new SelectQuery([
             'mask' => $users->mask, 'masked' => $users->mask->equals(5), 'price' => $users->price, 'mac' => $users->mac, 'doc' => $users->doc, 'mac8' => $users->mac8,
-        ]);
+        ], (new \EugeneErg\Preparer\Source\Rows())->from($users)->orderBy($users->email));
         $rows = $db->fetchAll($q);
 
         self::assertSame(5, (int) $rows[0]['mask']);
@@ -296,8 +297,7 @@ abstract class SchemaResultsTestCase extends TestCase
         $db->execute(new CreateTable($users));
         $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'A@x', 'active' => true]));
         $db->execute((new \EugeneErg\Preparer\Query\InsertQuery($users))->set(['email' => 'B@x', 'active' => false]));
-        $query = (new \EugeneErg\Preparer\Query\SelectQuery())->from($users)->where($users->getBoolean('active'))
-            ->select(['id' => $users->id, 'mail' => $users->getString('email')->lower()]);
+        $query = new SelectQuery(['id' => $users->id, 'mail' => $users->getString('email')->lower()], (new \EugeneErg\Preparer\Source\Rows())->from($users)->where($users->getBoolean('active')));
         $db->execute(new \EugeneErg\Preparer\Ddl\CreateView(new \EugeneErg\Preparer\Source\View('s_active', $query)));
 
         self::assertContains('s_active', $db->schema()->views());
@@ -306,7 +306,7 @@ abstract class SchemaResultsTestCase extends TestCase
         self::assertSame(SqlType::String, $view->mail->expression->sqlType());
 
         $rows = static fn (\EugeneErg\Preparer\Source\View $v): array => $db->fetchAll(
-            (new \EugeneErg\Preparer\Query\SelectQuery())->from($v)->select(['id' => $v->id, 'mail' => $v->mail]),
+            new SelectQuery(['id' => $v->id, 'mail' => $v->mail], (new \EugeneErg\Preparer\Source\Rows())->from($v)),
         );
         $before = $rows($view);
         self::assertSame([['id' => 1, 'mail' => 'a@x']], $before);

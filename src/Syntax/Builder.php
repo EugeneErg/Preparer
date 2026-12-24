@@ -9,7 +9,7 @@ use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SetVariable;
 use EugeneErg\Preparer\Schema\SessionVariable;
 use EugeneErg\Preparer\Query\Statement;
@@ -104,7 +104,7 @@ final class Builder
     }
 
     /** FROM … WHERE …: rows, a source */
-    public function source(Node $root): SelectQuery
+    public function source(Node $root): Rows
     {
         $node = $this->tree->first($root, 'query', false) ?? throw $this->tree->error($root, 'A source is written FROM orders o WHERE ….');
         $this->tree->withoutList($node);
@@ -160,7 +160,7 @@ final class Builder
     public function fragment(Node $root, ?Table $table = null): AbstractType
     {
         $node = $this->tree->nodes($root)[0] ?? throw $this->tree->error($root, 'Empty expression.');
-        $scope = new Scope($table === null ? null : new SelectQuery());
+        $scope = new Scope($table === null ? null : new Rows());
 
         if ($table !== null) {
             $scope->add($table, $table->getName());

@@ -216,7 +216,7 @@ final class Table implements Source
     }
 
     /**
-     * Every described column, for select(): SELECT * — $q->select($users->all()).
+     * Every described column, for a list: SELECT * — new SelectQuery($users->all(), $users).
      *
      * @return non-empty-array<string, AbstractType>
      */

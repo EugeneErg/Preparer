@@ -10,8 +10,8 @@ use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Recursive;
@@ -82,13 +82,12 @@ final class QueriesSyntaxTest extends TestCase
         ");
         $objects = static function (): Statement {
             $orders = new Table('orders');
-            $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
+            $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
             $again = $paid->reuse();
             $o2 = $again->of($orders);
 
-            return (new SelectQuery())->from($paid)
-                ->from($again, $o2->getInteger('user_id')->equals($orders->getInteger('user_id')), JoinType::Left)
-                ->select(['total' => $orders->getNumeric('total'), 'again' => $o2->getNumeric('total')]);
+            return new SelectQuery(['total' => $orders->getNumeric('total'), 'again' => $o2->getNumeric('total')], (new Rows())->from($paid)
+                ->from($again, $o2->getInteger('user_id')->equals($orders->getInteger('user_id')), JoinType::Left));
         };
         $this->assertSame2($objects, $string);
 
@@ -96,8 +95,7 @@ final class QueriesSyntaxTest extends TestCase
             static function (): Statement {
                 $orders = new Table('orders');
 
-                return (new SelectQuery())->from((new SelectQuery())->from($orders))
-                    ->select(['total' => $orders->getNumeric('total')]);
+                return new SelectQuery(['total' => $orders->getNumeric('total')], (new Rows())->from((new Rows())->from($orders)));
             },
             static fn (): Statement => Sql::statement('WITH x AS (FROM orders o) SELECT x.total FROM x'),
         );
@@ -117,18 +115,15 @@ final class QueriesSyntaxTest extends TestCase
         $objects = static function (): Statement {
             $staff = new Table('staff');
             $tree = Recursive::of(
-                (new SelectQuery())->from($staff)->where($staff->getInteger('boss_id')->isNull())
-                    ->select(['id' => $staff->getInteger('id'), 'depth' => Sql::value(0)]),
-                static function (Recursive $tree): Selection {
+                new SelectQuery(['id' => $staff->getInteger('id'), 'depth' => Sql::value(0)], (new Rows())->from($staff)->where($staff->getInteger('boss_id')->isNull())),
+                static function (Recursive $tree): SelectQuery {
                     $staff = new Table('staff');
 
-                    return (new SelectQuery())->from($staff)->from($tree, $staff->getInteger('boss_id')->equals($tree->getInteger('id')))
-                        ->select(['id' => $staff->getInteger('id'), 'depth' => $tree->getInteger('depth')->plus(1)]);
+                    return new SelectQuery(['id' => $staff->getInteger('id'), 'depth' => $tree->getInteger('depth')->plus(1)], (new Rows())->from($staff)->from($tree, $staff->getInteger('boss_id')->equals($tree->getInteger('id'))));
                 },
             );
 
-            return (new SelectQuery())->from($tree)->where($tree->getInteger('depth')->greater(0))
-                ->select(['id' => $tree->getInteger('id'), 'depth' => $tree->getInteger('depth')]);
+            return new SelectQuery(['id' => $tree->getInteger('id'), 'depth' => $tree->getInteger('depth')], (new Rows())->from($tree)->where($tree->getInteger('depth')->greater(0)));
         };
         $this->assertSame2($objects, $string);
     }
@@ -144,12 +139,11 @@ final class QueriesSyntaxTest extends TestCase
         ');
         $objects = static function (): Statement {
             $orders = new Table('orders');
-            $ranked = (new SelectQuery())->from($orders);
+            $ranked = (new Rows())->from($orders);
             $w = $ranked->window()->partitionBy($orders->getInteger('user_id'))->orderBy($orders->getNumeric('total'), desc: true);
 
-            return (new SelectQuery())->from($ranked)->where($w->rowNumber()->lessOrEquals(3))
-                ->select(['id' => $orders->getInteger('id'), 'prev' => $w->lag($orders->getNumeric('total'), 1, 0),
-                    'a' => $ranked->window()->orderBy($orders->getInteger('id'))->rows(-2, 0)->avg($orders->getNumeric('total')), 'c' => $ranked->window()->count()]);
+            return new SelectQuery(['id' => $orders->getInteger('id'), 'prev' => $w->lag($orders->getNumeric('total'), 1, 0),
+                    'a' => $ranked->window()->orderBy($orders->getInteger('id'))->rows(-2, 0)->avg($orders->getNumeric('total')), 'c' => $ranked->window()->count()], (new Rows())->from($ranked)->where($w->rowNumber()->lessOrEquals(3)));
         };
         $this->assertSame2($objects, $string);
     }
@@ -161,9 +155,9 @@ final class QueriesSyntaxTest extends TestCase
             static function (): Statement {
                 $jobs = new Table('jobs');
 
-                return (new SelectQuery(limit: 10))->from($jobs)->where($jobs->getString('state')->equals('new'))
+                return new SelectQuery(['id' => $jobs->getInteger('id')], (new Rows(limit: 10))->from($jobs)->where($jobs->getString('state')->equals('new'))
                     ->orderBy(Sql::random())
-                    ->lock(LockMode::Update, LockWait::SkipLocked, $jobs)->select(['id' => $jobs->getInteger('id')]);
+                    ->lock(LockMode::Update, LockWait::SkipLocked, $jobs));
             },
             static fn (): Statement => Sql::statement("SELECT j.id FROM jobs j WHERE j.state = 'new' ORDER BY random() FETCH FIRST 10 ROWS ONLY FOR UPDATE OF j SKIP LOCKED"),
         );
@@ -171,7 +165,7 @@ final class QueriesSyntaxTest extends TestCase
             static function (): Statement {
                 $jobs = new Table('jobs');
 
-                return (new SelectQuery())->from($jobs)->lock(LockMode::Share, LockWait::NoWait)->select(['id' => $jobs->getInteger('id')]);
+                return new SelectQuery(['id' => $jobs->getInteger('id')], (new Rows())->from($jobs)->lock(LockMode::Share, LockWait::NoWait));
             },
             static fn (): Statement => Sql::statement('SELECT j.id FROM jobs j FOR SHARE NOWAIT'),
         );
@@ -213,9 +207,9 @@ final class QueriesSyntaxTest extends TestCase
         $this->assertSame2(
             static function (): Statement {
                 $orders = new Table('orders');
-                $x = (new SelectQuery())->from($orders);
-                $copy = new SelectQuery();
-                $copy = $copy->from($x)->select(['id' => $orders->getInteger('id')]);
+                $x = (new Rows())->from($orders);
+                $copy = new Rows();
+                $copy = new SelectQuery(['id' => $orders->getInteger('id')], $copy->from($x));
 
                 return new InsertQuery(new Table('archive'), $copy);
             },

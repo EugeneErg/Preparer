@@ -18,7 +18,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 
@@ -74,13 +74,13 @@ final readonly class DdlText
         return implode(', ', array_map(fn (string $c): string => $this->quote($c), $columns));
     }
 
-    public function select(Selection|InsertQuery|ModifyingQuery $query): string
+    public function select(SelectQuery|InsertQuery|ModifyingQuery $query): string
     {
         return ($this->queries)()->write((new Unwind())->statement($query))->sql;
     }
 
     /** @return list<Table> the tables it reads; the one it changes is not among them */
-    public function tables(Expression|Selection|InsertQuery|ModifyingQuery $of): array
+    public function tables(Expression|SelectQuery|InsertQuery|ModifyingQuery $of): array
     {
         $statement = $of instanceof Expression ? (new Unwind())->expression($of) : (new Unwind())->statement($of);
         $body = $statement->body;

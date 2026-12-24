@@ -43,7 +43,7 @@ final readonly class CallProcedure implements Statement
         $given = [];
 
         foreach ($names as $i => $name) {
-            $given[$name] = Given::to(sprintf('"%s" of %s()', $name, $procedure->name), $procedure->in[$name]->type, $values[$i] instanceof Selection ? AbstractType::of(new ValueQuery($values[$i]->query)) : $values[$i]);
+            $given[$name] = Given::to(sprintf('"%s" of %s()', $name, $procedure->name), $procedure->in[$name]->type, $values[$i] instanceof SelectQuery ? AbstractType::of(new ValueQuery($values[$i]->query)) : $values[$i]);
         }
 
         $this->values = $given;

@@ -11,8 +11,8 @@ use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Recursive;
@@ -166,49 +166,49 @@ final class QueriesTest extends TestCase
 
         $a = new Table('a');
         $b = new Table('b');
-        $all = Union::intersect(false, (new SelectQuery())->from($a)->select(['x' => $a->getInteger('x')]), (new SelectQuery())->from($b)->select(['x' => $b->getInteger('x')]));
-        self::assertRefused(PlacementError::FeatureNotSupported, $old, (new SelectQuery())->from($all)->select(['x' => $all->getInteger('x')]));
-        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new SelectQuery())->from($a)->lock(LockMode::NoKeyUpdate)->select(['x' => $a->getInteger('x')]));
+        $all = Union::intersect(false, new SelectQuery(['x' => $a->getInteger('x')], (new Rows())->from($a)), new SelectQuery(['x' => $b->getInteger('x')], (new Rows())->from($b)));
+        self::assertRefused(PlacementError::FeatureNotSupported, $old, new SelectQuery(['x' => $all->getInteger('x')], (new Rows())->from($all)));
+        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, new SelectQuery(['x' => $a->getInteger('x')], (new Rows())->from($a)->lock(LockMode::NoKeyUpdate)));
 
         // a window does not exist yet in the WHERE of its own query
         $orders = new Table('orders');
-        $query = (new SelectQuery())->from($orders);
+        $query = (new Rows())->from($orders);
         $query->where($query->window()->rowNumber()->equals(1));
-        self::assertRefused(PlacementError::WindowInFilter, $postgres, $query->select(['id' => $orders->getInteger('id')]));
+        self::assertRefused(PlacementError::WindowInFilter, $postgres, new SelectQuery(['id' => $orders->getInteger('id')], $query));
 
         // a recursive query cannot see the query that reads it
         $users = new Table('users');
         $staff = new Table('staff');
         $tree = Recursive::of(
-            (new SelectQuery())->from($staff)->where($staff->getInteger('id')->equals($users->getInteger('boss')))->select(['id' => $staff->getInteger('id')]),
-            static fn (Recursive $t): Selection => (new SelectQuery())->from($t)->select(['id' => $t->getInteger('id')]),
+            new SelectQuery(['id' => $staff->getInteger('id')], (new Rows())->from($staff)->where($staff->getInteger('id')->equals($users->getInteger('boss')))),
+            static fn (Recursive $t): SelectQuery => new SelectQuery(['id' => $t->getInteger('id')], (new Rows())->from($t)),
         );
-        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, (new SelectQuery())->from($users)->from($tree)->select(['id' => $tree->getInteger('id')]));
+        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, new SelectQuery(['id' => $tree->getInteger('id')], (new Rows())->from($users)->from($tree)));
 
         // two copies and not the query itself: whose orders?
         $orders = new Table('orders');
-        $paid = (new SelectQuery())->from($orders);
-        self::assertRefused(PlacementError::AmbiguousCopy, $postgres, (new SelectQuery())->from($paid->copy())->from($paid->copy())->select(['t' => $orders->getNumeric('total')]));
+        $paid = (new Rows())->from($orders);
+        self::assertRefused(PlacementError::AmbiguousCopy, $postgres, new SelectQuery(['t' => $orders->getNumeric('total')], (new Rows())->from($paid->copy())->from($paid->copy())));
 
         // the same rows of a random pick, read where WITH cannot be: per user (LATERAL)
         $orders = new Table('orders');
         $users = new Table('users');
-        $pick = (new SelectQuery(limit: 1))->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))->orderBy(Sql::random());
-        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, (new SelectQuery())->from($users)->from($pick)->from($pick->reuse())->select(['id' => $orders->getInteger('id')]));
+        $pick = (new Rows(limit: 1))->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))->orderBy(Sql::random());
+        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, new SelectQuery(['id' => $orders->getInteger('id')], (new Rows())->from($users)->from($pick)->from($pick->reuse())));
         // and not on a MySQL version where computing WITH once was not checked
         $prizes = new Table('prizes');
-        $draw = (new SelectQuery(limit: 1))->from($prizes)->orderBy(Sql::random());
+        $draw = (new Rows(limit: 1))->from($prizes)->orderBy(Sql::random());
         $again = $draw->reuse();
-        self::assertRefused(PlacementError::FeatureNotSupported, new MySqlCompiler('8.0.36'), (new SelectQuery())->from($draw)->from($again)->select(['a' => $prizes->getInteger('id'), 'b' => $again->of($prizes)->getInteger('id')]));
+        self::assertRefused(PlacementError::FeatureNotSupported, new MySqlCompiler('8.0.36'), new SelectQuery(['a' => $prizes->getInteger('id'), 'b' => $again->of($prizes)->getInteger('id')], (new Rows())->from($draw)->from($again)));
         // an aggregate of a random subquery would count another evaluation
         $prizes = new Table('prizes');
-        $some = (new SelectQuery(limit: 2))->from($prizes);
-        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, (new SelectQuery())->from(new Table('x'))->from($some)->select(['n' => $some->count()]));
+        $some = (new Rows(limit: 2))->from($prizes);
+        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, new SelectQuery(['n' => $some->count()], (new Rows())->from(new Table('x'))->from($some)));
 
         // FOR UPDATE OF: only sources of the locking query's own from()
         $inner = new Table('inner');
-        $sub = (new SelectQuery())->from($inner);
-        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, (new SelectQuery())->from($sub)->lock(LockMode::Update, of: $inner)->select(['x' => $inner->getInteger('x')]));
+        $sub = (new Rows())->from($inner);
+        self::assertRefused(PlacementError::SourceNotInQuery, $postgres, new SelectQuery(['x' => $inner->getInteger('x')], (new Rows())->from($sub)->lock(LockMode::Update, of: $inner)));
     }
 
     #[TestDox('Shapes refused when built: recursive parts and compared parts select the same columns')]
@@ -216,17 +216,17 @@ final class QueriesTest extends TestCase
     {
         $a = new Table('a');
         $b = new Table('b');
-        $x = static fn (Table $t): Selection => (new SelectQuery())->from($t)->select(['x' => $t->getInteger('x')]);
+        $x = static fn (Table $t): SelectQuery => new SelectQuery(['x' => $t->getInteger('x')], (new Rows())->from($t));
         $intersect = Union::intersect(true, $x($a), $x($b));
 
         foreach ([
-            static fn () => Union::except(true, $x(new Table('c')), (new SelectQuery())->from($b)->select(['y' => $b->getInteger('y')])),
-            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): Selection => (new SelectQuery())->from($c)->select(['y' => $c->getInteger('x')])),
-            static fn () => (new SelectQuery())->from(new Table('e'))->copy()->of(new Table('elsewhere')),
+            static fn () => Union::except(true, $x(new Table('c')), new SelectQuery(['y' => $b->getInteger('y')], (new Rows())->from($b))),
+            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): SelectQuery => new SelectQuery(['y' => $c->getInteger('x')], (new Rows())->from($c))),
+            static fn () => (new Rows())->from(new Table('e'))->copy()->of(new Table('elsewhere')),
             static fn () => $intersect->part(1),
             static fn () => $intersect->getString('nope'),
-            static fn () => (new SelectQuery())->window()->ntile(0),
-            static fn () => (new SelectQuery())->window()->rows(1, -1),
+            static fn () => (new Rows())->window()->ntile(0),
+            static fn () => (new Rows())->window()->rows(1, -1),
         ] as $i => $build) {
             try {
                 $build();

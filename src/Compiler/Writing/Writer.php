@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Expression\Argument;

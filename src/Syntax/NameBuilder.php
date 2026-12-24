@@ -13,7 +13,7 @@ use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
@@ -38,7 +38,7 @@ final class NameBuilder
     /** @var \WeakMap<Union, true> unions without lists: each column is taken when it is asked for */
     private \WeakMap $asked;
 
-    /** @var \WeakMap<SelectQuery, Scope> the names inside a query written in a string */
+    /** @var \WeakMap<Rows, Scope> the names inside a query written in a string */
     private \WeakMap $inside;
 
     /** @var array<string, Expression> the parameters and variables of a function by their names in lower case, 'o.total' of the row of a loop */
@@ -53,12 +53,12 @@ final class NameBuilder
         $this->inside = new \WeakMap();
     }
 
-    public function written(SelectQuery $query, Scope $scope): void
+    public function written(Rows $query, Scope $scope): void
     {
         $this->inside[$query] = $scope;
     }
 
-    private function namesOf(SelectQuery $query): ?Scope
+    private function namesOf(Rows $query): ?Scope
     {
         return $this->inside[$query] ?? $this->inside[$query->rows()] ?? null;
     }
@@ -66,15 +66,15 @@ final class NameBuilder
     /**
      * o of x.o.id: a source inside the query x, as this reading of it has it, and the rows o.count() is of there.
      *
-     * @return array{Source, ?SelectQuery}
+     * @return array{Source, ?Rows}
      */
     public function sourceInside(Node $node, string $name, string $inner, Scope $scope): array
     {
         $query = $this->sourceNamed($node, $name, $scope);
-        $names = $query instanceof SelectQuery ? $this->namesOf($query) : null;
+        $names = $query instanceof Rows ? $this->namesOf($query) : null;
         $source = $names?->own($inner);
 
-        if (!$query instanceof SelectQuery || $names === null || $source === null) {
+        if (!$query instanceof Rows || $names === null || $source === null) {
             throw $this->tree->error($node, sprintf('"%s" has no source "%s" inside: x.o.id is of (FROM orders o …) x.', $name, $inner));
         }
 
@@ -158,7 +158,7 @@ final class NameBuilder
         $this->tree->withoutList($parts[0]);
         $query = $this->builder->queries->query($parts[0], $scope);
 
-        if (!$query instanceof SelectQuery || count($parts) !== 2 || $parts[1]->name !== 'method') {
+        if (!$query instanceof Rows || count($parts) !== 2 || $parts[1]->name !== 'method') {
             throw $this->tree->error($node, 'Write one method of a query: (FROM …).every(condition).');
         }
 
@@ -179,24 +179,24 @@ final class NameBuilder
                 : throw $this->tree->error($node, sprintf('The rows have no column "%s".', $name)),
             $object instanceof UnionPart => new Field($object->union, $name, SqlType::Unknown, $object->number),
             // (FROM orders o …) x read twice: the column of its source, as this reading has it
-            $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() && $object->getSelect() === [] && count($object->getJoins()) === 1
+            $object instanceof Rows && $object->getOrigin() !== null && !$object->isHandle() && $object->getSelect() === [] && count($object->getJoins()) === 1
                 => $this->property($object->of($object->getJoins()[0]->source), $name, $node),
-            $object instanceof SelectQuery && !$object->isHandle() && $object->getSelect() === [] && count($object->getJoins()) > 1 => $this->ofSeveral($object, $name, $node),
+            $object instanceof Rows && !$object->isHandle() && $object->getSelect() === [] && count($object->getJoins()) > 1 => $this->ofSeveral($object, $name, $node),
             // A second reading of a query (WITH read twice): its own column, not the first reading's sources.
-            $object instanceof SelectQuery && $object->getOrigin() !== null && !$object->isHandle() => new Field(
+            $object instanceof Rows && $object->getOrigin() !== null && !$object->isHandle() => new Field(
                 $object,
                 $name,
                 ($object->getSelect()[$name] ?? throw $this->tree->error($node, sprintf('The query selects no "%s".', $name)))->expression->sqlType(),
             ),
             // (FROM orders o …) x: without a list x.total is o.total
-            $object instanceof SelectQuery && $object->getSelect() === [] && count($object->getJoins()) === 1 => $this->property($object->getJoins()[0]->source, $name, $node),
-            $object instanceof SelectQuery => isset($object->getSelect()[$name]) ? $object->column($name)->expression : throw $this->tree->error($node, sprintf('The query selects no "%s".', $name)),
+            $object instanceof Rows && $object->getSelect() === [] && count($object->getJoins()) === 1 => $this->property($object->getJoins()[0]->source, $name, $node),
+            $object instanceof Rows => isset($object->getSelect()[$name]) ? $object->column($name)->expression : throw $this->tree->error($node, sprintf('The query selects no "%s".', $name)),
             default => throw $this->tree->error($node, 'This object has no columns.'),
         };
     }
 
     /** (FROM orders o JOIN users u ON …) x: x.total of the one that has it, as total alone would be inside. */
-    private function ofSeveral(SelectQuery $query, string $name, Node|Token $node): Expression
+    private function ofSeveral(Rows $query, string $name, Node|Token $node): Expression
     {
         $names = $this->namesOf($query);
         $found = $names === null ? null : $this->among($node, $name, $names->sources, $names->common, 'x.o');
@@ -348,8 +348,8 @@ final class NameBuilder
             $source instanceof Table => array_keys($source->getColumns()),
             $source instanceof View => array_keys($source->all()),
             // (FROM orders o …) x: without a list its columns are those of its source
-            $source instanceof SelectQuery && $source->getSelect() === [] && count($source->getJoins()) === 1 => $this->known($source->getJoins()[0]->source) ?? [],
-            $source instanceof SelectQuery => array_keys($source->getSelect()),
+            $source instanceof Rows && $source->getSelect() === [] && count($source->getJoins()) === 1 => $this->known($source->getJoins()[0]->source) ?? [],
+            $source instanceof Rows => array_keys($source->getSelect()),
             $source instanceof Changed => array_keys($source->change->getReturning()),
             $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
             $source instanceof Values => $source->columns,

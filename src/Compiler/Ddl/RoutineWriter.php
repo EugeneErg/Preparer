@@ -11,7 +11,7 @@ use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
-use EugeneErg\Preparer\Query\Selection;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Routine\Assign;
 use EugeneErg\Preparer\Routine\Branch;
 use EugeneErg\Preparer\Routine\Execute;
@@ -33,7 +33,7 @@ abstract class RoutineWriter
 {
     /**
      * @param Closure(Expression): string $expression
-     * @param Closure(Selection|InsertQuery|ModifyingQuery): string $query
+     * @param Closure(SelectQuery|InsertQuery|ModifyingQuery): string $query
      * @param Closure(ColumnType): string $type
      */
     public function __construct(

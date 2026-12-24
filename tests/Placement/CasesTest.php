@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Placement;
 
-use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
@@ -19,8 +20,8 @@ final class CasesTest extends PlacementTestCase
     public function testC1LiftFromChild(): void
     {
         $orders = new Table('orders');
-        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
-        $q = (new SelectQuery())->from($paid)->select(['id' => $orders->getInteger('id')]);
+        $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
+        $q = new SelectQuery(['id' => $orders->getInteger('id')], (new Rows())->from($paid));
 
         $this->assertCompiles(
             'SELECT "t1"."c1" AS "id"
@@ -34,9 +35,9 @@ final class CasesTest extends PlacementTestCase
     public function testC2LiftThroughTwoLevels(): void
     {
         $orders = new Table('orders');
-        $inner = (new SelectQuery())->from($orders);
-        $mid = (new SelectQuery())->from($inner);
-        $q = (new SelectQuery())->from($mid)->select(['id' => $orders->getInteger('id')]);
+        $inner = (new Rows())->from($orders);
+        $mid = (new Rows())->from($inner);
+        $q = new SelectQuery(['id' => $orders->getInteger('id')], (new Rows())->from($mid));
 
         $this->assertCompiles(
             'SELECT "t1"."c1" AS "id"
@@ -51,10 +52,9 @@ final class CasesTest extends PlacementTestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $ordersQ = (new SelectQuery())
+        $ordersQ = (new Rows())
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $q = (new SelectQuery())->from($users)->from($ordersQ)
-            ->select(['name' => $users->getString('name'), 'total' => $orders->getNumeric('total')]);
+        $q = new SelectQuery(['name' => $users->getString('name'), 'total' => $orders->getNumeric('total')], (new Rows())->from($users)->from($ordersQ));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "total"
@@ -71,11 +71,10 @@ final class CasesTest extends PlacementTestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $last = (new SelectQuery(limit: 1))
+        $last = (new Rows(limit: 1))
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->orderBy($orders->getString('created_at'), desc: true);
-        $q = (new SelectQuery())->from($users)->from($last)
-            ->select(['name' => $users->getString('name'), 'last' => $orders->getInteger('id')]);
+        $q = new SelectQuery(['name' => $users->getString('name'), 'last' => $orders->getInteger('id')], (new Rows())->from($users)->from($last));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "last"
@@ -96,13 +95,12 @@ final class CasesTest extends PlacementTestCase
         $users = new Table('users');
         $orders = new Table('orders');
         $oi = new Table('order_items');
-        $last = (new SelectQuery(limit: 1))
+        $last = (new Rows(limit: 1))
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->orderBy($orders->getString('created_at'), desc: true);
-        $items = (new SelectQuery())
+        $items = (new Rows())
             ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
-        $q = (new SelectQuery())->from($users)->from($items)->from($last)
-            ->select(['name' => $users->getString('name'), 'product' => $oi->getInteger('product_id')]);
+        $q = new SelectQuery(['name' => $users->getString('name'), 'product' => $oi->getInteger('product_id')], (new Rows())->from($users)->from($items)->from($last));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "product"
@@ -123,9 +121,8 @@ final class CasesTest extends PlacementTestCase
     public function testC7OwnAggregateAndHaving(): void
     {
         $orders = new Table('orders');
-        $q = (new SelectQuery())->from($orders)->groupBy($orders->getInteger('user_id'));
-        $q = $q->where($q->count()->greater(5))
-            ->select(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()]);
+        $q = (new Rows())->from($orders)->groupBy($orders->getInteger('user_id'));
+        $q = new SelectQuery(['user' => $orders->getInteger('user_id'), 'cnt' => $q->count()], $q->where($q->count()->greater(5)));
 
         $this->assertCompiles(
             'SELECT "t1"."user_id" AS "user", COUNT(*) AS "cnt"
@@ -143,18 +140,17 @@ final class CasesTest extends PlacementTestCase
         $users = new Table('users');
         $orders = new Table('orders');
         $payments = new Table('payments');
-        $ordersQ = (new SelectQuery())
+        $ordersQ = (new Rows())
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $paymentsQ = (new SelectQuery())
+        $paymentsQ = (new Rows())
             ->from($payments, $payments->getInteger('user_id')->equals($users->getInteger('id')));
-        $q = (new SelectQuery())->from($users)
-            ->from($ordersQ, joinType: JoinType::Correlate)
-            ->from($paymentsQ, joinType: JoinType::Correlate)
-            ->select([
+        $q = new SelectQuery([
                 'name' => $users->getString('name'),
                 'orders' => $ordersQ->count(),
                 'payments' => $paymentsQ->count(),
-            ]);
+            ], (new Rows())->from($users)
+            ->from($ordersQ, joinType: JoinType::Correlate)
+            ->from($paymentsQ, joinType: JoinType::Correlate));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", COALESCE("t2"."c1", 0) AS "orders", COALESCE("t4"."c1", 0) AS "payments"
@@ -173,14 +169,13 @@ final class CasesTest extends PlacementTestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $ordersQ = (new SelectQuery())
+        $ordersQ = (new Rows())
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $q = (new SelectQuery())->from($users)->from($ordersQ)
-            ->select([
+        $q = new SelectQuery([
                 'name' => $users->getString('name'),
                 'total' => $orders->getNumeric('total'),
                 'cnt' => $ordersQ->count(),
-            ]);
+            ], (new Rows())->from($users)->from($ordersQ));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "total", "t4"."c1" AS "cnt"
@@ -211,7 +206,7 @@ final class CasesTest extends PlacementTestCase
     public function testC12Values(): void
     {
         $v = new Values(['id' => 1, 'is_new' => false], ['id' => 2, 'is_new' => true]);
-        $q = (new SelectQuery())->from($v)->where($v->getBoolean('is_new'))->select(['id' => $v->getInteger('id')]);
+        $q = new SelectQuery(['id' => $v->getInteger('id')], (new Rows())->from($v)->where($v->getBoolean('is_new')));
 
         $this->assertCompiles(
             'SELECT "t1"."id" AS "id"
@@ -227,11 +222,10 @@ final class CasesTest extends PlacementTestCase
     {
         $clients = new Table('clients');
         $partners = new Table('partners');
-        $cq = (new SelectQuery())->from($clients)
-            ->select(['name' => $clients->getString('name'), 'email' => $clients->getString('email')]);
-        $pq = (new SelectQuery())->from($partners)->select(['name' => $partners->getString('name')]);
+        $cq = new SelectQuery(['name' => $clients->getString('name'), 'email' => $clients->getString('email')], (new Rows())->from($clients));
+        $pq = new SelectQuery(['name' => $partners->getString('name')], (new Rows())->from($partners));
         $u = new Union(false, $cq, $pq);
-        $q = (new SelectQuery())->from($u)->select(['name' => $u->getString('name'), 'email' => $u->getString('email')]);
+        $q = new SelectQuery(['name' => $u->getString('name'), 'email' => $u->getString('email')], (new Rows())->from($u));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t1"."email" AS "email"
@@ -250,12 +244,10 @@ final class CasesTest extends PlacementTestCase
     {
         $clients = new Table('clients');
         $partners = new Table('partners');
-        $cq = (new SelectQuery())->from($clients)->select(['name' => $clients->getString('name')]);
-        $pq = (new SelectQuery())->from($partners)
-            ->select(['name' => $partners->getString('name'), 'inn' => $partners->getString('inn')]);
+        $cq = new SelectQuery(['name' => $clients->getString('name')], (new Rows())->from($clients));
+        $pq = new SelectQuery(['name' => $partners->getString('name'), 'inn' => $partners->getString('inn')], (new Rows())->from($partners));
         $u = new Union(false, $cq, $pq);
-        $q = (new SelectQuery())->from($u)
-            ->select(['name' => $u->getString('name'), 'partner_inn' => $u->part(2)->getString('inn')]);
+        $q = new SelectQuery(['name' => $u->getString('name'), 'partner_inn' => $u->part(2)->getString('inn')], (new Rows())->from($u));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", CASE WHEN "t1"."k" = 2 THEN "t1"."inn" END AS "partner_inn"
@@ -274,9 +266,8 @@ final class CasesTest extends PlacementTestCase
     {
         $emp = new Table('employees');
         $boss = $emp->copy();
-        $q = (new SelectQuery())->from($emp)
-            ->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')))
-            ->select(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')]);
+        $q = new SelectQuery(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')], (new Rows())->from($emp)
+            ->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id'))));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."name" AS "boss"
@@ -292,14 +283,13 @@ final class CasesTest extends PlacementTestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $ordersQ = (new SelectQuery())
+        $ordersQ = (new Rows())
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
-            ->select([
+        $q = new SelectQuery([
                 'name' => $users->getString('name'),
                 'total' => $ordersQ->sum($orders->getNumeric('total')),
                 'last' => $ordersQ->max($orders->getString('created_at')),
-            ]);
+            ], (new Rows())->from($users)->from($ordersQ, joinType: JoinType::Correlate));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "total", "t2"."c2" AS "last"
@@ -319,13 +309,12 @@ final class CasesTest extends PlacementTestCase
         $users = new Table('users');
         $orders = new Table('orders');
         $oi = new Table('order_items');
-        $itemsQ = (new SelectQuery())
+        $itemsQ = (new Rows())
             ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
-        $ordersQ = (new SelectQuery())
+        $ordersQ = (new Rows())
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->from($itemsQ, joinType: JoinType::Correlate);
-        $q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
-            ->select(['name' => $users->getString('name'), 'items' => $ordersQ->sum($itemsQ->count())]);
+        $q = new SelectQuery(['name' => $users->getString('name'), 'items' => $ordersQ->sum($itemsQ->count())], (new Rows())->from($users)->from($ordersQ, joinType: JoinType::Correlate));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "items"
@@ -350,17 +339,16 @@ final class CasesTest extends PlacementTestCase
         $users = new Table('users');
         $orders = new Table('orders');
         $oi = new Table('order_items');
-        $itemsQ = (new SelectQuery())
+        $itemsQ = (new Rows())
             ->from($oi, $oi->getInteger('order_id')->equals($orders->getInteger('id')));
-        $ordersQ = (new SelectQuery())
+        $ordersQ = (new Rows())
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->from($itemsQ, joinType: JoinType::Correlate);
-        $q = (new SelectQuery())->from($users)->from($ordersQ)
-            ->select([
+        $q = new SelectQuery([
                 'name' => $users->getString('name'),
                 'total' => $orders->getNumeric('total'),
                 'items' => $itemsQ->count(),
-            ]);
+            ], (new Rows())->from($users)->from($ordersQ));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name", "t2"."c1" AS "total", "t2"."c2" AS "items"
@@ -383,9 +371,8 @@ final class CasesTest extends PlacementTestCase
     {
         $emp = new Table('employees');
         $boss = $emp->copy();
-        $bossQ = (new SelectQuery())->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')));
-        $q = (new SelectQuery())->from($emp)->from($bossQ, joinType: JoinType::Correlate)
-            ->select(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')]);
+        $bossQ = (new Rows())->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')));
+        $q = new SelectQuery(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')], (new Rows())->from($emp)->from($bossQ, joinType: JoinType::Correlate));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name",
@@ -401,9 +388,8 @@ final class CasesTest extends PlacementTestCase
     {
         $emp = new Table('employees');
         $boss = $emp->copy();
-        $q = (new SelectQuery())->from($emp)
-            ->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')), JoinType::Correlate)
-            ->select(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')]);
+        $q = new SelectQuery(['name' => $emp->getString('name'), 'boss' => $boss->getString('name')], (new Rows())->from($emp)
+            ->from($boss, $boss->getInteger('id')->equals($emp->getInteger('boss_id')), JoinType::Correlate));
 
         $this->assertCompiles(
             'SELECT "t1"."name" AS "name",

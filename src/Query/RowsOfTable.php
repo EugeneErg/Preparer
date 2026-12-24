@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Source\Table;
@@ -12,7 +13,7 @@ use EugeneErg\Preparer\Type\BooleanType;
 use LogicException;
 
 /**
- * The rows of a table that a query has, to be changed: what SelectQuery::update() and delete() are made by. Where a row
+ * The rows of a table that a query has, to be changed: what Rows::update() and delete() are made by. Where a row
  * of the query is no one row of the table — of a group, of a pair counted off by a limit — it is refused, not guessed.
  *
  * @internal
@@ -24,7 +25,7 @@ final class RowsOfTable
      * @param T $change of $table, with the limit of the query
      * @return T
      */
-    public static function into(ModifyingQuery $change, SelectQuery $rows, Table $table): ModifyingQuery
+    public static function into(ModifyingQuery $change, Rows $rows, Table $table): ModifyingQuery
     {
         $refused = self::refused($rows, $table);
 
@@ -54,7 +55,7 @@ final class RowsOfTable
         return $change;
     }
 
-    private static function refused(SelectQuery $rows, Table $table): ?string
+    private static function refused(Rows $rows, Table $table): ?string
     {
         $own = array_values(array_filter($rows->getJoins(), static fn (Join $j): bool => $j->source === $table));
         $beside = array_filter($rows->getJoins(), static fn (Join $j): bool => $j->source !== $table && $j->type !== JoinType::Correlate);

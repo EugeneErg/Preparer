@@ -7,7 +7,7 @@
 Это обычный SQL, но:
 
 1. **в строке стоят наши объекты** — таблицы, подзапросы, значения. Альясы писать не нужно: на источник ссылаются им самим;
-2. **всё, что умеет объектный API, работает и здесь**: подъём значений из подзапросов, корреляция, LATERAL, агрегаты по контексту, юнионы, проверки E1–E13. Строка разбирается в то же дерево объектов (`SelectQuery`, `UpdateQuery`…) и компилируется теми же компиляторами под PostgreSQL / MySQL.
+2. **всё, что умеет объектный API, работает и здесь**: подъём значений из подзапросов, корреляция, LATERAL, агрегаты по контексту, юнионы, проверки E1–E13. Строка разбирается в то же дерево объектов (`Rows`, `SelectQuery`, `UpdateQuery`…) и компилируется теми же компиляторами под PostgreSQL / MySQL.
 
 Строка — только ещё один способ построить дерево. Можно смешивать: часть запроса объектами, часть строкой.
 
@@ -54,10 +54,10 @@ $q = Sql::select("
 |---|---|---|
 | `{$t}.col` | колонка источника; альяс не нужен | `$t->get…('col')` |
 | `FROM {$sub}` / `JOIN {$sub}` | подзапрос-объект как источник | `->from($sub)` |
-| `JOIN (FROM orders o WHERE …) x` | подзапрос прямо в строке, без списка: что из него нужно, видно снаружи — `x.total`, `x.total * 2`, `x.count()` | вложенный `SelectQuery` |
+| `JOIN (FROM orders o WHERE …) x` | подзапрос прямо в строке, без списка: что из него нужно, видно снаружи — `x.total`, `x.total * 2`, `x.count()` | вложенный `Rows` |
 | `x.id`, `x.o.id`, `x.o.count()` | колонка подзапроса `x`. Если внутри несколько таблиц и колонка может быть не одной из них, — с именем источника внутри: `(FROM orders o JOIN users u ON …) x`, `x.o.id` | `$orders->id`; в повторном чтении — `$x->of($orders)->id` |
 | `CORRELATE orders o ON o.user_id = u.id` | связанные строки: «заказы каждого `u`»; не фильтрует и не размножает. `o.count()`, `o.sum(o.total)`, `o.some(…)`, `o.every(…)`, `EXISTS o`, `x IN o.col`; `o.total` — значение, если строка одна (иначе ошибка базы). Без `ON` — все заказы у каждого `u`: `WHERE` отбирает уже `u`, а не заказы | `$o = $q->correlate($orders, …)`, `$o->count()`, `$o->exists()`, `$o->some(…)` |
-| `CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)` | одна строка по порядку: последний заказ каждого; связь — внутри | `$q->correlate((new SelectQuery(limit: 1))->from(…)->where(…)->orderBy(…))` |
+| `CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)` | одна строка по порядку: последний заказ каждого; связь — внутри | `$q->correlate((new Rows(limit: 1))->from(…)->where(…)->orderBy(…))` |
 | `EXISTS (FROM orders o WHERE …)`, `EXISTS o`, `EXISTS {$sub}` | есть ли строки | `->exists()` |
 | `x IN o.col`, `x NOT IN o.col` | есть ли такое значение среди связанных строк; NULL — просто не совпадение, ловушки `NOT IN` нет | `$o->some($orders->col->equals($x))` |
 | `(a, b) IN ((1, 10), (2, 5))`, `NOT IN` | несколько значений сравниваются как одно. Среди строк таблицы — `EXISTS (FROM orders o WHERE (o.x, o.y) = (a, b))` | `Sql::row($a, $b)->in([1, 10], [2, 5])` |
@@ -65,16 +65,16 @@ $q = Sql::select("
 | `MERGE INTO stock s USING delivery d ON d.id = s.id WHEN MATCHED THEN UPDATE SET … WHEN NOT MATCHED THEN INSERT (…) VALUES (…)` | свести строки одной таблицы в другую (docs/merge.md) | `new MergeQuery($stock, $delivery, $on)` |
 | `WITH d AS (DELETE FROM orders … RETURNING id) INSERT INTO archive (id) SELECT d.id FROM d` | строки изменения читает другой запрос: перенести, посчитать (docs/returning.md) | `$d = $delete->returning([…])->rows()` |
 | `INSERT / UPDATE / DELETE … RETURNING id, total * 2 AS twice` | строки, которые изменились (docs/returning.md) | `->returning(['id' => $t->id])` |
-| `SELECT *`, `u.*`, `{$u}.*`, `RETURNING *` | все колонки описанной таблицы, представления, подзапроса. `*` — источники `FROM` и `JOIN`, без `CORRELATE`. Таблица не описана или два одинаковых имени — ошибка | `$q->select($users->all())` |
+| `SELECT *`, `u.*`, `{$u}.*`, `RETURNING *` | все колонки описанной таблицы, представления, подзапроса. `*` — источники `FROM` и `JOIN`, без `CORRELATE`. Таблица не описана или два одинаковых имени — ошибка | `new SelectQuery($users->all(), $users)` |
 | `SELECT total * 2 AS d, d + 1 AS e … WHERE d > 10` | имя из списка читают `WHERE` и столбцы после него: подзапрос ради имени не нужен. Как в стандарте, сначала это колонка; имя списка берётся, когда такой колонки точно нет, то есть таблицы описаны. `SUM(total) AS s … WHERE s > 10` уходит в `HAVING`. Окно в `WHERE` — `(FROM orders) x`, `x.row_number() OVER (…)`; `RANDOM()` по имени — ошибка: второй раз это другое число | переменная PHP: `$d = $o->total->times(2)` |
 | `GROUP BY size`, `HAVING n > 1`, `ORDER BY size`, `GROUP BY 1` | имя (или номер) столбца из списка `SELECT`. В `ORDER BY` имя списка главнее, как в стандарте; в остальных местах имя, которое есть и у колонки источника, — ошибка. Колонки неописанной таблицы нам неизвестны: там берётся имя списка | то же выражение в `groupBy()`, `orderBy()` |
 | `a IS [NOT] DISTINCT FROM b`, и `(a, b)` тоже | сравнение, где NULL — значение: NULL равен NULL. `<=>` — ошибка с подсказкой | `->same($b)`, `->same($b)->not()` |
 | `x LIKE 'a!%' ESCAPE '!'` | символ перед `%` или `_`, чтобы искать их самих; без `ESCAPE` это обратная черта | `->like('a!%', '!')` |
 | `VALUES (1, DEFAULT)`, `SET x = DEFAULT` | значение колонки по умолчанию | `Sql::default()` |
-| `SELECT … UNION [ALL] SELECT … ORDER BY x LIMIT n` | и сам по себе, и в `FROM`, `JOIN`, `WITH`; порядок и предел — всего результата, одной части — в скобках (docs/queries.md, §2) | `(new SelectQuery(limit: n))->from($union)->select($union->all())->orderBy(…)` |
+| `SELECT … UNION [ALL] SELECT … ORDER BY x LIMIT n` | и сам по себе, и в `FROM`, `JOIN`, `WITH`; порядок и предел — всего результата, одной части — в скобках (docs/queries.md, §2) | `new SelectQuery($union->all(), (new Rows(limit: n))->from($union)->orderBy(…))` |
 | `SELECT DISTINCT ON (user_id) … ORDER BY user_id, total DESC` | первая строка каждого `user_id`, целиком: в скобках — на что одна строка, в `ORDER BY` дальше — какая из них первая (docs/queries.md, §9) | `$q->distinctOn($o->user_id)` |
-| `ORDER BY total DESC FETCH FIRST 3 ROWS WITH TIES` | первые три и все, кто равен третьей по `ORDER BY` (docs/queries.md, §10) | `new SelectQuery(limit: 3, ties: true)` |
-| `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new SelectQuery(limit: n, offset: m)` |
+| `ORDER BY total DESC FETCH FIRST 3 ROWS WITH TIES` | первые три и все, кто равен третьей по `ORDER BY` (docs/queries.md, §10) | `new Rows(limit: 3, ties: true)` |
+| `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new Rows(limit: n, offset: m)` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
 | `MODE() WITHIN GROUP (ORDER BY city)` | самое частое значение | `$q->mode($o->city)` |
 | `CORR(x, y)`, `COVAR_SAMP(x, y)`, `COVAR_POP(x, y)` | связь двух величин: от −1 до 1; ковариация | `$q->corr($x, $y)`, `$q->covariance($x, $y)` |
@@ -109,7 +109,7 @@ $q = Sql::select("
 | `(SELECT id, name FROM users UNION SELECT …) x (a, b)`, `WITH x (a, b) AS (…)` | имена колонок объединения по местам, вычисленным — тоже | — |
 | `u LEFT JOIN (orders o JOIN items i ON …) ON …` | сначала соединить то, что в скобках; `o` и `i` видны снаружи | подзапрос без списка |
 | `INSERT INTO t (id, name) FROM (…) x` | без списка — колонки `x` с этими именами, порядок не важен | — |
-| `VALUES (1, 'a'), (2, 'b')` | строки сами по себе, запрос; колонки — `column1`, `column2` | `(new SelectQuery())->from(new Values(…))` |
+| `VALUES (1, 'a'), (2, 'b')` | строки сами по себе, запрос; колонки — `column1`, `column2` | `(new Rows())->from(new Values(…))` |
 | `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `new InsertQuery($t)` |
 | `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $update->correlate($orders, …)`, `->set(['a' => $o->sum($orders->total)])` |
 | `INSERT INTO t (id, …) OVERRIDING SYSTEM VALUE VALUES …` | своё число в колонку `GENERATED ALWAYS AS IDENTITY`; `USER VALUE` — число базы, данное не берётся (в MySQL — E15) | `->overriding(Overriding::System)` |
@@ -181,8 +181,8 @@ JOIN refunds r USING (id)       -- слева общий id: он один
 ### C8 — два агрегата без размножения
 
 ```php
-$ordersQ   = Sql::query("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
-$paymentsQ = Sql::query("FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
+$ordersQ   = Sql::rows("FROM {$orders} WHERE {$orders}.user_id = {$users}.id");
+$paymentsQ = Sql::rows("FROM {$payments} WHERE {$payments}.user_id = {$users}.id");
 
 $q = Sql::select("
     SELECT {$users}.name, {$ordersQ}.count() AS orders, {$paymentsQ}.count() AS payments
@@ -223,16 +223,15 @@ $u = Sql::update("
 ### Смешивание
 
 ```php
-$q = (new SelectQuery())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
-    ->where(Sql::condition("{$ordersQ}.count() > 1 OR {$users}.name = 'Ann'"))
-    ->select(['name' => $users->getString('name')]);
+$q = new SelectQuery(['name' => $users->getString('name')], (new Rows())->from($users)->from($ordersQ, joinType: JoinType::Correlate)
+    ->where(Sql::condition("{$ordersQ}.count() > 1 OR {$users}.name = 'Ann'")));
 ```
 
 ## 5. Как устроено
 
 1. Лексер: токены объектов `⟦…⟧`, ключевые слова, идентификаторы, литералы, операторы.
 2. Грамматика на `eugene-erg/peg-parser` (PEG: упорядоченный выбор, именованные узлы, ошибки со строкой и колонкой).
-3. Дерево разбора → наши объекты: `SelectQuery`, `Join`, функции (`Equals`, `Plus`, …), агрегаты. Дальше — обычная компиляция.
+3. Дерево разбора → наши объекты: `Rows`, `Join`, функции (`Equals`, `Plus`, …), агрегаты. Дальше — обычная компиляция.
 
 Ошибки разбора — с позицией: `Unexpected "WHER" at line 3, column 5, expected WHERE, GROUP BY, …`.
 

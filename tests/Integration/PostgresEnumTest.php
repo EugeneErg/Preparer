@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Ddl\AlterTable;
@@ -11,7 +12,7 @@ use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
@@ -75,9 +76,9 @@ final class PostgresEnumTest extends TestCase
 
         $t = $this->db()->schema()->table('e_rows') ?? throw new \LogicException('No table.');
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 3, 'level' => 'mid'])));
-        self::assertSame([['id' => 2], ['id' => 3], ['id' => 1]], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->level)->select(['id' => $t->id])));
+        self::assertSame([['id' => 2], ['id' => 3], ['id' => 1]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->level))));
         // a value not in the list is not equal, as in MySQL — not an error
-        self::assertSame([], $this->db()->fetchAll((new SelectQuery())->from($t)->where($t->level->equals('none'))->select(['id' => $t->id])));
+        self::assertSame([], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->where($t->level->equals('none')))));
 
         try {
             $this->db()->execute(new AlterTable($t, ['level' => Column::enum(['low', 'high'])->change()]));
@@ -118,9 +119,9 @@ final class PostgresEnumTest extends TestCase
         self::assertSame([
             ['o' => 42, 'c' => 'x', 'n' => 'users', 'b' => 'ab', 'v' => '101', 'r' => 'pg_class', 'l' => '16/B374D848', 'j' => '$."a"'],
             ['o' => 7, 'c' => 'y', 'n' => 'orders', 'b' => 'cd', 'v' => '11', 'r' => 'pg_type', 'l' => '0/1', 'j' => '$."b"'],
-        ], $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->id)->select([
+        ], $this->db()->fetchAll(new SelectQuery([
             'o' => $t->o, 'c' => $t->c, 'n' => $t->n, 'b' => $t->b, 'v' => $t->v, 'r' => $t->r, 'l' => $t->l, 'j' => $t->j,
-        ])));
+        ], (new Rows())->from($t)->orderBy($t->id))));
 
         // made again from what was read: the same types
         $this->db()->execute(new CreateTable(new Table('e_own2', columns: $columns)));
@@ -142,8 +143,8 @@ final class PostgresEnumTest extends TestCase
         $this->db()->execute(new InsertQuery($t, new Values(['id' => 1, 'm' => 'happy', 'ms' => ['happy', 'sad', 'happy']], ['id' => 2, 'm' => 'sad', 'ms' => ['ok']])));
         $ms = new \EugeneErg\Preparer\Type\ArrayType($t->ms->expression);
         self::assertSame([['id' => 2, 'other' => false, 'ms' => ['ok'], 'sad' => false], ['id' => 1, 'other' => false, 'ms' => ['happy', 'sad', 'happy'], 'sad' => true]],
-            $this->db()->fetchAll((new SelectQuery())->from($t)->orderBy($t->m)->select([
+            $this->db()->fetchAll(new SelectQuery([
                 'id' => $t->id, 'other' => $t->m->equals('angry'), 'ms' => $t->ms, 'sad' => $ms->contains(['sad']),
-            ])));
+            ], (new Rows())->from($t)->orderBy($t->m))));
     }
 }

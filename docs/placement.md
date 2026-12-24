@@ -9,14 +9,14 @@
 
 ## 1. Термины
 
-- **Источник** — `Table`, `Values`, `Union`, `SelectQuery`. У всех один интерфейс (`QueryTypeInterface`).
+- **Источник** — `Table`, `Values`, `Union`, `Rows`. У всех один интерфейс (`QueryTypeInterface`).
 - **Дерево** — источники, связанные через `from()`. Корень — запрос, который компилируем.
 - **Тип подключения** — третий аргумент `from()`: `Inner` (по умолчанию), `Left`, `Right`, `Full`, `Correlate`.
   - `Inner/Left/Right/Full` — JOIN, размножает строки родителя. `Inner` без условия = `FROM a, b`, с условием = `FROM a, b WHERE cond`.
   - `Correlate` — подзапрос считается на каждую строку родителя и **не размножает** её. Снаружи из него берутся агрегаты (всегда) или поля (только при `limit: 1`).
 - **Выражение** — поле источника или функция от выражений (`plus`, `equals`, `count`…).
 - **Дом выражения** — самый глубокий запрос дерева, в котором видны все источники выражения.
-- **Место использования** — запрос, в чьём `select / where / having / orderBy / groupBy / on` стоит выражение.
+- **Место использования** — запрос, в чьём `списке / where / having / orderBy / groupBy / on` стоит выражение.
 - **Контекст агрегата** — запрос, у которого вызван агрегат: `$x->count()` считается по строкам `$x`.
 
 ## 2. Решения (2026-12-18)
@@ -121,7 +121,7 @@
 
 Соглашения в примерах ниже:
 - `$users->id` — сокращение для типизированного доступа (`$users->getInteger('id')`, `getNumeric`, `getString`, `getBoolean`).
-- `->select([...])` возвращает `Selection` — готовый запрос; сам `SelectQuery` остаётся источником без списка (docs/queries.md).
+- `new SelectQuery([...], $rows)` — готовый запрос; `Rows` — строки без списка (docs/queries.md).
 - Альясы в SQL читаемые; реальная схема — детерминированная (`t1, t2…` для источников по обходу дерева, `c1, c2…` для поднятых значений).
 - SQL — для PostgreSQL.
 
@@ -129,8 +129,8 @@
 
 ```php
 $orders = new Table('orders');
-$paid = (new SelectQuery())->from($orders)->where($orders->status->equals('paid'));
-$q = (new SelectQuery())->from($paid)->select(['id' => $orders->id]);
+$paid = (new Rows())->from($orders)->where($orders->status->equals('paid'));
+$q = new SelectQuery(['id' => $orders->id], (new Rows())->from($paid));
 ```
 ```sql
 SELECT p.c1 AS id
@@ -140,9 +140,9 @@ FROM (SELECT o.id AS c1 FROM orders o WHERE o.status = 'paid') p
 ### C2. Проброс через два уровня (П2)
 
 ```php
-$inner = (new SelectQuery())->from($orders);
-$mid   = (new SelectQuery())->from($inner);
-$q     = (new SelectQuery())->from($mid)->select(['id' => $orders->id]);
+$inner = (new Rows())->from($orders);
+$mid   = (new Rows())->from($inner);
+$q     = new SelectQuery(['id' => $orders->id], (new Rows())->from($mid));
 ```
 ```sql
 SELECT m.c1 AS id
@@ -154,9 +154,8 @@ FROM (SELECT i.c1 FROM (SELECT o.id AS c1 FROM orders o) i) m
 ```php
 $users  = new Table('users');
 $orders = new Table('orders');
-$ordersQ = (new SelectQuery())->from($orders, $orders->user_id->equals($users->id));
-$q = (new SelectQuery())->from($users)->from($ordersQ)
-    ->select(['name' => $users->name, 'total' => $orders->total]);
+$ordersQ = (new Rows())->from($orders, $orders->user_id->equals($users->id));
+$q = new SelectQuery(['name' => $users->name, 'total' => $orders->total], (new Rows())->from($users)->from($ordersQ));
 ```
 ```sql
 SELECT u.name, o.c2 AS total
@@ -167,11 +166,10 @@ JOIN (SELECT o.user_id AS c1, o.total AS c2 FROM orders o) o ON o.c1 = u.id
 ### C4. Корреляция с LIMIT → LATERAL (П3)
 
 ```php
-$last = (new SelectQuery(limit: 1))
+$last = (new Rows(limit: 1))
     ->from($orders, $orders->user_id->equals($users->id))
     ->orderBy($orders->created_at, desc: true);
-$q = (new SelectQuery())->from($users)->from($last)
-    ->select(['name' => $users->name, 'last' => $orders->id]);
+$q = new SelectQuery(['name' => $users->name, 'last' => $orders->id], (new Rows())->from($users)->from($last));
 ```
 ```sql
 SELECT u.name, o.c1 AS last
@@ -188,9 +186,8 @@ JOIN LATERAL (
 
 ```php
 $oi = new Table('order_items');
-$items = (new SelectQuery())->from($oi, $oi->order_id->equals($orders->id)); // $orders живёт в $last
-$q = (new SelectQuery())->from($users)->from($items)->from($last)            // порядок пользователя неважен
-    ->select(['name' => $users->name, 'product' => $oi->product_id]);
+$items = (new Rows())->from($oi, $oi->order_id->equals($orders->id)); // $orders живёт в $last
+$q = new SelectQuery(['name' => $users->name, 'product' => $oi->product_id], (new Rows())->from($users)->from($items)->from($last));
 ```
 ```sql
 SELECT u.name, i.c1 AS product
@@ -210,9 +207,8 @@ JOIN (SELECT i.order_id AS c2, i.product_id AS c1 FROM order_items i) i ON i.c2 
 ### C7. Агрегат своего запроса + HAVING (П5)
 
 ```php
-$q = (new SelectQuery())->from($orders)->groupBy($orders->user_id);
-$q->where($q->count()->greater(5))             // уйдёт в HAVING
-    ->select(['user' => $orders->user_id, 'cnt' => $q->count()]);
+$q = (new Rows())->from($orders)->groupBy($orders->user_id);
+new SelectQuery(['user' => $orders->user_id, 'cnt' => $q->count()], $q->where($q->count()->greater(5)));
 ```
 ```sql
 SELECT o.user_id AS user, COUNT(*) AS cnt
@@ -226,16 +222,15 @@ HAVING COUNT(*) > 5
 
 ```php
 $payments  = new Table('payments');
-$ordersQ   = (new SelectQuery())->from($orders,   $orders->user_id->equals($users->id));
-$paymentsQ = (new SelectQuery())->from($payments, $payments->user_id->equals($users->id));
-$q = (new SelectQuery())->from($users)
-    ->from($ordersQ,   joinType: JoinTypeEnum::Correlate)
-    ->from($paymentsQ, joinType: JoinTypeEnum::Correlate)
-    ->select([
+$ordersQ   = (new Rows())->from($orders,   $orders->user_id->equals($users->id));
+$paymentsQ = (new Rows())->from($payments, $payments->user_id->equals($users->id));
+$q = new SelectQuery([
         'name'     => $users->name,
         'orders'   => $ordersQ->count(),
         'payments' => $paymentsQ->count(),
-    ]);
+    ], (new Rows())->from($users)
+    ->from($ordersQ,   joinType: JoinTypeEnum::Correlate)
+    ->from($paymentsQ, joinType: JoinTypeEnum::Correlate));
 ```
 ```sql
 SELECT u.name, COALESCE(o.c2, 0) AS orders, COALESCE(p.c2, 0) AS payments
@@ -250,15 +245,14 @@ LEFT JOIN (SELECT p.user_id AS c1, COUNT(*) AS c2 FROM payments p GROUP BY p.use
 отбора строк она или после (E4); при `limit: 1` она проверяет ту единственную строку, что нашлась.
 
 У подзапроса с `limit`, `offset` или `distinct` агрегат считается по отобранным строкам: «сумма последних трёх заказов» — это
-`new SelectQuery(limit: 3)` с сортировкой и `$ordersQ->sum(…)`. При обычном JOIN такой агрегат — E4.
+`new Rows(limit: 3)` с сортировкой и `$ordersQ->sum(…)`. При обычном JOIN такой агрегат — E4.
 
-Поле вместо агрегата (`'total' => $orders->total`) при таком подключении → скалярный подзапрос, при нескольких заказах база вернёт ошибку (Р10); с `new SelectQuery(limit: 1)` — первая по сортировке, это C4.
+Поле вместо агрегата (`'total' => $orders->total`) при таком подключении → скалярный подзапрос, при нескольких заказах база вернёт ошибку (Р10); с `new Rows(limit: 1)` — первая по сортировке, это C4.
 
 ### C9. Агрегат подзапроса, подключённого обычным JOIN (П6)
 
 ```php
-$q = (new SelectQuery())->from($users)->from($ordersQ)   // Inner → размножает
-    ->select(['name' => $users->name, 'total' => $orders->total, 'cnt' => $ordersQ->count()]);
+$q = new SelectQuery(['name' => $users->name, 'total' => $orders->total, 'cnt' => $ordersQ->count()], (new Rows())->from($users)->from($ordersQ));
 ```
 ```sql
 SELECT u.name, o.c2 AS total, a.c2 AS cnt
@@ -275,8 +269,8 @@ JOIN (SELECT o.user_id AS c1, COUNT(*) AS c2 FROM orders o GROUP BY o.user_id) a
 ### C11. Проброс через DISTINCT (Р4)
 
 ```php
-$d = (new SelectQuery(distinct: true))->from($orders);
-$q = (new SelectQuery())->from($d)->select(['total' => $orders->total]);   // → E4
+$d = (new Rows(distinct: true))->from($orders);
+$q = new SelectQuery(['total' => $orders->total], (new Rows())->from($d));   // → E4
 ```
 Какие строки одинаковы, решал бы список, а у источника его нет. Разные значения — это `groupBy($orders->user_id)`. В представлении, прочитанном из базы, список внутри есть: то, что уже в DISTINCT, пробросить можно.
 
@@ -284,7 +278,7 @@ $q = (new SelectQuery())->from($d)->select(['total' => $orders->total]);   // �
 
 ```php
 $v = new Values(['id' => 1, 'is_new' => false], ['id' => 2, 'is_new' => true]);
-$q = (new SelectQuery())->from($v)->where($v->is_new)->select(['id' => $v->id]);
+$q = new SelectQuery(['id' => $v->id], (new Rows())->from($v)->where($v->is_new));
 ```
 ```sql
 SELECT v.id FROM (VALUES (1, false), (2, true)) v(id, is_new) WHERE v.is_new
@@ -294,7 +288,7 @@ SELECT v.id FROM (VALUES (1, false), (2, true)) v(id, is_new) WHERE v.is_new
 
 ```php
 $u = new Union(false, $clientsR, $partnersR);   // distinct: false = UNION ALL; email есть только у clients
-$q = (new SelectQuery())->from($u)->select(['name' => $u->name, 'email' => $u->email]);
+$q = new SelectQuery(['name' => $u->name, 'email' => $u->email], (new Rows())->from($u));
 ```
 ```sql
 SELECT u.c1 AS name, u.c2 AS email
@@ -308,8 +302,7 @@ FROM (
 ### C14. Обращение к части юниона (Р5)
 
 ```php
-$q = (new SelectQuery())->from($u)
-    ->select(['name' => $u->name, 'partner_inn' => $u->part(2)->inn]);
+$q = new SelectQuery(['name' => $u->name, 'partner_inn' => $u->part(2)->inn], (new Rows())->from($u));
 ```
 ```sql
 SELECT u.c1 AS name, CASE WHEN u.k = 2 THEN u.c2 END AS partner_inn
@@ -335,8 +328,7 @@ FROM (
 ```php
 $emp = new Table('employees');
 $boss = $emp->copy();
-$q = (new SelectQuery())->from($emp)->from($boss, $boss->id->equals($emp->boss_id))
-    ->select(['name' => $emp->name, 'boss' => $boss->name]);
+$q = new SelectQuery(['name' => $emp->name, 'boss' => $boss->name], (new Rows())->from($emp)->from($boss, $boss->id->equals($emp->boss_id)));
 ```
 ```sql
 SELECT e.name, b.name AS boss

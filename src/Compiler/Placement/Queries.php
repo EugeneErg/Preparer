@@ -13,7 +13,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Equals;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
@@ -197,14 +197,14 @@ final class Queries
             $source instanceof Recursive => $this->unwinding->entries->recursive($source),
             $source instanceof Values => new Plain\Rows(array_map(fn (array $row): array => array_map(fn (mixed $cell): Plain\Value => $this->cell($cell), array_values($row)), $source->rows), $source->columns, array_map(fn (string $column): ?Expression => $source->typical($column), $source->columns)),
             $source instanceof Union => $this->union($node, $source),
-            $source instanceof SelectQuery && $node->sharedWith !== null => $this->unwinding->entries->entry(
+            $source instanceof Rows && $node->sharedWith !== null => $this->unwinding->entries->entry(
                 spl_object_id($node->sharedWith),
                 null,
                 array_map('strval', array_keys($source->getSelect())),
                 $node->sharedWith,
                 $this->unwinding,
             ),
-            $source instanceof SelectQuery => $this->build($node),
+            $source instanceof Rows => $this->build($node),
             default => throw new LogicException('Unknown source ' . $source::class),
         };
     }
@@ -240,6 +240,6 @@ final class Queries
             throw new PlacementException(PlacementError::SourceNotInQuery, 'A cell of Values reads no source: a constant, a parameter or a function of them.');
         }
 
-        return $this->unwinding->values->at(new Node(new SelectQuery(), null, null), $value);
+        return $this->unwinding->values->at(new Node(new Rows(), null, null), $value);
     }
 }

@@ -8,8 +8,8 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -22,8 +22,8 @@ final class MySqlTest extends TestCase
     public function testSpelling(): void
     {
         $orders = new Table('orders');
-        $paid = (new SelectQuery())->from($orders)->where($orders->getString('status')->equals('paid'));
-        $q = (new SelectQuery())->from($paid)->select(['id' => $orders->getInteger('id')]);
+        $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
+        $q = new SelectQuery(['id' => $orders->getInteger('id')], (new Rows())->from($paid));
         $compiled = (new MySqlCompiler())->compile($q);
 
         self::assertSame(
@@ -53,10 +53,10 @@ final class MySqlTest extends TestCase
     {
         $users = new Table('users');
         $orders = new Table('orders');
-        $last = (new SelectQuery(limit: 1))
+        $last = (new Rows(limit: 1))
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->orderBy($orders->getString('created_at'), desc: true);
-        $q = (new SelectQuery())->from($users)->from($last)->select(['last' => $orders->getInteger('id')]);
+        $q = new SelectQuery(['last' => $orders->getInteger('id')], (new Rows())->from($users)->from($last));
 
         $this->assertRefuses(PlacementError::LateralNotSupported, $q, new MySqlCompiler('8.0.13'));
         self::assertStringContainsString('INNER JOIN LATERAL', (new MySqlCompiler('8.0.14'))->compile($q)->sql);
@@ -68,7 +68,7 @@ final class MySqlTest extends TestCase
         $a = new Table('a');
         $b = new Table('b');
         $on = $b->getInteger('id')->equals($a->getInteger('id'));
-        $q = (new SelectQuery())->from($a)->from($b, $on, JoinType::Full)->select(['x' => $a->getInteger('x'), 'y' => $b->getInteger('y')]);
+        $q = new SelectQuery(['x' => $a->getInteger('x'), 'y' => $b->getInteger('y')], (new Rows())->from($a)->from($b, $on, JoinType::Full));
 
         self::assertSame(
             'SELECT `t3`.`c1` AS `x`, `t3`.`c2` AS `y` FROM (SELECT `t1`.`x` AS `c1`, `t2`.`y` AS `c2` FROM `a` AS `t1` LEFT JOIN `b` AS `t2` ON `t2`.`id` = `t1`.`id`'
@@ -82,17 +82,15 @@ final class MySqlTest extends TestCase
     {
         $a = new Table('a');
         $b = new Table('b');
-        $some = (new SelectQuery(limit: 3))->from($b);
-        $q = (new SelectQuery())->from($a)
-            ->from($some, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full)
-            ->select(['id' => $a->getInteger('id')]);
+        $some = (new Rows(limit: 3))->from($b);
+        $q = new SelectQuery(['id' => $a->getInteger('id')], (new Rows())->from($a)
+            ->from($some, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full));
         $this->assertRefuses(PlacementError::FeatureNotSupported, $q, new MySqlCompiler());
 
         $a = new Table('a');
         $b = new Table('b');
-        $q = (new SelectQuery())->from($a)
-            ->from($b, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full)->lock()
-            ->select(['id' => $a->getInteger('id')]);
+        $q = new SelectQuery(['id' => $a->getInteger('id')], (new Rows())->from($a)
+            ->from($b, $b->getInteger('id')->equals($a->getInteger('id')), JoinType::Full)->lock());
         $this->assertRefuses(PlacementError::FeatureNotSupported, $q, new MySqlCompiler());
     }
 
@@ -100,7 +98,7 @@ final class MySqlTest extends TestCase
     public function testOffsetWithoutLimit(): void
     {
         $orders = new Table('orders');
-        $q = (new SelectQuery(offset: 2))->from($orders)->select(['id' => $orders->getInteger('id')]);
+        $q = new SelectQuery(['id' => $orders->getInteger('id')], (new Rows(offset: 2))->from($orders));
 
         self::assertSame(
             'SELECT `t1`.`id` AS `id` FROM `orders` AS `t1` LIMIT 18446744073709551615 OFFSET 2',
@@ -108,14 +106,14 @@ final class MySqlTest extends TestCase
         );
     }
 
-    private function valuesQuery(): Selection
+    private function valuesQuery(): SelectQuery
     {
         $v = new Values(['id' => 1, 'is_new' => false], ['id' => 2, 'is_new' => true]);
 
-        return (new SelectQuery())->from($v)->where($v->getBoolean('is_new'))->select(['id' => $v->getInteger('id')]);
+        return new SelectQuery(['id' => $v->getInteger('id')], (new Rows())->from($v)->where($v->getBoolean('is_new')));
     }
 
-    private function assertRefuses(PlacementError $expected, Selection $query, MySqlCompiler $compiler): void
+    private function assertRefuses(PlacementError $expected, SelectQuery $query, MySqlCompiler $compiler): void
     {
         try {
             $compiler->compile($query);

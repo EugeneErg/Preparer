@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Queries;
 
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Enum\SqlType;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -25,7 +26,7 @@ final class ParamsTest extends TestCase
         $min = Sql::param('min', SqlType::Integer);
         self::assertInstanceOf(NumericType::class, $min);
 
-        $q = (new SelectQuery())->from($users)->where($users->id->greater($min))->select(['email' => $users->email]);
+        $q = new SelectQuery(['email' => $users->email], (new Rows())->from($users)->where($users->id->greater($min)));
         $compiled = (new PostgresCompiler())->compile($q);
         self::assertSame(['min'], $compiled->unbound());
         self::assertSame([5], $compiled->bind(['min' => 5])->params);
@@ -36,7 +37,7 @@ final class ParamsTest extends TestCase
     public function testRefused(): void
     {
         $users = new Table('users', columns: ['id' => Column::integer()->primaryKey()]);
-        $q = (new SelectQuery())->from($users)->where($users->id->greater(Sql::param('min', SqlType::Integer)))->select(['id' => $users->id]);
+        $q = new SelectQuery(['id' => $users->id], (new Rows())->from($users)->where($users->id->greater(Sql::param('min', SqlType::Integer))));
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('Parameter :min is integer, given string.');

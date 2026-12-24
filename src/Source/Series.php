@@ -20,8 +20,8 @@ use InvalidArgumentException;
  * or the other end is not on the way.
  *
  *     $day = Series::dates($from, $to, new DateInterval('P1D'));
- *     $q->from($day)->from($orders, $orders->day->equals($day->value()), JoinType::Left)
- *         ->groupBy($day->value())->select(['day' => $day->value(), 'n' => $q->count($orders->id)]);
+ *     $q->from($day)->from($orders, $orders->day->equals($day->value()), JoinType::Left)->groupBy($day->value());
+ *     new SelectQuery(['day' => $day->value(), 'n' => $q->count($orders->id)], $q);
  *
  * The ends may be values of the sources before it: a series for each of their rows.
  *

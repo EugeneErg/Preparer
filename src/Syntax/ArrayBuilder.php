@@ -12,7 +12,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\ArrayValue;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\Order;
-use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\ArrayType;
 
@@ -61,12 +61,12 @@ final class ArrayBuilder
         $this->tree->onlyInFrom($node, 'CORRELATE orders o ON …, then o.array_agg(o.total ORDER BY o.id): NULL, not an empty array, when there are no rows.');
         $query = $this->builder->queries->query($this->tree->nodes($node)[0], $scope);
 
-        if (!$query instanceof SelectQuery || count($query->getSelect()) !== 1) {
+        if (!$query instanceof Rows || count($query->getSelect()) !== 1) {
             throw $this->tree->error($node, 'ARRAY(SELECT …) selects one value.');
         }
 
         try {
-            $rows = (new SelectQuery())->from($query);
+            $rows = (new Rows())->from($query);
             $order = array_map(
                 static fn (Order $o): array => $o->nulls === null ? [AbstractType::of($o->value), $o->descending] : [AbstractType::of($o->value), $o->descending, $o->nulls],
                 $query->getOrderBy(),
