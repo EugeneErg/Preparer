@@ -273,7 +273,7 @@ final class ExpressionBuilder
             }
 
             $result = $result === null ? $value : $this->builder->intervals->intervalArithmetic($child, $result, (string) $op, $value) ?? match ($op) {
-                '||' => new Concat($result, $value),
+                '||' => $this->joined($child, $result, $value),
                 '+' => new Plus($result, $value),
                 '-' => new Minus($result, $value),
                 '*' => new Times($result, $value),
@@ -283,6 +283,16 @@ final class ExpressionBuilder
         }
 
         return $result ?? throw $this->tree->error($node, 'Empty expression.');
+    }
+
+    /** a || b, CONCAT(a, b): NULL if a part is, as in the standard. */
+    public function joined(Node $node, Expression ...$parts): Expression
+    {
+        try {
+            return new Concat(...\EugeneErg\Preparer\Expression\Cast::texts(...$parts));
+        } catch (\LogicException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     /**

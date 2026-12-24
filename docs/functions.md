@@ -119,6 +119,12 @@ without it PostgreSQL reads the parameter as the column's type and refuses `5.5`
 
 **All the digits.** PHP has no decimal type and its float keeps some 15 digits, so a long number is given as text, as databases return it: `$o->total->greater('12345678901234567.02')`, `->plus('0.01')`, `->in('1.50', '2.50')`. In a string `12345678901234567.02` and `'12345678901234567.02'` beside a number are the same number. A text that is no number is refused: MySQL would compare with 0.
 
+## Joining texts
+
+`->concat($b, …)`, in a string `a || b` or `CONCAT(a, b)`: the standard's `||`, NULL if any part is NULL. PostgreSQL's own
+`CONCAT` skips NULLs; here a query means the same in both databases, and to skip one is said: `COALESCE(a, '') || b`.
+A number, a boolean, a date in a string is joined by its text, the one `CAST(x AS text)` gives; of objects say `->toString()`.
+
 ## Conversions
 
 `->to(Column::…)` is `CAST(x AS type)`: `$t->price->to(Column::decimal(10, 2))`, `CAST(price AS numeric(10, 2))`.
