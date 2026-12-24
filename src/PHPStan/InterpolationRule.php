@@ -33,7 +33,8 @@ use PHPStan\Type\ObjectType;
  */
 final class InterpolationRule implements Rule
 {
-    private const METHODS = ['statement', 'select', 'query', 'insert', 'update', 'delete', 'condition', 'expr'];
+    /** What takes a string of SQL. */
+    public const METHODS = ['statement', 'select', 'rows', 'insert', 'update', 'delete', 'condition', 'expr'];
 
     public function getNodeType(): string
     {
