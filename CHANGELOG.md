@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Changed: a list is never inside another query.** `->in($query->select([…]))`, `$query->select([…])->value()` and `->array()` are gone; a string refused a nested `SELECT` already. Instead: `$rows->some($o->user_id->equals($u->id))`, an aggregate of rows attached by `correlate()`, `$rows->arrayAgg($o->id)->coalesce([])` (docs/queries.md, §0).
+- `->coalesce([])` of an array takes a list.
+- `$u->id->in($o->user_id)` of attached rows is refused with what to write: it was `IN` of one value and failed where there were more.
+
 - **Changed: `->in(...[])` of an empty list is FALSE**, and `->not()` of it is TRUE; it was an exception.
 - **Comments `/* … */`** in a string, one inside another too. Fixed: a comment before `TRUNCATE TABLE` made it refused.
 - A list given for a `:name` is refused with what to write instead: `{$t->id->in(...$ids)}`.

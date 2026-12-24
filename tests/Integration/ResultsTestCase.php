@@ -433,11 +433,9 @@ abstract class ResultsTestCase extends TestCase
 
         $users = new Table('users');
         $orders = new Table('orders');
-        $most = (new SelectQuery())->from($orders)->where($orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $most = $most->select(['m' => $most->max($orders->getNumeric('total'))]);
-        self::assertSame([['Ann', '9'], ['Bob', '4'], ['Cid', null]], $this->rows(
-            (new SelectQuery())->from($users)->select(['name' => $users->getString('name'), 'm' => $most->value()]),
-        ));
+        $q = (new SelectQuery())->from($users);
+        $own = $q->correlate($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
+        self::assertSame([['Ann', '9'], ['Bob', '4'], ['Cid', null]], $this->rows($q->select(['name' => $users->getString('name'), 'm' => $own->max($orders->getNumeric('total'))])));
         self::assertSame([], $this->rows((new SelectQuery())->from($users)->where($users->getString('name')->like('A__!%', '!'))->select(['name' => $users->getString('name')])));
     }
 
@@ -627,14 +625,14 @@ abstract class ResultsTestCase extends TestCase
         )));
     }
 
-    #[TestDox('Functions: IN, NOT IN (query), LIKE, BETWEEN, CASE, ||, COALESCE, LENGTH, dates')]
+    #[TestDox('Functions: IN, some() of a query, LIKE, BETWEEN, CASE, ||, COALESCE, LENGTH, dates')]
     public function testFunctions(): void
     {
         [$users, $payments, $orders] = [new Table('users'), new Table('payments'), new Table('orders')];
-        $payers = (new SelectQuery())->from($payments)->select(['user_id' => $payments->getInteger('user_id')]);
+        $payers = (new SelectQuery())->from($payments);
         self::assertSame([['Bob']], $this->rows((new SelectQuery())->from($users)
             ->where($users->getInteger('id')->in(1, 2))
-            ->where($users->getInteger('id')->in($payers)->not())
+            ->where($payers->some($payments->getInteger('user_id')->equals($users->getInteger('id')))->not())
             ->select(['name' => $users->getString('name')])));
 
         self::assertSame([['10'], ['11'], ['12']], $this->rows(Sql::select("

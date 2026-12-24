@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
-use EugeneErg\Preparer\Query\Selection;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\ArrayQuery;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\ArrayValue;
 use EugeneErg\Preparer\Expression\Literal;
@@ -66,7 +66,14 @@ final class ArrayBuilder
         }
 
         try {
-            return (new Selection($query))->array()->expression;
+            $rows = (new SelectQuery())->from($query);
+            $order = array_map(
+                static fn (Order $o): array => $o->nulls === null ? [AbstractType::of($o->value), $o->descending] : [AbstractType::of($o->value), $o->descending, $o->nulls],
+                $query->getOrderBy(),
+            );
+            $array = $rows->arrayAgg(array_values($query->getSelect())[0], $order);
+
+            return new ArrayQuery($rows->listed(['a' => $array]), $array->elements());
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }

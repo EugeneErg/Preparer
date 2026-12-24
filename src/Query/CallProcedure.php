@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Query;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Returned;
+use EugeneErg\Preparer\Expression\ValueQuery;
 use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Schema\Given;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -42,7 +43,7 @@ final readonly class CallProcedure implements Statement
         $given = [];
 
         foreach ($names as $i => $name) {
-            $given[$name] = Given::to(sprintf('"%s" of %s()', $name, $procedure->name), $procedure->in[$name]->type, $values[$i] instanceof Selection ? $values[$i]->value() : $values[$i]);
+            $given[$name] = Given::to(sprintf('"%s" of %s()', $name, $procedure->name), $procedure->in[$name]->type, $values[$i] instanceof Selection ? AbstractType::of(new ValueQuery($values[$i]->query)) : $values[$i]);
         }
 
         $this->values = $given;

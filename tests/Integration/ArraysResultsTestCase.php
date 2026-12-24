@@ -160,11 +160,11 @@ abstract class ArraysResultsTestCase extends TestCase
         ], $this->db()->fetchAll($q));
 
         $rows = $g->copy();
-        $none = (new SelectQuery())->from($rows)->where($rows->id->greater(5))->select(['id' => $rows->id]);
-        self::assertSame([['none' => []]], $this->db()->fetchAll((new SelectQuery())->select(['none' => $none->array()])));
+        $none = (new SelectQuery())->from($rows)->where($rows->id->greater(5));
+        self::assertSame([['null' => null, 'none' => [], 'given' => [7]]], $this->db()->fetchAll($none->select([
+            'null' => $none->arrayAgg($rows->id), 'none' => $none->arrayAgg($rows->id)->coalesce([]), 'given' => $none->arrayAgg($rows->id)->coalesce([7]),
+        ])));
         self::assertSame([['id' => 2, 'ids' => [2, 1]], ['id' => 3, 'ids' => [3]]], $this->db()->fetchAll(Sql::select("SELECT {$g}.id, x.array_agg(x.id ORDER BY x.id DESC) AS ids FROM {$g} CORRELATE {$g->copy()} x ON x.g = {$g}.g WHERE {$g}.id > 1 ORDER BY {$g}.id")));
-        $all = (new SelectQuery())->from($g)->orderBy($g->id, desc: true)->select(['id' => $g->id]);
-        self::assertSame([['ids' => [3, 2, 1]]], $this->db()->fetchAll((new SelectQuery())->select(['ids' => $all->array()])));
     }
 
     #[TestDox('The string syntax of the standard: ARRAY[…], a[i], CARDINALITY, TRIM_ARRAY, ||, = ANY, @>, &&, CAST(… AS T ARRAY), ARRAY_AGG; PostgreSQL\'s other spellings refused')]

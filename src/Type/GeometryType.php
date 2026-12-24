@@ -342,17 +342,15 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** One of these figures, as equals() compares. */
-    public function in(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\EugeneErg\Preparer\Query\Selection ...$values): BooleanType
+    public function in(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface ...$values): BooleanType
     {
         $values = array_values($values);
 
-        if ($values === [] || $values[0] instanceof \EugeneErg\Preparer\Query\Selection) {
-            return parent::in(...array_filter($values, static fn (mixed $v): bool => $v instanceof \EugeneErg\Preparer\Query\Selection));
+        if ($values === []) {
+            return parent::in();
         }
 
-        $figures = array_map(fn (mixed $v): Expression => $v instanceof \EugeneErg\Preparer\Query\Selection
-            ? throw new \InvalidArgumentException('IN takes either one query or values.')
-            : $this->figure($v)->expression, $values);
+        $figures = array_map(fn (mixed $v): Expression => $this->figure($v)->expression, $values);
         array_map(fn (Expression $f) => self::comparable($this->expression, $f), $figures);
         $points = array_map(static fn (Expression $e): ?Expression => self::asPoint($e), $figures);
         $plane = $this->expression->sqlType() === SqlType::Point && !in_array(null, $points, true);

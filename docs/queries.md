@@ -16,14 +16,22 @@ $q->from($big);                                    // источник для д
 $q->from($big->select(['id' => $orders->id]));     // нельзя: список внутри не нужен, это видит PHPStan
 ```
 
-Список внутри есть только там, где колонки ставят рядом или где это одно значение:
+`select()` — всегда готовый запрос. Он не источник и не значение, внутрь другого запроса он не попадает. Дают его только тому, кому нужен весь запрос, или где строки сходятся по колонкам:
 
 | Где | |
 |---|---|
 | `new Union(false, $big->select(…), $old->select(…))`, `Recursive::of(…)` | части сходятся по колонкам; из одного `$big` можно взять и две части |
-| `$users->id->in($big->select(['id' => $orders->user_id]))` | одна колонка |
-| `$big->select([…])->value()`, `->array()` | запрос как одно значение, как массив |
 | `new InsertQuery($t, $big->select(…))`, `new View('v', $big->select(…))`, тело функции | это и есть весь запрос |
+
+Что в SQL пишут вложенным `SELECT` в условии или в списке, спрашивают у самих строк:
+
+| SQL | |
+|---|---|
+| `u.id IN (SELECT o.user_id FROM orders o)` | `$big->some($orders->user_id->equals($users->id))` |
+| `total > (SELECT AVG(x.total) FROM orders x)` | `$all = $q->correlate($x)`, потом `$all->avg($x->total)` |
+| `ARRAY(SELECT o.id FROM orders o)` | `$own->arrayAgg($orders->id)->coalesce([])` |
+
+`$users->id->in($orders->user_id)` о присоединённых строках — ошибка: `in()` берёт значения.
 
 `$q->select([…]);` отдельной строкой ничего не делает: PHPStan и PHP 8.5 об этом скажут. Порядок, предел и блокировку ставят до `select()`: они о строках.
 

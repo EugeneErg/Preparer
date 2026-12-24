@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Expression\Function\Coalesce;
 use DateTimeInterface;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -116,6 +117,17 @@ final readonly class ArrayType extends AbstractType
         }
 
         return $this->arrayCall(Func::ArrayConcat, $this->array($other));
+    }
+
+    /**
+     * The first that is not NULL; a list is an array of the same elements: $own->arrayAgg($o->id)->coalesce([]) is empty
+     * where there are no rows.
+     *
+     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool ...$others
+     */
+    public function coalesce(AbstractType|array|DateTimeInterface|int|float|string|bool ...$others): static
+    {
+        return new static(new Coalesce($this->loose()->expression, ...array_map($this->arrayOperand(...), array_values($others))));
     }
 
     /**

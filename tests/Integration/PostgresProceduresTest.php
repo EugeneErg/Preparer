@@ -38,6 +38,6 @@ final class PostgresProceduresTest extends ProceduresResultsTestCase
         self::assertSame(['b' => 5], $db->fetchOne($number(5)));
         $this->expectException(PlacementException::class);
         $this->expectExceptionMessage('read it first');
-        $db->fetchOne($number(Sql::select("SELECT MAX(a.id) AS m FROM {$this->accounts()} a")->value()));
+        $db->fetchOne($number(Sql::select("SELECT MAX(a.id) AS m FROM {$this->accounts()} a")));
     }
 }

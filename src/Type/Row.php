@@ -11,9 +11,7 @@ use EugeneErg\Preparer\Expression\Function\AllOf;
 use EugeneErg\Preparer\Expression\Function\AnyOf;
 use EugeneErg\Preparer\Expression\Function\RowOrder;
 use EugeneErg\Preparer\Expression\Function\RowValue;
-use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
-use EugeneErg\Preparer\Query\Selection;
 use InvalidArgumentException;
 
 /**
@@ -87,27 +85,19 @@ final readonly class Row
     }
 
     /**
-     * One of these rows, or a row of a query that selects as many columns. FALSE when there are no rows.
+     * One of these rows; FALSE when there are none.
      *
-     * @param Side|Selection ...$rows
+     * @param Side ...$rows
      */
-    public function in(self|array|Selection ...$rows): BooleanType
+    public function in(self|array ...$rows): BooleanType
     {
-        $rows = array_values($rows);
+        $equals = array_map(fn (self|array $row): Expression => $this->equals($row)->expression, array_values($rows));
 
-        if ($rows === []) {
-            return new BooleanType(new Literal(false));
-        }
-
-        if (count($rows) === 1 && $rows[0] instanceof Selection) {
-            return new BooleanType(new InQuery(new RowValue(...array_map(static fn (AbstractType $v): Expression => $v->expression, $this->values)), $rows[0]->query));
-        }
-
-        $equals = array_map(fn (self|array|Selection $row): Expression => $row instanceof Selection
-            ? throw new InvalidArgumentException('IN takes either one query or values.')
-            : $this->equals($row)->expression, $rows);
-
-        return new BooleanType(count($equals) === 1 ? $equals[0] : new AnyOf(...$equals));
+        return new BooleanType(match (count($equals)) {
+            0 => new Literal(false),
+            1 => $equals[0],
+            default => new AnyOf(...$equals),
+        });
     }
 
     /** @param Side $other */
