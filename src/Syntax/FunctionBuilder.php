@@ -81,6 +81,12 @@ final class FunctionBuilder
         }
 
         $name = ['ceiling' => 'ceil', 'pow' => 'power', 'substr' => 'substring'][$name] ?? $name;
+        $zoned = ['to_char' => "CAST(at AS text FORMAT 'DD.MM.YYYY')", 'date_format' => "CAST(at AS text FORMAT 'DD.MM.YYYY')", 'convert_tz' => "at AT TIME ZONE 'Europe/Berlin'"][$name] ?? null;
+
+        if ($zoned !== null) {
+            throw $this->tree->error($node, "Write $zoned (one spelling per operation: docs/syntax.md, C5).");
+        }
+
         if ($name === 'log' && count($this->tree->nodes($node)) === 1) {
             throw $this->tree->error($node, 'LOG(x) is of 10 in PostgreSQL and of e in MySQL: write LOG(10, x) or LN(x).');
         }

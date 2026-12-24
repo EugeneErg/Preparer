@@ -923,6 +923,7 @@ final class SqlGrammar
                     . '(?:\\(\\d+(?:\\s*,\\s*\\d+)?\\))?(?:\\[\\])*',
                     'i',
                 ))))),
+                Peg::many(Peg::node('atTimeZone', self::kw('at'), self::kw('time'), self::kw('zone'), Peg::ref('primary'))),
             ),
             'primary' => Peg::choice(
                 Peg::ref('window'),
@@ -1043,6 +1044,7 @@ final class SqlGrammar
                     self::ws(Peg::token('type', Peg::pattern('(?:integer|int|bigint|smallint|numeric|decimal|text|varchar|char|string|timestamp|datetime|date|boolean|bool|float|real|double(?:\\s+precision)?|jsonb|json|inet|cidr|point|geometry|signed|unsigned)\\b', 'i'))),
                     Peg::optional(Peg::token('sizes', Peg::pattern('\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\)\\s*'))),
                     Peg::optional(Peg::token('arrayOf', self::kw('array'))),
+                    Peg::optional(Peg::node('format', self::kw('format'), self::ws(Peg::token('string', Peg::pattern("'(?<value>(?:[^']|'')*+)'"))))),
                     self::sym(')'),
                 ),
                 // POSITION(needle IN text), SUBSTRING(x FROM a [FOR b]) — the standard spellings
@@ -1103,7 +1105,7 @@ final class SqlGrammar
                 ),
                 Peg::node(
                     'function',
-                    self::ws(Peg::token('function', Peg::pattern('(?:coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign|truncate|trunc|exp|ln|log10|log2|log|root|cbrt|sin|cos|tan|asin|acos|atan2|atan|degrees|radians'
+                    self::ws(Peg::token('function', Peg::pattern('(?:to_char|date_format|convert_tz|coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign|truncate|trunc|exp|ln|log10|log2|log|root|cbrt|sin|cos|tan|asin|acos|atan2|atan|degrees|radians'
                         . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|md5|sha1|sha2|sha|sha224|sha256|sha384|sha512|gen_random_uuid|uuidv7|uuid|nullif|greatest|least|grouping'
                         . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
                         . '|cardinality|array_max_cardinality|trim_array|array_length|array_upper|array_lower|array_ndims|array_append|array_prepend|array_cat|array_position'

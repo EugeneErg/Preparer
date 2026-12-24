@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use DateTimeZone;
+use EugeneErg\Preparer\Expression\DateFormat;
+use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Enum\TimeUnit;
@@ -172,6 +175,27 @@ final readonly class DateTimeType extends AbstractType
     public function dayOfWeek(): NumericType
     {
         return new NumericType(new Call(Func::DayOfWeek, SqlType::Integer, null, $this->expression));
+    }
+
+    /**
+     * Of a moment (timestamptz, MySQL's TIMESTAMP) the time on the clocks of the zone; of a time without a zone — the moment
+     * when the clocks there show it (docs/functions.md, Time zones).
+     *
+     * @param StringType|DateTimeZone|string $zone a name, 'Europe/Berlin', or an offset, '+03:00'
+     */
+    public function atTimeZone(StringType|DateTimeZone|string $zone): self
+    {
+        return new self(AtTimeZone::of($this->expression, match (true) {
+            $zone instanceof StringType => $zone->expression,
+            $zone instanceof DateTimeZone => $zone->getName(),
+            default => $zone,
+        }));
+    }
+
+    /** As a text, by the letters of DateTime::format(): 'd.m.Y H:i' (docs/functions.md, Dates as text). */
+    public function format(string $format): StringType
+    {
+        return new StringType(new Call(Func::Format, SqlType::String, DateFormat::ofPhp($format), $this->expression));
     }
 
     /** 'Y-m-d H:i:s'. */

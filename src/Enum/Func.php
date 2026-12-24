@@ -66,6 +66,8 @@ enum Func: string
     // dates
     case CurrentDate = 'current_date';
     case DateTrunc = 'date_trunc';
+    /** a date as text, its option by DateFormat */
+    case Format = 'format';
     case AddInterval = 'add_interval';
     case Diff = 'diff';
     case DayOfWeek = 'day_of_week';

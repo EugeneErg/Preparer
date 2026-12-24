@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Time zones**: `$o->created_at->atTimeZone('Europe/Moscow')`, `created_at AT TIME ZONE 'Europe/Moscow'` — the same in both databases, in a session of any zone (docs/functions.md).
+- **Dates as text**: `->format('d.m.Y H:i')` by the letters of PHP, `CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI')` of the standard in a string.
+
 - **Mathematics** (docs/functions.md): `->ln()`, `->exp()`, `->log(10)`, `->root(3)`; angles, `$t->lat->degrees()->sin()`, `$x->asin()->toDegrees()`; rounding to a side, `->floor(2)`, `->ceil(2)`, `->truncate(2)`. In a string `LN(x)`, `LOG(10, x)`, `SIN(RADIANS(lat))`, `FLOOR(x, 2)`, `TRUNC(x, 2)`, `ROOT(x, 3)`.
 - **Changed: division by zero fails in MySQL**, as in PostgreSQL, and `mod()` by zero; it was NULL. Where NULL is wanted: `$a->divide($b->nullIf(0))`.
 - **Fixed: a quotient and `avg()` in MySQL had 4 digits after the point**, and what was counted of them was wrong: `ROUND(2 / 3, 6)` was 0.666700. They have 30.

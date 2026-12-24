@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Function\AtTimeZone;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresZones;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresNumbers;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSeries;
@@ -80,6 +82,11 @@ final class PostgresWriter extends Writer
     protected function returned(Returned $value): string
     {
         return 'CAST(' . $this->param($value->text) . ' AS ' . PostgresColumns::columnType($value->type) . ')';
+    }
+
+    protected function atTimeZone(AtTimeZone $of, string $value, ?string $zone = null): string
+    {
+        return PostgresZones::at($of, $value, $zone);
     }
 
     protected function setVariable(string $name, ColumnType $type, string $value): string
@@ -406,6 +413,7 @@ final class PostgresWriter extends Writer
             // SUBSTRING … FROM gives the first group: the whole pattern is made that group
             Func::RegexSubstr => "SUBSTRING($a FROM " . ($option === 'i' ? "'(?i)(' || " : "'(' || ") . "$b || ')')",
             Func::Cast => $this->cast($a, $types[0] ?? null, (string) $option),
+            Func::Format => PostgresZones::format($a, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
             // SUBSTRING(text, ?, ?) with untyped parameters is the regular-expression form: FROM … FOR … is not

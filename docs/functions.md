@@ -196,6 +196,35 @@ offset. PostgreSQL itself takes a time with an offset so; MySQL shifts any to th
 is sent only where a moment is meant (`CAST(? AS DATETIME(6))` there — MySQL 8.0.19+ reads it).
 Parameters of string syntax (`:at`) are bound as they come: the column is not known there.
 
+### Time zones
+
+```php
+$o->created_at->atTimeZone('Europe/Moscow')->truncate(TimeUnit::Day)   // the day in Moscow
+$o->created_at->atTimeZone($u->zone)                                   // of a column
+```
+```sql
+date_trunc('day', created_at AT TIME ZONE 'Europe/Moscow')
+```
+
+- Of a **moment** — `timestamptz`, MySQL's `TIMESTAMP`, `CURRENT_TIMESTAMP` — it is the time on the clocks there. Of a time without a
+  zone it is the other way: the moment when the clocks there show it. Of a value of which it is not known, an error (E14).
+- A zone is a name, `Europe/Berlin`, or an offset, `+03:00` or `INTERVAL '+03:00' HOUR TO MINUTE`: always east of Greenwich
+  (PostgreSQL's own `AT TIME ZONE '+03:00'` is three hours west). `MSK` and the like are refused.
+- A time the clocks jump over in spring fails. Of the hour they go through twice in autumn it is the second.
+- **MySQL**: names need the server's tables of zones, `mysql_tzinfo_to_sql` (the image of Docker has them); without them it is an
+  error that says so, not NULL. It knows zones from 1970 to 2037: another year fails.
+
+### Dates as text
+
+| Object | String | |
+|---|---|---|
+| `->format('d.m.Y H:i')` | `CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI')` | `01.07.2026 12:05` |
+
+An object takes the letters of PHP's `DateTime::format()`: `d j m n Y y H G h g i s v u A W o`, a letter after `\` is itself. A string takes the
+standard's: `YYYY YY MM DD HH24 HH12 MI SS FF3 FF6 AM`, and `FMDD` without a zero, `IYYY`, `IW` of PostgreSQL; a text stands in
+`"double quotes"`. Names of months and days are of a language: they are refused, write them in PHP. A moment is written by the clocks of the
+session: say whose it should be, `->atTimeZone('Europe/Moscow')->format('H:i')`.
+
 ## Intervals
 
 Three types (the math: docs/intervals.md). Months (`Column::months()`, INTERVAL YEAR TO MONTH) and durations

@@ -909,6 +909,10 @@ abstract class Writer
             return $this->givenAs($c->type, $v->arguments[0]);
         }
 
+        if ($c instanceof F\AtTimeZone) {
+            return $this->atTimeZone($c, ...array_map($this->value(...), $v->arguments));
+        }
+
         if ($c instanceof F\ColumnValue) {
             return $this->writeColumn($c->column, $this->value(MetBytes::into($c->column, $v->arguments[0])));
         }
@@ -1438,6 +1442,8 @@ abstract class Writer
     {
         throw new LogicException('CALL takes values here.');
     }
+
+    abstract protected function atTimeZone(F\AtTimeZone $of, string $value, ?string $zone = null): string;
 
     abstract protected function setVariable(string $name, \EugeneErg\Preparer\Schema\ColumnType $type, string $value): string;
 

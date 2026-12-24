@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Function\AtTimeZone;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlZones;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlNumbers;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSeries;
@@ -371,6 +373,11 @@ final class MySqlWriter extends Writer
         return '@' . $this->spelling->quote('preparer_' . $name);
     }
 
+    protected function atTimeZone(AtTimeZone $of, string $value, ?string $zone = null): string
+    {
+        return MySqlZones::at($of, $value, $zone);
+    }
+
     protected function setVariable(string $name, ColumnType $type, string $value): string
     {
         return 'SET @' . $this->spelling->quote($name) . ' = ' . match ($type->kind) {
@@ -703,6 +710,7 @@ final class MySqlWriter extends Writer
             Func::JsonQuery => MySqlJson::jsonQuery($a, array_slice($args, 1), array_slice($types, 1), MySqlJson::jsonOption($option)),
             Func::IsJson => MySqlJson::isJson($a, (string) $option),
             Func::JsonKind => MySqlJson::jsonKind($a),
+            Func::Format => MySqlZones::format($a, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
             Func::DateTrunc => match ($option) {
