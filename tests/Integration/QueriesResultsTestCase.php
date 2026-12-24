@@ -155,6 +155,29 @@ abstract class QueriesResultsTestCase extends TestCase
         Sql::expr("CONCAT(INTERVAL '2' MONTH, 'x')");
     }
 
+    #[TestDox('A constant in place of a decimal has as many digits after the point')]
+    public function testScale(): void
+    {
+        $t = new Table('q_scale', columns: ['id' => Column::integer()->notNull(), 'total' => Column::decimal(9, 2)->nullable()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $none = (new Rows())->from($t);
+        self::assertSame(['s' => '0.00', 'm' => '0.00', 'n' => 0], $this->db()->fetchOne($none->select(['s' => $none->sum($t->total)->coalesce(0), 'm' => $none->max($t->total)->coalesce(0), 'n' => $none->max($t->id)->coalesce(0)])));
+
+        $this->db()->execute(Sql::insert("INSERT INTO {$t} (id, total) VALUES (1, 3.5), (2, NULL)"));
+        self::assertSame(
+            [['a' => '3.50', 'b' => '3.50', 'c' => '5.00', 'd' => '4.00'], ['a' => '-1.50', 'b' => '7.00', 'c' => '5.00', 'd' => null]],
+            $this->db()->fetchAll(Sql::select("SELECT COALESCE(total, -1.5) AS a, CASE WHEN id = 1 THEN total ELSE 7 END AS b, GREATEST(total, 5) AS c, COALESCE(total + 0.5, NULL) AS d FROM {$t} ORDER BY id")),
+        );
+
+        // rows attached: none of them for the second
+        $o = $t->copy();
+        $rows = (new Rows())->from($t)->orderBy($t->id);
+        $own = $rows->correlate($o, $o->id->equals($t->id->plus(1)));
+        self::assertSame([['s' => '0.00'], ['s' => '0.00']], $this->db()->fetchAll($rows->select(['s' => $own->sum($o->total)->coalesce(0)])));
+        $this->db()->execute(new DropTable([$t]));
+    }
+
     #[TestDox('A number keeps all its digits, given as text, in a string of SQL, as a float')]
     public function testLongNumbers(): void
     {
