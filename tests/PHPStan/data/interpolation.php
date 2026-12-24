@@ -17,4 +17,5 @@ function examples(Table $users, string $name, int $id, string $built): void
     Sql::select("SELECT {$users}.id FROM {$users} WHERE {$users}.name = '{$name}'"); // error
     Sql::select("SELECT {$users}.id FROM {$users} WHERE {$users}.id = {$id}"); // error
     Sql::condition($built); // error
+    Sql::rows("FROM {$users} u WHERE u.id = {$id}"); // error
 }

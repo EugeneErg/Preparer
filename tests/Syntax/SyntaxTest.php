@@ -478,6 +478,25 @@ final class SyntaxTest extends TestCase
         );
     }
 
+    #[TestDox('Every string of SQL is said to be one to an IDE, and is looked at by the PHPStan rule')]
+    public function testSqlIsSaid(): void
+    {
+        $said = [];
+
+        foreach ((new \ReflectionClass(Sql::class))->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+            $first = $method->getParameters()[0] ?? null;
+
+            if ($first?->getName() !== 'sql' || str_contains((string) $method->getDocComment(), '@internal')) {
+                continue;
+            }
+
+            self::assertSame(['SQL'], ($first->getAttributes(\JetBrains\PhpStorm\Language::class)[0] ?? null)?->getArguments(), $method->getName());
+            $said[] = $method->getName();
+        }
+
+        self::assertEqualsCanonicalizing(\EugeneErg\Preparer\PHPStan\InterpolationRule::METHODS, $said);
+    }
+
     #[TestDox('Errors: position of a syntax error, unused binding, ambiguous column, unknown name')]
     public function testErrors(): void
     {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer;
 
+use JetBrains\PhpStorm\Language;
 use EugeneErg\Preparer\Expression\Function\Widest;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\SelectQuery;
@@ -310,13 +311,13 @@ final class Sql
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function statement(string $sql, array $bindings = []): Statement
+    public static function statement(#[Language('SQL')] string $sql, array $bindings = []): Statement
     {
         return (new Builder($sql, $bindings))->statement(self::parse($sql, SqlGrammar::statement()));
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function select(string $sql, array $bindings = []): SelectQuery
+    public static function select(#[Language('SQL')] string $sql, array $bindings = []): SelectQuery
     {
         return self::expect(self::statement($sql, $bindings), SelectQuery::class);
     }
@@ -327,25 +328,25 @@ final class Sql
      *
      * @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as ***
      */
-    public static function rows(string $sql, array $bindings = []): Rows
+    public static function rows(#[Language('SQL')] string $sql, array $bindings = []): Rows
     {
         return (new Builder($sql, $bindings))->source(self::parse($sql, SqlGrammar::statement()));
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function insert(string $sql, array $bindings = []): InsertQuery
+    public static function insert(#[Language('SQL')] string $sql, array $bindings = []): InsertQuery
     {
         return self::expect(self::statement($sql, $bindings), InsertQuery::class);
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function update(string $sql, array $bindings = []): UpdateQuery
+    public static function update(#[Language('SQL')] string $sql, array $bindings = []): UpdateQuery
     {
         return self::expect(self::statement($sql, $bindings), UpdateQuery::class);
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function delete(string $sql, array $bindings = []): DeleteQuery
+    public static function delete(#[Language('SQL')] string $sql, array $bindings = []): DeleteQuery
     {
         return self::expect(self::statement($sql, $bindings), DeleteQuery::class);
     }
@@ -355,13 +356,13 @@ final class Sql
      *
      * @param array<string, int|float|string|bool|null> $bindings
      */
-    public static function condition(string $sql, array $bindings = []): BooleanType
+    public static function condition(#[Language('SQL')] string $sql, array $bindings = []): BooleanType
     {
         return new BooleanType(self::expr($sql, $bindings)->expression);
     }
 
     /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
-    public static function expr(string $sql, array $bindings = []): AbstractType
+    public static function expr(#[Language('SQL')] string $sql, array $bindings = []): AbstractType
     {
         return (new Builder($sql, $bindings))->fragment(self::parse($sql, SqlGrammar::expression()));
     }
