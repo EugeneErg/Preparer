@@ -404,12 +404,7 @@ final class Sql
         try {
             return (new Parser($grammar))->parse($sql);
         } catch (ParseException $e) {
-            throw new SyntaxException(
-                (string) preg_replace('/ at line \d+, column \d+/', '', $e->getMessage()),
-                $e->lineNumber,
-                $e->column,
-                $e,
-            );
+            throw SyntaxException::at($sql, $e->offset, (string) preg_replace('/ at line \d+, column \d+/', '', $e->getMessage()), $e);
         }
     }
 

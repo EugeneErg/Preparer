@@ -308,8 +308,9 @@ final class Tree
         return new Table($this->unquote($name->value), $this->unquote($schema->value));
     }
 
+    /** The place of a node is in bytes. */
     public function error(Node|Token|null $at, string $message): SyntaxException
     {
-        return SyntaxException::at($this->subject, $at->offset ?? 0, $message);
+        return SyntaxException::at($this->subject, mb_strlen(substr($this->subject, 0, $at->offset ?? 0)), $message);
     }
 }
