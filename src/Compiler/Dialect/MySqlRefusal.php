@@ -34,6 +34,10 @@ final class MySqlRefusal
     /** An expression of $type that fails with $reason, an SQL string, as its text. */
     public static function fail(string $reason, string $type): string
     {
-        return $type === 'SIGNED' ? "(UUID_TO_BIN($reason) IS NULL AND NULL)" : "CAST(UUID_TO_BIN($reason) AS $type)";
+        return match ($type) {
+            'SIGNED' => "(UUID_TO_BIN($reason) IS NULL AND NULL)",
+            'CHAR' => "HEX(UUID_TO_BIN($reason))", // no collation of its own: MySqlText
+            default => "CAST(UUID_TO_BIN($reason) AS $type)",
+        };
     }
 }

@@ -107,7 +107,7 @@ final class MySqlJson
             SqlType::Float => "CAST($numeric AS DOUBLE)",
             SqlType::Numeric => $numeric,
             SqlType::String => "CASE WHEN $kind <> 'number' THEN $text WHEN ABS(CAST($item AS DOUBLE)) < 1e35 THEN "
-                . self::trimmed("CAST(CAST($item AS DECIMAL(65, 30)) AS CHAR)") . ' ELSE ' . $fail("CONCAT('JSON_VALUE: not a number in range: a ', $kind)") . ' END',
+                . MySqlText::computed(self::trimmed("CAST(CAST($item AS DECIMAL(65, 30)) AS CHAR)")) . ' ELSE ' . $fail("CONCAT('JSON_VALUE: not a number in range: a ', $kind)") . ' END',
             default => "CASE WHEN $kind = 'boolean' THEN $item = CAST('true' AS JSON) WHEN $kind = 'string' AND LOWER(TRIM($text)) IN ('true', 'false')"
                 . " THEN LOWER(TRIM($text)) = 'true' ELSE " . $fail("CONCAT('JSON_VALUE: a ', $kind, ' is not a boolean')") . ' END',
         };

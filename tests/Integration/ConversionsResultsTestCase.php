@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\QueryException;
@@ -223,5 +225,43 @@ abstract class ConversionsResultsTestCase extends TestCase
                 self::assertStringContainsString($message, $e->getMessage());
             }
         }
+    }
+
+    #[TestDox('Computed text beside a column and a string: case counts, a column of any collation is compared by its own rules')]
+    public function testComputedText(): void
+    {
+        $db = $this->db();
+        $columns = ['id' => Column::integer(), 'name' => Column::text(), 'doc' => Column::json(['name' => Column::text()]), 'tags' => Column::array(Column::text())];
+        $t = new Table('c_texts', columns: $columns);
+        $db->execute(new \EugeneErg\Preparer\Ddl\DropTable([$t], ifExists: true));
+        $db->execute(new \EugeneErg\Preparer\Ddl\CreateTable($t));
+
+        foreach (['ann', 'Bob', 'ANN', '4'] as $i => $name) {
+            $db->execute((new Rows())->insert($t, ['id' => $i + 1, 'name' => $name, 'doc' => json_encode(['name' => $name]), 'tags' => [$name]]));
+        }
+
+        $texts = [
+            'a member' => $t->doc->name,
+            'a path' => $t->doc->path('name')->value(SqlType::String),
+            'an element' => $t->tags->at(1),
+            'a cast' => $t->name->to(Column::varchar(9)),
+        ];
+        $ids = static fn (Rows $rows): array => array_column($db->fetchAll($rows->select(['id' => $t->id])), 'id');
+
+        foreach ($texts as $what => $text) {
+            self::assertInstanceOf(StringType::class, $text);
+            self::assertSame([3], $ids((new Rows())->from($t)->where($text->equals('ANN'))), $what);
+            $q = (new Rows())->from($t)->groupBy($text);
+            self::assertCount(4, $db->fetchAll($q->select(['n' => $q->count()])), $what);
+            $u = $t->copy();
+            self::assertSame([1, 2, 3, 4], $ids((new Rows())->from($t)->from($u, $u->name->equals($text))->orderBy($t->id)), $what);
+        }
+
+        // a number as text; through a query of its own
+        $u = $t->copy();
+        self::assertSame([4], $ids((new Rows())->from($t)->from($u, $u->name->equals($t->id->toString()))));
+        $first = (new Rows(limit: 10))->from($u);
+        self::assertSame([4], $ids((new Rows())->from($t)->from($first, $u->id->toString()->equals($t->name))));
+        $db->execute(new \EugeneErg\Preparer\Ddl\DropTable([$t]));
     }
 }
