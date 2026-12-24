@@ -105,7 +105,10 @@ abstract class Writer
             $params[] = $this->params[(int) $m[1]];
 
             return $this->placeholder(count($params));
-        }, $this->text($statement));
+        }, $this->apart($this->text($statement), fn (int $n): string => match (true) {
+            $this->params[$n] instanceof Param => ':' . $this->params[$n]->name,
+            default => serialize($this->params[$n]),
+        }));
 
         return new CompiledQuery(
             $sql,
@@ -117,6 +120,16 @@ abstract class Writer
             $this->spelling->literal(...),
             $this->searches ? $this->searchSeesUncommitted() : null,
         );
+    }
+
+    /**
+     * The text whose subqueries the database tells one from another.
+     *
+     * @param callable(int): string $value what tells the n-th value, \x00n\x00 in the text, from others
+     */
+    protected function apart(string $sql, callable $value): string
+    {
+        return $sql;
     }
 
     private function text(Plain\Statement $statement): string

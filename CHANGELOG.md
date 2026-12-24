@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed in MySQL: a condition or an expression of `GROUP BY` and `ORDER BY` was lost when two were alike, `$d->path('x')->value(SqlType::Integer)->abs()->equals(1)->and($d->path('y')->…->abs()->equals(1))`, `$a->count()` of two arrays read from JSON. MySQL compares subqueries inside functions by the beginning of their text, with `?` for values; those that are not the same are now marked apart, `(/*2*/SELECT …`.
+
 - **What JSON holds is described as columns are**: `Column::json(['client' => Column::json(['name' => Column::text()]), 'items' => Column::array(Column::json(['price' => Column::decimal(10, 2)]))])`. Its members are values of their types, `$o->data->client->name`, for PHPStan too; a list of objects is unnested into rows, `Unnest::of($o->data->items)`, `$item->value()->price`. What is not described is said where it is read, `$o->data->column('name', Column::text())`. A member that is not there or is JSON null is NULL, one of another kind fails.
 - `->asArray(Column::json([…]))`: an array of JSON values, read by `at()`, `count()`, `trim()` and `Unnest`.
 - Changed: `Column::json()` takes the members first: `Column::json(verbatim: true)`, not `Column::json(true)`.
