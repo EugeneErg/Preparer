@@ -29,6 +29,11 @@ final class MySqlColumns
 
     public static function writeColumn(ColumnType $type, string $sql): string
     {
+        // MySQL rounds a time into a DATE, 23:59:59.9 up to the next day; the day of it is what PostgreSQL takes
+        if ($type->kind === TypeKind::Date && preg_match("/^(\\?|NULL|DEFAULT|'[^']*')$/D", $sql) !== 1) {
+            return 'DATE(' . $sql . ')';
+        }
+
         if ($type->kind === TypeKind::Inet || $type->kind === TypeKind::Cidr) {
             return MySqlInet::write($sql, $type->kind === TypeKind::Cidr, MySqlRefusal::fail(...));
         }

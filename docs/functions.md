@@ -119,6 +119,21 @@ without it PostgreSQL reads the parameter as the column's type and refuses `5.5`
 
 **All the digits.** PHP has no decimal type and its float keeps some 15 digits, so a long number is given as text, as databases return it: `$o->total->greater('12345678901234567.02')`, `->plus('0.01')`, `->in('1.50', '2.50')`. In a string `12345678901234567.02` and `'12345678901234567.02'` beside a number are the same number. A text that is no number is refused: MySQL would compare with 0.
 
+## Parts of a date
+
+`->extract(DatePart::Week)`, in a string `EXTRACT(WEEK FROM at)`: a whole number, the same in both databases.
+
+| Part | Is |
+|---|---|
+| `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND` | the second without its fraction |
+| `MICROSECOND` | the fraction: 0 to 999999 (`MICROSECONDS` of PostgreSQL counts the seconds too) |
+| `QUARTER` | 1 to 4 |
+| `WEEK` | of ISO, 1 to 53: from Monday, the first is the one with 4 January. MySQL's own `WEEK()` counts otherwise |
+| `ISOYEAR` | the year the week is of: 2027-01-01 is in week 53 of 2026. A week is grouped by both |
+| `DOY` | the day of the year, 1 to 366 |
+| `ISODOW` | the day of the week, 1 for Monday, `->dayOfWeek()` |
+| `EPOCH` | seconds from 1970-01-01, of a moment (`timestamptz`, `NOW()`) from that of UTC; of a time on some clock from midnight on the same one. MySQL has to know which it is (E14) |
+
 ## Joining texts
 
 `->concat($b, …)`, in a string `a || b` or `CONCAT(a, b)`: the standard's `||`, NULL if any part is NULL. PostgreSQL's own

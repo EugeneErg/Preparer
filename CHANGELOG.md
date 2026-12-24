@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: a date and time written into a `DATE` in MySQL, `2026-12-31 23:59:59.9`, became the next day: MySQL rounds it. Its day is written, as in PostgreSQL.
+
+- **More parts of a date**: `->extract(DatePart::Week)`, `Quarter`, `IsoYear`, `DayOfYear`, `Epoch`, `Microsecond`, in a string `EXTRACT(WEEK FROM at)`, `QUARTER`, `ISOYEAR`, `DOY`, `EPOCH`, `MICROSECOND`. Weeks are of ISO in both databases.
+
 - **Strings compared by the rules of a language**: `$users->name->collate(Language::Swedish)`, in a string of SQL `name COLLATE sv`. 48 languages both databases order the same way; other rules go by the name the database has for them, `->collate('my_rules')`, `COLLATE "my_rules"`.
 - **Rules of your own**, PostgreSQL only: `new CreateCollation('natural', Language::English, numeric: true)`, `CREATE COLLATION natural (provider = icu, locale = 'en-u-kn-true')`; also `ignoreCase`, `ignoreAccents`, `upperFirst`; `DropCollation`.
 
