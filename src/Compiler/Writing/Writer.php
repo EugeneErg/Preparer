@@ -400,7 +400,7 @@ abstract class Writer
         }
 
         $group = array_map(fn (Plain\Value $v): string => (string) ($positions[(string) $v->of->identity()][0] ?? $this->value($v)), $s->groupBy);
-        $keys = array_map(fn (Plain\Value $v): string => $this->value($v), $s->keys);
+        $keys = array_map(fn (Plain\Value $v): string => (string) ($positions[(string) $v->of->identity()][0] ?? $this->value($v)), $s->keys);
         $sets = $s->grouping === null ? [] : array_filter($s->groupBy, static fn (Plain\Value $v): bool => !self::hasConstant($v));
         $inSets = array_fill_keys(array_map(static fn (Plain\Value $v): string => (string) $v->of->identity(), $sets), true);
         $key = fn (Plain\Order $o): SortKey => $this->key($o, $positions, $s->grouped, $s->distinct, isset($inSets[(string) $o->value->of->identity()]));
@@ -564,7 +564,7 @@ abstract class Writer
         $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Drawn || $of instanceof A\Count || $of instanceof F\IsNull
             || $of instanceof WindowFunction && in_array($of->name, ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'COUNT'], true);
         $nullable = !$known || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
-        $plain = in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
+        $plain = self::isPlain($of);
         $position = $plain ? $positions[(string) $of->identity()] ?? null : null;
 
         return new SortKey(
@@ -577,6 +577,12 @@ abstract class Writer
             $plain && $grouped && ($of instanceof F\FunctionCall || $order->value instanceof Plain\InSets) && !self::has($order->value, static fn (Plain\Value $v): bool => $v instanceof Plain\Aggregated || $v instanceof Plain\Nested),
             $inSets,
         );
+    }
+
+    /** Sorted by itself, so its number in the list will do. */
+    public static function isPlain(Expression $of): bool
+    {
+        return in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
     }
 
     /** What the value is sorted by. */
@@ -611,7 +617,7 @@ abstract class Writer
         return $what($value) || $value instanceof Plain\Applied && array_filter($value->arguments, static fn (Plain\Value $a): bool => self::has($a, $what)) !== [];
     }
 
-    private static function hasConstant(Plain\Value $value): bool
+    protected static function hasConstant(Plain\Value $value): bool
     {
         return self::has($value, static fn (Plain\Value $v): bool => $v instanceof Plain\Constant && ($v->of instanceof Literal || $v->of instanceof Param));
     }

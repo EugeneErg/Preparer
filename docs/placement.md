@@ -398,6 +398,17 @@ JOIN employees b ON b.id = e.boss_id
 
 **В5.** Закрыт: Р10.
 
+## 7. Выражение в GROUP BY и то, что из него сделано
+
+`groupBy($k = $o->n->plus(1))`, а в списке, HAVING или сортировке `$k->times(2)`. База узнаёт ключ по тексту: MySQL — только когда он стоит отдельно, PostgreSQL — не узнаёт, если в нём константа (каждая — свой параметр). Тогда ключ считается внутри:
+
+```sql
+SELECT t2.g1 * 2 FROM (SELECT t1.n + 1 AS g1 FROM o AS t1) AS t2 GROUP BY t2.g1
+```
+
+- Только когда иначе откажет база: ключ-колонка и ключ, стоящий сам по себе, пишутся как есть.
+- MySQL вливает такой подзапрос обратно и теряет его колонку в HAVING, поэтому, когда HAVING читает ключ, внутри `LIMIT 9223372036854775807`: с ним не вливает.
+
 ## 8. INSERT / UPDATE / DELETE
 
 - `new InsertQuery($table)->set([...])` → `INSERT … VALUES (…)`; `new InsertQuery($table, $source)->set([...])` → `INSERT … SELECT … FROM $source` по тем же правилам размещения (D1, D2).
@@ -432,7 +443,7 @@ JOIN employees b ON b.id = e.boss_id
 
 Тип «дата-время»: `$t->getDateTime('at')`, PHP-даты (`DateTimeInterface`) уходят параметром `'Y-m-d H:i:s'`.
 
-## 7. Идеи на потом (не в первой версии)
+## 10. Идеи на потом (не в первой версии)
 
 Черновик строкового синтаксиса — [docs/syntax.md](syntax.md).
 

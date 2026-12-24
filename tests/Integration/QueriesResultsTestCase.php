@@ -133,6 +133,40 @@ abstract class QueriesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('What is made of an expression in GROUP BY, wherever it stands')]
+    public function testMadeOfKeys(): void
+    {
+        $s = self::staff();
+        $key = $s->salary->plus(10); // salaries 50, 30, 10, 30, 20
+        $made = (new Rows())->from($s)->groupBy($key);
+        self::assertSame([['x' => 40, 'n' => 1], ['x' => 60, 'n' => 1], ['x' => 80, 'n' => 2], ['x' => 120, 'n' => 1]], $this->db()->fetchAll($made->orderBy($key)->select(['x' => $key->times(2), 'n' => $made->count()])));
+
+        foreach ([
+            'SELECT s.salary + 10 AS a, s.salary + 10 AS b FROM %s s WHERE s.id < 3 GROUP BY s.salary + 10 ORDER BY a' => [[40, 40], [60, 60]],
+            'SELECT COUNT(*) AS n FROM %s s GROUP BY s.salary + 10 ORDER BY s.salary + 10' => [[1], [1], [2], [1]],
+            'SELECT COUNT(*) AS n FROM %s s GROUP BY s.salary + 10 ORDER BY (s.salary + 10) * -1' => [[1], [2], [1], [1]],
+            'SELECT COUNT(*) AS n FROM %s s GROUP BY s.salary + 10 HAVING (s.salary + 10) * 2 = 80' => [[2]],
+            'SELECT COUNT(*) AS n FROM %s s GROUP BY s.salary > 20 HAVING s.salary > 20' => [[3]],
+            'SELECT (s.salary + 10) * 2 AS x FROM %s s GROUP BY s.salary + 10 HAVING COUNT(*) > 1' => [[80]],
+            'SELECT (s.salary + 10) * 2 AS x, SUM((s.salary + 10) * s.id) AS w FROM %s s WHERE s.id > 1 GROUP BY s.salary + 10 ORDER BY x' => [[40, '60'], [60, '150'], [80, '240']],
+            'SELECT (s.salary + 10) * 2 AS x, COUNT(b.id) AS n FROM %s s LEFT JOIN %s b ON b.id = s.boss_id GROUP BY s.salary + 10 ORDER BY x' => [[40, 1], [60, 1], [80, 2], [120, 0]],
+            'SELECT (s.salary + 10) * 2 AS x, RANK() OVER (ORDER BY (s.salary + 10) * 3 DESC) AS r FROM %s s GROUP BY s.salary + 10 ORDER BY x' => [[40, 4], [60, 3], [80, 2], [120, 1]],
+            'SELECT (s.salary + 10) * 2 AS x, COUNT(*) AS n FROM %s s WHERE s.salary > 20 GROUP BY ROLLUP (s.salary + 10) ORDER BY n' => [[120, 1], [80, 2], [null, 3]],
+            'SELECT COUNT(*) AS n FROM %s s GROUP BY ROLLUP (s.salary + 10) HAVING (s.salary + 10) * 2 = 80 OR COUNT(*) = 5 ORDER BY n' => [[2], [5]],
+            'SELECT (s.salary + 10) * 2 AS x, s.team || \'1\' AS t, COUNT(*) AS n, GROUPING(s.salary + 10) AS g FROM %s s WHERE s.id < 3 GROUP BY CUBE (s.salary + 10, s.team) HAVING COUNT(*) > 1 ORDER BY t NULLS LAST'
+                => [[null, 'a1', 2, 1], [null, null, 2, 1]],
+            'SELECT s.name AS name, o.sum(o.salary) AS paid FROM %s s CORRELATE %s o ON o.boss_id + 1 = s.id + 1 WHERE s.id < 3 ORDER BY s.id' => [['Boss', '60'], ['Dev', '10']],
+        ] as $sql => $expected) {
+            $staff = self::staff();
+            $rows = $this->db()->fetchAll(Sql::select(sprintf($sql, $staff, $staff->copy()))); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+            self::assertSame($expected, array_map(array_values(...), $rows), $sql);
+        }
+
+        // nothing is made of the key: as it was
+        $plain = (new Rows())->from($s)->groupBy($key)->select(['k' => $key]);
+        self::assertStringNotContainsString('(SELECT', $this->db()->compile($plain)->sql);
+    }
+
     #[TestDox('A list is of the whole query: attached rows are asked by some() and by aggregates')]
     public function testRowsHaveValue(): void
     {
