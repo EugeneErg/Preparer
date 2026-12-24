@@ -87,7 +87,7 @@ abstract class HardQueriesResultsTestCase extends TestCase
 
         foreach ([
             'stands here as "a" and "b"' => fn () => Sql::select("SELECT {$o}.id FROM {$o} a JOIN {$o} b ON a.id = b.id"),
-            'stands here as "a" and "c"' => fn () => Sql::select("SELECT a.id FROM {$o} a WHERE EXISTS (FROM {$o} c WHERE c.id = {$o}.id)"),
+            'stands here as "c" and "a"' => fn () => Sql::select("SELECT a.id FROM {$o} a WHERE EXISTS (FROM {$o} c WHERE c.id = {$o}.id)"),
             'name each' => fn () => Sql::select("SELECT {$o}.id FROM {$o} CROSS JOIN {$o}"),
         ] as $message => $do) {
             try {
