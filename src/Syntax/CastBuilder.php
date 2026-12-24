@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Number;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Type\JsonType;
 
@@ -41,7 +42,7 @@ final class CastBuilder
                     => new Literal(match ($type) {
                         SqlType::Integer => (int) $value->value,
                         SqlType::Float => (float) $value->value,
-                        default => is_int($value->value) || is_float($value->value) ? $value->value : $value->value + 0, // numeric: as written
+                        default => is_string($value->value) ? Number::of(trim($value->value))->value : $value->value, // numeric: as written
                     }, $type),
                 $type === SqlType::Boolean && is_string($value->value) => new Literal(in_array(strtolower($value->value), ['t', 'true', 'y', 'yes', 'on', '1'], true)),
                 default => new Literal($value->value, $type),

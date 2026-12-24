@@ -25,6 +25,7 @@ use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Number;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -109,7 +110,7 @@ final class ExpressionBuilder
             'reference' => $this->builder->names->reference($node, $scope),
             'column' => $this->builder->names->column($node, $scope),
             'param' => $this->tree->param($node),
-            'number' => new Literal(str_contains($node->text, '.') ? (float) trim($node->text) : (int) trim($node->text)),
+            'number' => Number::written(trim($node->text)),
             'string' => new Literal(str_replace("''", "'", $this->tree->token($node, 'string')->groups['value'] ?? '')),
             'constant' => match (strtolower(trim($node->text))) {
                 'true' => new Literal(true),
@@ -130,7 +131,7 @@ final class ExpressionBuilder
             [$condition, $then] = $this->tree->nodes($when);
             $value = $this->expr($condition, $scope);
             // CASE x WHEN v THEN … is CASE WHEN x = v THEN …
-            $arguments[] = $subjectValue === null ? $value : new Equals($subjectValue, $value);
+            $arguments[] = $subjectValue === null ? $value : $this->builder->comparisons->comparison($condition, '=', $subjectValue, $value);
             $arguments[] = $this->expr($then, $scope);
         }
 
@@ -267,6 +268,10 @@ final class ExpressionBuilder
                 continue;
             }
 
+            if ($result !== null && $op !== '||') {
+                [$result, $value] = $this->numbers($child, $result, $value);
+            }
+
             $result = $result === null ? $value : $this->builder->intervals->intervalArithmetic($child, $result, (string) $op, $value) ?? match ($op) {
                 '||' => new Concat($result, $value),
                 '+' => new Plus($result, $value),
@@ -278,6 +283,20 @@ final class ExpressionBuilder
         }
 
         return $result ?? throw $this->tree->error($node, 'Empty expression.');
+    }
+
+    /**
+     * total > '12.50': a text beside a number is a number.
+     *
+     * @return array{Expression, Expression}
+     */
+    public function numbers(Node $node, Expression $a, Expression $b): array
+    {
+        try {
+            return [Number::beside($a, $b), Number::beside($b, $a)];
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     private function exists(Node $node, Scope $scope): Exists

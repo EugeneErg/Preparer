@@ -133,6 +133,54 @@ abstract class QueriesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('A number keeps all its digits, given as text, in a string of SQL, as a float')]
+    public function testLongNumbers(): void
+    {
+        $t = new Table('q_long', columns: ['id' => Column::integer()->notNull(), 'total' => Column::decimal(30, 2)->nullable()]);
+        $db = $this->db();
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $db->execute(Sql::insert("INSERT INTO {$t} (id, total) VALUES (1, 1.5), (2, 12345678901234567.01), (3, 12345678901234567.02)"));
+        $db->execute((new InsertQuery($t))->set(['id' => 4, 'total' => 1234567890123.45]));
+        $ids = fn (\EugeneErg\Preparer\Type\BooleanType $where): array => array_column($db->fetchAll((new Rows())->from($t)->where($where)->orderBy($t->id)->select(['id' => $t->id])), 'id');
+        $long = '12345678901234567.01';
+
+        self::assertSame([3], $ids($t->total->greater($long)));
+        self::assertSame([2, 3], $ids($t->total->greaterOrEquals($long)));
+        self::assertSame([1, 4], $ids($t->total->less($long)));
+        self::assertSame([1, 2, 4], $ids($t->total->lessOrEquals($long)));
+        self::assertSame([2], $ids($t->total->equals($long)));
+        self::assertSame([2], $ids($t->total->in($long, '7')));
+        self::assertSame([4], $ids($t->total->equals(1234567890123.45)));
+        self::assertSame([1, 2], $ids($t->id->less('2.5')));
+        self::assertSame([3], $ids(Sql::condition("{$t->total} > 12345678901234567.01")));
+        self::assertSame([3], $ids(Sql::condition("{$t->total} > '12345678901234567.01'")));
+        self::assertSame([3], $ids(Sql::condition("{$t->total} IN ('12345678901234567.02') AND {$t->total} BETWEEN '12345678901234567.02' AND 99999999999999999999")));
+        self::assertSame([2], $ids(Sql::condition("({$t->id}, {$t->total}) = ('2', '12345678901234567.01')")));
+
+        self::assertSame(
+            ['a' => '12345678901234567.03', 'b' => '12345678901234567.03', 'c' => '12345678901234567.05', 'd' => '12345678901234567.1'],
+            $db->fetchAll((new Rows())->from($t)->where($t->id->equals(2))->select([
+                'a' => $t->total->plus('0.02'), 'b' => Sql::expr("{$t->total} + '0.02'"), 'c' => Sql::expr("GREATEST({$t->total}, '12345678901234567.05')"),
+                'd' => Sql::expr('ROUND(12345678901234567.05, 1)'),
+            ]))[0],
+        );
+        self::assertSame([0, 1], array_map(static fn (array $r): int => (int) ($r['a'] > 3), $db->fetchAll(Sql::select('SELECT v.a AS a FROM (VALUES (12), (2.5)) v(a) ORDER BY a'))));
+        $db->execute(new DropTable([$t]));
+
+        foreach (['abc', '', ' 5 ', '1,5', '0x1A'] as $wrong) {
+            try {
+                $t->total->greater($wrong);
+                self::fail($wrong);
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString('where a number is wanted', $e->getMessage());
+            }
+        }
+
+        $this->expectExceptionMessage("'abc' stands where a number is wanted: a number is written '12.50'. At line 1");
+        Sql::condition("{$t->total} > 'abc'");
+    }
+
     #[TestDox('What is made of an expression in GROUP BY, wherever it stands')]
     public function testMadeOfKeys(): void
     {

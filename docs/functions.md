@@ -117,6 +117,8 @@ whether `total` is a whole number or not. It is written with its type — `CAST(
 without it PostgreSQL reads the parameter as the column's type and refuses `5.5` next to an integer, and MySQL reads a text —
 `GREATEST(10, '7.5')` is `7.5` there, and a product with it is a float.
 
+**All the digits.** PHP has no decimal type and its float keeps some 15 digits, so a long number is given as text, as databases return it: `$o->total->greater('12345678901234567.02')`, `->plus('0.01')`, `->in('1.50', '2.50')`. In a string `12345678901234567.02` and `'12345678901234567.02'` beside a number are the same number. A text that is no number is refused: MySQL would compare with 0.
+
 ## Conversions
 
 `->to(Column::…)` is `CAST(x AS type)`: `$t->price->to(Column::decimal(10, 2))`, `CAST(price AS numeric(10, 2))`.

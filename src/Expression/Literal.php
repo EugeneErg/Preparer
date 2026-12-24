@@ -60,7 +60,7 @@ final readonly class Literal implements Expression
         // a date is its time on its own clock (docs/functions.md): what a column without a zone keeps
         $this->value = $value instanceof \DateTimeInterface
             ? $value->format($value->format('u') === '000000' ? 'Y-m-d H:i:s' : 'Y-m-d H:i:s.u')
-            : $value;
+            : (is_float($value) ? Number::ofFloat($value) : $value);
         $this->instant = $value instanceof \DateTimeInterface ? $value->format('Y-m-d H:i:s.uP') : $instant;
         $this->moment = $moment && $this->instant !== null;
     }
