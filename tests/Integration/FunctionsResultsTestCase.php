@@ -1131,6 +1131,55 @@ abstract class FunctionsResultsTestCase extends TestCase
         $db->execute(new DropTable([$t]));
     }
 
+    #[TestDox('JSON || JSON, ->merge(): members of both objects, the second first; else one array; not a text')]
+    public function testJsonMerge(): void
+    {
+        $db = $this->db ?? self::fail();
+        $t = new Table('j_merge', columns: ['i' => Column::integer(), 'a' => Column::json()->nullable(), 'b' => Column::json()->nullable()]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $cases = [
+            ['{"a": {"x": 1}, "b": 1}', '{"a": {"y": 2}, "b": null, "c": [1]}', '{"a": {"y": 2}, "b": null, "c": [1]}'],
+            ['{"a": 1.50, "*": "s"}', '{"a.b": "d", "q\"q": 1, "я": 2, "": 3}', '{"": 3, "*": "s", "a": 1.50, "a.b": "d", "q\"q": 1, "я": 2}'],
+            ['{}', '{}', '{}'],
+            ['[1, [2]]', '[[2], 3]', '[1, [2], [2], 3]'],
+            ['{"a": 1}', '[2]', '[{"a": 1}, 2]'],
+            ['[]', '{}', '[{}]'],
+            ['1', '"x"', '[1, "x"]'],
+            ['null', '{"a": 1}', '[null, {"a": 1}]'],
+            [null, '{}', null],
+            ['{}', null, null],
+        ];
+
+        foreach ($cases as $i => [$a, $b]) {
+            $db->execute((new InsertQuery($t))->set(['i' => $i, 'a' => $a, 'b' => $b]));
+        }
+
+        $read = static fn (?string $json): mixed => $json === null ? null : json_decode($json, false, flags: JSON_THROW_ON_ERROR);
+
+        foreach ([(new Rows())->from($t)->orderBy($t->i)->select(['x' => $t->a->merge($t->b)]), Sql::select("SELECT t.a || t.b AS x FROM {$t} t ORDER BY t.i")] as $query) {
+            foreach (array_column($db->fetchAll($query), 'x') as $i => $x) {
+                self::assertEquals($read($cases[$i][2]), $read($x), (string) $i);
+            }
+        }
+
+        self::assertEquals(
+            $read('{"a": {"x": 1}, "b": 2, "c": 3}'),
+            $read($db->fetchOne((new Rows())->from($t)->where($t->i->equals(0))->select(['x' => $t->a->merge(['b' => 2])->merge(['c' => 3])]))['x'] ?? null),
+        );
+        $db->execute(Sql::statement("UPDATE {$t} SET a = a || CAST('{\"z\": 1}' AS json) WHERE i = 2"));
+        self::assertEquals($read('{"z": 1}'), $read($db->fetchOne((new Rows())->from($t)->where($t->i->equals(2))->select(['x' => $t->a]))['x'] ?? null));
+
+        try {
+            Sql::select("SELECT t.a || 'x' AS x FROM {$t} t");
+            self::fail();
+        } catch (SyntaxException $e) {
+            self::assertStringContainsString('joins two of JSON', $e->getMessage());
+        }
+
+        $db->execute(new DropTable([$t]));
+    }
+
     #[TestDox('JSON described as columns are: members of every type, objects in objects, lists of objects as rows')]
     public function testJsonMembers(): void
     {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `doc || CAST('{"a": 1}' AS json)`, in objects `->merge(['a' => 1])`: two of JSON joined, as PostgreSQL does it, in both databases. Fixed: in MySQL `||` of JSON gave their texts one after another. JSON `||` a text is refused.
 - `JSON_TABLE(json, '$.items[*]' COLUMNS (n FOR ORDINALITY, name text, price numeric(10, 2) PATH '$.price', NESTED PATH '$.tags[*]' COLUMNS (tag text PATH '$')) ERROR ON ERROR) AS t` of the standard, in both databases; in objects it is `Unnest`.
 - `[*]` in JSON paths, each element: `JSON_QUERY(doc, '$.items[*].price' WITH WRAPPER ERROR ON ERROR)`, in objects `->path('items', JsonStep::Each, 'price')`.
 - Fixed in MySQL: a condition or an expression of `GROUP BY` and `ORDER BY` was lost when two were alike, `$d->path('x')->value(SqlType::Integer)->abs()->equals(1)->and($d->path('y')->…->abs()->equals(1))`, `$a->count()` of two arrays read from JSON. MySQL compares subqueries inside functions by the beginning of their text, with `?` for values; those that are not the same are now marked apart, `(/*2*/SELECT …`.

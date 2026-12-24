@@ -739,6 +739,7 @@ final class MySqlWriter extends Writer
             Func::JsonQuery => MySqlJson::jsonQuery($a, JsonSteps::of($args, $types, MySqlJson::jsonOption($option)), MySqlJson::jsonOption($option)),
             Func::IsJson => MySqlJson::isJson($a, (string) $option),
             Func::JsonKind => MySqlJson::jsonKind($a),
+            Func::JsonMerge => MySqlJson::merge($a, $args[1]),
             Func::Format => MySqlZones::format($a, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
             Func::Position => "POSITION($a IN $b)",
