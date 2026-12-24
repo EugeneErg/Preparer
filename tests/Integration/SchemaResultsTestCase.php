@@ -93,7 +93,7 @@ abstract class SchemaResultsTestCase extends TestCase
             'moment' => Column::dateTime(true, 3)->nullable(),
             'born' => Column::date()->nullable(),
             'alarm' => Column::of(ColumnType::time(2))->nullable(),
-            'data' => Column::json()->nullable(),
+            'data' => Column::json(['name' => Column::text(), 'tags' => Column::array(Column::json(['n' => Column::integer()]))])->nullable(),
             'token' => Column::uuid()->nullable(),
             'file' => Column::bytes(16, true)->nullable(),
             'blob' => Column::bytes(100)->nullable(),

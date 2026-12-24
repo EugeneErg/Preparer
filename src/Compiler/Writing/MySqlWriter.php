@@ -679,7 +679,7 @@ final class MySqlWriter extends Writer
                 return MySqlArrays::import($a, $of, MySqlRefusal::fail(...));
             }
 
-            if ($of->nested()) {
+            if ($of->nested() || $type === SqlType::Json) {
                 return $fn === Func::ArrayCast
                     ? MySqlArrays::castNested($a, $of, \EugeneErg\Preparer\Expression\ArrayOf::parse($parts[1] ?? $parts[0]))
                     : MySqlArrays::nested($fn, $of, $args, MySqlRefusal::fail(...));
@@ -1483,6 +1483,11 @@ final class MySqlWriter extends Writer
     protected function readColumn(ColumnType $type, string $sql): string
     {
         return MySqlColumns::readColumn($type, $sql);
+    }
+
+    protected function jsonMember(string $json, ColumnType $type): string
+    {
+        return MySqlArrays::member($json, $type, MySqlRefusal::fail(...));
     }
 
     protected function writeColumn(ColumnType $type, string $sql): string

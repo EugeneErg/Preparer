@@ -11,7 +11,10 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Equals;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
+use EugeneErg\Preparer\Expression\JsonMembers;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Sql;
 use InvalidArgumentException;
 use LogicException;
@@ -21,6 +24,8 @@ use LogicException;
  * Whatever the storage, it is read as JSON in the query: text that is not JSON fails in the database.
  * get(), number(), bool(), kind() mean what ->, ::numeric, ::boolean, jsonb_typeof mean in PostgreSQL;
  * path() is a path of the SQL standard, read by JSON_VALUE and JSON_EXISTS (docs/functions.md).
+ *
+ * @template TColumns of array<string, Column<AbstractType>> = array<string, Column<AbstractType>> the members said in Column::json([…])
  */
 final readonly class JsonType extends AbstractType
 {
@@ -37,6 +42,47 @@ final readonly class JsonType extends AbstractType
                 : new Literal($step, is_int($step) ? SqlType::Integer : SqlType::String),
             array_values($path),
         )));
+    }
+
+    /**
+     * A member described in Column::json(['name' => Column::text()]), as a value of its type: NULL when it is not there or is
+     * JSON null, a failure when it is of another kind.
+     */
+    public function __get(string $member): AbstractType
+    {
+        $members = JsonMembers::of($this->expression);
+
+        return JsonMembers::read($this->expression, $member, $members[$member] ?? throw new InvalidArgumentException(sprintf(
+            'The JSON has no member "%s" described%s: say it here, ->column(\'%1$s\', Column::text()), or in the table, Column::json([\'%1$s\' => Column::text()]).',
+            $member,
+            $members === [] ? '' : ', only ' . implode(', ', array_keys($members)),
+        )));
+    }
+
+    public function __isset(string $member): bool
+    {
+        return isset(JsonMembers::of($this->expression)[$member]);
+    }
+
+    /**
+     * A member as a value of the type said here, as $table->column() says it of a column:
+     *
+     *     $o->data->column('client', Column::json(['name' => Column::text()]))->name
+     *
+     * @template T of AbstractType
+     * @param Column<T> $type
+     * @return T
+     */
+    public function column(string $member, Column $type): AbstractType
+    {
+        $described = JsonMembers::of($this->expression)[$member] ?? null;
+
+        if ($described !== null && $described != $type->type && ($described->kind !== TypeKind::Json || $described->members !== [])) {
+            throw new InvalidArgumentException(sprintf('The member "%s" is described with another type: take it as it is, ->%1$s.', $member));
+        }
+
+        /** @var T */
+        return JsonMembers::read($this->expression, $member, $type->type);
     }
 
     /** (json)::numeric of PostgreSQL: a JSON number; another kind of value, JSON null too, fails. */

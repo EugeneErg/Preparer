@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **What JSON holds is described as columns are**: `Column::json(['client' => Column::json(['name' => Column::text()]), 'items' => Column::array(Column::json(['price' => Column::decimal(10, 2)]))])`. Its members are values of their types, `$o->data->client->name`, for PHPStan too; a list of objects is unnested into rows, `Unnest::of($o->data->items)`, `$item->value()->price`. What is not described is said where it is read, `$o->data->column('name', Column::text())`. A member that is not there or is JSON null is NULL, one of another kind fails.
+- `->asArray(Column::json([…]))`: an array of JSON values, read by `at()`, `count()`, `trim()` and `Unnest`.
+- Changed: `Column::json()` takes the members first: `Column::json(verbatim: true)`, not `Column::json(true)`.
+- Fixed: `Unnest::of($json->asArray(…))` failed in MySQL, "Unknown column".
+
 - **The number of rows may be a parameter**: `new Rows(limit: Sql::param('n'), offset: Sql::param('from'))`, `LIMIT :n OFFSET :from`, `FETCH FIRST :n ROWS WITH TIES`, `new DeleteQuery($t, limit: Sql::param('n'))`: one query for every page.
 
 - Fixed: a date and time written into a `DATE` in MySQL, `2026-12-31 23:59:59.9`, became the next day: MySQL rounds it. Its day is written, as in PostgreSQL.

@@ -820,6 +820,11 @@ final class PostgresWriter extends Writer
         return PostgresColumns::readColumn($type, $sql);
     }
 
+    protected function jsonMember(string $json, ColumnType $type): string
+    {
+        return PostgresArrays::member($json, $type);
+    }
+
     protected function writeColumn(ColumnType $type, string $sql): string
     {
         return PostgresColumns::writeColumn($type, $sql);

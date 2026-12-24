@@ -67,6 +67,10 @@ final class ResultColumns
             return null;
         }
 
+        if ($value instanceof \EugeneErg\Preparer\Expression\Function\JsonMember) {
+            return $value->as->unscaled() ? $value->as : null;
+        }
+
         // UNNEST's value of an array of numeric()
         if ($value instanceof \EugeneErg\Preparer\Expression\Field && $value->source instanceof \EugeneErg\Preparer\Source\Unnest) {
             $of = $value->source->arrayOf($value->name);

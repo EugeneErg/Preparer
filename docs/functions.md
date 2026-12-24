@@ -462,6 +462,27 @@ Two families of reading, each meaning what it means at its source:
 | `->equals($json)`, `->in(…)`, `->same(…)` | `doc -> 'tags' = CAST('["a"]' AS jsonb)` | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
 | `Sql::json($phpValue)` | `CAST('…' AS jsonb)` | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
 
+**What JSON holds** is described as columns are, and its members are then values of their types:
+
+```php
+$o = new Table('orders', columns: [
+    'id' => Column::integer(),
+    'data' => Column::json([
+        'client' => Column::json(['name' => Column::text()]),
+        'items' => Column::array(Column::json(['name' => Column::text(), 'price' => Column::decimal(10, 2)])),
+    ]),
+]);
+$o->data->client->name;                 // a StringType
+$item = Unnest::of($o->data->items);    // the list as rows
+(new Rows())->from($o)->from($item)->select(['name' => $item->value()->name, 'price' => $item->value()->price]);
+```
+
+- Not described: said where it is read, as `$table->column()` does, `$o->data->column('name', Column::text())`; of a list that is the JSON itself, `$json->asArray(Column::json([…]))`.
+- A member that is not there or is JSON null is NULL. One of another kind fails, `"5"` for a number too, as in `asArray()`: `path()->value()` converts.
+- Any type an array can hold: numbers, texts, booleans, dates `"2026-01-02"`, times, moments with their offset, uuids, intervals, enums, arrays, JSON.
+- It says how JSON is read. What is written is not checked, and the database knows nothing of it: the column is created as any JSON one.
+- An array of JSON is read, by `at()`, `count()`, `trim()` and `Unnest`; a column of such arrays is `Column::json()` itself.
+
 **SQL/JSON of the standard.**
 
 | Object | String |

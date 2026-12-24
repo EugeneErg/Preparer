@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Type;
 
+use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Expression\Function\Coalesce;
 use DateTimeInterface;
 use EugeneErg\Preparer\Enum\Func;
@@ -149,7 +150,7 @@ final readonly class ArrayType extends AbstractType
             throw new InvalidArgumentException('An array is cast to an array of the same depth: ' . $this->elements()->depth() . ' levels here, ' . $of->depth() . ' asked (docs/arrays.md).');
         }
 
-        return new self(new ArrayCall(Func::ArrayCast, $of, $this->elements()->option() . '|' . $of->option(), $this->expression));
+        return new self(new ArrayCall(Func::ArrayCast, $of, $this->comparable()->option() . '|' . $of->option(), $this->expression));
     }
 
     /** An interval as an element of an array of $family: months into a mixed one, and so on (Intervals::convert). */
@@ -189,7 +190,7 @@ final readonly class ArrayType extends AbstractType
             return $this->loose()->equals($value);
         }
 
-        return new BooleanType(new Call(Func::ArrayEquals, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->arrayOperand($value)));
+        return new BooleanType(new Call(Func::ArrayEquals, SqlType::Boolean, $this->comparable()->option(), $this->expression, $this->arrayOperand($value)));
     }
 
     /** @param AbstractType|list<mixed> $value */
@@ -252,7 +253,7 @@ final readonly class ArrayType extends AbstractType
             default => $of->element->timeZone ? (new Literal($value, $of->elementType()))->asMoment() : new Literal($value, $of->elementType()),
         };
 
-        return new BooleanType(new Call(Func::ArrayHas, SqlType::Boolean, $this->elements()->option(), $this->expression, $element));
+        return new BooleanType(new Call(Func::ArrayHas, SqlType::Boolean, $this->comparable()->option(), $this->expression, $element));
     }
 
     /**
@@ -266,7 +267,7 @@ final readonly class ArrayType extends AbstractType
             return $this->loose()->contains($other);
         }
 
-        return new BooleanType(new Call(Func::ArrayContains, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
+        return new BooleanType(new Call(Func::ArrayContains, SqlType::Boolean, $this->comparable()->option(), $this->expression, $this->array($other)));
     }
 
     /**
@@ -280,7 +281,7 @@ final readonly class ArrayType extends AbstractType
             return $this->loose()->overlaps($other);
         }
 
-        return new BooleanType(new Call(Func::ArrayOverlaps, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
+        return new BooleanType(new Call(Func::ArrayOverlaps, SqlType::Boolean, $this->comparable()->option(), $this->expression, $this->array($other)));
     }
 
     public function elements(): ArrayOf
@@ -304,13 +305,20 @@ final readonly class ArrayType extends AbstractType
             throw new InvalidArgumentException('Arrays of strings have no < and >: the order of strings is each database\'s collation (docs/functions.md).');
         }
 
-        return new BooleanType(new Call($fn, SqlType::Boolean, $this->elements()->option(), $this->expression, $this->array($other)));
+        return new BooleanType(new Call($fn, SqlType::Boolean, $this->comparable()->option(), $this->expression, $this->array($other)));
+    }
+
+    private function comparable(): ArrayOf
+    {
+        $of = $this->elements();
+
+        return $of->leaf()->kind !== TypeKind::Json ? $of : throw new InvalidArgumentException('An array of JSON is read, by at(), count(), trim() and Unnest: other operations are of the JSON it is taken from.');
     }
 
     /** @return self<T> */
     private function arrayCall(Func $fn, Expression ...$arguments): self
     {
-        $of = $this->elements();
+        $of = $fn === Func::ArrayTrim ? $this->elements() : $this->comparable();
 
         /** @var self<T> */
         return new self(new ArrayCall($fn, $of->unlimited(), $of->option(), $this->expression, ...$arguments));
