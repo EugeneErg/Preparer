@@ -52,7 +52,7 @@ abstract class TypedColumnsResultsTestCase extends TestCase
         $table = new Table('u_places', columns: self::columns());
         $this->db->execute(new DropTable([$table], ifExists: true));
         $this->db->execute(new CreateTable($table));
-        $this->db->execute((new InsertQuery($table))->set(['id' => 1, ...array_map(static fn (array $v): mixed => $v[0], self::values())]));
+        $this->db->execute(new InsertQuery($table, ['id' => 1, ...array_map(static fn (array $v): mixed => $v[0], self::values())]));
     }
 
     private function db(): Connection
@@ -116,7 +116,7 @@ abstract class TypedColumnsResultsTestCase extends TestCase
             self::assertNotNull($was, $name);
             self::assertEquals($was, $this->read($bare, $bare->column($name, $type)), $name);
 
-            self::assertSame(1, $this->db()->execute((new UpdateQuery($bare))->set([$name => $type->value($second)])), $name);
+            self::assertSame(1, $this->db()->execute(new UpdateQuery($bare, [$name => $type->value($second)])), $name);
             $now = $this->read($described, $described->{$name});
             self::assertNotEquals($was, $now, $name);
             self::assertEquals($now, $this->read($bare, $bare->column($name, $type)), $name);
@@ -147,8 +147,8 @@ abstract class TypedColumnsResultsTestCase extends TestCase
 
         foreach ([
             'x() is called on "at"' => static fn () => $t->at->x(), // @phpstan-ignore method.notFound
-            'A figure is written into "at"' => fn () => $this->db()->execute((new UpdateQuery($t))->set(['at' => Point::of(1, 2)])),
-            'A figure is written into "area"' => fn () => $this->db()->execute((new UpdateQuery($t))->set(['area' => Box::of([0, 0], [1, 1])])),
+            'A figure is written into "at"' => fn () => $this->db()->execute(new UpdateQuery($t, ['at' => Point::of(1, 2)])),
+            'A figure is written into "area"' => fn () => $this->db()->execute(new UpdateQuery($t, ['area' => Box::of([0, 0], [1, 1])])),
         ] as $message => $call) {
             try {
                 $call();
@@ -172,8 +172,8 @@ abstract class TypedColumnsResultsTestCase extends TestCase
         $moment = $t->column('moment', Column::timestampTz());
 
         foreach ([
-            'written into "moment"' => fn () => $this->db()->execute((new UpdateQuery($t))->set(['moment' => $date])),
-            'inserted' => fn () => $this->db()->execute((new InsertQuery($t))->set(['moment' => $date])),
+            'written into "moment"' => fn () => $this->db()->execute(new UpdateQuery($t, ['moment' => $date])),
+            'inserted' => fn () => $this->db()->execute(new InsertQuery($t, ['moment' => $date])),
             'equals' => fn () => $this->read($t, $t->moment->equals($date)),
             'greater' => fn () => $this->read($t, $t->moment->greater(Sql::value($date))),
             'in' => fn () => $this->read($t, $t->moment->in($date)),
@@ -188,7 +188,7 @@ abstract class TypedColumnsResultsTestCase extends TestCase
             }
         }
 
-        self::assertSame(1, $this->db()->execute((new UpdateQuery($t))->set(['moment' => Column::timestampTz()->value($date->modify('+1 day'))])));
+        self::assertSame(1, $this->db()->execute(new UpdateQuery($t, ['moment' => Column::timestampTz()->value($date->modify('+1 day'))])));
         self::assertTrue($this->read($t, $moment->equals($date->modify('+1 day'))));
         self::assertTrue($this->read($t, $moment->equals($date->modify('+1 day')->setTimezone(new \DateTimeZone('UTC')))));
         self::assertNotNull($this->read($t, $t->moment->greater('2025-01-01 00:00:00'))); // a text is as written
@@ -204,7 +204,7 @@ abstract class TypedColumnsResultsTestCase extends TestCase
         foreach ([
             static fn () => $t->column('at', Column::box()),
             static fn () => $t->column('nowhere', Column::box()),
-            fn () => $this->db()->execute((new UpdateQuery($t))->set(['at' => Column::box()->value(Box::of([0, 0], [1, 1]))])),
+            fn () => $this->db()->execute(new UpdateQuery($t, ['at' => Column::box()->value(Box::of([0, 0], [1, 1]))])),
         ] as $call) {
             try {
                 $call();

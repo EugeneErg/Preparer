@@ -49,7 +49,7 @@ abstract class ZonesResultsTestCase extends TestCase
         $db->execute(new CreateTable($this->events()));
 
         foreach ([['2026-07-01T22:05:06.123456+00:00', '2026-07-01 12:05:06.123456', '+05:30'], ['2026-10-25T00:30:00+00:00', '2026-10-25 02:30:00', 'America/New_York'], ['2026-10-25T01:30:00+00:00', '2026-03-29 02:30:00', 'UTC']] as $i => [$moment, $local, $zone]) {
-            $db->execute((new InsertQuery($this->events()))->set(['id' => $i + 1, 'at' => new DateTimeImmutable($moment), 'local' => new DateTimeImmutable($local), 'zone' => $zone]));
+            $db->execute(new InsertQuery($this->events(), ['id' => $i + 1, 'at' => new DateTimeImmutable($moment), 'local' => new DateTimeImmutable($local), 'zone' => $zone]));
         }
     }
 

@@ -101,7 +101,7 @@ MySQL, разбирая текст, делает дробное число doubl
 | `ARRAY_AGG(x ORDER BY y)` | `$query->arrayAgg($x, orderBy: […])` | NULL входят; пустая группа — NULL |
 | `CAST(a AS T ARRAY)` | `->cast(ColumnType::bigint())` | по элементам |
 | `a = b`, `a <> b` | `->equals()`, `->notEquals()` | см. В1 |
-| `SET a[i] = v` | `$update->set(['a' => $t->a->with($i, $v)])` | см. В2 |
+| `SET a[i] = v` | `$rows->update($t, ['a' => $t->a->with($i, $v)])` | см. В2 |
 
 ## 4. Сверх стандарта
 

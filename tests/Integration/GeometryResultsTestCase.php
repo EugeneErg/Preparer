@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Box;
 use EugeneErg\Preparer\Circle;
@@ -290,7 +291,7 @@ abstract class GeometryResultsTestCase extends TestCase
         );
 
         try {
-            $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($t))->set(['at' => $t->shape]));
+            $this->db()->execute(new UpdateQuery($t, ['at' => $t->shape]));
             self::fail('a figure into a point, unsaid');
         } catch (\InvalidArgumentException $e) {
             self::assertStringContainsString('->to(Column::point())', $e->getMessage());
@@ -585,8 +586,8 @@ abstract class GeometryResultsTestCase extends TestCase
             'mark' => Geometry::point(1, 2, m: 7), 'solid' => Geometry::of('GEOMETRYCOLLECTION Z (POINT Z (1 2 3))'), 'flat' => Geometry::point(1, 2),
             'some' => Geometry::point(1, 2, z: 5), 'shape' => Geometry::point(1, 2, z: 9),
         ];
-        $this->db()->execute((new InsertQuery($t))->set($row));
-        $this->db()->execute((new InsertQuery($t))->set(['id' => 2, 'some' => Geometry::point(1, 2), 'shape' => Geometry::point(4, 6)] + $row));
+        $this->db()->execute(new InsertQuery($t, $row));
+        $this->db()->execute(new InsertQuery($t, ['id' => 2, 'some' => Geometry::point(1, 2), 'shape' => Geometry::point(4, 6)] + $row));
         self::assertEquals($row, $this->db()->fetchOne(new SelectQuery(array_map(static fn (string $n) => $t->{$n}, array_combine(array_keys($row), array_keys($row))), (new Rows())->from($t)->where($t->id->equals(1)))));
 
         $one = fn (\EugeneErg\Preparer\Type\AbstractType $v, int $id = 1): mixed => ($this->db()->fetchOne(new SelectQuery(['v' => $v], (new Rows())->from($t)->where($t->id->equals($id)))) ?? [])['v'] ?? null;
@@ -641,9 +642,9 @@ abstract class GeometryResultsTestCase extends TestCase
             'XYZ is never the same as one XY' => static fn () => $t->peak->equals(Geometry::point(1, 2, 4326)),
             'XY is never the same as one XYZ' => static fn () => Sql::select("SELECT 1 AS a FROM {$t} WHERE at = ST_GeomFromText('POINT Z (1 2 3)', 4326)"),
             'no distance with a height' => static fn () => $t->peak->distance3d(Geometry::point(1, 2, 4326, z: 3)),
-            'XY into a column of figures XYZ' => fn () => $this->db()->compile((new InsertQuery($t))->set(['peak' => Geometry::point(1, 2, 4326)])),
-            'XYZ into a column of figures XY' => fn () => $this->db()->compile((new InsertQuery($t))->set(['at' => $t->peak])),
-            'not POINT Z (1 2 3)' => fn () => $this->db()->compile((new InsertQuery(new Table('g', columns: ['x' => Column::point()])))->set(['x' => Geometry::point(1, 2, z: 3)])),
+            'XY into a column of figures XYZ' => fn () => $this->db()->compile(new InsertQuery($t, ['peak' => Geometry::point(1, 2, 4326)])),
+            'XYZ into a column of figures XY' => fn () => $this->db()->compile(new InsertQuery($t, ['at' => $t->peak])),
+            'not POINT Z (1 2 3)' => fn () => $this->db()->compile(new InsertQuery(new Table('g', columns: ['x' => Column::point()]), ['x' => Geometry::point(1, 2, z: 3)])),
         ] as $message => $call) {
             try {
                 $call();
@@ -715,7 +716,7 @@ abstract class GeometryResultsTestCase extends TestCase
 
         foreach ([
             fn () => $t->c->contains(Geometry::of('POLYGON((0 0, 1 0, 1 1, 0 0))')), fn () => $t->c->contains($t->shape), fn () => $t->c->figure(), fn () => $t->l->contains(Point::of(1, 1)),
-            fn () => $t->l->distance($t->c), fn () => $t->shape->contains($t->c), fn () => $t->c->equals($t->l), fn () => $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($t))->set(['shape' => $t->c])),
+            fn () => $t->l->distance($t->c), fn () => $t->shape->contains($t->c), fn () => $t->c->equals($t->l), fn () => $this->db()->execute(new UpdateQuery($t, ['shape' => $t->c])),
             static fn () => Circle::of([0, 0], -1), static fn () => Line::of(0, 0, 1), static fn () => Line::of(1e-7, 0, 1), static fn () => Line::through([1, 1], [1, 1]),
         ] as $i => $call) {
             try {

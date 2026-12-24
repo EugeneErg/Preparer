@@ -59,7 +59,7 @@ abstract class ConversionsResultsTestCase extends TestCase
         $table = new Table('c_values', columns: ['x' => $type->nullable()]);
         $this->db()->execute(new DropTable([$table], ifExists: true));
         $this->db()->execute(new CreateTable($table));
-        $this->db()->execute((new InsertQuery($table))->set(['x' => $value]));
+        $this->db()->execute(new InsertQuery($table, ['x' => $value]));
 
         return $table;
     }

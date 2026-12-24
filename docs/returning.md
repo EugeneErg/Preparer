@@ -23,9 +23,9 @@ WITH d AS (DELETE FROM orders WHERE total < 10 RETURNING id, total)
 INSERT INTO archive (id, total) SELECT d.id, d.total FROM d
 ```
 ```php
-$moved = (new DeleteQuery($orders))->where($orders->total->less(10))
+$moved = (new Rows())->from($orders)->where($orders->total->less(10))->delete($orders)
     ->returning(['id' => $orders->id, 'total' => $orders->total])->rows();
-$db->execute((new InsertQuery($archive, $moved))->set(['id' => $moved->id, 'total' => $moved->total]));
+$db->execute(new InsertQuery($archive, ['id' => $moved->id, 'total' => $moved->total], $moved));
 ```
 
 - В `WITH` может стоять `INSERT`, `UPDATE` или `DELETE` с `RETURNING`, несколько подряд, один читает другого. Читает их любой запрос: `SELECT`, `INSERT … SELECT`, `UPDATE … FROM d`, `DELETE … USING d`.

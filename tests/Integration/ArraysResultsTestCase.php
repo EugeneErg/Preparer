@@ -14,7 +14,6 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Unnest;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -252,8 +251,8 @@ abstract class ArraysResultsTestCase extends TestCase
     public function testSetElement(): void
     {
         $t = self::table();
-        $this->db()->execute((new UpdateQuery($t))->set(['tags' => $t->tags->with(1, 'A'), 'flags' => $t->flags->with(3, true)])->where($t->id->equals(1)));
-        $this->db()->execute((new UpdateQuery($t))->set(['flags' => $t->flags->with(2, false)])->where($t->id->equals(2)));
+        $this->db()->execute((new Rows())->from($t)->where($t->id->equals(1))->update($t, ['tags' => $t->tags->with(1, 'A'), 'flags' => $t->flags->with(3, true)]));
+        $this->db()->execute((new Rows())->from($t)->where($t->id->equals(2))->update($t, ['flags' => $t->flags->with(2, false)]));
         $this->db()->execute(Sql::statement("UPDATE {$t} SET tags[5] = 'z' WHERE {$t}.id = 1"));
 
         self::assertSame([
@@ -263,7 +262,7 @@ abstract class ArraysResultsTestCase extends TestCase
 
         foreach (['a NULL array' => [$t->nums->with(1, 1), 2], 'index 0' => [$t->nums->with(0, 1), 1]] as $case => [$value, $id]) {
             try {
-                $this->db()->execute((new UpdateQuery($t))->set(['nums' => $value])->where($t->id->equals($id)));
+                $this->db()->execute((new Rows())->from($t)->where($t->id->equals($id))->update($t, ['nums' => $value]));
                 self::fail('No error: ' . $case);
             } catch (QueryException $e) {
                 self::assertStringContainsString('null value in array target or array element error', $e->getMessage(), $case);
@@ -533,13 +532,13 @@ abstract class ArraysResultsTestCase extends TestCase
         ));
 
         // between a matrix and the standard's array of arrays: converted both ways, the matrix's rules checked
-        $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['j' => $m->g])->where($m->id->equals(3)));
-        $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['g' => $m->j->concat([[1, 2]])])->where($m->id->equals(3)));
+        $this->db()->execute((new Rows())->from($m)->where($m->id->equals(3))->update($m, ['j' => $m->g]));
+        $this->db()->execute((new Rows())->from($m)->where($m->id->equals(3))->update($m, ['g' => $m->j->concat([[1, 2]])]));
         self::assertSame([['g' => [[7, 8], [9, 10], [1, 2]], 'j' => [[7, 8], [9, 10]]]], $this->db()->fetchAll(new SelectQuery(['g' => $m->g, 'j' => $m->j], (new Rows())->from($m)->where($m->id->equals(3)))));
 
         foreach ([[[1], [2, 3]], [[1], []]] as $bad) {
             try {
-                $this->db()->execute((new \EugeneErg\Preparer\Query\UpdateQuery($m))->set(['g' => Sql::array(...array_map(static fn (array $r) => Sql::array(...$r), $bad))->concat([])])->where($m->id->equals(1)));
+                $this->db()->execute((new Rows())->from($m)->where($m->id->equals(1))->update($m, ['g' => Sql::array(...array_map(static fn (array $r) => Sql::array(...$r), $bad))->concat([])]));
                 self::fail('Not a matrix went in: ' . json_encode($bad));
             } catch (QueryException $e) {
                 self::assertStringContainsString('not a matrix', $e->getMessage());

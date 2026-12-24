@@ -9,12 +9,12 @@ use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Source\Changed;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use InvalidArgumentException;
-use LogicException;
 
 /**
  * INSERT INTO $into: one row of values, or one row per row of $source
@@ -24,7 +24,10 @@ use LogicException;
 final class InsertQuery implements Statement
 {
     /** @var array<string, AbstractType> */
-    private array $set = [];
+    private readonly array $set;
+
+    /** @internal the rows inserted, a whole query with its list; null — one row of getSet() */
+    public readonly Source|SelectQuery|null $source;
 
     /** @var array<string, AbstractType> */
     private array $returning = [];
@@ -33,24 +36,30 @@ final class InsertQuery implements Statement
 
     private ?Overriding $overriding = null;
 
-    public function __construct(
-        public readonly Table $into,
-        public readonly Source|SelectQuery|null $source = null,
-    ) {
-    }
-
-    /** @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value */
-    public function set(array $values): self
+    /**
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null>|Source|SelectQuery $values column => value; or rows whose columns are named as those of the table
+     * @param Source|null $rows of which the values are taken, a row inserted for each; without them, one row
+     */
+    public function __construct(public readonly Table $into, array|Source|SelectQuery $values, ?Source $rows = null)
     {
-        if ($this->source instanceof SelectQuery) {
-            throw new LogicException('What is inserted is said once: by a SelectQuery, or by set() over rows, new InsertQuery($table, $rows).');
+        if (!is_array($values)) {
+            if ($rows !== null) {
+                throw new InvalidArgumentException('What is inserted is said once: new InsertQuery($table, $rows), or its values and the rows they are of, new InsertQuery($table, [\'id\' => $rows->id], $rows).');
+            }
+
+            $this->set = [];
+            $this->source = $values;
+
+            return;
         }
 
-        foreach ($values as $column => $value) {
-            $this->set[(string) $column] = $value instanceof AbstractType ? $value : AbstractType::ofValue($value);
-        }
+        $this->set = AbstractType::ofValues($values);
+        // rows of nothing are one row
+        $this->source = $rows instanceof Rows && $rows->isNothing() ? null : $rows;
 
-        return $this;
+        if ($this->source !== null && $this->set === []) {
+            throw new InvalidArgumentException('Which columns take what of the rows: new InsertQuery($table, [\'id\' => $rows->id], $rows).');
+        }
     }
 
     /**
@@ -79,13 +88,7 @@ final class InsertQuery implements Statement
             throw new InvalidArgumentException('An upsert needs at least one column to update.');
         }
 
-        $values = [];
-
-        foreach ($set as $column => $value) {
-            $values[(string) $column] = $value instanceof AbstractType ? $value : AbstractType::ofValue($value);
-        }
-
-        $this->onConflict = new OnConflict($columns, $values, $where);
+        $this->onConflict = new OnConflict($columns, AbstractType::ofValues($set), $where);
 
         return $this;
     }

@@ -142,6 +142,25 @@ abstract readonly class AbstractType
         };
     }
 
+    /**
+     * What columns are given, by their names.
+     *
+     * @internal
+     *
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values
+     * @return array<string, AbstractType>
+     */
+    public static function ofValues(array $values): array
+    {
+        $of = [];
+
+        foreach ($values as $column => $value) {
+            $of[(string) $column] = $value instanceof self ? $value : self::ofValue($value);
+        }
+
+        return $of;
+    }
+
     public static function of(Expression $expression): self
     {
         return match ($expression->sqlType()) {

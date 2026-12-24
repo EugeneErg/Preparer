@@ -411,9 +411,9 @@ SELECT t2.g1 * 2 FROM (SELECT t1.n + 1 AS g1 FROM o AS t1) AS t2 GROUP BY t2.g1
 
 ## 8. INSERT / UPDATE / DELETE
 
-- `new InsertQuery($table)->set([...])` → `INSERT … VALUES (…)`; `new InsertQuery($table, $source)->set([...])` → `INSERT … SELECT … FROM $source` по тем же правилам размещения (D1, D2).
+- `new InsertQuery($table, [...])` → `INSERT … VALUES (…)`; `new InsertQuery($table, [...], $source)` → `INSERT … SELECT … FROM $source` по тем же правилам размещения (D1, D2).
 - UPDATE / DELETE: цель — первый источник запроса, каждая её строка меняется не больше одного раза.
-  - Inner-источник, значения которого идут в `set()` / `returning()`, → скалярный подзапрос на строку `(SELECT … WHERE связь)` плюс `EXISTS` по нему же: строки без пары не трогаются, как при JOIN. Если кандидатов больше одного — ошибку даёт база («more than one row»), библиотека не угадывает (D4, D7).
+  - Inner-источник, значения которого пишутся в колонки или идут в `returning()`, → скалярный подзапрос на строку `(SELECT … WHERE связь)` плюс `EXISTS` по нему же: строки без пары не трогаются, как при JOIN. Если кандидатов больше одного — ошибку даёт база («more than one row»), библиотека не угадывает (D4, D7).
   - Inner-источник только в условиях → один `EXISTS (…)` со всеми такими источниками и условиями (D5).
   - `Correlate` → скалярный подзапрос; агрегат — как обычно, `count` = 0 на пустом (D3, D6).
   - Left: значение — скалярный подзапрос, NULL без пары; только в условиях — в том же `EXISTS`, присоединён к строке `VALUES`, а `LEFT JOIN u … WHERE u.id IS NULL` («пары нет») — `NOT EXISTS`. Видно, что пары нет, если колонка сравнивается в ON или описана без NULL.

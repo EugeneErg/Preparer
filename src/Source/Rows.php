@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Source;
 
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\GroupingSets;
 use EugeneErg\Preparer\Query\Join;
@@ -128,6 +129,17 @@ final class Rows implements Source
         if ($ties && $limit === null) {
             throw new InvalidArgumentException('ties is of a limit: new Rows(limit: 3, ties: true).');
         }
+    }
+
+    /**
+     * new Rows() as it is made: one row without columns.
+     *
+     * @internal
+     */
+    public function isNothing(): bool
+    {
+        return $this->origin === null && $this->joins === [] && $this->where === [] && $this->having === [] && $this->groupBy === [] && $this->getGrouping() === null
+            && $this->select === [] && $this->limit === null && $this->offset === 0;
     }
 
     /**
@@ -422,14 +434,28 @@ final class Rows implements Source
     }
 
     /**
-     * new UpdateQuery($table, $this) with its set(): changes the rows of $table that are in these.
+     * new InsertQuery($table, $values, $this): a row of $table for each of these. new Rows() of nothing is one row:
+     *
+     *     (new Rows())->insert($orders, ['user_id' => 5, 'total' => 100]);
+     *     $old->insert($archive, ['id' => $orders->id, 'total' => $orders->total]);
+     *
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
+     */
+    #[\NoDiscard('insert() inserts nothing by itself: it returns the statement to run.')]
+    public function insert(Table $table, array $values): InsertQuery
+    {
+        return new InsertQuery($table, $values, $this);
+    }
+
+    /**
+     * new UpdateQuery($table, $values, $this): changes the rows of $table that are in these.
      *
      * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
      */
     #[\NoDiscard('update() changes nothing by itself: it returns the statement to run.')]
     public function update(Table $table, array $values): UpdateQuery
     {
-        return (new UpdateQuery($table, $this))->set($values);
+        return new UpdateQuery($table, $values, $this);
     }
 
     /** new DeleteQuery($table, $this): deletes the rows of $table that are in these. */

@@ -4,7 +4,7 @@
 
 ```php
 new CreateTrigger('log', $orders,
-    body: fn ($new, $old, $body) => $body->execute((new InsertQuery($log))->set([
+    body: fn ($new, $old, $body) => $body->execute(new InsertQuery($log, [
         'order_id' => $new->id, 'was' => $old->total, 'became' => $new->total, 'user_id' => $user(),
     ])),
     after: [Change::Update],
@@ -55,7 +55,7 @@ DROP TRIGGER [IF EXISTS] log ON orders
 
   ```php
   new CreateTrigger('items', $orders, before: [Change::Delete], body: fn ($new, $old, $body) => $body->execute(
-      (new DeleteQuery($items))->where($items->order_id->equals($old->id)),
+      (new Rows())->from($items)->where($items->order_id->equals($old->id))->delete($items),
   ));
   ```
 - `NEW.id` до вставки, когда номер даёт база: в PostgreSQL он уже есть, в MySQL — 0. После вставки есть в обеих.

@@ -16,8 +16,8 @@ use InvalidArgumentException;
  * The rows a change returns, read by another statement: WITH d AS (DELETE … RETURNING …) INSERT … SELECT … FROM d
  * (docs/returning.md). Made by rows() of the change:
  *
- *     $moved = (new DeleteQuery($orders))->where($orders->total->less(10))->returning(['id' => $orders->id])->rows();
- *     $db->execute((new InsertQuery($archive, $moved))->set(['id' => $moved->id]));
+ *     $moved = $small->delete($orders)->returning(['id' => $orders->id])->rows();
+ *     $db->execute(new InsertQuery($archive, ['id' => $moved->id], $moved));
  *
  * The change is made once, with the statement that reads it and in one step with it.
  */

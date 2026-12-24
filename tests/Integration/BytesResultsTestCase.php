@@ -42,7 +42,7 @@ abstract class BytesResultsTestCase extends TestCase
         $this->db->execute(new CreateTable(self::files()));
 
         foreach (self::VALUES as $id => $bytes) {
-            $this->db->execute((new InsertQuery(self::files()))->set(['id' => $id, 'b' => $bytes]));
+            $this->db->execute(new InsertQuery(self::files(), ['id' => $id, 'b' => $bytes]));
         }
     }
 
@@ -58,8 +58,8 @@ abstract class BytesResultsTestCase extends TestCase
         $all = implode('', array_map('chr', range(0, 255)));
         $this->db()->execute(Sql::insert("INSERT INTO {$files} (id, b) VALUES (10, :b), (11, X'00Ff')", ['b' => $all]));
         $this->db()->execute(Sql::insert("INSERT INTO {$files} (id, b) VALUES (:id, :b)"), ['id' => 12, 'b' => $all]);
-        $this->db()->execute((new InsertQuery(new Table('bytes_files')))->set(['id' => 13, 'b' => Sql::bytes($all)]));
-        $this->db()->execute((new InsertQuery(new Table('bytes_files')))->set(['id' => 14, 'b' => Column::binary()->value($all)]));
+        $this->db()->execute(new InsertQuery(new Table('bytes_files'), ['id' => 13, 'b' => Sql::bytes($all)]));
+        $this->db()->execute(new InsertQuery(new Table('bytes_files'), ['id' => 14, 'b' => Column::binary()->value($all)]));
         $this->db()->execute(Sql::insert("INSERT INTO bytes_files (id, b) VALUES (15, X'00ff')"));
 
         self::assertSame(

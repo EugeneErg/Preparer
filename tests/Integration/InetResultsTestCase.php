@@ -68,7 +68,7 @@ abstract class InetResultsTestCase extends TestCase
         $this->db()->execute(new CreateTable($t));
 
         foreach ([1 => ['10.0.0.1', null], 2 => ['10.0.0.1/24', '10.0.0.0/24'], 3 => ['::1', '2001:db8::1']] as $id => [$ip, $net]) {
-            $this->db()->execute((new InsertQuery($t))->set(['id' => $id, 'ip' => $ip, 'net' => $net]));
+            $this->db()->execute(new InsertQuery($t, ['id' => $id, 'ip' => $ip, 'net' => $net]));
         }
 
         $this->db()->execute(Sql::update("UPDATE $t t SET net = '10.0.0.1' WHERE t.ip = '10.0.0.1'"));
@@ -79,7 +79,7 @@ abstract class InetResultsTestCase extends TestCase
         );
 
         $this->expectException(QueryException::class);
-        $this->db()->execute((new InsertQuery($t))->set(['id' => 9, 'ip' => '10.0.0.300']));
+        $this->db()->execute(new InsertQuery($t, ['id' => 9, 'ip' => '10.0.0.300']));
     }
 
     #[TestDox('inet and cidr: IPv4 and IPv6, with a mask or not, in one column; inside a network, overlaps, host, masklen, family, =, sorting; a cidr with bits past its mask fails')]

@@ -99,7 +99,7 @@ abstract class TriggersResultsTestCase extends TestCase
         // a mistake is seen by the database only; the old one stays whole
         $family = $this->db()->family();
         $this->assertFails(fn () => $this->db()->execute(new CreateTrigger('log', self::orders(), static function (Row $new, Row $old, TriggerBody $b) use ($family): void {
-            $b->execute((new InsertQuery(new Table('t_log')))->set(['id' => AbstractType::of(new RawSql('((', $family))]));
+            $b->execute(new InsertQuery(new Table('t_log'), ['id' => AbstractType::of(new RawSql('((', $family))]));
         }, after: [Change::Insert], orReplace: true)), QueryException::class, '((');
         $this->change();
         self::assertCount(5, $this->logged());
@@ -150,10 +150,10 @@ abstract class TriggersResultsTestCase extends TestCase
     {
         $items = self::items();
         $this->db()->execute(new CreateTrigger('gone', $items, static fn (Row $new, Row $old, TriggerBody $b) => $b->execute(
-            (new InsertQuery(self::log()))->set(['id' => $old->getInteger('id'), 'what' => $b->event()]),
+            new InsertQuery(self::log(), ['id' => $old->getInteger('id'), 'what' => $b->event()]),
         ), after: [Change::Delete]));
         $this->db()->execute(new CreateTrigger('items', self::orders(), static fn (Row $new, Row $old, TriggerBody $b) => $b->execute(
-            (new DeleteQuery($items))->where($items->getInteger('order_id')->equals($old->getInteger('id'))),
+            (new Rows())->from($items)->where($items->getInteger('order_id')->equals($old->getInteger('id')))->delete($items),
         ), before: [Change::Delete]));
         $this->db()->execute(Sql::statement('INSERT INTO t_orders (id, total) VALUES (1, 5)'));
         $this->db()->execute(Sql::statement('INSERT INTO t_items (id, order_id) VALUES (10, 1), (11, 1)'));
@@ -204,7 +204,7 @@ abstract class TriggersResultsTestCase extends TestCase
         return new CreateTrigger(
             'log',
             self::orders(),
-            static fn (Row $new, Row $old, TriggerBody $b) => $b->execute((new InsertQuery(self::log()))->set([
+            static fn (Row $new, Row $old, TriggerBody $b) => $b->execute(new InsertQuery(self::log(), [
                 'id' => $new->getInteger('id')->coalesce($old->getInteger('id')), 'what' => $b->event(),
                 'was' => $old->getInteger('total'), 'became' => $new->getInteger('total'), 'user_id' => $user(),
             ])),

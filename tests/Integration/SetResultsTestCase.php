@@ -11,7 +11,6 @@ use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
@@ -71,7 +70,7 @@ abstract class SetResultsTestCase extends TestCase
         // by the bits: '' 0, 'b' 2, 'a,c' 5 — NULL last
         self::assertSame([['id' => 3], ['id' => 2], ['id' => 1], ['id' => 4]], $this->db()->fetchAll(new SelectQuery(['id' => $t->id], (new Rows())->from($t)->orderBy($t->tags))));
 
-        $this->db()->execute((new UpdateQuery($t))->set(['tags' => $t->tags->with('b')])->where($t->id->equals(1)));
+        $this->db()->execute((new Rows())->from($t)->where($t->id->equals(1))->update($t, ['tags' => $t->tags->with('b')]));
         self::assertSame([['tags' => ['a', 'b', 'c']]], $this->db()->fetchAll(new SelectQuery(['tags' => $t->tags], (new Rows())->from($t)->where($t->id->equals(1)))));
 
         $read = $this->db()->schema()->table('s_rows')?->getColumns()['tags']->type;

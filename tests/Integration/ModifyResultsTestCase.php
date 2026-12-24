@@ -7,11 +7,9 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Compiler\Compiler;
 use Tests\Connection;
 use EugeneErg\Preparer\Enum\JoinType;
-use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use PDO;
@@ -64,7 +62,7 @@ abstract class ModifyResultsTestCase extends TestCase
         self::assertSame([['1', 'Ann', '3'], ['2', 'Bob', '1'], ['3', 'Cid', '0'], ['4', 'Bob', '7'], ['5', 'Eve', '7'], ['6', 'Fox', '4']], $this->table('SELECT id, name, orders_count FROM dml_users'));
 
         $users = new Table('dml_users');
-        $this->execute((new UpdateQuery($users))->set(['orders_count' => Sql::default()])->where($users->getInteger('id')->equals(6)));
+        $this->execute((new Rows())->from($users)->where($users->getInteger('id')->equals(6))->update($users, ['orders_count' => Sql::default()]));
         self::assertSame([['7']], $this->table('SELECT orders_count FROM dml_users WHERE id = 6'));
     }
 
@@ -73,8 +71,7 @@ abstract class ModifyResultsTestCase extends TestCase
     {
         $orders = new Table('dml_orders');
         $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
-        $this->execute((new InsertQuery(new Table('dml_archive'), $paid))
-            ->set(['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')]));
+        $this->execute(new InsertQuery(new Table('dml_archive'), ['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')], $paid));
 
         self::assertSame([['10', '5'], ['12', '9']], $this->table('SELECT id, total FROM dml_archive'));
     }
@@ -82,7 +79,7 @@ abstract class ModifyResultsTestCase extends TestCase
     #[TestDox('D2. INSERT of one row')]
     public function testInsertValues(): void
     {
-        $this->execute((new InsertQuery(new Table('dml_users')))->set(['id' => 4, 'name' => 'Dan', 'orders_count' => 0]));
+        $this->execute(new InsertQuery(new Table('dml_users'), ['id' => 4, 'name' => 'Dan', 'orders_count' => 0]));
 
         self::assertSame([['1'], ['2'], ['3'], ['4']], $this->table('SELECT id FROM dml_users'));
     }
@@ -93,7 +90,7 @@ abstract class ModifyResultsTestCase extends TestCase
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
         $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $this->execute((new UpdateQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->set(['orders_count' => $ordersQ->count()]));
+        $this->execute((new Rows())->from($users)->from($ordersQ, joinType: JoinType::Correlate)->update($users, ['orders_count' => $ordersQ->count()]));
 
         self::assertSame([['Ann', '3'], ['Bob', '1'], ['Cid', '0']], $this->table('SELECT name, orders_count FROM dml_users'));
     }
@@ -103,9 +100,9 @@ abstract class ModifyResultsTestCase extends TestCase
     {
         $orders = new Table('dml_orders');
         $users = new Table('dml_users');
-        $this->execute((new UpdateQuery($orders))
+        $this->execute((new Rows())->from($orders)
             ->from($users, $users->getInteger('id')->equals($orders->getInteger('user_id')))
-            ->set(['user_name' => $users->getString('name')]));
+            ->update($orders, ['user_name' => $users->getString('name')]));
 
         self::assertSame(
             [['10', 'Ann'], ['11', 'Ann'], ['12', 'Ann'], ['20', 'Bob']],
@@ -118,10 +115,10 @@ abstract class ModifyResultsTestCase extends TestCase
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
-        $this->execute((new UpdateQuery($users))
+        $this->execute((new Rows())->from($users)
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->where($orders->getString('status')->equals('paid'))
-            ->set(['name' => 'vip']));
+            ->update($users, ['name' => 'vip']));
 
         self::assertSame([['1', 'vip'], ['2', 'Bob'], ['3', 'Cid']], $this->table('SELECT id, name FROM dml_users'));
     }
@@ -131,13 +128,13 @@ abstract class ModifyResultsTestCase extends TestCase
     {
         $db = new Connection($this->pdo ?? throw new \LogicException('No connection.'));
         $users = new Table('dml_users');
-        $update = (new UpdateQuery($users))->where($users->getInteger('id')->in(1, 2))->set(['orders_count' => 7]);
+        $update = (new Rows())->from($users)->where($users->getInteger('id')->in(1, 2))->update($users, ['orders_count' => 7]);
 
         self::assertSame(2, $db->execute($update));
 
         if ($this->compiler() instanceof \EugeneErg\Preparer\Compiler\PostgresCompiler) {
             $users = new Table('dml_users');
-            $delete = (new DeleteQuery($users))->where($users->getInteger('id')->equals(3))
+            $delete = (new Rows())->from($users)->where($users->getInteger('id')->equals(3))->delete($users)
                 ->returning(['id' => $users->getInteger('id'), 'name' => $users->getString('name')]);
             self::assertSame([['id' => 3, 'name' => 'Cid']], $db->fetchAll($delete));
         }
@@ -149,7 +146,7 @@ abstract class ModifyResultsTestCase extends TestCase
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
         $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $this->execute((new DeleteQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->where($ordersQ->count()->equals(0)));
+        $this->execute((new Rows())->from($users)->from($ordersQ, joinType: JoinType::Correlate)->where($ordersQ->count()->equals(0))->delete($users));
 
         self::assertSame([['1'], ['2']], $this->table('SELECT id FROM dml_users'));
     }
@@ -161,9 +158,9 @@ abstract class ModifyResultsTestCase extends TestCase
         $orders = new Table('dml_orders');
 
         $this->expectException(\PDOException::class);
-        $this->execute((new UpdateQuery($users))
+        $this->execute((new Rows())->from($users)
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
-            ->set(['orders_count' => $orders->getInteger('id')]));
+            ->update($users, ['orders_count' => $orders->getInteger('id')]));
     }
 
     private function execute(Statement $statement): void

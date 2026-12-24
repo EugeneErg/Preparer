@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A change is said whole, as a select is**: `$rows->insert($t, […])`, `$rows->update($t, […])`, `$rows->delete($t)`, or `new InsertQuery($t, […], $rows)`, `new UpdateQuery($t, […], $rows)`, `new DeleteQuery($t, $rows)`. `(new Rows())->insert($t, […])` is one row.
+- Removed: `set()` of `InsertQuery` and `UpdateQuery`; `from()`, `correlate()`, `where()`, `orderBy()` and `limit:` of `UpdateQuery` and `DeleteQuery`. Which rows are changed is said by `Rows`: `(new UpdateQuery($t))->set($v)->where($c)` is `(new Rows())->from($t)->where($c)->update($t, $v)`; `new InsertQuery($t)` of defaults is `new InsertQuery($t, [])`.
 - **Members of described JSON by a dot in strings**: `o.data.client`, `o.data.items[1].price`, `WHERE data.client = 'Ann'`, `UNNEST(o.data.items) AS i` with `i.name`, `i.price`. Types are those of `Column::json([…])`; a name that may be both a column and a member is refused, not guessed.
 - Changed: `->at(i)` past the end of a list read from JSON is NULL, as a member that is not there; it was an error. Of a column of arrays it is an error still, as the standard has it.
 - `SET data.client = …` is refused with a hint; it set a column `client`.

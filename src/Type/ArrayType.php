@@ -82,7 +82,7 @@ final readonly class ArrayType extends AbstractType
      * standard says: past the end the array grows, the elements between are NULL; a NULL array, an index
      * below 1 or NULL fail.
      *
-     *     $update->set(['tags' => $t->tags->with(3, 'new')]);
+     *     $rows->update($t, ['tags' => $t->tags->with(3, 'new')]);
      *
      * @param AbstractType|list<mixed>|DateTimeInterface|\DateInterval|int|float|string|bool|null $value
      * @return self<T>

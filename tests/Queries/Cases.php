@@ -130,7 +130,7 @@ final class Cases
     public static function upsert(): Statement
     {
         $users = self::users();
-        $insert = (new InsertQuery($users))->set(['email' => 'a@b.c', 'visits' => 1]);
+        $insert = new InsertQuery($users, ['email' => 'a@b.c', 'visits' => 1]);
 
         return $insert->onConflictUpdate(
             ['email'],
@@ -141,14 +141,14 @@ final class Cases
 
     public static function doNothing(): Statement
     {
-        return (new InsertQuery(self::users()))->set(['email' => 'a@b.c'])->onConflictDoNothing('email');
+        return (new InsertQuery(self::users(), ['email' => 'a@b.c']))->onConflictDoNothing('email');
     }
 
     public static function update(): Statement
     {
         $users = self::users();
 
-        return (new UpdateQuery($users))->set(['visits' => 0, 'seen' => $users->visits]);
+        return new UpdateQuery($users, ['visits' => 0, 'seen' => $users->visits]);
     }
 
     public static function lock(): Statement

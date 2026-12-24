@@ -24,7 +24,7 @@ $q->from(new SelectQuery(['id' => $orders->id], $big));           // нельз�
 | `Rows`, `Table`, `Union`, `Values`, `View`, `Recursive` | строки, их читают | нет |
 | `SelectQuery`, `InsertQuery`, `UpdateQuery`, `DeleteQuery`, `MergeQuery` | запрос, его выполняют | есть |
 
-В конце цепочки то же пишется короче: `$rows->select([…])`, `$rows->update($t, […])`, `$rows->delete($t)` — это те же `new SelectQuery([…], $rows)` и остальные.
+В конце цепочки то же пишется короче: `$rows->select([…])`, `$rows->insert($t, […])`, `$rows->update($t, […])`, `$rows->delete($t)` — это те же `new SelectQuery([…], $rows)` и остальные.
 
 Запрос не источник и не значение, внутрь другого он не попадает: его не берут ни `from()` и `correlate()`, ни `in()`, `equals()` и список, ни строка. Дают его только тому, кому нужен весь запрос, или где строки сходятся по колонкам:
 
@@ -47,18 +47,34 @@ $q->from(new SelectQuery(['id' => $orders->id], $big));           // нельз�
 
 Строкой то же: `Sql::select('SELECT …')` — запрос, `Sql::rows("FROM {$orders} o WHERE o.total > 100")` — источник.
 
+### Вставить
+
+```php
+(new Rows())->insert($orders, ['user_id' => 5, 'total' => 100]);          // Rows ни из чего — одна строка
+new InsertQuery($orders, ['user_id' => 5, 'total' => 100]);               // то же
+$old->insert($archive, ['id' => $orders->id, 'total' => $orders->total]); // по строке на каждую: INSERT … SELECT
+new InsertQuery($orders, new Values(['user_id' => 5, 'total' => 1], ['user_id' => 6, 'total' => 2])); // колонки по именам
+new InsertQuery($orders, []);                                             // DEFAULT VALUES
+```
+
+Источник — любой: `Rows`, `Table`, `Values`, `Union`, строки другого изменения (docs/returning.md).
+
 ### Те же строки изменить или удалить
 
 ```php
 $old = (new Rows())->from($orders)->where($orders->created_at->less($date));
 
-$db->fetchAll(new SelectQuery(['id' => $orders->id], $old));             // показать
-$db->execute((new UpdateQuery($orders, $old))->set(['archived' => true]));      // изменить
-$db->execute(new DeleteQuery($orders, $old));                                 // удалить
+$db->fetchAll($old->select(['id' => $orders->id]));              // показать
+$db->execute($old->update($orders, ['archived' => true]));       // изменить: new UpdateQuery($orders, […], $old)
+$db->execute($old->delete($orders));                             // удалить: new DeleteQuery($orders, $old)
+$db->execute(new UpdateQuery($orders, ['archived' => false]));   // без строк — вся таблица
 ```
 
 - Таблицу называют всегда: в запросе их бывает несколько. Каждая её строка меняется один раз, сколько бы строк ни дал `JOIN`.
 - Это обычные `UpdateQuery` и `DeleteQuery`: можно добавить `returning()`. Строки берутся такими, какие они сейчас: что добавите в `$old` потом, сюда не попадёт.
+- Какие строки менять, говорит только `Rows`: своих `where()`, `from()` и `correlate()` у изменения нет, значения даются сразу.
+- Колонка в значении — то, что было до изменения, в каком порядке их ни пиши: `['a' => $t->b, 'b' => $t->a]` меняет их местами. MySQL присваивает по очереди, поэтому порядок мы ставим сами, а где его нет, сначала находим значения — таблице нужен ключ.
+- `limit` считает строки таблицы. Условие на другие — через `correlate()`: `$q->where($q->correlate($users, …)->exists())`; с `from()` предел считал бы строки соединения, это ошибка.
 - `limit` и `orderBy()` переходят. Чтобы удалились ровно показанные строки, порядок должен быть полным: добавьте в конец ключ.
 - Где строка запроса — не одна строка таблицы, будет ошибка: `groupBy()`, агрегаты самого запроса, `distinct`, `offset`, `limit` вместе с `JOIN`, `LEFT JOIN` самой таблицы.
 
@@ -188,7 +204,7 @@ $top3 = new SelectQuery(['id' => $orders->id, 'prev' => $w->lag($orders->total, 
 ## 4. Upsert
 
 ```php
-$insert = (new InsertQuery($users))->set(['email' => $email, 'visits' => 1]);
+$insert = new InsertQuery($users, ['email' => $email, 'visits' => 1]);
 $insert->onConflictUpdate(
     ['email'],                                                    // ключ
     ['visits' => $users->visits->plus($insert->excluded($users->visits)), 'seen' => $users->visits],
@@ -196,10 +212,10 @@ $insert->onConflictUpdate(
 );
 $insert->onConflictDoNothing('email');
 
-// несколько строк — вставка из Values: INSERT … VALUES (…), (…); колонки по ключам, если нет set()
+// несколько строк — вставка из Values: INSERT … VALUES (…), (…); колонки по ключам
 $rows = new Values(['email' => 'a@x', 'visits' => 1], ['email' => 'b@x', 'visits' => 1]);
 (new InsertQuery($users, $rows))->onConflictDoNothing('email');
-// или с отображением: ->set(['email' => $rows->getString('mail')…]); выражение над строкой — INSERT … SELECT                            // или без колонок — при любом ключе
+// или с отображением: new InsertQuery($users, ['email' => $rows->getString('mail')…], $rows); выражение над строкой — INSERT … SELECT                            // или без колонок — при любом ключе
 ```
 
 - `$users->visits` — значение существующей строки, `excluded($users->visits)` — той, что не вставилась (того же типа).
@@ -292,7 +308,7 @@ $q = (new Rows(limit: 3, ties: true))->from($o)->orderBy($o->total, desc: true);
 DELETE FROM logs WHERE created_at < '2026-01-01' ORDER BY created_at LIMIT 1000
 ```
 ```php
-$q = (new DeleteQuery($logs, limit: 1000))->where($logs->created_at->less($date))->orderBy($logs->created_at);
+$q = (new Rows(limit: 1000))->from($logs)->where($logs->created_at->less($date))->orderBy($logs->created_at)->delete($logs);
 
 while ($db->execute($q) > 0) {
 }

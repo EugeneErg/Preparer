@@ -9,10 +9,8 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
-use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Table;
 use PHPUnit\Framework\Attributes\TestDox;
 
@@ -52,8 +50,7 @@ final class ModifyTest extends PlacementTestCase
         $archive = new Table('dml_archive');
         $orders = new Table('dml_orders');
         $paid = (new Rows())->from($orders)->where($orders->getString('status')->equals('paid'));
-        $insert = (new InsertQuery($archive, $paid))
-            ->set(['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')]);
+        $insert = new InsertQuery($archive, ['id' => $orders->getInteger('id'), 'total' => $orders->getNumeric('total')], $paid);
 
         $this->assertCompiles(
             'INSERT INTO "dml_archive" ("id", "total")
@@ -68,7 +65,7 @@ final class ModifyTest extends PlacementTestCase
     public function testInsertValues(): void
     {
         $users = new Table('dml_users');
-        $insert = (new InsertQuery($users))->set(['id' => 4, 'name' => 'Dan'])->returning(['id' => $users->getInteger('id')]);
+        $insert = (new InsertQuery($users, ['id' => 4, 'name' => 'Dan']))->returning(['id' => $users->getInteger('id')]);
 
         $this->assertCompiles('INSERT INTO "dml_users" ("id", "name") VALUES ($1, $2) RETURNING "id" AS "id"', [4, 'Dan'], $insert);
     }
@@ -79,7 +76,7 @@ final class ModifyTest extends PlacementTestCase
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
         $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $update = (new UpdateQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->set(['orders_count' => $ordersQ->count()]);
+        $update = (new Rows())->from($users)->from($ordersQ, joinType: JoinType::Correlate)->update($users, ['orders_count' => $ordersQ->count()]);
 
         $this->assertCompiles(
             'UPDATE "dml_users" AS "t1"
@@ -94,9 +91,9 @@ final class ModifyTest extends PlacementTestCase
     {
         $orders = new Table('dml_orders');
         $users = new Table('dml_users');
-        $update = (new UpdateQuery($orders))
+        $update = (new Rows())->from($orders)
             ->from($users, $users->getInteger('id')->equals($orders->getInteger('user_id')))
-            ->set(['user_name' => $users->getString('name')]);
+            ->update($orders, ['user_name' => $users->getString('name')]);
 
         $this->assertCompiles(
             'UPDATE "dml_orders" AS "t1"
@@ -112,10 +109,10 @@ final class ModifyTest extends PlacementTestCase
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
-        $update = (new UpdateQuery($users))
+        $update = (new Rows())->from($users)
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')))
             ->where($orders->getString('status')->equals('paid'))
-            ->set(['name' => 'vip']);
+            ->update($users, ['name' => 'vip']);
 
         $this->assertCompiles(
             'UPDATE "dml_users" AS "t1" SET "name" = $1
@@ -131,7 +128,7 @@ final class ModifyTest extends PlacementTestCase
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
         $ordersQ = (new Rows())->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')));
-        $delete = (new DeleteQuery($users))->from($ordersQ, joinType: JoinType::Correlate)->where($ordersQ->count()->equals(0));
+        $delete = (new Rows())->from($users)->from($ordersQ, joinType: JoinType::Correlate)->where($ordersQ->count()->equals(0))->delete($users);
 
         $this->assertCompiles(
             'DELETE FROM "dml_users" AS "t1"
@@ -146,9 +143,9 @@ final class ModifyTest extends PlacementTestCase
     {
         $users = new Table('dml_users');
         $orders = new Table('dml_orders');
-        $update = (new UpdateQuery($users))
+        $update = (new Rows())->from($users)
             ->from($orders, $orders->getInteger('user_id')->equals($users->getInteger('id')), JoinType::Right)
-            ->set(['name' => 'x']);
+            ->update($users, ['name' => 'x']);
 
         $this->expectExceptionObject(new PlacementException(PlacementError::JoinTypeNotSupported, 'RIGHT JOIN in UPDATE/DELETE.'));
         (new \EugeneErg\Preparer\Compiler\PostgresCompiler())->compile($update);
@@ -158,7 +155,7 @@ final class ModifyTest extends PlacementTestCase
     public function testMySql(): void
     {
         $users = new Table('dml_users');
-        $delete = (new DeleteQuery($users))->where($users->getInteger('id')->equals(3));
+        $delete = (new Rows())->from($users)->where($users->getInteger('id')->equals(3))->delete($users);
 
         self::assertSame('DELETE `t1` FROM `dml_users` AS `t1` WHERE `t1`.`id` = ?', (new MySqlCompiler())->compile($delete)->sql);
 

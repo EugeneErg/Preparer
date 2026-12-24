@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Source\Rows;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
-use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Sql;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -179,8 +179,8 @@ abstract class ReturningResultsTestCase extends TestCase
     {
         $pairs = new Table('r_pairs');
         $archive = new Table('r_archive');
-        $moved = (new DeleteQuery($pairs))->where($pairs->getInteger('a')->equals(1))->returning(['v' => $pairs->getInteger('v')])->rows();
-        self::assertSame(2, $this->db()->execute((new InsertQuery($archive, $moved))->set(['total' => $moved->getInteger('v')->times(10)])));
+        $moved = (new Rows())->from($pairs)->where($pairs->getInteger('a')->equals(1))->delete($pairs)->returning(['v' => $pairs->getInteger('v')])->rows();
+        self::assertSame(2, $this->db()->execute(new InsertQuery($archive, ['total' => $moved->getInteger('v')->times(10)], $moved)));
         self::assertSame([[10], [20]], $this->sorted($this->db()->fetchAll(Sql::select('SELECT total FROM r_archive'))));
         self::assertSame(0, $this->db()->fetchValue(Sql::select('SELECT COUNT(*) n FROM r_pairs')));
 

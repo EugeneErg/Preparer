@@ -3,7 +3,7 @@
 Файл, ключ, хеш в исходном виде — колонка `Column::bytes()` (`bytea`, `BLOB`, `VARBINARY`). В PHP это обычная строка, и писать ничего особенного не нужно:
 
 ```php
-$db->execute((new InsertQuery($files))->set(['id' => 1, 'body' => file_get_contents($path)]));
+$db->execute(new InsertQuery($files, ['id' => 1, 'body' => file_get_contents($path)]));
 
 Sql::select("SELECT id FROM {$files} WHERE body = :body", ['body' => $body]);
 ```
