@@ -154,7 +154,7 @@ final class Tree
 
     public function object(Token $token): object
     {
-        if (preg_match('/' . Registry::PATTERN . '/u', $token->value, $m) !== 1) {
+        if (preg_match('/' . Registry::pattern() . '/u', $token->value, $m) !== 1) {
             throw $this->error($token, 'Not an object token.');
         }
 

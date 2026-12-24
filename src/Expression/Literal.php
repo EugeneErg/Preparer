@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Expression;
 
+use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Syntax\Registry;
+use InvalidArgumentException;
+use ReflectionClass;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Secret;
 
@@ -38,6 +42,13 @@ final readonly class Literal implements Expression
     ) {
         $this->secret = $value instanceof Secret;
         $value = $value instanceof Secret ? $value->reveal() : $value;
+
+        // without strict_types PHP makes a string of an object that is no value: equals($query) would compare with its token
+        if (is_string($value) && ($object = Registry::in($value)) !== null) {
+            throw new InvalidArgumentException(sprintf('%s is no value.%s', (new ReflectionClass($object))->getShortName(), $object instanceof SelectQuery
+                ? ' A query is not put inside another one: ask its rows, $rows->some($o->user_id->equals($u->id)), or an aggregate of rows attached by correlate().'
+                : ''));
+        }
 
         // an interval is a number in queries: months, or microseconds
         if ($value instanceof \DateInterval) {

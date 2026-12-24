@@ -98,6 +98,41 @@ abstract class QueriesResultsTestCase extends TestCase
         new DeleteQuery($s, $first, limit: 2);
     }
 
+    #[TestDox('select(), update() and delete() of rows are the short of the classes; what they return goes into no other query')]
+    public function testShort(): void
+    {
+        $s = self::staff();
+        $rows = (new Rows())->from($s)->where($s->salary->greater(40));
+        $query = $rows->select(['id' => $s->id]);
+
+        foreach ([
+            [$query, new SelectQuery(['id' => $s->id], $rows)],
+            [$rows->update($s, ['name' => 'x']), (new UpdateQuery($s, $rows))->set(['name' => 'x'])],
+            [$rows->delete($s), new DeleteQuery($s, $rows)],
+        ] as [$short, $full]) {
+            self::assertEquals([$this->db()->compile($full)->sql, $this->db()->compile($full)->params], [$this->db()->compile($short)->sql, $this->db()->compile($short)->params]);
+        }
+
+        // called by PHP itself, as from a file without strict_types: an object is made a string where one is taken
+        foreach ([
+            'from' => [[new Rows(), 'from'], 'must be of type'],
+            'correlate' => [[new Rows(), 'correlate'], 'must be of type'],
+            'in' => [[$s->id, 'in'], 'SelectQuery is no value'],
+            'equals' => [[$s->id, 'equals'], 'SelectQuery is no value'],
+            'coalesce' => [[$s->name, 'coalesce'], 'SelectQuery is no value'],
+            // @phpstan-ignore argument.type (what is refused)
+            'list' => [static fn (SelectQuery $q) => (new Rows())->from(self::staff())->select(['x' => $q]), '"x" of the list is'],
+            'string' => [static fn (SelectQuery $q) => Sql::select("SELECT x.id FROM {$q} x"), 'is not a source'],
+        ] as $where => [$call, $message]) {
+            try {
+                call_user_func($call, $query);
+                self::fail('A query stood in ' . $where);
+            } catch (\TypeError|\LogicException $e) {
+                self::assertStringContainsString($message, $e->getMessage(), $where);
+            }
+        }
+    }
+
     #[TestDox('A list is of the whole query: attached rows are asked by some() and by aggregates')]
     public function testRowsHaveValue(): void
     {

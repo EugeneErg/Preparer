@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Query\DeleteQuery;
+use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\GroupingSets;
 use EugeneErg\Preparer\Query\Join;
 use EugeneErg\Preparer\Query\Order;
@@ -396,6 +398,36 @@ final class Rows implements Source
         }
 
         return array_slice($order, count($by));
+    }
+
+    /**
+     * new SelectQuery($values, $this), at the end of a chain: the query to run. It is no source and no value, so there is
+     * nowhere to put it inside another query.
+     *
+     * @param array<string, AbstractType> $values alias => value
+     */
+    #[\NoDiscard('select() changes nothing here: it returns the query to run.')]
+    public function select(array $values): SelectQuery
+    {
+        return new SelectQuery($values, $this);
+    }
+
+    /**
+     * new UpdateQuery($table, $this) with its set(): changes the rows of $table that are in these.
+     *
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
+     */
+    #[\NoDiscard('update() changes nothing by itself: it returns the statement to run.')]
+    public function update(Table $table, array $values): UpdateQuery
+    {
+        return (new UpdateQuery($table, $this))->set($values);
+    }
+
+    /** new DeleteQuery($table, $this): deletes the rows of $table that are in these. */
+    #[\NoDiscard('delete() deletes nothing by itself: it returns the statement to run.')]
+    public function delete(Table $table): DeleteQuery
+    {
+        return new DeleteQuery($table, $this);
     }
 
     /**

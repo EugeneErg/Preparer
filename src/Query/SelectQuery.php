@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
+use InvalidArgumentException;
 
 /**
  * SELECT: what is taken of some rows, and the rows. A statement to run, as InsertQuery, UpdateQuery and DeleteQuery are:
@@ -31,6 +32,13 @@ final readonly class SelectQuery implements Statement
     /** @param array<string, AbstractType> $values alias => value */
     public function __construct(array $values, ?Source $rows = null)
     {
+        foreach ($values as $name => $value) {
+            // @phpstan-ignore instanceof.alwaysTrue (what a list is given without PHPStan)
+            if (!$value instanceof AbstractType) {
+                throw new InvalidArgumentException(sprintf('"%s" of the list is %s, not a value: a column, an aggregate, Sql::value(1).', $name, get_debug_type($value)));
+            }
+        }
+
         $rows = $rows === null || $rows instanceof Rows ? $rows ?? new Rows() : (new Rows())->from($rows);
         // rows of this very list, read from a string, stay themselves: their columns point at them
         $this->query = $values !== [] && $rows->getSelect() === $values ? $rows : $rows->listed($values);
