@@ -437,7 +437,7 @@ SELECT t2.g1 * 2 FROM (SELECT t1.n + 1 AS g1 FROM o AS t1) AS t2 GROUP BY t2.g1
 | `->coalesce(…)` | `COALESCE(…)` | `COALESCE` | `COALESCE` |
 | `->lower()`, `->upper()` | `LOWER()`, `UPPER()` | | |
 | `->length()` — символы | `CHAR_LENGTH()` | `LENGTH` | `CHAR_LENGTH` (`LENGTH` в MySQL — байты) |
-| `->concat(…)` — NULL, если любая часть NULL | `a \|\| b` (`CONCAT(…)` пропускает NULL — другой смысл) | `\|\|` | `CONCAT()` (в PG `CONCAT` пропускал бы NULL — другой смысл) |
+| `->concat(…)` — NULL, если любая часть NULL | `a \|\| b`; `CONCAT(a, b)` — то же самое (в стандарте есть только `\|\|`). Не текст становится текстом, как в `CAST(x AS text)` | `\|\|` | `CONCAT()` (в PG `CONCAT` пропускал бы NULL — другой смысл) |
 | `Sql::now()` | `CURRENT_TIMESTAMP` | `NOW()` | `NOW()` |
 | `->year()`…`->second()`, `->extract(DatePart)` — целое | `EXTRACT(YEAR FROM x)` | `CAST(FLOOR(EXTRACT(…)) AS integer)` | `EXTRACT(…)` |
 

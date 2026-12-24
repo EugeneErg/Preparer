@@ -223,7 +223,7 @@ final class FunctionBuilder
 
         return match ($name) {
             'coalesce' => new Coalesce(...Number::among(...$arguments)),
-            'concat' => new Concat(...$arguments),
+            'concat' => $this->builder->expressions->joined($node, ...$arguments),
             // lower(range), upper(range): its ends, as PostgreSQL's; of a string — LOWER / UPPER
             'lower' => match ($first->sqlType()) {
                 SqlType::Range => (new RangeType($first))->lower()->expression,

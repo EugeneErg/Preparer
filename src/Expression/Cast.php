@@ -32,8 +32,30 @@ use LogicException;
  */
 final class Cast
 {
+    /**
+     * The parts of a || b: the standard joins texts only, databases also what is none, each writing it its own way (TRUE is
+     * 'true' and 1). It is made a text first, as CAST(x AS text) does.
+     *
+     * @return list<Expression>
+     */
+    public static function texts(Expression ...$parts): array
+    {
+        return array_map(
+            static fn (Expression $part): Expression => in_array($part->sqlType(), [SqlType::String, SqlType::Unknown, SqlType::Json], true) || $part instanceof Literal && $part->value === null
+                ? $part
+                : self::of($part, ColumnType::text()),
+            array_values($parts),
+        );
+    }
+
     public static function of(Expression $value, ColumnType $to): Expression
     {
+        // the text of a number is as it is written: a database would write 1.5 with all the digits of its type
+        if ($value instanceof Literal && !$value->secret && !is_bool($value->value) && $value->type !== SqlType::String && $to->sqlType() === SqlType::String
+            && in_array($value->type, [SqlType::Integer, SqlType::Numeric], true) && preg_match('/^-?\d+(\.\d+)?$/D', $text = (string) $value->value) === 1) {
+            $value = new Literal($text);
+        }
+
         $from = $value->sqlType();
         $target = self::target($to);
         $type = $to->sqlType();

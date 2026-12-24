@@ -133,6 +133,28 @@ abstract class QueriesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('a || b and CONCAT(a, b) are one: NULL if a part is, what is no text by its text')]
+    public function testJoinedTexts(): void
+    {
+        $t = new Table('q_join', columns: [
+            'id' => Column::integer()->notNull(), 'a' => Column::varchar(9)->nullable(), 'n' => Column::integer()->nullable(), 'd' => Column::decimal(9, 2)->nullable(),
+            'b' => Column::boolean()->nullable(), 'at' => Column::dateTime()->nullable(),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(Sql::insert("INSERT INTO {$t} (id, a, n, d, b, at) VALUES (1, 'q', 5, 1.5, TRUE, TIMESTAMP '2026-01-02 03:04:05'), (2, NULL, NULL, NULL, NULL, NULL)"));
+        $rows = $this->db()->fetchAll(Sql::select(<<<SQL
+            SELECT CONCAT(a, 'x') AS a, a || 'x' AS b, CONCAT(a, n, d) AS c, n || d AS d, b || '' AS e, at || '' AS f, a || 1.5 || TRUE AS g, COALESCE(a, '') || 'x' AS h
+            FROM {$t} ORDER BY id
+            SQL));
+        self::assertSame(['a' => 'qx', 'b' => 'qx', 'c' => 'q51.50', 'd' => '51.50', 'e' => 'true', 'f' => '2026-01-02 03:04:05', 'g' => 'q1.5true', 'h' => 'qx'], $rows[0]);
+        self::assertSame(['a' => null, 'b' => null, 'c' => null, 'd' => null, 'e' => null, 'f' => null, 'g' => null, 'h' => 'x'], $rows[1]);
+        $this->db()->execute(new DropTable([$t]));
+
+        $this->expectExceptionMessage('is not converted to string');
+        Sql::expr("CONCAT(INTERVAL '2' MONTH, 'x')");
+    }
+
     #[TestDox('A number keeps all its digits, given as text, in a string of SQL, as a float')]
     public function testLongNumbers(): void
     {

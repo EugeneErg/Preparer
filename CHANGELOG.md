@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: what is no text joined by `||` or `CONCAT` in a string is made a text first, as `CAST(x AS text)` does. `active || ''` was `true` in PostgreSQL and `1` in MySQL, a time had `.000000` in one of them, and two numbers failed in PostgreSQL. `CONCAT(a, b)` is `a || b` of the standard as before: NULL if a part is NULL, in both databases.
+- Fixed: `CAST(1.5 AS text)` was `1.500000000000000000000000000000` in MySQL.
+
 - **A number may be given as text where a number is wanted**: `->greater('12345678901234567.02')`, `less()`, `plus()`, `times()` and the rest, as `equals()` had it. PHP has no decimal type, and a float keeps some 15 digits. A text that is no number, `$o->id->equals('abc')`, is refused: MySQL took it for 0.
 - Fixed: digits were lost on the way. `total > 12345678901234567.01` in a string of SQL was a float of PHP; `total + '0.01'` was counted by MySQL as a float; a float of PHP was sent with 14 digits, `precision` of php.ini, whatever it had.
 - Fixed: a fraction in the second row of `VALUES (1), (2.5)` made texts of the whole column in MySQL, sorted as texts.
