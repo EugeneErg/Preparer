@@ -85,7 +85,8 @@ final class ComparisonBuilder
         }
 
         if ($node->get('isDistinct') !== null) {
-            $same = AbstractType::of($left)->same(AbstractType::of($this->builder->expressions->expr($parts[1], $scope)))->expression;
+            [$left, $right] = $this->builder->expressions->numbers($node, $left, $this->builder->expressions->expr($parts[1], $scope));
+            $same = AbstractType::of($left)->same(AbstractType::of($right))->expression;
 
             return $node->get('isNot') !== null ? $same : new Not($same);
         }
@@ -121,8 +122,8 @@ final class ComparisonBuilder
             $quantifier = strtolower($this->tree->token($this->tree->unwrap($parts[1]), 'quantifier')->value);
 
             return match (true) {
-                $op->value === '=' && $quantifier !== 'all' => new In($left, ...$this->each($list, $scope)),
-                in_array($op->value, ['<>', '!='], true) && $quantifier === 'all' => new Not(new In($left, ...$this->each($list, $scope))),
+                $op->value === '=' && $quantifier !== 'all' => $this->oneOf($node, $left, $this->each($list, $scope)),
+                in_array($op->value, ['<>', '!='], true) && $quantifier === 'all' => new Not($this->oneOf($node, $left, $this->each($list, $scope))),
                 default => throw $this->tree->error($node, 'ANY / ALL of a list: only = ANY (IN) and <> ALL (NOT IN).'),
             };
         }
@@ -351,6 +352,10 @@ final class ComparisonBuilder
             return $mixed;
         }
 
+        if (!str_contains($op, '~')) {
+            [$left, $right] = $this->builder->expressions->numbers($node, $left, $right);
+        }
+
         return match ($op) {
             '~', '~*' => new Call(Func::RegexMatch, SqlType::Boolean, $op === '~' ? 'c' : 'i', $left, $right),
             '!~', '!~*' => new Not(new Call(Func::RegexMatch, SqlType::Boolean, $op === '!~' ? 'c' : 'i', $left, $right)),
@@ -405,14 +410,17 @@ final class ComparisonBuilder
                 $left,
                 $this->builder->expressions->expr($operands[0], $scope),
             ),
-            'between' => $this->between($left, $this->builder->expressions->expr($operands[0], $scope), $this->builder->expressions->expr($operands[1], $scope), $node->get('symmetric') !== null),
+            'between' => $this->between($node, $left, $this->builder->expressions->expr($operands[0], $scope), $this->builder->expressions->expr($operands[1], $scope), $node->get('symmetric') !== null),
             default => $this->in($node, $left, $scope),
         };
     }
 
     /** SYMMETRIC: the ends in either order, as the standard spells it out. */
-    private function between(Expression $value, Expression $from, Expression $to, bool $symmetric): Expression
+    private function between(Node $node, Expression $value, Expression $from, Expression $to, bool $symmetric): Expression
     {
+        [$value, $from] = $this->builder->expressions->numbers($node, $value, $from);
+        [$value, $to] = $this->builder->expressions->numbers($node, $value, $to);
+
         return $symmetric ? new AnyOf(new Between($value, $from, $to), new Between($value, $to, $from)) : new Between($value, $from, $to);
     }
 
@@ -458,7 +466,13 @@ final class ComparisonBuilder
                 : throw $this->tree->error($node, 'IN takes a list or a column of a source attached by CORRELATE.');
         }
 
-        return new In($left, ...$this->each($this->tree->nodes($node), $scope));
+        return $this->oneOf($node, $left, $this->each($this->tree->nodes($node), $scope));
+    }
+
+    /** @param list<Expression> $values */
+    private function oneOf(Node $node, Expression $value, array $values): In
+    {
+        return new In($value, ...array_map(fn (Expression $v): Expression => $this->builder->expressions->numbers($node, $value, $v)[1], $values));
     }
 
     private function inetCompare(Node $node, string $op, Expression $left, Expression $right): Expression

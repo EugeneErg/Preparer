@@ -470,7 +470,12 @@ abstract class Writer
                 array_map(
                     fn (array $row, int $i): array => $i === 0
                         ? array_map(fn (Plain\Value $cell, ?Expression $typical): string => $this->typedCell($cell, $typical), $row, $source->typical)
-                        : array_map(fn (Plain\Value $cell, ?Expression $typical): string => $this->value($typical === null ? $cell : MetBytes::next($cell, $typical)), $row, $source->typical),
+                        : array_map(function (Plain\Value $cell, ?Expression $typical): string {
+                            $sql = $this->value($typical === null ? $cell : MetBytes::next($cell, $typical));
+
+                            // beside the first row of numbers a fraction, sent as text, would make texts of them all in MySQL
+                            return self::isFraction($cell->of) ? $this->fraction($sql, self::valueOf($cell->of), true) : $sql;
+                        }, $row, $source->typical),
                     $source->rows,
                     array_keys($source->rows),
                 ),
@@ -770,7 +775,7 @@ abstract class Writer
 
         // a parameter says its type: a function of any value cannot guess it
         if ($value->of instanceof Param || $value->of instanceof Literal && !$value->of->moment && $value->of->written === null) {
-            $sql = $value->of instanceof Literal && $value->of->value === null ? 'NULL' : $this->jsonParam($sql, $type === SqlType::Unknown ? SqlType::String : $type);
+            $sql = $value->of instanceof Literal && $value->of->value === null ? 'NULL' : (self::isLong($value->of) ? $this->fraction($sql, self::valueOf($value->of), false) : $this->jsonParam($sql, $type === SqlType::Unknown ? SqlType::String : $type));
         }
 
         return $this->inJson($sql, $type, match (true) {
@@ -1018,7 +1023,8 @@ abstract class Writer
             return array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->fraction($sql, self::valueOf($a), $known) : $sql, $raw, $of);
         }
 
-        return $raw;
+        // ROUND('12345678901234567.05', 1): of a text it would be a float
+        return array_map(fn (string $sql, Expression $a): string => self::isLong($a) ? $this->fraction($sql, self::valueOf($a), false) : $sql, $raw, $of);
     }
 
     private function rowsCompared(Plain\Applied $v, F\RowOrder $c): string
@@ -1086,6 +1092,12 @@ abstract class Writer
         $this->searches = true;
 
         return $this->textMatch($texts, $c->search, $param, array_filter($v->arguments, static fn (Plain\Value $t): bool => !$t->of instanceof Field) === []);
+    }
+
+    /** A number written as text, for a float would lose its digits. */
+    private static function isLong(Expression $value): bool
+    {
+        return $value instanceof Literal && is_string($value->value) && self::isFraction($value);
     }
 
     /** A number of PHP that is not a whole one (or does not fit one), or a parameter said to be such. */

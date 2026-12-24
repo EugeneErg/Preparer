@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Type;
 use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Number;
 use InvalidArgumentException;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -20,44 +21,45 @@ use EugeneErg\Preparer\Expression\Function\Minus;
 use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
 
+/** A number. One of PHP, or its text when a float would lose digits of it: $o->total->greater('12345678901234567.02'). */
 final readonly class NumericType extends AbstractType
 {
-    public function plus(self|int|float $value): self
+    public function plus(self|int|float|string $value): self
     {
         return new self(new Plus($this->expression, $this->operand($value)));
     }
 
-    public function minus(self|int|float $value): self
+    public function minus(self|int|float|string $value): self
     {
         return new self(new Minus($this->expression, $this->operand($value)));
     }
 
-    public function times(self|int|float $value): self
+    public function times(self|int|float|string $value): self
     {
         return new self(new Times($this->expression, $this->operand($value)));
     }
 
-    public function divide(self|int|float $value): self
+    public function divide(self|int|float|string $value): self
     {
         return new self(new Divide($this->expression, $this->operand($value)));
     }
 
-    public function greater(self|int|float $value): BooleanType
+    public function greater(self|int|float|string $value): BooleanType
     {
         return new BooleanType(new Greater($this->expression, $this->operand($value)));
     }
 
-    public function greaterOrEquals(self|int|float $value): BooleanType
+    public function greaterOrEquals(self|int|float|string $value): BooleanType
     {
         return new BooleanType(new GreaterOrEquals($this->expression, $this->operand($value)));
     }
 
-    public function less(self|int|float $value): BooleanType
+    public function less(self|int|float|string $value): BooleanType
     {
         return new BooleanType(new Less($this->expression, $this->operand($value)));
     }
 
-    public function lessOrEquals(self|int|float $value): BooleanType
+    public function lessOrEquals(self|int|float|string $value): BooleanType
     {
         return new BooleanType(new LessOrEquals($this->expression, $this->operand($value)));
     }
@@ -99,7 +101,7 @@ final readonly class NumericType extends AbstractType
         return new self(new Call(Func::Mod, SqlType::Numeric, null, $this->expression, $this->operand($divisor)));
     }
 
-    public function power(self|int|float $exponent): self
+    public function power(self|int|float|string $exponent): self
     {
         return new self(new Call(Func::Power, SqlType::Float, null, $this->expression, $this->operand($exponent)));
     }
@@ -131,7 +133,7 @@ final readonly class NumericType extends AbstractType
         return $this->float(Func::Ln);
     }
 
-    public function log(self|int|float $base): self
+    public function log(self|int|float|string $base): self
     {
         return new self(new Call(Func::Log, SqlType::Float, null, $this->operand($base), $this->expression));
     }
@@ -167,7 +169,7 @@ final readonly class NumericType extends AbstractType
     }
 
     /** The direction to the point ($x, this): from -180 to 180 degrees. */
-    public function atan2(self|int|float $x): Angle
+    public function atan2(self|int|float|string $x): Angle
     {
         return new Angle(new Call(Func::Atan2, SqlType::Float, null, $this->expression, $this->operand($x)), false);
     }
@@ -240,6 +242,11 @@ final readonly class NumericType extends AbstractType
     public static function cutting(Func $function, Expression $value, int $digits): Call
     {
         return abs($digits) <= 30 ? new Call($function, SqlType::Numeric, (string) $digits, $value) : throw new InvalidArgumentException('Digits are up to 30, after the point or before it.');
+    }
+
+    protected function operand(AbstractType|int|float|string|bool|\DateTimeInterface $value): Expression
+    {
+        return Number::beside(parent::operand($value), $this->expression);
     }
 
     private function float(Func $function, ?string $option = null): self

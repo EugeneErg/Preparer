@@ -19,6 +19,7 @@ use EugeneErg\Preparer\Expression\Function\NewUuid;
 use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Expression\Function\Upper;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Number;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -221,7 +222,7 @@ final class FunctionBuilder
         }
 
         return match ($name) {
-            'coalesce' => new Coalesce(...$arguments),
+            'coalesce' => new Coalesce(...Number::among(...$arguments)),
             'concat' => new Concat(...$arguments),
             // lower(range), upper(range): its ends, as PostgreSQL's; of a string — LOWER / UPPER
             'lower' => match ($first->sqlType()) {
@@ -257,8 +258,9 @@ final class FunctionBuilder
             'now', 'current_timestamp' => new Now(),
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
             'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
-            'greatest', 'least' => $call(Func::from($name), \EugeneErg\Preparer\Expression\Function\Widest::of(...$arguments), ...$arguments),
-            'abs', 'nullif' => $call(Func::from($name), $first->sqlType(), ...$arguments),
+            'greatest', 'least' => $call(Func::from($name), \EugeneErg\Preparer\Expression\Function\Widest::of(...Number::among(...$arguments)), ...Number::among(...$arguments)),
+            'abs' => $call(Func::Abs, $first->sqlType(), ...$arguments),
+            'nullif' => $call(Func::Nullif, $first->sqlType(), ...$this->builder->expressions->numbers($node, $first, $arguments[1] ?? $first)),
             'floor', 'ceil', 'trunc' => $this->said($node, fn (): Expression => NumericType::cutting($name === 'trunc' ? Func::Truncate : Func::from($name), $first, isset($arguments[1]) ? $this->whole($node, $arguments[1]) : 0)),
             'mod' => $call(Func::Mod, SqlType::Numeric, ...$arguments),
             'root' => $this->said($node, fn (): Expression => (new NumericType($first))->root($this->whole($node, $arguments[1]))->expression),
