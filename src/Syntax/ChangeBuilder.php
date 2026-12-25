@@ -19,6 +19,7 @@ use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Routine\Row;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\RowsOfTable;
 use EugeneErg\Preparer\Query\SeveralChanges;
@@ -38,9 +39,6 @@ use EugeneErg\Preparer\Type\NumericType;
  */
 final class ChangeBuilder
 {
-    /** While ON CONFLICT … DO UPDATE is built: the insert whose excluded.col is meant. */
-    public ?InsertQuery $conflicting = null;
-
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
     }
@@ -123,7 +121,7 @@ final class ChangeBuilder
         $scope->add($table, $this->tree->aliasOf($this->tree->first($node, 'target')) ?? $table->getName());
         $insert = $this->conflict($node, $insert, $scope);
 
-        return $insert->returning($this->returned($node, $scope));
+        return $insert->returning($this->returned($node, $scope, $table));
     }
 
     /** ON CONFLICT [(key)] DO NOTHING | DO UPDATE SET … [WHERE …]; excluded.col is the row not inserted. */
@@ -150,15 +148,12 @@ final class ChangeBuilder
             throw $this->tree->error($conflict, 'DO UPDATE needs the key: ON CONFLICT (column, …).');
         }
 
-        $this->conflicting = $insert;
-
-        try {
+        return $this->builder->names->withRows(['excluded' => $insert->into->excluded()], function () use ($update, $scope, $insert, $key, $among): InsertQuery {
             $set = $this->assignments($update, $scope, $insert->into);
             $where = $this->tree->first($update, 'where', false);
+
             return $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope), $among);
-        } finally {
-            $this->conflicting = null;
-        }
+        });
     }
 
     /** A cell of Values: a PHP value where it is one. */
@@ -248,7 +243,7 @@ final class ChangeBuilder
             throw $this->tree->error($node, $e->getMessage());
         }
 
-        return $changes[0]->returning($this->returned($node, $scope));
+        return $changes[0]->returning($this->returned($node, $scope, $changes[0]->target));
     }
 
     /**
@@ -561,10 +556,19 @@ final class ChangeBuilder
     }
 
     /** @return array<string, AbstractType> */
-    private function returned(Node $node, Scope $scope): array
+    private function returned(Node $node, Scope $scope, Table $table): array
     {
         $list = $this->tree->first($node, 'returning', false);
 
-        return $list === null ? [] : $this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node);
+        if ($list === null) {
+            return [];
+        }
+
+        $new = new Row($table, static fn (string $name): never => throw new \InvalidArgumentException(sprintf('Write "%1$s": a column is what the row has now, of one deleted — what it had; old.%1$s is what it was before.', $name)));
+
+        return $this->builder->names->withRows(
+            ['old' => $table->old(), 'new' => $new],
+            fn (): array => $this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node),
+        );
     }
 }

@@ -233,6 +233,26 @@ final class NameBuilder
     }
 
     /** NEW.total */
+    /**
+     * Rows read by these names while $read does its work, beside those named already.
+     *
+     * @template T
+     * @param array<string, Row> $rows
+     * @param \Closure(): T $read
+     * @return T
+     */
+    public function withRows(array $rows, \Closure $read): mixed
+    {
+        $before = $this->rows;
+        $this->rows = [...$before, ...$rows];
+
+        try {
+            return $read();
+        } finally {
+            $this->rows = $before;
+        }
+    }
+
     public function ofRow(Node $node, string $row, string $column): Expression
     {
         try {
@@ -408,10 +428,6 @@ final class NameBuilder
     {
         $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name'));
 
-        if (count($names) === 2 && $this->builder->changes->conflicting !== null && strtolower($names[0]) === 'excluded') {
-            return $this->builder->changes->conflicting->excluded(AbstractType::of($this->property($this->builder->changes->conflicting->into, $names[1], $node)))->expression;
-        }
-
         if (count($names) > 1) {
             $readings = $this->readings($node, $names, $scope);
 
@@ -426,6 +442,16 @@ final class NameBuilder
 
                 return $value;
             }
+        }
+
+        if (count($names) > 1 && isset($this->rows[strtolower($names[0])]) && $scope->find($names[0]) === []) {
+            $value = $this->ofRow($node, $names[0], $names[1]);
+
+            foreach (array_slice($names, 2) as $member) {
+                $value = $this->memberOf($node, $value, $member);
+            }
+
+            return $value;
         }
 
         if (count($names) > 2 && count($sources = $scope->find($names[0])) === 1 && !($sources[0] instanceof Rows && $this->namesOf($sources[0])?->own($names[1]) !== null)) {
@@ -454,10 +480,6 @@ final class NameBuilder
         // a column of the row of a loop: o.total of FOR o AS …
         if (count($names) === 2 && isset($this->arguments[strtolower($names[0] . '.' . $names[1])]) && $scope->find($names[0]) === []) {
             return $this->arguments[strtolower($names[0] . '.' . $names[1])];
-        }
-
-        if (count($names) === 2 && isset($this->rows[strtolower($names[0])]) && $scope->find($names[0]) === []) {
-            return $this->ofRow($node, $names[0], $names[1]);
         }
 
         if (count($names) === 2) {

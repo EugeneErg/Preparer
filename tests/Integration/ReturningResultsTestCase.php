@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Query\DeleteQuery;
@@ -98,13 +99,74 @@ abstract class ReturningResultsTestCase extends TestCase
         $u = $users();
         $rows = new Values(['id' => 2, 'name' => 'x'], ['id' => 3, 'name' => 'c']);
         $insert = new InsertQuery($u, $rows);
-        $insert = $insert->onConflictUpdate(['id'], ['name' => $insert->excluded($u->getString('name'))]);
+        $insert = $insert->onConflictUpdate(['id'], ['name' => $u->excluded()->getString('name')]);
         self::assertSame([[2, 'x'], [3, 'c']], $this->sorted($this->db()->fetchAll($insert->select(['id' => $u->getInteger('id'), 'name' => $u->getString('name')]))));
 
         $u = $users();
         $insert = (new InsertQuery($u, new Values(['id' => 3, 'name' => 'y'], ['id' => 4, 'name' => 'd'])))->onConflictDoNothing(['id'])->select(['id' => $u->getInteger('id')]);
         self::assertSame([[4]], $this->sorted($this->db()->fetchAll($insert)));
         self::assertSame('c', $this->db()->fetchValue(Sql::select('SELECT name FROM r_users WHERE id = 3')));
+    }
+
+    #[TestDox('OLD: what the row was, beside what it is; of one inserted NULL, of one deleted the same')]
+    public function testOld(): void
+    {
+        $db = $this->db();
+        $t = new Table('r_old', columns: [
+            'id' => Column::integer()->identity()->primaryKey(),
+            'total' => Column::decimal(8, 2),
+            'token' => Column::uuid()->nullable(),
+            'bits' => Column::bits(5)->nullable(),
+            'data' => Column::json(['a' => Column::integer()])->nullable(),
+        ]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $uuid = '11111111-1111-1111-1111-111111111111';
+        $db->execute(new InsertQuery($t, new Values(['total' => '10.50', 'token' => $uuid, 'bits' => 5, 'data' => Sql::json(['a' => 1])], ['total' => '20', 'token' => null, 'bits' => null, 'data' => null])));
+
+        $raise = (new Rows())->from($t)->update($t, ['total' => $t->total->plus(5), 'token' => null, 'bits' => 7, 'data' => null]);
+        self::assertSame(
+            [[1, '10.50', '15.50', $uuid, 5, 7, 1], [2, '20.00', '25.00', null, null, 7, null]],
+            $this->sorted($db->fetchAll($raise->select([
+                'id' => $t->id, 'was' => $t->old()->total, 'now' => $t->total, 'token' => $t->old()->token, 'bits' => $t->old()->bits, 'now_bits' => $t->bits, 'a' => $t->old()->data->a,
+            ]))),
+        );
+        self::assertSame([[2, '25.00', '1.00']], $this->sorted($db->fetchAll(Sql::update("UPDATE {$t} SET total = 1 WHERE id = 2 RETURNING id, old.total AS was, total"))));
+        self::assertSame(
+            [[2, '2.00']],
+            $this->sorted($db->fetchAll((new Rows(limit: 1))->from($t)->orderBy($t->id, true)->update($t, ['total' => 3])->select(['id' => $t->id, 'twice' => $t->old()->total->times(2)]))),
+        );
+        self::assertSame([[3, null, true]], $this->sorted($db->fetchAll((new Rows())->insert($t, ['total' => 7])->select(['id' => $t->id, 'was' => $t->old()->total, 'new' => $t->old()->id->isNull()]))));
+        self::assertSame([[3, '7.00']], $this->sorted($db->fetchAll((new Rows())->from($t)->where($t->id->equals(3))->delete($t)->select(['id' => $t->id, 'was' => $t->old()->total]))));
+
+        // what was and what is, in one value and in another query: MySQL reads them at different moments
+        $log = new Table('r_old_log', columns: ['id' => Column::integer(), 'was' => Column::decimal(8, 2), 'now' => Column::decimal(8, 2)]);
+        $db->execute(new DropTable([$log], ifExists: true));
+        $db->execute(new CreateTable($log));
+        $raise = (new Rows())->from($t)->where($t->id->equals(1))->update($t, ['total' => $t->total->plus(1)]);
+
+        if ($this->mysql()) {
+            foreach ([
+                $raise->select(['by' => $t->total->minus($t->old()->total)]),
+                (new Rows())->from($raise)->insert($log, ['id' => $t->id, 'was' => $t->old()->total, 'now' => $t->total]),
+                (new Rows())->insert($t, ['id' => 1, 'total' => 5])->onConflictUpdate(['id'], ['total' => 5])->select(['was' => $t->old()->total]),
+            ] as $query) {
+                try {
+                    $db->execute($query);
+                    self::fail('Read.');
+                } catch (PlacementException $e) {
+                    self::assertSame(PlacementError::ReturningNotSupported, $e->error);
+                }
+            }
+
+            self::assertSame('15.50', $db->fetchValue(Sql::select("SELECT total FROM {$t} WHERE id = 1")));
+
+            return;
+        }
+
+        self::assertSame('1.00', $db->fetchValue($raise->select(['by' => $t->total->minus($t->old()->total)])));
+        $db->execute((new Rows())->from($raise)->insert($log, ['id' => $t->id, 'was' => $t->old()->total, 'now' => $t->total]));
+        self::assertSame([[1, '16.50', '17.50']], $this->sorted($db->fetchAll(Sql::select("SELECT id, was, now FROM {$log}"))));
     }
 
     #[TestDox('More rows than one statement takes parameters; execute() counts them; a value given later')]

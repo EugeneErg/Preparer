@@ -6,7 +6,9 @@ namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Query\SelectQuery;
 use Closure;
+use EugeneErg\Preparer\Compiler\Placement\OldRow;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
+use EugeneErg\Preparer\Compiler\Planning\AnswerBeside;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
@@ -95,9 +97,15 @@ final class MySqlReturning
         $this->after = [];
     }
 
-    public function compile(Statement $statement): CompiledQuery
+    /** @param Table|null $inserted into it the rows read were inserted: they were nothing before */
+    public function compile(Statement $statement, ?Table $inserted = null): CompiledQuery
     {
-        return $this->database->write((new Unwind($this->made))->statement($statement));
+        return $this->database->write($this->unwind($inserted)->statement($statement));
+    }
+
+    private function unwind(?Table $inserted): Unwind
+    {
+        return new Unwind($this->made, $inserted === null ? null : [$inserted, OldRow::None]);
     }
 
     /** @param list<Plain\With> $changes */
@@ -199,22 +207,48 @@ final class MySqlReturning
     private function modified(ModifyingQuery $query, Table $known): Generator
     {
         [$modify, $columns, $values, $with, $portions, $found] = yield from $this->locked($query, $known, true);
+        $was = array_keys(self::old($modify->returning));
 
         foreach ($values === [] ? [] : $portions as $portion) {
             yield $with(new Plain\Modify($modify->target, $modify->place, $modify->set, [self::among($columns, $portion)], []))->bind($this->bind);
         }
 
-        if ($values === [] || $modify->set === null) {
+        // all that is returned was read before the change
+        if ($values === [] || $modify->set === null || count($was) === count($modify->returning)) {
             return [$found];
         }
 
+        $keys = $was === [] ? [] : array_combine(array_map(static fn (int $i): string => self::KEY . $i, array_keys($columns)), $columns);
+        $of = static fn (array $row): string => serialize(array_map(static fn (string $k): string => self::text($row[$k] ?? null), array_keys($keys)));
+        $before = $was === [] ? [] : array_column(array_map(static fn (array $row): array => [$of($row), array_intersect_key($row, array_flip($was))], $found[1]), 1, 0);
+        $after = new Plain\Modify($modify->target, $modify->place, $modify->set, [], [...array_diff_key($modify->returning, array_flip($was)), ...$keys]);
         $rows = [];
 
         foreach (array_chunk($values, self::PORTION) as $portion) {
-            $rows[] = yield from $this->read($with(self::rowsOf($modify, $columns, $portion)));
+            [$answer, $now, $statement] = yield from $this->read($with(self::rowsOf($after, $columns, $portion)));
+            $rows[] = $was === [] ? [$answer, $now, $statement] : [new AnswerBeside($answer, $found[0]), array_map(static fn (array $row): array => array_replace(
+                array_fill_keys(array_keys($modify->returning), null), // in the order asked for
+                $row,
+                $before[$of($row)] ?? throw new \LogicException('A row of another key.'),
+            ), $now), $statement];
         }
 
         return $rows;
+    }
+
+    /**
+     * @param array<string, Plain\Value> $returning
+     *
+     * @return array<string, Plain\Value> those with something of the row before the change
+     */
+    private static function old(array $returning): array
+    {
+        return array_filter($returning, static fn (Plain\Value $v): bool => Plain\Reading::old($v) !== []);
+    }
+
+    private static function text(mixed $value): string
+    {
+        return is_scalar($value) ? (string) $value : throw self::refused('A key that is NULL.');
     }
 
     /**
@@ -287,21 +321,44 @@ final class MySqlReturning
             throw self::refused('RETURNING a value of a subquery over the table being updated: it is read here after the update, and would see the new rows.');
         }
 
-        $columns = array_map(static fn (string $name): Plain\Column => new Plain\Column(self::field($modify->target, $known, $name), $modify->place, $name), $key);
+        $was = self::old($modify->returning);
+        $first = $modify; // read before the change
+        $readBy = $statement;
+
+        if ($was !== []) {
+            $changed = [...array_map('strval', array_keys($modify->set ?? [])), ...array_map('strval', array_keys(array_filter($known->getColumns(), static fn (\EugeneErg\Preparer\Schema\Column $c): bool => $c->generated !== null)))];
+
+            foreach ($was as $name => $value) {
+                if (array_intersect(Plain\Reading::columns($value, $modify->place), $changed) !== []) {
+                    throw self::refused(sprintf('"%s" is made of what a row was and of what it is now: MySQL reads them by two queries. Return both and count in PHP.', $name));
+                }
+            }
+
+            if (!$returned) {
+                throw self::refused('What a row was before an UPDATE in WITH: when its rows are read, it is changed already.');
+            }
+
+            // the same with the row read in place of the old one
+            $readBy = (new Unwind($this->made, [$query->target, OldRow::Read]))->statement($query);
+            $first = $readBy->body instanceof Plain\Modify ? $readBy->body : throw new \LogicException('Not a change.');
+        }
+
+        $columnsAt = static fn (Plain\Place $place): array => array_map(static fn (string $name): Plain\Column => new Plain\Column(self::field($modify->target, $known, $name), $place, $name), $key);
+        $columns = $columnsAt($modify->place);
         $keys = [];
 
-        foreach ($columns as $i => $column) {
+        foreach ($columnsAt($first->place) as $i => $column) {
             $keys[self::KEY . $i] = $column;
         }
 
         $select = new Plain\Select();
-        $select->list = [...($returned && $modify->set === null ? $modify->returning : []), ...$keys];
-        $select->from = [new Plain\Join($modify->place, $modify->target)];
-        [$select->where, $select->orderBy, $select->limit] = [$modify->where, $modify->orderBy, $modify->limit];
-        $select->lock = [LockMode::Update, LockWait::Wait, [$modify->place]];
+        $select->list = [...($returned && $modify->set === null ? $modify->returning : array_intersect_key($first->returning, $was)), ...$keys];
+        $select->from = [new Plain\Join($first->place, $first->target)];
+        [$select->where, $select->orderBy, $select->limit] = [$first->where, $first->orderBy, $first->limit];
+        $select->lock = [LockMode::Update, LockWait::Wait, [$first->place]];
         $with = fn (Plain\Select|Plain\Modify $body): CompiledQuery => $this->database->write(new Plain\Statement($body, $statement->with, $statement->recursive, $statement->aliases, $statement->columns));
 
-        $found = yield from $this->read($with($select));
+        $found = yield from $this->read($this->database->write(new Plain\Statement($select, $readBy->with, $readBy->recursive, $readBy->aliases, $statement->columns)));
         $values = array_map(static fn (array $row): array => array_map(static fn (string $name): Literal => self::literal($row[$name] ?? null), array_keys($keys)), $found[1]);
 
         // each portion would see what the ones before it have changed
@@ -348,7 +405,7 @@ final class MySqlReturning
             yield from $this->found($query, $fields, $rows, $before, $known); // every one of them
         }
 
-        $plain = (new Unwind($this->made))->statement(new SelectQuery($query->getReturning(), $this->reading($query, $fields, $rows, $before)));
+        $plain = $this->unwind($query->into)->statement(new SelectQuery($query->getReturning(), $this->reading($query, $fields, $rows, $before)));
 
         return $plain->body instanceof Plain\Select && $plain->with === [] ? $plain->body : throw self::refused('A change in WITH that returns values of a WITH of its own.');
     }
@@ -381,7 +438,7 @@ final class MySqlReturning
 
         foreach (array_chunk($rows, self::PORTION) as $portion) {
             $reading = $this->reading($query, $fields, $portion, $before);
-            $found[] = yield from $this->read($this->compile(new SelectQuery($query->getReturning(), count($fields) === 1 ? $reading->orderBy($order) : $reading)));
+            $found[] = yield from $this->read($this->compile(new SelectQuery($query->getReturning(), count($fields) === 1 ? $reading->orderBy($order) : $reading), $query->into));
         }
 
         return $all === null ? $found : self::all($found, count($rows), $all);
@@ -402,6 +459,10 @@ final class MySqlReturning
         }
 
         $conflict = $insert->conflict;
+
+        if (self::old($insert->returning) !== []) {
+            throw self::refused('What a row was before an upsert: MySQL does not say whether it was there, and another may put it in between a look and the upsert.');
+        }
 
         if ($conflict?->where !== null) {
             throw self::refused('RETURNING of an upsert with a condition: which rows it updated is not known afterwards.');

@@ -17,6 +17,28 @@ $rows = $db->fetchAll($raise->select(['id' => $o->id, 'total' => $o->total]));
 - Можно выражение: `RETURNING id, total * 2 AS twice`; в `UPDATE` и `DELETE` — и значения из присоединённого: `CORRELATE users u ON … RETURNING o.id, u.name`.
 - `execute()` с `RETURNING` возвращает, как всегда, число строк.
 
+## Что было до изменения
+
+```sql
+UPDATE orders SET total = total + 5 WHERE id = 1 RETURNING id, old.total AS was, total
+```
+```php
+$raise = (new Rows())->from($o)->where($o->id->equals(1))->update($o, ['total' => $o->total->plus(5)]);
+$db->fetchOne($raise->select(['id' => $o->id, 'was' => $o->old()->total, 'now' => $o->total]));
+// ['id' => 1, 'was' => '10.00', 'now' => '15.00']
+```
+
+- `$o->old()` — та же строка до изменения, колонки те же. У вставленной все они `NULL`, у удалённой — то же, что `$o->total`.
+- `new.total` нет: колонка и так означает то, что стало.
+- Журнал одним запросом: `(new Rows())->from($raise)->insert($log, ['was' => $o->old()->total, 'now' => $o->total])`.
+- «Вставить или обновить»: `$o->old()->id->isNull()` — строка вставлена, а не обновлена.
+
+| | |
+|---|---|
+| PostgreSQL 18 | родное |
+| PostgreSQL до 18 | `UPDATE`: строки сначала запираются и читаются, меняются по ключу; таблица описана с ключом, иначе E15. `ON CONFLICT DO UPDATE` — E15 |
+| MySQL | `UPDATE`: старое читается, когда строки запираются. Нет (E13): одно значение из старого и нового, `total - old.total`; журнал одним запросом; `ON CONFLICT DO UPDATE` |
+
 ## Строки изменения в другом запросе
 
 Перенести строки: удалить и сразу вставить в другую таблицу.

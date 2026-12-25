@@ -27,8 +27,11 @@ use LogicException;
 final class Unwind
 {
     /** @param \WeakMap<InsertQuery|ModifyingQuery, Plain\Select>|null $made changes made already: what reads their rows */
-    public function __construct(private readonly ?\WeakMap $made = null)
-    {
+    public function __construct(
+        private readonly ?\WeakMap $made = null,
+        /** @var array{Table, OldRow}|null of a query that reads the rows of a change made already; of a change — another than it says */
+        private readonly ?array $old = null,
+    ) {
     }
 
     public function statement(Statement $statement): Plain\Statement
@@ -99,7 +102,9 @@ final class Unwind
     private function begin(): Unwinding
     {
         $aliases = new Aliases();
+        $unwinding = new Unwinding($aliases, new Entries($aliases, $this->made));
+        $unwinding->old = $this->old;
 
-        return new Unwinding($aliases, new Entries($aliases, $this->made));
+        return $unwinding;
     }
 }

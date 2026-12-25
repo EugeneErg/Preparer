@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Enum\Overriding;
-use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Source\Source;
@@ -82,7 +81,7 @@ final class InsertQuery extends Change
      * Upsert: a row that conflicts on the key updates the existing row instead. The key is said by what it is
      * unique by: columns, ['email'], or expressions, [$users->email->lower()].
      * Values: the existing row's columns are fields of the table ($users->visits), the new row's are
-     * excluded('visits'); all of them are read before any is changed, in both dialects.
+     * $users->excluded()->visits; all of them are read before any is changed, in both dialects.
      * $where: update only when it holds (otherwise the row is left as it is).
      *
      * @param non-empty-list<string|AbstractType> $key
@@ -117,25 +116,6 @@ final class InsertQuery extends Change
             fn (string|AbstractType $k): string|AbstractType => !is_string($k) && $k->expression instanceof Field && $k->expression->source === $this->into ? $k->expression->name : $k,
             array_values($key),
         );
-    }
-
-    /**
-     * In onConflictUpdate(): the value the conflicting row would have been inserted with, for a column of
-     * the table — excluded($users->visits) — of its type.
-     *
-     * @template T of AbstractType
-     * @param T $column
-     * @return T
-     */
-    public function excluded(AbstractType $column): AbstractType
-    {
-        $field = $column->expression;
-
-        if (!$field instanceof Field || $field->source !== $this->into) {
-            throw new InvalidArgumentException('excluded() takes a column of the table inserted into.');
-        }
-
-        return new ($column::class)(new Excluded($this->into, $field->name, $field->type));
     }
 
     /**

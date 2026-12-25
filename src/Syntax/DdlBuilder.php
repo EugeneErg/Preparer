@@ -759,7 +759,7 @@ final class DdlBuilder
         }
 
         // read now, that a mistake is told here
-        $row = static fn (string $word, Change $without): Row => new Row($trigger->table, $word, $trigger->changes() === [$without] ? null : true);
+        $row = static fn (string $word, Change $without): Row => Row::ofTrigger($trigger->table, $word, $trigger->changes() === [$without] ? null : true);
         [$new, $old] = [$row('new', Change::Delete), $row('old', Change::Insert)];
         ($trigger->body)($new, $old, new TriggerBody($trigger->table, $before, new Literal('INSERT')));
 

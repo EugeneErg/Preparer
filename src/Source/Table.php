@@ -8,8 +8,11 @@ use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Excluded;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Old;
 use EugeneErg\Preparer\Expression\Param;
+use EugeneErg\Preparer\Routine\Row;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
@@ -292,6 +295,31 @@ final class Table implements Source
         $copy->tableSample = $this->tableSample;
 
         return $copy;
+    }
+
+    /**
+     * The row as it was before the change, in what a change returns:
+     *
+     *     $raise = $rows->update($orders, ['total' => $orders->total->plus(5)]);
+     *     $raise->select(['was' => $orders->old()->total, 'now' => $orders->total]);
+     *
+     * Of a row inserted every column of it is NULL (docs/returning.md).
+     *
+     * @return Row<TColumns>
+     */
+    public function old(): Row
+    {
+        return new Row($this, fn (string $name, ColumnType $type): Old => new Old($this, $name, $type));
+    }
+
+    /**
+     * The row that was not inserted, in onConflictUpdate(): ['stock' => $products->stock->plus($products->excluded()->stock)].
+     *
+     * @return Row<TColumns>
+     */
+    public function excluded(): Row
+    {
+        return new Row($this, fn (string $name, ColumnType $type): Excluded => new Excluded($this, $name, $type->sqlType()));
     }
 
     /**

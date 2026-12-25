@@ -55,6 +55,6 @@ abstract class TriggersDdl
      */
     protected static function row(CreateTrigger $trigger, string $word, Change $without, array $at): Row
     {
-        return new Row($trigger->table, $word, $trigger->changes() === [$without] ? null : $at !== [$without]);
+        return Row::ofTrigger($trigger->table, $word, $trigger->changes() === [$without] ? null : $at !== [$without]);
     }
 }

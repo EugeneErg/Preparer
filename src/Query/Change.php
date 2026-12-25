@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Old;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Type\AbstractType;
 
@@ -68,13 +69,14 @@ abstract class Change implements Statement
     }
 
     /** @internal the name among the returned of a column that a query reads */
-    public function take(Field $field): string
+    public function take(Field|Old $field): string
     {
-        $of = spl_object_id($field->source) . '.' . $field->name;
+        $of = $field->identity();
+        $column = $field instanceof Old ? 'old_' . $field->column : $field->name;
 
         if (!isset($this->taken[$of])) {
-            for ($name = $field->name, $i = 2; isset($this->returning[$name]); ++$i) {
-                $name = $field->name . $i;
+            for ($name = $column, $i = 2; isset($this->returning[$name]); ++$i) {
+                $name = $column . $i;
             }
 
             $this->returning[$name] = AbstractType::of($field);
