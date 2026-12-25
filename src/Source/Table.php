@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Enum\Dimension;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
@@ -53,6 +54,8 @@ final class Table implements Source
 
     /** @var array<string, Index> */
     private readonly array $tableIndexes;
+
+    private ?Sample $tableSample = null;
 
     /**
      * @param TColumns $columns
@@ -286,8 +289,47 @@ final class Table implements Source
     {
         $copy = new self($this->tableName, $this->tableSchema, $this->tableColumns, $this->tableIndexes);
         $copy->tableConstraints = $this->tableConstraints;
+        $copy->tableSample = $this->tableSample;
 
         return $copy;
+    }
+
+    /**
+     * A part of the rows, by chance: about $percent of them, TABLESAMPLE of the standard. It is a source of its own:
+     *
+     *     $some = $orders->sample(10);
+     *     (new Rows())->from($some)->select(['average' => $some->total]);
+     *
+     * $seed gives the same rows again while the table does not change; other ones in another database. With $pages whole
+     * pages of the table are taken, SYSTEM: faster, and rows written together come together. MySQL takes rows either way.
+     *
+     * @return self<TColumns>
+     */
+    public function sample(int|float|Param|AbstractType $percent, int|Param|AbstractType|null $seed = null, bool $pages = false): self
+    {
+        if ($this->tableSample !== null) {
+            throw new InvalidArgumentException('A sample of a sample: take the percent at once.');
+        }
+
+        $sample = $this->copy();
+        $sample->tableSample = new Sample(
+            is_int($percent) || is_float($percent) ? $percent : Param::given($percent, SqlType::Numeric, 'The percent of a sample'),
+            $seed === null || is_int($seed) ? $seed : self::whole(Param::given($seed, SqlType::Integer, 'The seed of a sample')),
+            $pages,
+        );
+
+        return $sample;
+    }
+
+    private static function whole(int|float|Param $seed): int|Param
+    {
+        return is_float($seed) ? throw new InvalidArgumentException('The seed of a sample is a whole number.') : $seed;
+    }
+
+    /** @internal */
+    public function getSample(): ?Sample
+    {
+        return $this->tableSample;
     }
 
     /** @return $this */

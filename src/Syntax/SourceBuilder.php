@@ -211,6 +211,10 @@ final class SourceBuilder
             $alias ??= $name;
         }
 
+        if (($sample = $this->tree->first($node, 'sample', false)) !== null) {
+            $source = $this->sampled($sample, $source, $scope);
+        }
+
         if (!$scope->add($source, $alias)) {
             throw $this->tree->error($node, sprintf('Two sources named "%s" in one query: give one of them another name with AS.', $alias));
         }
@@ -219,6 +223,21 @@ final class SourceBuilder
     }
 
     /** (VALUES (1, 'a'), (2, 'b')) AS v (id, name): each database would name the columns its own way, so the names are said. */
+    private function sampled(Node $node, Source $source, Scope $scope): Table
+    {
+        if (!$source instanceof Table) {
+            throw $this->tree->error($node, 'TABLESAMPLE is of a table: of rows that are counted, WHERE RANDOM() < 0.1.');
+        }
+
+        $numbers = array_map(fn (Node $n): AbstractType => AbstractType::of($this->builder->expressions->expr($n, $scope)), $this->tree->nodes($node));
+
+        try {
+            return $this->builder->names->sampled($source, $source->sample($numbers[0], $numbers[1] ?? null, strtolower($this->tree->token($node, 'method')->value) === 'system'));
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
     /** VALUES (1, 2), (3, 4) by itself: a query of its rows. */
     public function valuesQuery(Node $node, ?Scope $outer): Rows
     {

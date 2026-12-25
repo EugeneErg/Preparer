@@ -62,6 +62,7 @@ use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Source\Sample;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 
@@ -1243,6 +1244,28 @@ final class MySqlWriter extends Writer
     protected function jsonParam(string $sql, SqlType $type): string
     {
         return $type === SqlType::Numeric ? "($sql + 0)" : parent::jsonParam($sql, $type); // a float of PHP: 1.5, not 1.500000…
+    }
+
+    /** MySQL has no TABLESAMPLE: each row is taken by chance. The limit keeps them counted once: without it MySQL would do it anew for each row joined. */
+    protected function sampled(string $table, string $alias, Sample $sample): string
+    {
+        $percent = $sample->percent;
+
+        if ($percent instanceof Param) {
+            $given = 'CAST(' . $this->param($percent) . ' AS DOUBLE)';
+            $percent = "CASE WHEN $given BETWEEN 0 AND 100 THEN $given ELSE " . MySqlRefusal::fail("CONCAT('a sample is of 0 to 100 percent, not ', COALESCE($given, 'NULL'))", 'DOUBLE') . ' END';
+        } else {
+            $percent = json_encode($percent, JSON_THROW_ON_ERROR);
+        }
+
+        $seed = $sample->seed instanceof Param ? $this->param($sample->seed) : (string) $sample->seed;
+
+        return "(SELECT * FROM $table WHERE RAND($seed) * 100 < $percent LIMIT 18446744073709551615) AS $alias";
+    }
+
+    protected function lockSample(): void
+    {
+        throw new PlacementException(PlacementError::FeatureNotSupported, 'FOR UPDATE of a sample in MySQL: it is a subquery there, and its rows are not locked. Take the keys, then lock the rows of the table by them.');
     }
 
     protected function jsonContains(array $arguments, ?string $shape): string

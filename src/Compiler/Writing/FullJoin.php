@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Expression\Exists;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Source\Rows;
+use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Schema\TypeKind;
 
 /**
@@ -130,6 +131,7 @@ final readonly class FullJoin
     private static function differs(object $source): bool
     {
         return match (true) {
+            $source instanceof Table => $source->getSample() !== null,
             $source instanceof Plain\Select => $source->differs,
             $source instanceof Plain\Union => array_filter($source->parts, static fn (Plain\Select $p): bool => $p->differs) !== [],
             $source instanceof Plain\With => $source->once !== true && ($source->body?->differs === true || $source->step?->differs === true),

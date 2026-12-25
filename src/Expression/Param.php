@@ -33,6 +33,19 @@ final readonly class Param implements Expression
         };
     }
 
+    /** A number there is no row to count of: said, or given when the query is run. $what names it in the refusal. */
+    public static function given(self|AbstractType $number, SqlType $type, string $what): int|float|self
+    {
+        $number = $number instanceof AbstractType ? $number->expression : $number;
+
+        return match (true) {
+            $number instanceof self && in_array($number->type, [SqlType::Unknown, SqlType::Integer, $type], true) => new self($number->name, $type),
+            $number instanceof Literal && (is_int($number->value) || is_float($number->value)) => $number->value,
+            $number instanceof Literal && is_string($number->value) && is_numeric($number->value) && $number->sqlType() !== SqlType::String => $number->value + 0,
+            default => throw new \InvalidArgumentException($what . ' is a number, or given when the query is run: Sql::param(\'n\').'),
+        };
+    }
+
     public function asBytes(): self
     {
         return new self($this->name, SqlType::String, true, $this->hex);

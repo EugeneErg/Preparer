@@ -114,6 +114,7 @@ $q = Sql::select("
 | `INSERT INTO t (id, name) FROM (…) x` | без списка — колонки `x` с этими именами, порядок не важен | — |
 | `VALUES (1, 'a'), (2, 'b')` | строки сами по себе, запрос; колонки — `column1`, `column2` | `(new Rows())->from(new Values(…))` |
 | `INSERT INTO t VALUES (…)`, `INSERT INTO t DEFAULT VALUES` | без имён — все колонки по порядку, если таблица описана; строка из одних значений по умолчанию | `(new Rows())->insert($t, [])` |
+| `FROM orders o TABLESAMPLE BERNOULLI (10) REPEATABLE (5)`, `SYSTEM (10)` | случайная часть строк таблицы (docs/queries.md, §13) | `$some = $orders->sample(10, seed: 5)`, `pages: true` |
 | `UPDATE orders o JOIN users u ON u.id = o.user_id SET o.status = 'paid', u.n = u.n + 1`, `DELETE o, u FROM orders o JOIN users u ON …` | несколько таблиц одним запросом (docs/queries.md, §11а); колонка без имени таблицы — первой | `$rows->update($orders, […])->update($users, […])`, `$rows->delete($orders, $users)` |
 | `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $q->correlate($orders, …)`, `$q->update($t, ['a' => $o->sum($orders->total)])` |
 | `INSERT INTO t (id, …) OVERRIDING SYSTEM VALUE VALUES …` | своё число в колонку `GENERATED ALWAYS AS IDENTITY`; `USER VALUE` — число базы, данное не берётся (в MySQL — E15) | `->overriding(Overriding::System)` |

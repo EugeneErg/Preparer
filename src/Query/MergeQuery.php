@@ -31,6 +31,7 @@ final class MergeQuery implements Statement
 
     public function __construct(public readonly Table $into, Source|Change $using, public readonly BooleanType $on)
     {
+        $into->getSample() === null || throw new InvalidArgumentException('A sample is read, not changed: change the table where a row of the sample is, $sample->id->equals($table->id).');
         $this->using = $using instanceof Change ? new Changed($using->read()) : $using;
 
         if ($into === $using) {
