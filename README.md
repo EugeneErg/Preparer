@@ -27,6 +27,7 @@ Values come back by their column type, the same on every database: integer → `
 - Rules and cases: [docs/placement.md](docs/placement.md)
 - String syntax: [docs/syntax.md](docs/syntax.md); PHPStan rule against raw values in it: `extension.neon`
 - DDL and the table schema that also types queries: [docs/ddl.md](docs/ddl.md)
+- Sequences, numbers given out by the database: [docs/sequences.md](docs/sequences.md)
 - Functions, aggregates, ROLLUP / CUBE: [docs/functions.md](docs/functions.md)
 - Query copies and recursion, INTERSECT/EXCEPT, windows, upsert, locks: [docs/queries.md](docs/queries.md)
 - How a statement is carried out, by any driver: [docs/plan.md](docs/plan.md)

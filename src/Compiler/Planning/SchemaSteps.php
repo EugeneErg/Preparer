@@ -18,6 +18,7 @@ use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ReferenceAction;
+use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
@@ -235,6 +236,15 @@ final readonly class SchemaSteps
         $names = array_map(static fn (array $row): string => (string) $row['name'], array_slice($rows, 1));
 
         return new DbFunction($name, array_combine($names, array_slice($types, 1)), $types[0], schema: $schema, volatile: (bool) $rows[0]['volatile']);
+    }
+
+    /** @return Generator<int, CompiledQuery, Answer, list<Sequence>> the sequences of the schema besides those of columns, the current one by default */
+    public function sequences(?string $schema = null): Generator
+    {
+        return array_map(
+            static fn (array $row): Sequence => new Sequence((string) $row['name'], (int) $row['start'], (int) $row['step'], $schema),
+            yield from $this->rows($this->reading->sequencesSql(), [$schema]),
+        );
     }
 
     /** @return Generator<int, CompiledQuery, Answer, list<string>> the procedures of the schema, the current one by default */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Returned;
@@ -81,6 +82,9 @@ abstract class Writer
     protected bool $longConcat = false;
 
     protected bool $inTable = false;
+
+    /** @var array<int, array<string, int>> by the expression written: how many times it asks each sequence for a number */
+    private array $numbers = [];
 
     /** @var (\Closure(string): string)|null in what a change returns: how a column of the row before it is written */
     protected ?\Closure $old = null;
@@ -1201,7 +1205,45 @@ abstract class Writer
 
     // ---------------------------------------------------------------- functions
 
+    /** The next number of a sequence has to be asked for once: a function written of its argument several times would take several. */
     private function applied(Plain\Applied $v): string
+    {
+        $sql = $this->written($v);
+        // COALESCE(f(x), CASE … x …): the second is for a mistake only, when the first is NULL
+        $counted = str_starts_with($sql, 'COALESCE(') && ($rest = strpos($sql, ', CASE WHEN ')) !== false ? substr($sql, 0, $rest) : $sql;
+        $given = [];
+
+        foreach ($v->arguments as $argument) {
+            foreach ($this->numbersOf($argument->of) as $text => $times) {
+                $given[$text] = ($given[$text] ?? 0) + $times;
+            }
+        }
+
+        foreach ($given as $text => $times) {
+            if (substr_count($counted, $text) > $times) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+                    '%s gives another number each time, and this is computed here from its argument read several times: take the number first, and compute from it in another query (docs/sequences.md).',
+                    $text,
+                ));
+            }
+
+            $this->numbers[spl_object_id($v->of)][$text] = substr_count($sql, $text);
+        }
+
+        return $sql;
+    }
+
+    /**
+     * How many times each sequence is asked in what this is written as.
+     *
+     * @return array<string, int>
+     */
+    private function numbersOf(Expression $of): array
+    {
+        return $of instanceof F\NextValue ? [$this->nextValue($of->sequence) => 1] : $this->numbers[spl_object_id($of)] ?? [];
+    }
+
+    private function written(Plain\Applied $v): string
     {
         $v = MetBytes::call($v);
         $c = $v->call;
@@ -1293,6 +1335,7 @@ abstract class Writer
             $c instanceof F\Concat => $this->concat($args),
             $c instanceof F\Now => 'NOW()',
             $c instanceof F\Random => $this->random(),
+            $c instanceof F\NextValue => $this->nextValue($c->sequence),
             $c instanceof F\NewUuid => $c->byTime ? $this->uuidByTime() : $this->randomUuid(),
             $c instanceof F\JsonMember => $this->jsonMember($raw[0], $c->as),
             $c instanceof F\Extract => $c->part === DatePart::Epoch ? $this->epoch($raw[0], Moment::known($of[0])) : $this->extract($c->part, $raw[0]),
@@ -1836,6 +1879,8 @@ abstract class Writer
 
     /** A new uuid per row, version 4. */
     abstract protected function randomUuid(): string;
+
+    abstract protected function nextValue(Sequence $sequence): string;
 
     /** The same of version 7: the time in milliseconds first. */
     abstract protected function uuidByTime(): string;

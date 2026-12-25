@@ -14,6 +14,9 @@ use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateCollation;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\DropCollation;
+use EugeneErg\Preparer\Ddl\CreateSequence;
+use EugeneErg\Preparer\Ddl\DropSequence;
+use EugeneErg\Preparer\Ddl\RestartSequence;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
@@ -57,6 +60,7 @@ final readonly class StandardDdl
         private FunctionsDdl $functions,
         private ProceduresDdl $procedures,
         private TriggersDdl $triggers,
+        private SequencesDdl $sequences,
     ) {
         $this->views = new ViewsDdl($text);
         $this->schemas = new SchemasDdl($text);
@@ -88,6 +92,9 @@ final readonly class StandardDdl
             $statement instanceof DropProcedure => $this->procedures->drop($statement),
             $statement instanceof CreateTrigger => $this->triggers->create($statement),
             $statement instanceof DropTrigger => $this->triggers->drop($statement),
+            $statement instanceof CreateSequence => $this->sequences->create($statement),
+            $statement instanceof RestartSequence => $this->sequences->restart($statement),
+            $statement instanceof DropSequence => $this->sequences->drop($statement),
             $statement instanceof CreateView => $this->views->create($statement),
             $statement instanceof DropView => $this->views->drop($statement),
             $statement instanceof RefreshMaterializedView => $this->views->refresh($statement),
