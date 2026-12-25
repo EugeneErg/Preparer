@@ -25,6 +25,7 @@ use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Syntax\SyntaxException;
 use PDO;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
@@ -806,6 +807,98 @@ abstract class QueriesResultsTestCase extends TestCase
         self::assertNull($row['few']);
         // the variance of the sample is 220
         self::assertEqualsWithDelta(['up' => 1, 'down' => -1, 'float' => 1, 'cov' => 660], array_filter($row, static fn (mixed $v): bool => $v !== null), 1e-9);
+    }
+
+    #[TestDox('COUNT(DISTINCT a, b), ANY_VALUE, the statistics of all there is, and a line through points')]
+    public function testMoreAggregates(): void
+    {
+        $db = $this->db();
+        $t = new Table('agg_more', columns: [
+            'g' => Column::integer(), 'a' => Column::varchar(10)->nullable(), 'b' => Column::integer()->nullable(), 'x' => Column::integer()->nullable(), 'y' => Column::decimal(10, 2)->nullable(), 'f' => Column::double()->nullable(),
+            'at' => Column::timestamp()->nullable(), 'j' => Column::json(['n' => Column::integer()])->nullable(), 'l' => Column::array(Column::integer())->nullable(), 'ok' => Column::boolean()->nullable(), 'e' => Column::enum(['z', 'a'])->nullable(), 'u' => Column::uuid()->nullable(),
+        ]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $uuid = 'aaaaaaaa-0000-0000-0000-000000000001';
+        $all = ['at' => new \DateTimeImmutable('2026-01-02 03:04:05'), 'j' => '{"n": 5}', 'l' => [1, 2], 'ok' => true, 'e' => 'a', 'u' => $uuid];
+
+        foreach ([
+            ['g' => 1], ['g' => 1, 'a' => 'p', 'b' => 1, 'x' => 1, 'y' => '3', 'f' => 1.0] + $all, ['g' => 1, 'a' => 'p', 'b' => 1, 'x' => 2, 'y' => '5', 'f' => 2.0], ['g' => 1, 'a' => 'p', 'b' => 2, 'x' => 3, 'y' => '7', 'f' => 3.0], ['g' => 1, 'a' => 'q', 'x' => 9],
+            ['g' => 2, 'a' => 'q', 'b' => 1, 'x' => 4, 'y' => '1.5', 'f' => 4.0], ['g' => 2, 'a' => 'q', 'b' => 1, 'x' => 4, 'y' => '2.5', 'f' => 4.0], ['g' => 3],
+        ] as $row) {
+            $db->execute((new Rows())->insert($t, $row));
+        }
+
+        $q = (new Rows())->from($t);
+        self::assertEquals(['pairs' => 3, 'some' => 2, 'one' => 2, 'three' => 5], $db->fetchOne($q->select([
+            'pairs' => $q->count([$t->a, $t->b], distinct: true), 'some' => $q->count([$t->a, $t->b], distinct: true, filter: $t->g->equals(1)), 'one' => $q->count([$t->a], distinct: true),
+            'three' => $q->count([$t->a, $t->b, $t->y], distinct: true),
+        ])));
+        self::assertEquals(['pairs' => 3, 'some' => 1, 'x' => 5], $db->fetchOne(Sql::select("SELECT COUNT(DISTINCT a, b) pairs, COUNT(DISTINCT a, b) FILTER (WHERE g = 2) some, COUNT(DISTINCT a, b, y) x FROM {$t}")));
+        self::assertEquals([['g' => 1, 'n' => 2], ['g' => 2, 'n' => 1], ['g' => 3, 'n' => 0]], $db->fetchAll(Sql::select("SELECT g.g, x.count(DISTINCT x.a, x.b) n FROM (VALUES (1), (2), (3)) AS g (g) CORRELATE {$t} x ON x.g = g.g ORDER BY g.g")));
+
+        // the first row has nothing, another one has it
+        $one = (new Rows())->from($t)->where($t->g->equals(1));
+        self::assertEquals(
+            ['h' => 3, 'n' => 5, 'l' => [1, 2], 'second' => 2, 'ok' => true, 'e' => 'a', 'u' => $uuid, 'none' => null],
+            $db->fetchOne($any = $one->select([
+                'h' => $one->anyValue($t->at)->hour(), 'n' => $one->anyValue($t->j)->n, 'l' => $one->anyValue($t->l), 'second' => $one->anyValue($t->l)->at(2), 'ok' => $one->anyValue($t->ok), 'e' => $one->anyValue($t->e), 'u' => $one->anyValue($t->u),
+                'none' => $one->anyValue($t->a, $t->b->greater(100)),
+            ])),
+        );
+        self::assertEquals($db->fetchOne($any), (new Connection($this->pdo ?? self::fail(), $this->older()))->fetchOne($any)); // before PostgreSQL 16 there is none
+        self::assertContains($db->fetchValue(Sql::select("SELECT ANY_VALUE(a) FILTER (WHERE b = 1) v FROM {$t}")), ['p', 'q']);
+
+        // g = 1: y = 2x + 1 where both are; g = 2: x never changes
+        $by = (new Rows())->from($t)->groupBy($t->g)->orderBy($t->g);
+        $read = static fn (\EugeneErg\Preparer\Query\Regression $l): array => ['slope' => $l->slope(), 'intercept' => $l->intercept(), 'r2' => $l->r2(), 'n' => $l->count(), 'ax' => $l->averageX(), 'ay' => $l->averageY(), 'xx' => $l->sxx(), 'yy' => $l->syy(), 'xy' => $l->sxy()];
+        $expected = [
+            ['slope' => 2, 'intercept' => 1, 'r2' => 1, 'n' => 3, 'ax' => 2, 'ay' => 5, 'xx' => 2, 'yy' => 8, 'xy' => 4],
+            ['slope' => null, 'intercept' => null, 'r2' => null, 'n' => 2, 'ax' => 4, 'ay' => 2, 'xx' => 0, 'yy' => 0.5, 'xy' => 0],
+            ['slope' => null, 'intercept' => null, 'r2' => null, 'n' => 0, 'ax' => null, 'ay' => null, 'xx' => null, 'yy' => null, 'xy' => null],
+        ];
+
+        foreach ([$t->x, $t->f] as $x) {
+            foreach ($db->fetchAll($by->select($read($by->regression($t->y, $x)))) as $i => $row) {
+                foreach ($expected[$i] as $name => $value) {
+                    $value === null ? self::assertNull($row[$name], "$i $name") : self::assertEqualsWithDelta($value, $row[$name], 1e-9, "$i $name");
+                }
+            }
+        }
+
+        // a level line, and points that are not on one
+        self::assertEqualsWithDelta(['r' => 1, 's' => 0, 'part' => 0.75], $db->fetchOne(Sql::select(
+            "SELECT REGR_R2(0 * v.x + 3, v.x) r, REGR_SLOPE(0 * v.x + 3, v.x) s, REGR_R2(v.y, v.x) part FROM (VALUES (1, 1), (2, 3), (3, 3)) AS v (x, y)",
+        )), 1e-9);
+
+        // of all there is: divided by n, not by n - 1; one value is enough
+        $s = (new Rows())->from($t)->where($t->g->equals(1));
+        self::assertEqualsWithDelta(
+            ['vs' => 4, 'vp' => 8 / 3, 'ss' => 2, 'sp' => sqrt(8 / 3), 'cs' => 2, 'cp' => 4 / 3, 'zero' => 0],
+            $db->fetchOne($s->select([
+                'vs' => $s->variance($t->y), 'vp' => $s->variance($t->y, population: true), 'ss' => $s->stdDev($t->y), 'sp' => $s->stdDev($t->y, population: true),
+                'cs' => $s->covariance($t->y, $t->x), 'cp' => $s->covariance($t->y, $t->x, population: true), 'zero' => $s->variance($t->y, $t->x->equals(1), population: true),
+            ])),
+            1e-9,
+        );
+        self::assertEqualsWithDelta(['v' => 8 / 3, 's' => sqrt(8 / 3), 'x' => 8 / 3], $db->fetchOne(Sql::select(
+            "SELECT VAR_POP(t.y) v, STDDEV_POP(t.y) s, x.var_pop(x.y) x FROM (FROM {$t} WHERE g = 1) t CORRELATE {$t} x ON x.g = 1",
+        )), 1e-9);
+        $db->execute(new DropTable([$t]));
+
+        foreach ([
+            'COUNT takes one value' => "SELECT COUNT(a, b) n FROM {$t}",
+            'SUM takes one value' => "SELECT SUM(x, b) n FROM {$t}",
+            'takes fewer values' => "SELECT LISTAGG(a, ',', b) n FROM {$t}",
+            'REGR_SLOPE(y, x)' => "SELECT REGR_SLOPE(x) n FROM {$t}",
+        ] as $message => $sql) {
+            try {
+                Sql::select($sql); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+                self::fail($message);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('Of two aggregates over one column each query takes the one it asks for: another filter, fraction or separator is another value')]

@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Aggregate\AnyValue;
 use EugeneErg\Preparer\Expression\Aggregate\ArrayAgg;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
@@ -298,6 +299,15 @@ final class CallBuilder
         }
 
         $within = $this->tree->first($node, 'withinGroup', false);
+        $others = $node->get('separatorWord') === null ? $this->tree->all($node, 'separator') : [];
+
+        if ($function === 'count' && $others !== [] && $value !== null && $this->tree->first($node, 'order', false) === null) {
+            return $this->count($node, $query, [$value, ...array_map(fn (Node $n): Expression => $this->builder->expressions->expr($this->tree->nodes($n)[0], $scope), $others)], $distinct, $filter);
+        }
+
+        if (count($others) > 1) {
+            throw $this->tree->error($node, strtoupper($function) . ' takes fewer values.');
+        }
 
         if ($function === 'median') {
             throw $this->tree->error($node, 'Write PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x) (one spelling per operation: docs/syntax.md, C5).');
@@ -330,12 +340,12 @@ final class CallBuilder
                 : throw $this->tree->error($node, 'The most frequent value: MODE() WITHIN GROUP (ORDER BY x).');
         }
 
-        if (in_array($function, ['corr', 'covar_pop', 'covar_samp'], true)) {
+        if (in_array(strtoupper($function), Covariance::ALL, true)) {
             $other = $this->tree->first($node, 'separator', false);
 
             return $value !== null && $other !== null && !$distinct && $node->get('separatorWord') === null && $this->tree->first($node, 'order', false) === null
                 ? new Covariance($query, strtoupper($function), $value, $this->builder->expressions->expr($this->tree->nodes($other)[0], $scope), $filter)
-                : throw $this->tree->error($node, sprintf('%s takes two values: %1$s(a, b).', strtoupper($function)));
+                : throw $this->tree->error($node, sprintf(str_starts_with($function, 'regr_') ? '%s takes what depends and what it depends on: %1$s(y, x).' : '%s takes two values: %1$s(a, b).', strtoupper($function)));
         }
 
         if ($within !== null && $function !== 'listagg') {
@@ -398,6 +408,16 @@ final class CallBuilder
         return $this->aggregate($function, $query, $value, $distinct, $node, $filter);
     }
 
+    /** @param non-empty-list<Expression> $values */
+    private function count(Node $node, Rows $query, array $values, bool $distinct, ?Expression $filter): Count
+    {
+        try {
+            return new Count($query, $values[0], $distinct, $filter, array_slice($values, 1));
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
     /** @param list<Order> $order */
     private function arrayAgg(Node $node, Rows $query, Expression $value, array $order, bool $distinct, ?Expression $filter): ArrayAgg
     {
@@ -441,8 +461,9 @@ final class CallBuilder
             'bool_and', 'every' => new BoolAnd($query, $value, false, $filter),
             'bool_or', 'some' => new BoolOr($query, $value, false, $filter),
             'bit_and', 'bit_or', 'bit_xor' => $this->builder->bits->aggregate($node, $function, $query, $value, $filter),
-            'stddev', 'stddev_samp' => new StdDev($query, $value, false, $filter),
-            'variance', 'var_samp' => new Variance($query, $value, false, $filter),
+            'any_value' => new AnyValue($query, $value, $filter),
+            'stddev', 'stddev_samp', 'stddev_pop' => new StdDev($query, $value, $filter, $function === 'stddev_pop'),
+            'variance', 'var_samp', 'var_pop' => new Variance($query, $value, $filter, $function === 'var_pop'),
             default => throw $this->tree->error($node, 'Unknown aggregate ' . $function . '.'),
         };
     }
@@ -526,8 +547,12 @@ final class CallBuilder
             return new Mode($object, new Order($arguments[0]), $filter);
         }
 
-        if (in_array(strtolower($name), ['corr', 'covar_pop', 'covar_samp'], true) && count($arguments) === 2) {
+        if (in_array(strtoupper($name), Covariance::ALL, true) && count($arguments) === 2) {
             return new Covariance($object, strtoupper($name), $arguments[0], $arguments[1], $filter);
+        }
+
+        if ($lower === 'count' && count($arguments) > 1) {
+            return $this->count($member, $object, $arguments, $distinct, $filter);
         }
 
         return $this->aggregate(strtolower($name), $object, $arguments[0] ?? null, $distinct, $member, $filter);

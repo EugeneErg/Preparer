@@ -382,7 +382,11 @@ Every aggregate takes `filter:`, `FILTER (WHERE …)` in the string. PostgreSQL 
 | `median($x)`, `percentileCont($x, 0.9)`, `percentileDisc($x, 0.9)` | `PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY x)`, `PERCENTILE_DISC(…)`; of a source's rows — `o.median(o.total)`, `o.percentile_cont(o.total, 0.9)` | NULLs skipped, NULL over no rows. CONT: a number, between two values where it falls so (10, 20 → 15). DISC: one of the values, so also a date or a text. The fraction is a constant from 0 to 1. MySQL has neither: the ordered values are joined by GROUP_CONCAT and the one at its place is taken; more than `max_allowed_packet` holds is an error, not another value. DISC there needs the type of the value (E14) |
 | `mode($x)` | `MODE() WITHIN GROUP (ORDER BY x)`; `o.mode(o.city)` | the most frequent value, NULLs skipped; of several as frequent — the first by the order. In MySQL as PERCENTILE_DISC: through GROUP_CONCAT, by a known type (E14) |
 | `corr($x, $y)`, `covariance($x, $y)` | `CORR(x, y)`, `COVAR_SAMP(x, y)`, `COVAR_POP(x, y)`; `o.corr(o.x, o.y)` | how two values go together, over the rows that have both: CORR from −1 to 1, NULL where one never changes. MySQL has none: counted by exact sums of whole and decimal numbers, of others — by variances, so the last digits of doubles may differ |
-| `stdDev()`, `variance()` | `STDDEV_SAMP`, `VAR_SAMP` | the sample forms |
+| `stdDev($x)`, `variance($x)` | `STDDEV_SAMP`, `VAR_SAMP` | the rows are a sample: divided by n − 1, NULL over fewer than two |
+| `stdDev($x, population: true)`, `variance(…)`, `covariance($x, $y, population: true)` | `STDDEV_POP`, `VAR_POP`, `COVAR_POP` | the rows are all there is: divided by n |
+| `regression($y, $x)->slope()`, `intercept()`, `r2()`, `count()`, `averageX()`, `averageY()`, `sxx()`, `syy()`, `sxy()` | `REGR_SLOPE(y, x)`, `REGR_INTERCEPT`, `REGR_R2`, `REGR_COUNT`, `REGR_AVGX`, `REGR_AVGY`, `REGR_SXX`, `REGR_SYY`, `REGR_SXY` | the line y = slope · x + intercept through the rows that have both; what depends goes first. Where x never changes there is no line: NULL. MySQL has none: counted as CORR |
+| `count([$a, $b], distinct: true)` | `COUNT(DISTINCT a, b)` | different pairs. A pair with a NULL is not counted, as in any COUNT of a value; `COUNT(DISTINCT (a, b))` of PostgreSQL would count it |
+| `anyValue($x)` | `ANY_VALUE(x)` | one of the values that are not NULL, whichever: for what is the same in the whole group. MySQL's own takes any row, a NULL too, so it is MIN there; of a figure — refused (E15) |
 
 ## Grouping
 

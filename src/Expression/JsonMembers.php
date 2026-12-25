@@ -68,6 +68,7 @@ final class JsonMembers
             $json instanceof Field && $json->source instanceof Unnest => $json->source->arrayOf($json->name)?->element,
             $json instanceof Field => $json->columnType() ?? (($of = $json->madeOf()) === null ? null : self::type($of)),
             $json instanceof ValueQuery => self::type($json->value),
+            $json instanceof Aggregate\AnyValue => self::type($json->of),
             $json instanceof Excluded => ($json->table->getColumns()[$json->column] ?? null)?->type,
             $json instanceof Coalesce, $json instanceof Call && in_array($json->fn, [Func::JsonSet, Func::JsonMerge], true) => self::type($json->arguments->toArray()[0]),
             $json instanceof Call && in_array($json->fn, [Func::ArrayAt, Func::JsonArrayAt], true) => ArrayOf::of($json->arguments->toArray()[0])?->element,

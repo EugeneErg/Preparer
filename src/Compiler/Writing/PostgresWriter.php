@@ -522,6 +522,24 @@ final class PostgresWriter extends Writer
         return $this->within('MODE()', $of->order, true, $value, $order, $filter);
     }
 
+    protected function anyValue(string $value, SqlType $type, ?string $filter): string
+    {
+        return match (true) {
+            $this->spelling->atLeast('16') => self::filtered("ANY_VALUE($value)", $filter),
+            $type === SqlType::Array => self::filtered("MIN($value)", $filter), // an array of arrays is one array
+            default => "(ARRAY_AGG($value) FILTER (WHERE $value IS NOT NULL" . ($filter === null ? '' : " AND ($filter)") . '))[1]',
+        };
+    }
+
+    /** A row (a, b) with a NULL in it is counted by PostgreSQL. */
+    protected function countDistinct(array $values, ?string $filter): string
+    {
+        return 'COUNT(DISTINCT (' . implode(', ', $values) . ')) FILTER (WHERE ' . implode(' AND ', [
+            ...array_map(static fn (string $v): string => "($v) IS NOT NULL", $values),
+            ...($filter === null ? [] : ["($filter)"]),
+        ]) . ')';
+    }
+
     protected function covariance(\EugeneErg\Preparer\Expression\Aggregate\Covariance $of, string $value, string $other, ?string $filter): string
     {
         return self::filtered("$of->function($value, $other)", $filter);

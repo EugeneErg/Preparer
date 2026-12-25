@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\GroupingSets;
 use EugeneErg\Preparer\Query\Join;
 use EugeneErg\Preparer\Query\Order;
+use EugeneErg\Preparer\Query\Regression;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\SeveralChanges;
 use EugeneErg\Preparer\Query\Window;
@@ -21,6 +22,7 @@ use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Expression\Aggregate\AnyValue;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Aggregate\BoolAnd;
 use EugeneErg\Preparer\Expression\Aggregate\BoolOr;
@@ -574,10 +576,17 @@ final class Rows implements Source
         return new BooleanType(new Exists((new self())->from($this)->where($condition)));
     }
 
-    /** COUNT over the rows of this query, wherever it is used (Р1). 0 over no rows. */
-    public function count(?AbstractType $value = null, bool $distinct = false, ?BooleanType $filter = null): NumericType
+    /**
+     * COUNT over the rows of this query, wherever it is used (Р1). 0 over no rows. With a value — of the rows where it is
+     * not NULL; different pairs are counted by ->count([$o->city, $o->street], distinct: true).
+     *
+     * @param AbstractType|non-empty-list<AbstractType>|null $value
+     */
+    public function count(AbstractType|array|null $value = null, bool $distinct = false, ?BooleanType $filter = null): NumericType
     {
-        return new NumericType(new Count($this, $value?->expression, $distinct, $filter?->expression));
+        $values = array_map(static fn (AbstractType $v): \EugeneErg\Preparer\Expression\Expression => $v->expression, is_array($value) ? $value : array_filter([$value]));
+
+        return new NumericType(new Count($this, $values[0] ?? null, $distinct, $filter?->expression, array_slice($values, 1)));
     }
 
     /** NULL over no rows, as in SQL. */
@@ -590,6 +599,19 @@ final class Rows implements Source
     public function avg(NumericType $value, bool $distinct = false, ?BooleanType $filter = null): NumericType
     {
         return new NumericType(new Avg($this, $value->expression, $distinct, $filter?->expression));
+    }
+
+    /**
+     * ANY_VALUE: one of the values that are not NULL, whichever, NULL when there are none. For what is the same in all the
+     * rows of a group, and is not in groupBy().
+     *
+     * @template T of AbstractType
+     * @param T $value
+     * @return T
+     */
+    public function anyValue(AbstractType $value, ?BooleanType $filter = null): AbstractType
+    {
+        return new ($value::class)(new AnyValue($this, $value->expression, $filter?->expression));
     }
 
     /**
@@ -760,22 +782,33 @@ final class Rows implements Source
         return new NumericType(new Covariance($this, Covariance::CORR, $value->expression, $other->expression, $filter?->expression));
     }
 
-    /** COVAR_SAMP: the covariance of a sample; NULL over fewer than two rows. */
-    public function covariance(NumericType $value, NumericType $other, ?BooleanType $filter = null): NumericType
+    /** COVAR_SAMP: the covariance of a sample; NULL over fewer than two rows. $population: COVAR_POP, the rows are all there is. */
+    public function covariance(NumericType $value, NumericType $other, ?BooleanType $filter = null, bool $population = false): NumericType
     {
-        return new NumericType(new Covariance($this, Covariance::SAMPLE, $value->expression, $other->expression, $filter?->expression));
+        return new NumericType(new Covariance($this, $population ? Covariance::POPULATION : Covariance::SAMPLE, $value->expression, $other->expression, $filter?->expression));
     }
 
-    /** Sample standard deviation. */
-    public function stdDev(NumericType $value, ?BooleanType $filter = null): NumericType
+    /**
+     * The straight line that $y goes by when $x changes, REGR_SLOPE(y, x) and the like:
+     *
+     *     $line = $rows->regression($orders->total, $orders->items);
+     *     $line->slope(), $line->intercept(), $line->r2()
+     */
+    public function regression(NumericType $y, NumericType $x, ?BooleanType $filter = null): Regression
     {
-        return new NumericType(new StdDev($this, $value->expression, false, $filter?->expression));
+        return new Regression($this, $y, $x, $filter);
     }
 
-    /** Sample variance. */
-    public function variance(NumericType $value, ?BooleanType $filter = null): NumericType
+    /** STDDEV_SAMP: the standard deviation of a sample; NULL over fewer than two rows. $population: STDDEV_POP, the rows are all there is. */
+    public function stdDev(NumericType $value, ?BooleanType $filter = null, bool $population = false): NumericType
     {
-        return new NumericType(new Variance($this, $value->expression, false, $filter?->expression));
+        return new NumericType(new StdDev($this, $value->expression, $filter?->expression, $population));
+    }
+
+    /** VAR_SAMP: the variance of a sample; NULL over fewer than two rows. $population: VAR_POP, the rows are all there is. */
+    public function variance(NumericType $value, ?BooleanType $filter = null, bool $population = false): NumericType
+    {
+        return new NumericType(new Variance($this, $value->expression, $filter?->expression, $population));
     }
 
     /**

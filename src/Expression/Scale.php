@@ -61,7 +61,7 @@ final class Scale
             $value instanceof Literal => preg_match('/^-?\d+(?:\.(\d+))?$/D', is_bool($value->value) ? '' : (string) $value->value, $m) === 1 ? strlen($m[1] ?? '') : null,
             $value instanceof Field => self::ofType($value->columnType()),
             $value instanceof OfColumn => self::ofType($value->ofColumn()),
-            $value instanceof Sum, $value instanceof Min, $value instanceof Max => $value->value === null ? null : self::of($value->value),
+            $value instanceof Sum, $value instanceof Min, $value instanceof Max, $value instanceof Aggregate\AnyValue => $value->value === null ? null : self::of($value->value),
             $value instanceof Plus, $value instanceof Minus => self::most($arguments),
             $value instanceof Times => ($each = array_map(self::of(...), $arguments)) === array_filter($each, is_int(...)) ? array_sum($each) : null,
             $value instanceof FunctionCall && ($chosen = self::chosen($value)) !== null => self::most(array_map(static fn (int $i): Expression => $arguments[$i], $chosen)),
