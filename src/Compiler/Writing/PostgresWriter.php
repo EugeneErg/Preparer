@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresBits;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresStrings;
 use EugeneErg\Preparer\Expression\Bits;
@@ -295,6 +296,13 @@ final class PostgresWriter extends Writer
     protected function withMaterialized(bool $once): string
     {
         return $once ? ' MATERIALIZED' : ' NOT MATERIALIZED';
+    }
+
+    protected function nextValue(Sequence $sequence): string
+    {
+        $name = ($sequence->schema === null ? '' : $this->spelling->quote($sequence->schema) . '.') . $this->spelling->quote($sequence->name);
+
+        return 'NEXTVAL(' . $this->spelling->literal($name) . ')';
     }
 
     protected function randomUuid(): string

@@ -20,6 +20,8 @@
 
 - **More functions of numbers**: `->widthBucket(0, 100, 5)`, `->gcd($b)`, `->lcm($b)`, `->factorial()`, `->bitCount()`, `->toHex()`, `Sql::pi()`, and of characters `->ascii()`, `Sql::chr(1046)`; in strings `WIDTH_BUCKET`, `GCD`, `LCM`, `FACTORIAL`, `BIT_COUNT`, `TO_HEX`, `PI`, `ASCII`, `CHR`. MySQL, which has few of them, answers as PostgreSQL.
 
+- **Sequences**: `$numbers = new Sequence('doc_numbers', start: 100, step: 5)`, `new CreateSequence($numbers)`, `$numbers->next()`, `RestartSequence`, `DropSequence`, `$db->schema()->sequences()`; in strings `CREATE SEQUENCE … START WITH 100 INCREMENT BY 5`, `NEXT VALUE FOR doc_numbers`. In MySQL a table and a function of our own do it, by the same rules: no number twice, not after `ROLLBACK` either, and nobody waits (docs/sequences.md).
+
 - **Comments of tables and columns**: `$goods->comment('Goods')`, `Column::integer()->comment('With VAT')`, changed by `Column::keep()->comment('…')` and `new AlterTable($goods, comment: '…')`; in strings `COMMENT ON TABLE goods IS '…'`, `COMMENT ON COLUMN goods.price IS '…'`. Reading the schema gives them back.
 - Changed: in PostgreSQL `->change()` of a column without `->comment()` takes its comment away, as MySQL does.
 

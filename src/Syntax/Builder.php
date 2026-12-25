@@ -92,7 +92,7 @@ final class Builder
             'insert' => $this->changes->insert($node),
             'merge' => $this->changes->merge($node),
             'update', 'delete' => $this->changes->changing($node),
-            'createTable', 'alterTable', 'commentOn', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
+            'createTable', 'alterTable', 'commentOn', 'createSequence', 'restartSequence', 'dropSequence', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
             'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createCollation', 'dropCollation', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction', 'createProcedure', 'dropProcedure', 'createTrigger', 'dropTrigger' => (new DdlBuilder($this, $this->tree))->statement($node),
             'setVariable' => $this->setVariable($node),
             'call' => $this->call($node),

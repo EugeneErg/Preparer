@@ -33,6 +33,7 @@ final class PostgresDdl
             new PostgresFunctionsDdl($text, $columns),
             new PostgresProceduresDdl($text, $columns),
             new PostgresTriggersDdl($text, $columns),
+            new PostgresSequencesDdl($text),
         );
     }
 }

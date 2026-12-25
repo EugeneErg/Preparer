@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\Function\NextValue;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
@@ -105,6 +106,7 @@ final class ExpressionBuilder
             'extract' => strtolower($this->tree->token($node, 'part')->value) === 'isodow'
                 ? new Call(Func::DayOfWeek, SqlType::Integer, null, $this->expr($parts[0], $scope))
                 : new Extract(DatePart::from(strtoupper($this->tree->token($node, 'part')->value)), $this->expr($parts[0], $scope)),
+            'nextValue' => new NextValue($this->tree->sequence($this->tree->first($node, 'ddlTarget'))),
             'userCall' => $this->builder->calls->userCall($node, $scope),
             'unknownCall' => throw $this->tree->unknownCall($node),
             'reference' => $this->builder->names->reference($node, $scope),

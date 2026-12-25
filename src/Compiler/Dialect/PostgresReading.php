@@ -54,6 +54,15 @@ final class PostgresReading implements SchemaReading
             WHERE c.relkind IN ('r', 'p') AND n.nspname = COALESCE(?, current_schema()) ORDER BY c.relname";
     }
 
+    public function sequencesSql(): string
+    {
+        // those of identity columns and serial belong to their tables
+        return "SELECT c.relname AS name, s.seqstart AS start, s.seqincrement AS step
+            FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = COALESCE(?, current_schema())
+                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('i', 'a', 'e')) ORDER BY c.relname";
+    }
+
     public function schemasSql(): string
     {
         return "SELECT nspname AS name FROM pg_namespace
