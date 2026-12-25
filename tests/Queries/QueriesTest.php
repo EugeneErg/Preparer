@@ -73,18 +73,18 @@ final class QueriesTest extends TestCase
     {
         $this->assertBoth(
             'INSERT INTO "users" ("email", "visits") VALUES ($1, $2) ON CONFLICT ("email") DO UPDATE SET "visits" = "users"."visits" + EXCLUDED."visits", "seen" = "users"."visits" WHERE "users"."visits" < $3',
-            'INSERT INTO `users` (`email`, `visits`) VALUES (?, ?) AS `excluded` ON DUPLICATE KEY UPDATE `seen` = CASE WHEN `users`.`visits` < ? THEN `users`.`visits` ELSE `users`.`seen` END, `visits` = CASE WHEN `users`.`visits` < ? THEN `users`.`visits` + `excluded`.`visits` ELSE `users`.`visits` END',
+            'INSERT INTO `users` (`email`, `visits`) VALUES (?, ?) AS `excluded` ON DUPLICATE KEY UPDATE `seen` = CASE WHEN `users`.`email` = `excluded`.`email` THEN CASE WHEN `users`.`visits` < ? THEN `users`.`visits` ELSE `users`.`seen` END WHEN UUID_TO_BIN(CONCAT(\'the row is there by another unique key, not by email\', LEFT(CONCAT_WS(\'\', `users`.`email`), 0))) IS NULL THEN NULL END, `visits` = CASE WHEN `users`.`visits` < ? THEN `users`.`visits` + `excluded`.`visits` ELSE `users`.`visits` END',
             ['a@b.c', 1, 100],
             Cases::upsert(...),
         );
     }
 
-    #[TestDox('ON CONFLICT DO NOTHING; MySQL: a no-op update, only because email is the only key a new row can break')]
+    #[TestDox('ON CONFLICT DO NOTHING; MySQL: a no-op update of the row found by the email, an error when it is found by another key')]
     public function testDoNothing(): void
     {
         $this->assertBoth(
             'INSERT INTO "users" ("email") VALUES ($1) ON CONFLICT ("email") DO NOTHING',
-            'INSERT INTO `users` (`email`) VALUES (?) AS `excluded` ON DUPLICATE KEY UPDATE `users`.`email` = `users`.`email`',
+            'INSERT INTO `users` (`email`) VALUES (?) AS `excluded` ON DUPLICATE KEY UPDATE `email` = CASE WHEN `users`.`email` = `excluded`.`email` THEN `users`.`email` WHEN UUID_TO_BIN(CONCAT(\'the row is there by another unique key, not by email\', LEFT(CONCAT_WS(\'\', `users`.`email`), 0))) IS NULL THEN NULL END',
             ['a@b.c'],
             Cases::doNothing(...),
         );
@@ -139,8 +139,8 @@ final class QueriesTest extends TestCase
     public function testOlderMySql(): void
     {
         self::assertSame('SELECT `t1`.`x` AS `x` FROM (SELECT DISTINCT `t6`.`x` AS `x`, `t6`.`y` AS `y` FROM (SELECT `t3`.`x` AS `x`, `t3`.`y` AS `y` FROM `a` AS `t3`) AS `t6` WHERE NOT EXISTS (SELECT 1 FROM (SELECT `t5`.`x` AS `x`, `t5`.`y` AS `y` FROM `b` AS `t5`) AS `t7` WHERE `t6`.`x` <=> `t7`.`x` AND `t6`.`y` <=> `t7`.`y`)) AS `t1`', (new MySqlCompiler('8.0.18'))->compile(Cases::except())->sql);
-        self::assertSame('INSERT INTO `users` (`email`, `visits`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `seen` = CASE WHEN `users`.`visits` < ? THEN `users`.`visits` ELSE `users`.`seen` END, `visits` = CASE WHEN `users`.`visits` < ? THEN `users`.`visits` + VALUES(`visits`) ELSE `users`.`visits` END', (new MySqlCompiler('8.0.18'))->compile(Cases::upsert())->sql);
-        self::assertSame('INSERT INTO `users` (`email`) VALUES (?) ON DUPLICATE KEY UPDATE `users`.`email` = `users`.`email`', (new MySqlCompiler('8.0.18'))->compile(Cases::doNothing())->sql);
+        self::assertSame('INSERT INTO `users` (`email`, `visits`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `seen` = CASE WHEN `users`.`email` = VALUES(`email`) THEN CASE WHEN `users`.`visits` < ? THEN `users`.`visits` ELSE `users`.`seen` END WHEN UUID_TO_BIN(CONCAT(\'the row is there by another unique key, not by email\', LEFT(CONCAT_WS(\'\', `users`.`email`), 0))) IS NULL THEN NULL END, `visits` = CASE WHEN `users`.`visits` < ? THEN `users`.`visits` + VALUES(`visits`) ELSE `users`.`visits` END', (new MySqlCompiler('8.0.18'))->compile(Cases::upsert())->sql);
+        self::assertSame('INSERT INTO `users` (`email`) VALUES (?) ON DUPLICATE KEY UPDATE `email` = CASE WHEN `users`.`email` = VALUES(`email`) THEN `users`.`email` WHEN UUID_TO_BIN(CONCAT(\'the row is there by another unique key, not by email\', LEFT(CONCAT_WS(\'\', `users`.`email`), 0))) IS NULL THEN NULL END', (new MySqlCompiler('8.0.18'))->compile(Cases::doNothing())->sql);
     }
 
     #[TestDox('Refusals: E15, E17, E2 and the shapes that cannot be compared')]
@@ -150,10 +150,9 @@ final class QueriesTest extends TestCase
         $old = new MySqlCompiler('8.0.30');
         $postgres = new PostgresCompiler();
 
-        // MySQL reacts to any unique key: with the id inserted, the email is not the only one
+        // MySQL has no unique index of some rows; the order of a key is found without one
         $users = Cases::users();
-        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new Rows())->insert($users, ['id' => 1, 'email' => 'a'])->onConflictDoNothing('email'));
-        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new Rows())->insert(new Table('t'), ['a' => 1])->onConflictDoNothing('a'));
+        self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new Rows())->insert($users, ['email' => 'a'])->onConflictDoNothing(['email'], among: $users->getInteger('visits')->greater(0)));
         // two columns reading each other: no order of MySQL's one-by-one assignments keeps the old values
         $unknown = new Table('users');
         self::assertRefused(PlacementError::FeatureNotSupported, $mysql, (new Rows())->from($unknown)->update($unknown, ['visits' => $unknown->getInteger('seen'), 'seen' => $unknown->getInteger('visits')]));

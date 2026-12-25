@@ -144,10 +144,11 @@ final class Changes
         $place = $scope->children[0]->place = new Plain\Place(null, $into);
 
         return new Plain\Conflict(
-            $conflict->columns,
+            array_map(static fn (string|AbstractType $k): string|Plain\Value => is_string($k) ? $k : $child->values->at($scope, $k->expression), $conflict->key),
             $place,
             $conflict->set === null ? null : $child->changes->assignments($scope, $into, $conflict->set),
             $conflict->where === null ? null : $child->values->at($scope, $conflict->where->expression),
+            $conflict->among === null ? null : $child->values->at($scope, $conflict->among->expression),
         );
     }
 

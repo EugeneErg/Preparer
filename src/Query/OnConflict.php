@@ -11,13 +11,15 @@ use EugeneErg\Preparer\Type\BooleanType;
 final readonly class OnConflict
 {
     /**
-     * @param list<string> $columns the key; [] — any unique key (DO NOTHING only)
+     * @param list<string|AbstractType> $key what the unique key is of, columns and expressions; [] — any (DO NOTHING only)
      * @param array<string, AbstractType>|null $set null — do nothing
+     * @param BooleanType|null $among the condition of the unique index, where it is not of every row
      */
     public function __construct(
-        public array $columns,
+        public array $key,
         public ?array $set = null,
         public ?BooleanType $where = null,
+        public ?BooleanType $among = null,
     ) {
     }
 }

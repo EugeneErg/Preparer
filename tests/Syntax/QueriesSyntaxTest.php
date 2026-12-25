@@ -298,7 +298,7 @@ final class QueriesSyntaxTest extends TestCase
         ]);
         $this->assertSame2(
             static fn (): Statement => (new InsertQuery($table(), new \EugeneErg\Preparer\Source\Values(['name' => 'a', 'at' => Sql::now()], ['name' => 'b', 'at' => null])))
-                ->onConflictDoNothing('name'),
+                ->onConflictDoNothing(['name']),
             static function () use ($table): Statement {
                 $t = $table();
 
