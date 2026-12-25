@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\BooleanType;
+use InvalidArgumentException;
 
 /**
  * UPDATE and DELETE: a target table and the rows of it that are changed (docs/placement.md, §8).
@@ -36,6 +37,7 @@ abstract class ModifyingQuery extends Change
      */
     protected function __construct(public readonly Table $target, Rows|RowsOfTable|null $rows)
     {
+        $target->getSample() === null || throw new InvalidArgumentException('A sample is read, not changed: change the table where a row of the sample is, $sample->id->equals($table->id).');
         $of = $rows instanceof Rows ? RowsOfTable::of($rows, $target) : $rows;
         $this->joins = $of->joins ?? [];
         $this->where = $of->where ?? [];

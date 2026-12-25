@@ -5,6 +5,12 @@ declare(strict_types=1);
 namespace Tests\Integration;
 
 use Tests\Connection;
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Exception\QueryException;
+use EugeneErg\Preparer\Enum\JoinType;
+use EugeneErg\Preparer\Source\Rows;
+use EugeneErg\Preparer\Source\Series;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
@@ -61,6 +67,90 @@ abstract class HardQueriesResultsTestCase extends TestCase
             array_values($row),
         ), $this->db()->fetchAll(Sql::statement($sql))); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
         self::assertEquals($rows, $read);
+    }
+
+    #[TestDox('A sample of a table: about so many percent of the rows, by chance')]
+    public function testSample(): void
+    {
+        $db = $this->db();
+        $t = new Table('sampled', columns: ['id' => Column::integer()->primaryKey(), 'n' => Column::integer(), 'data' => Column::json(['a' => Column::integer()])]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $i = Series::numbers(1, 4000);
+        $db->execute((new Rows())->from($i)->insert($t, ['id' => $i->value(), 'n' => $i->value()->mod(10), 'data' => Sql::jsonObject(['a' => $i->value()])]));
+        $count = static function (Table $of) use ($db): mixed {
+            $rows = (new Rows())->from($of);
+
+            return $db->fetchValue($rows->select(['n' => $rows->count()]));
+        };
+
+        // 2000 of 4000, the deviation is 32: ten of them never happen
+        foreach ([$t->sample(50), $t->sample(50, seed: 3), $t->sample(50.0)] as $sample) {
+            self::assertEqualsWithDelta(2000, $count($sample), 320);
+        }
+
+        self::assertEquals([0, 4000, 0, 4000], [$count($t->sample(0)), $count($t->sample(100)), $count($t->sample(0, pages: true)), $count($t->sample(100, pages: true))]);
+
+        // the same seed, the same rows; without it others
+        $ids = static fn (Table $of): array => array_column($db->fetchAll((new Rows())->from($of)->orderBy($of->id)->select(['id' => $of->id])), 'id');
+        self::assertSame($ids($t->sample(5, seed: 7)), $ids($t->sample(5, seed: 7)));
+        self::assertNotSame($ids($t->sample(5, seed: 7)), $ids($t->sample(5, seed: 8)));
+        self::assertNotSame($ids($t->sample(50)), $ids($t->sample(50)));
+
+        // it is counted once: a row of it goes with all it is joined to
+        $some = $t->sample(20);
+        $rows = (new Rows())->from($some)->from($t, $t->n->equals($some->n)->and($t->id->lessOrEquals(100)))->groupBy($some->id);
+        self::assertEquals([10], array_values(array_unique(array_column($db->fetchAll($rows->select(['n' => $rows->count()])), 'n'))));
+        // the same rows read twice, and counted twice
+        $first = (new Rows())->from($some);
+
+        foreach ([[$first->reuse(), true], [$first->copy(), false]] as [$second, $same]) {
+            $left = (new Rows())->from($first)->from($second, $second->of($some)->id->equals($some->id), JoinType::Left)->where($second->of($some)->id->isNull());
+            self::assertSame($same, $db->fetchValue($left->select(['n' => $left->count()->equals(0)])));
+        }
+
+        // in strings, by parameters, beside others
+        foreach ([
+            [2000, 320, Sql::select("SELECT COUNT(*) AS n FROM {$t} s TABLESAMPLE BERNOULLI (50) WHERE s.data.a > 0 AND {$t}.id > 0"), []],
+            [4000, 0, Sql::select("SELECT COUNT(*) AS n FROM sampled TABLESAMPLE SYSTEM (:p) REPEATABLE (:seed)", ['p' => 100, 'seed' => 4]), []],
+            [2000, 320, Sql::select("SELECT COUNT(*) AS n FROM {$t} o JOIN {$t} s TABLESAMPLE BERNOULLI (:p) REPEATABLE (:seed) ON s.id = o.id"), ['p' => 50, 'seed' => 1]],
+        ] as [$expected, $delta, $query, $bind]) {
+            self::assertEqualsWithDelta($expected, $db->fetchValue($query, $bind), $delta);
+        }
+
+        // the rows of the table that are in it are changed
+        $some = $t->sample(50);
+        $changed = $db->execute((new Rows())->from($t)->from($some, $some->id->equals($t->id))->update($t, ['n' => 77]));
+        self::assertEqualsWithDelta(2000, $changed, 320);
+        $all = (new Rows())->from($t)->where($t->n->equals(77));
+        self::assertEquals($changed, $db->fetchValue($all->select(['n' => $all->count()])));
+
+        try {
+            $db->fetchAll(Sql::select("SELECT id FROM {$t} TABLESAMPLE BERNOULLI (:p)"), ['p' => 150]);
+            self::fail();
+        } catch (QueryException $e) {
+            self::assertMatchesRegularExpression('/between 0 and 100|0 to 100 percent/', $e->getMessage());
+        }
+
+        $db->execute(new DropTable([$t]));
+
+        foreach ([
+            '0 to 100 percent' => fn () => $t->sample(101),
+            'A sample of a sample' => fn () => $t->sample(10)->sample(10),
+            'The percent of a sample is a number' => fn () => $t->sample($t->n),
+            'A sample is read, not changed' => function () use ($t): void {
+                $some = $t->sample(10);
+                $some = (new Rows())->from($some)->delete($some);
+            },
+            'TABLESAMPLE is of a table' => fn () => Sql::select("SELECT x.id FROM (FROM {$t} WHERE id > 1) x TABLESAMPLE BERNOULLI (10)"),
+        ] as $message => $do) {
+            try {
+                $do();
+                self::fail($message);
+            } catch (\InvalidArgumentException|SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('One table put twice into a string: each place is a table of its own')]

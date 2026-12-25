@@ -35,6 +35,7 @@ final class InsertQuery extends Change
     /** @param SelectQuery|Source $values a list named as the columns, or rows whose columns are named so */
     public function __construct(public readonly Table $into, SelectQuery|Source $values)
     {
+        $into->getSample() === null || throw new InvalidArgumentException('A sample is read, not changed: change the table where a row of the sample is, $sample->id->equals($table->id).');
         if ($values instanceof Source) {
             $this->set = [];
             $this->source = $values;

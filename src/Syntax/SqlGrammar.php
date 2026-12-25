@@ -19,7 +19,7 @@ final class SqlGrammar
     private const KEYWORDS = 'select|distinct|from|join|inner|left|right|full|outer|cross|correlate|on|where|group|by'
         . '|having|order|asc|desc|limit|offset|union|intersect|except|all|insert|into|values|update|set|delete|using|returning'
         . '|and|or|not|is|null|true|false|exists|as|count|sum|avg|min|max|in|like|between|case|when|then|else|end|extract'
-        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral|window|default|do';
+        . '|with|for|over|ilike|interval|filter|separator|regexp|rlike|array|like_regex|flag|fetch|natural|lateral|window|default|do|tablesample';
 
     private static ?Grammar $statement = null;
 
@@ -751,6 +751,16 @@ final class SqlGrammar
                     Peg::ref('name'),
                 ),
                 Peg::optional(Peg::ref('alias')),
+                // orders o TABLESAMPLE BERNOULLI (10) REPEATABLE (5) of the standard
+                Peg::optional(Peg::node(
+                    'sample',
+                    self::kw('tablesample'),
+                    self::ws(Peg::token('method', Peg::pattern('(?:bernoulli|system)\b', 'i'))),
+                    self::sym('('),
+                    Peg::ref('expr'),
+                    self::sym(')'),
+                    Peg::optional(self::kw('repeatable'), self::sym('('), Peg::ref('expr'), self::sym(')')),
+                )),
             ),
             'join' => Peg::node(
                 'join',

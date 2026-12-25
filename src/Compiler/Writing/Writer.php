@@ -49,6 +49,7 @@ use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Sample;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 use LogicException;
@@ -342,6 +343,14 @@ abstract class Writer
         return $items === [] ? '' : $this->returningClause($items);
     }
 
+    /** A part of the rows of a table by chance, TABLESAMPLE, as a source named $alias. */
+    abstract protected function sampled(string $table, string $alias, Sample $sample): string;
+
+    /** Rows of a sample are to be locked: whether the database can. */
+    protected function lockSample(): void
+    {
+    }
+
     /** A table read under $alias, in FROM. */
     protected function read(Table|View $table, string $alias): string
     {
@@ -449,6 +458,14 @@ abstract class Writer
 
         $this->grouped = $around;
 
+        $locked = $s->lock[2] ?? [];
+
+        foreach ($s->lock === null ? [] : $s->from as $join) {
+            if ($join->source instanceof Table && $join->source->getSample() !== null && ($locked === [] || in_array($join->place, $locked, true))) {
+                $this->lockSample();
+            }
+        }
+
         return $this->assemble(new SelectParts(
             $s->bare && $list === [] ? ['1'] : $list,
             $from,
@@ -531,6 +548,10 @@ abstract class Writer
             return $source->of->ranges !== null
                 ? $this->unnestRanges($arrays[0], $alias, $names[0], $names[1])
                 : $this->unnest($arrays, $source->of->of, $alias, array_slice($names, 0, -1), $names[count($names) - 1]);
+        }
+
+        if ($source instanceof Table && ($sample = $source->getSample()) !== null) {
+            return $this->sampled($this->read($source, $alias), $alias, $sample);
         }
 
         return match (true) {

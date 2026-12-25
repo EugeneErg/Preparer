@@ -41,6 +41,7 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Sample;
 use EugeneErg\Preparer\Source\Table;
 
 /**
@@ -713,6 +714,14 @@ final class PostgresWriter extends Writer
             static fn (array $some): string => ($object ? 'jsonb_build_object(' : 'jsonb_build_array(') . implode(', ', $some) . ')',
             $parts === [] ? [[]] : array_chunk($parts, 100),
         ));
+    }
+
+    protected function sampled(string $table, string $alias, Sample $sample): string
+    {
+        $number = fn (int|float|Param $n): string => $n instanceof Param ? 'CAST(' . $this->param($n) . ' AS double precision)' : json_encode($n, JSON_THROW_ON_ERROR);
+
+        return "$table AS $alias TABLESAMPLE " . ($sample->pages ? 'SYSTEM' : 'BERNOULLI') . ' (' . $number($sample->percent) . ')'
+            . ($sample->seed === null ? '' : ' REPEATABLE (' . $number($sample->seed) . ')');
     }
 
     /** Those in WITH and the statement itself see the tables as they were before all of it. */

@@ -71,6 +71,14 @@ final class NameBuilder
         return $here;
     }
 
+    /** {$users} TABLESAMPLE …: {$users}.id is of the sample. */
+    public function sampled(Table $here, Table $sample): Table
+    {
+        $this->tables[$sample] = $this->tables[$here] ?? $here;
+
+        return $sample;
+    }
+
     /** What {$users} means in {$users}.id: the table where it stands, when it stands in one place that is seen from here. */
     public function meant(Node $node, object $object, Scope $scope): object
     {

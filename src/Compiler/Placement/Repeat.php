@@ -28,7 +28,7 @@ final class Repeat
 {
     /**
      * Two evaluations could give different rows: Sql::random(), limit/offset or an order-dependent window
-     * without a full order (by a unique key of the only table), SKIP LOCKED. Unsure counts as yes.
+     * without a full order (by a unique key of the only table), SKIP LOCKED, a sample of a table. Unsure counts as yes.
      *
      * @param array<int, true> $seen recursive queries being looked into
      */
@@ -47,6 +47,10 @@ final class Repeat
                 if (self::differs($definition->query, $seen) || self::differs($definition->step, $seen)) {
                     return true;
                 }
+            }
+
+            if ($source instanceof Table && $source->getSample() !== null) {
+                return true;
             }
 
             if (!$source instanceof Rows) {
