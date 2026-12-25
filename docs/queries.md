@@ -255,11 +255,11 @@ $upsert = $insert->onConflictUpdate(                              // новый 
     ['visits' => $users->visits->plus($insert->excluded($users->visits)), 'seen' => $users->visits],
     $users->visits->less(100),                                    // необязательное условие
 );
-$skip = $insert->onConflictDoNothing('email');
+$skip = $insert->onConflictDoNothing(['email']);
 
 // несколько строк — вставка из Values: INSERT … VALUES (…), (…); колонки по ключам
 $rows = new Values(['email' => 'a@x', 'visits' => 1], ['email' => 'b@x', 'visits' => 1]);
-(new InsertQuery($users, $rows))->onConflictDoNothing('email');
+(new InsertQuery($users, $rows))->onConflictDoNothing(['email']);
 // или с отображением: (new Rows())->from($rows)->insert($users, ['email' => $rows->getString('mail')…]); выражение над строкой — INSERT … SELECT                            // или без колонок — при любом ключе
 ```
 
@@ -268,10 +268,25 @@ $rows = new Values(['email' => 'a@x', 'visits' => 1], ['email' => 'b@x', 'visits
 
 | | PostgreSQL | MySQL |
 |---|---|---|
-| ключ | `ON CONFLICT (email)` | `ON DUPLICATE KEY UPDATE` срабатывает на **любом** уникальном ключе: колонки ключа принимаются, только если по схеме таблицы новая строка может нарушить лишь этот ключ (ключ с невставляемой identity-колонкой нарушить нельзя). Иначе, и без схемы, — E15 |
+| ключ | `ON CONFLICT (email)` | назвать нельзя: `ON DUPLICATE KEY UPDATE` находит строку по **любому** уникальному ключу. Найденная сверяется с названным ключом: `CASE WHEN email = excluded.email THEN … ` и ошибка, если это чужая строка |
 | новая строка | `EXCLUDED.col` | псевдоним строки `` `excluded` `` (с 8.0.19), раньше `VALUES(col)`; для INSERT … SELECT — производная таблица `` `excluded` `` |
 | условие | `WHERE` | `CASE WHEN условие THEN значение ELSE колонка END` для каждой колонки |
 | ничего не делать | `DO NOTHING` | обновление колонки самой собой — ничего не меняет и срабатывает только на дубликате ключа (`INSERT IGNORE` подавил бы и другие ошибки) |
+
+**Ключ** называется тем, по чему он уникален; описание таблицы для этого не нужно:
+
+```php
+$insert->onConflictUpdate(['email'], ['visits' => 1]);                       // ON CONFLICT (email)
+$insert->onConflictUpdate([$users->email->lower()], ['visits' => 1]);        // ON CONFLICT (LOWER(email))
+$insert->onConflictUpdate(['email'], ['visits' => 1], among: $users->deleted_at->isNull());
+                                                                             // ON CONFLICT (email) WHERE deleted_at IS NULL
+$insert->onConflictDoNothing();                                              // любой ключ
+```
+
+- Индекс по этому списку PostgreSQL находит сам: порядок колонок не важен, но нужны все. Такого нет — ошибка базы.
+- `among` — условие самого индекса, если он не для всех строк; без него PostgreSQL такой индекс не возьмёт. В MySQL таких индексов нет — E15.
+- Обновление всегда по названному ключу: по любому можно было бы изменить чужую строку — почта новая, а телефон чей-то.
+- Строка с новой почтой и чужим телефоном при ключе `email` — ошибка в обеих базах, ничего не меняется. Отличие одно: если и почта, и телефон заняты, но разными строками, PostgreSQL обновит строку с этой почтой, а MySQL — её же или ошибка, смотря какой ключ он проверит первым.
 
 Число затронутых строк базы считают по-разному: MySQL возвращает 2 за обновлённую строку, PostgreSQL — 1.
 

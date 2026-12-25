@@ -66,6 +66,7 @@ use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Sample;
 use EugeneErg\Preparer\Source\Table;
+use LogicException;
 use EugeneErg\Preparer\Source\View;
 
 /**
@@ -77,6 +78,9 @@ final class MySqlWriter extends Writer
 {
     /** Rows are ordered by the keys of a tree. */
     private bool $longKeys = false;
+
+    /** @var list<string> the columns the alias of the new rows has as they would be kept */
+    private array $insertedColumns = [];
 
     private const COPY = '__before';
 
@@ -1607,53 +1611,6 @@ final class MySqlWriter extends Writer
         throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING in one statement: run the query itself by fetchAll() of Connection.');
     }
 
-    /**
-     * MySQL: the unique keys a new row can break are exactly $key. A key cannot be broken when one of its
-     * columns is generated (identity) and not inserted.
-     *
-     * @param list<string> $key
-     * @param list<string> $inserted
-     */
-    protected function checkConflictKey(Table $into, array $key, array $inserted): void
-    {
-        if ($key === []) {
-            return;
-        }
-
-        if ($into->getColumns() === []) {
-            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
-                'MySQL reacts to a conflict on any unique key of "%s", and its keys are unknown: give the table its columns.',
-                $into->getName(),
-            ));
-        }
-
-        $keys = $into->getKeys();
-
-        $possible = [];
-
-        foreach ($keys as $columns) {
-            foreach ($columns as $name) {
-                if ($into->getColumns()[$name]->identity && !in_array($name, $inserted, true)) {
-                    continue 2;
-                }
-            }
-
-            sort($columns);
-            $possible[implode(', ', $columns)] = true;
-        }
-
-        sort($key);
-
-        if (array_keys($possible) !== [implode(', ', $key)]) {
-            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
-                'MySQL reacts to a conflict on any unique key; a new row of "%s" can break (%s), not only (%s).',
-                $into->getName(),
-                implode('), (', array_keys($possible)),
-                implode(', ', $key),
-            ));
-        }
-    }
-
     /** The row alias; VALUES(col) before 8.0.19, which has none. */
     protected function excludedRow(bool $values): string
     {
@@ -1671,20 +1628,63 @@ final class MySqlWriter extends Writer
         };
     }
 
-    protected function onConflict(string $table, array $key, string $first, ?array $set, ?string $where): string
+    /**
+     * MySQL finds the row by any unique key, and takes no word of which: the row found is compared by the key asked for,
+     * and when it is another one, with another e-mail and the same phone, the statement fails, as in PostgreSQL.
+     */
+    protected function onConflict(Plain\Insert $insert, Plain\Conflict $conflict, ?array $set, ?string $where): string
     {
-        if ($set === null) {
-            $column = $table . '.' . ($key[0] ?? $first);
-
-            return ' ON DUPLICATE KEY UPDATE ' . $column . ' = ' . $column; // changes nothing
+        if ($conflict->among !== null) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'A unique index of some rows, among: …: MySQL has none.');
         }
 
-        return ' ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(
-            static fn (string $column, string $value): string => $column . ' = '
-                . ($where === null ? $value : 'CASE WHEN ' . $where . ' THEN ' . $value . ' ELSE ' . $table . '.' . $column . ' END'),
-            array_keys($set),
-            $set,
-        ));
+        $table = $this->table($insert->into);
+        $first = $this->spelling->quote($insert->columns[0]);
+        $set ??= [$first => "$table.$first"]; // set to itself nothing changes
+
+        foreach ($where === null ? [] : $set as $column => $value) {
+            $set[$column] = "CASE WHEN $where THEN $value ELSE $table.$column END";
+        }
+
+        if ($conflict->key !== []) {
+            // the first is assigned before anything is changed
+            $column = array_key_first($set) ?? throw new LogicException('An upsert that sets nothing.');
+            $set[$column] = $this->foundBy($insert, $conflict, $table, $set[$column]);
+        }
+
+        return ' ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(static fn (string $column, string $value): string => "$column = $value", array_keys($set), $set));
+    }
+
+    /** $value, when the row that is there and the one that was not inserted are the same by the key; an error otherwise. */
+    private function foundBy(Plain\Insert $insert, Plain\Conflict $conflict, string $table, string $value): string
+    {
+        $this->insertedColumns = is_array($insert->rows) ? $insert->columns : [];
+        $same = $names = [];
+
+        foreach ($conflict->key as $key) {
+            if (is_string($key)) {
+                $names[] = $key;
+                $same[] = $table . '.' . $this->spelling->quote($key) . ' = ' . $this->ofGiven($key);
+                continue;
+            }
+
+            $names[] = $is = $this->ofIndex($key);
+            $this->given = $conflict->place;
+            $same[] = "($is) = (" . $this->ofIndex($key) . ')';
+            $this->given = null;
+        }
+
+        // read from the row, or MySQL would work the reason out before there is a row
+        $reason = 'CONCAT(' . $this->spelling->literal('the row is there by another unique key, not by ' . implode(', ', $names))
+            . ", LEFT(CONCAT_WS('', $table." . $this->spelling->quote($insert->columns[0]) . '), 0))';
+
+        return 'CASE WHEN ' . implode(' AND ', $same) . " THEN $value WHEN UUID_TO_BIN($reason) IS NULL THEN NULL END";
+    }
+
+    /** As the column would keep it. The alias has only what is given, and of a SELECT only what it was before it was put into the column. */
+    protected function ofGiven(string $name): string
+    {
+        return in_array($name, $this->insertedColumns, true) ? parent::ofGiven($name) : 'VALUES(' . $this->spelling->quote($name) . ')';
     }
 
     protected function readColumn(ColumnType $type, string $sql): string

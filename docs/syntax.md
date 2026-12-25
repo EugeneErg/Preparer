@@ -123,7 +123,7 @@ $q = Sql::select("
 | `UPDATE orders o JOIN users u ON u.id = o.user_id SET o.status = 'paid', u.n = u.n + 1`, `DELETE o, u FROM orders o JOIN users u ON …` | несколько таблиц одним запросом (docs/queries.md, §11а); колонка без имени таблицы — первой | `$rows->update($orders, […])->update($users, […])`, `$rows->delete($orders, $users)` |
 | `UPDATE t CORRELATE orders o ON o.user_id = t.id SET a = o.sum(o.total), b = o.count()` | значения из строк другой таблицы; несколько сразу — `SET (a, b) = (1, 2)` | `$o = $q->correlate($orders, …)`, `$q->update($t, ['a' => $o->sum($orders->total)])` |
 | `INSERT INTO t (id, …) OVERRIDING SYSTEM VALUE VALUES …` | своё число в колонку `GENERATED ALWAYS AS IDENTITY`; `USER VALUE` — число базы, данное не берётся (в MySQL — E15) | `->overriding(Overriding::System)` |
-| `INSERT … ON CONFLICT [(key)] DO NOTHING` / `ON CONFLICT (key) DO UPDATE SET … [WHERE …]` | upsert; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
+| `INSERT … ON CONFLICT [(key) [WHERE …]] DO NOTHING` / `ON CONFLICT (key) [WHERE …] DO UPDATE SET … [WHERE …]` | upsert; ключ — колонки и выражения, `(LOWER(email))`, первый `WHERE` — условие индекса; `excluded.col` — строка, которая не вставилась | `onConflictDoNothing()`, `onConflictUpdate()` |
 | `random()` | случайное число | `Sql::random()` |
 | `X'00ff'` | байты (docs/bytes.md) | `Sql::bytes($s)` |
 | `MD5(x)`, `SHA2(x, 256)`, `SHA1(x)` | хеш, шестнадцатеричными цифрами; `SHA1` — только MySQL | `$x->md5()`, `$x->sha2(256)`, `$x->sha1()` |

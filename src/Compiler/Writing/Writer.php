@@ -80,11 +80,14 @@ abstract class Writer
 
     protected bool $inTable = false;
 
+    /** The place read as the row that was not inserted. */
+    protected ?Plain\Place $given = null;
+
     /** In an upsert's update: how the new row's column is written (sprintf with the quoted column). */
     private ?string $excluded = null;
 
     /** @param bool $inline values written into the text instead of parameters (DDL, views) */
-    public function __construct(protected readonly Spelling $spelling, protected readonly bool $inline = false)
+    public function __construct(protected readonly Spelling $spelling, protected bool $inline = false)
     {
     }
 
@@ -228,16 +231,9 @@ abstract class Writer
         if ($insert->conflict !== null) {
             $conflict = $insert->conflict;
             $values = is_array($insert->rows);
-            $this->checkConflictKey($insert->into, $conflict->columns, $insert->columns);
             $this->excluded = $this->excludedRow($values);
             $set = $conflict->set === null ? null : $this->assigned($this->assignments($conflict->set, $conflict->place, $conflict->where));
-            $end = $this->onConflict(
-                $this->table($insert->into),
-                array_map(fn (string $name): string => $this->spelling->quote($name), $conflict->columns),
-                $this->spelling->quote($insert->columns[0]),
-                $set,
-                $conflict->where === null ? null : $this->value($conflict->where),
-            );
+            $end = $this->onConflict($insert, $conflict, $set, $conflict->where === null ? null : $this->value($conflict->where));
             $rows = $this->conflicting($rows, $values);
         }
 
@@ -853,10 +849,16 @@ abstract class Writer
     private function column(Plain\Column $column): string
     {
         $place = $column->place;
-        $sql = $this->columnOf($place->alias === null && $place->table === null ? null : $this->place($place), $this->spelling->quote($column->name));
+        $sql = $place === $this->given ? $this->ofGiven($column->name) : $this->columnOf($place->alias === null && $place->table === null ? null : $this->place($place), $this->spelling->quote($column->name));
 
         // a column kept in another form is read as what its type says (bit(n) as a number…)
         return $column->kept === null ? $sql : $this->readColumn($column->kept, $sql);
+    }
+
+    /** A column of the row that was not inserted. */
+    protected function ofGiven(string $name): string
+    {
+        return sprintf($this->excludedRow(true), $this->spelling->quote($name));
     }
 
     /** A column of what is read under $alias, both quoted. */
@@ -1573,14 +1575,17 @@ abstract class Writer
         return ' RETURNING ' . implode(', ', $items);
     }
 
-    /**
-     * The database would react to a conflict on this key and no other.
-     *
-     * @param list<string> $key
-     * @param list<string> $inserted
-     */
-    protected function checkConflictKey(Table $into, array $key, array $inserted): void
+    /** What a key is of, or its condition, as its index has it: values written, not sent apart, or it is another expression. */
+    protected function ofIndex(Plain\Value $value): string
     {
+        [$inline, $inTable] = [$this->inline, $this->inTable];
+        $this->inline = $this->inTable = true;
+
+        try {
+            return $this->value($value);
+        } finally {
+            [$this->inline, $this->inTable] = [$inline, $inTable];
+        }
     }
 
     /** The rows of an insert that has an ON CONFLICT. */
@@ -1946,10 +1951,7 @@ abstract class Writer
     /**
      * ON CONFLICT … DO NOTHING ($set null) or DO UPDATE.
      *
-     * @param string $table quoted
-     * @param list<string> $key quoted
-     * @param string $first a quoted column of the insert
      * @param array<string, string>|null $set quoted column => value
      */
-    abstract protected function onConflict(string $table, array $key, string $first, ?array $set, ?string $where): string;
+    abstract protected function onConflict(Plain\Insert $insert, Plain\Conflict $conflict, ?array $set, ?string $where): string;
 }

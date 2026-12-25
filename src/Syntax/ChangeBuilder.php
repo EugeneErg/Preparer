@@ -137,11 +137,13 @@ final class ChangeBuilder
 
         $key = ($list = $this->tree->first($conflict, 'key', false)) === null
             ? []
-            : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($list, 'name'));
+            : array_map(fn (Node $k): AbstractType => AbstractType::of($this->builder->expressions->expr($k, $scope)), $this->tree->nodes($list));
+        $among = $this->tree->first($conflict, 'where', false);
+        $among = $among === null ? null : $this->builder->expressions->condition($among, $scope);
         $update = $this->tree->first($conflict, 'doUpdate', false);
 
         if ($update === null) {
-            return $insert->onConflictDoNothing(...$key);
+            return $insert->onConflictDoNothing($key, $among);
         }
 
         if ($key === []) {
@@ -153,7 +155,7 @@ final class ChangeBuilder
         try {
             $set = $this->assignments($update, $scope, $insert->into);
             $where = $this->tree->first($update, 'where', false);
-            return $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope));
+            return $insert->onConflictUpdate($key, $set, $where === null ? null : $this->builder->expressions->condition($where, $scope), $among);
         } finally {
             $this->conflicting = null;
         }

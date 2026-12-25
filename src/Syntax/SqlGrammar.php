@@ -831,12 +831,15 @@ final class SqlGrammar
             'sourceRow' => Peg::node('row', self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
             // a value put into a column
             'written' => Peg::choice(Peg::node('default', self::kw('default')), Peg::ref('expr')),
-            // ON CONFLICT [(key)] DO NOTHING | ON CONFLICT (key) DO UPDATE SET … [WHERE …]; the new row is excluded.col
+            // ON CONFLICT [(key) [WHERE …]] DO NOTHING | ON CONFLICT (key) [WHERE …] DO UPDATE SET … [WHERE …]; the new row is excluded.col
             'conflict' => Peg::node(
                 'conflict',
                 self::kw('on'),
                 self::kw('conflict'),
-                Peg::optional(Peg::node('key', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')'))),
+                Peg::optional(
+                    Peg::node('key', self::sym('('), Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr')), self::sym(')')),
+                    Peg::optional(Peg::node('where', self::kw('where'), Peg::ref('expr'))),
+                ),
                 self::kw('do'),
                 Peg::choice(
                     Peg::token('nothing', self::kw('nothing')),

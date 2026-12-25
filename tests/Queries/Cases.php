@@ -140,7 +140,7 @@ final class Cases
 
     public static function doNothing(): Statement
     {
-        return (new Rows())->insert(self::users(), ['email' => 'a@b.c'])->onConflictDoNothing('email');
+        return (new Rows())->insert(self::users(), ['email' => 'a@b.c'])->onConflictDoNothing(['email']);
     }
 
     public static function update(): Statement
