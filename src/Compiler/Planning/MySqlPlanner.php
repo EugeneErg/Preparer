@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use DateTimeInterface;
+use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Range;
+use EugeneErg\Preparer\Schema\PartitionKind;
+use EugeneErg\Preparer\Schema\Partition;
 use EugeneErg\Preparer\Compiler\Ddl\MySqlAlterDdl;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Schema\ConstraintKind;
@@ -169,6 +174,14 @@ final class MySqlPlanner extends StandardPlanner
             }
         }
 
+        $laid = $statement instanceof AlterTable ? array_filter($statement->partitions, static fn (mixed $p): bool => !$p instanceof Partition) : [];
+
+        if ($statement instanceof AlterTable && $laid !== []) {
+            $known = yield from (new SchemaSteps($this->mysql->schema()))->table($statement->table->getName(), $statement->table->getSchema());
+            $statement = $known === null ? $statement : $statement->known($known);
+            $known === null || $known->getPartitioning()?->kind !== PartitionKind::Range ? null : yield from $this->adjoin($known, $laid);
+        }
+
         if ($statement instanceof RenameTable) {
             $known = yield from (new SchemaSteps($this->mysql->schema()))->table($statement->table->getName(), $statement->table->getSchema());
             $statement = $known === null || self::exclusions($known) === [] ? $statement : new RenameTable($statement->table, $statement->newName, $known);
@@ -290,6 +303,40 @@ final class MySqlPlanner extends StandardPlanner
         }
 
         return new Result([], 0);
+    }
+
+    /**
+     * MySQL knows the upper ends alone: a range that begins later than the last one ends would take what is between them.
+     *
+     * @param array<string, Range|Partition|list<mixed>> $laid
+     * @return Generator<int, CompiledQuery, Answer, void>
+     */
+    private function adjoin(Table $known, array $laid): Generator
+    {
+        $parts = array_values($known->getPartitioning()->parts ?? []);
+        $last = $parts[count($parts) - 1] ?? null;
+        $end = $last instanceof Range ? $last->upper : null;
+        $temporal = in_array(($known->getColumns()[$known->getPartitioning()->column ?? ''] ?? null)?->type->kind, [TypeKind::Date, TypeKind::DateTime], true);
+
+        foreach ($laid as $name => $part) {
+            if (!$part instanceof Range) {
+                continue;
+            }
+
+            $of = static fn (int|string|DateTimeInterface|null $v): int|string|null => $v instanceof DateTimeInterface ? $v->format('Y-m-d H:i:s.u') : $v;
+            $answer = yield new CompiledQuery($temporal ? 'SELECT CAST(? AS DATETIME(6)) <=> CAST(? AS DATETIME(6)) AS same' : 'SELECT ? <=> ? AS same', [$of($end), $of($part->lower)]);
+
+            if ((int) ($answer->rows()[0]['same'] ?? 0) !== 1) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+                    'The partition "%s" begins with %s, and the last one there ends with %s: MySQL adds a range right after the last one only (docs/partitions.md).',
+                    $name,
+                    $of($part->lower) ?? 'nothing',
+                    $of($end) ?? 'nothing',
+                ));
+            }
+
+            $end = $part->upper;
+        }
     }
 
     /** One statement of DDL or rights is atomic in MySQL 8.0; several are each by itself, settings of the session around them aside. */

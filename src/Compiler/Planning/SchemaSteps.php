@@ -112,6 +112,9 @@ final readonly class SchemaSteps
             $table->addConstraint($constraint);
         }
 
+        $laid = yield from $this->rows($this->reading->partitionsSql(), [$schema, $name]);
+        $laid === [] ?: $table->laid($this->reading->readPartitions($name, $laid));
+
         // checks last: they are read over the table itself
         foreach ($constraints as $constraint) {
             if ($constraint['kind'] === 'x') {

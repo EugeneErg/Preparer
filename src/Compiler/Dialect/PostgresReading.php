@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Range;
+use EugeneErg\Preparer\Schema\PartitionKind;
+use EugeneErg\Preparer\Schema\Partitioning;
+use EugeneErg\Preparer\Schema\Partition;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Enum\Dimension;
@@ -51,7 +55,7 @@ final class PostgresReading implements SchemaReading
     public function tablesSql(): string
     {
         return "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE c.relkind IN ('r', 'p') AND n.nspname = COALESCE(?, current_schema()) ORDER BY c.relname";
+            WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND n.nspname = COALESCE(?, current_schema()) ORDER BY c.relname";
     }
 
     public function sequencesSql(): string
@@ -61,6 +65,54 @@ final class PostgresReading implements SchemaReading
             FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = COALESCE(?, current_schema())
                 AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('i', 'a', 'e')) ORDER BY c.relname";
+    }
+
+    public function partitionsSql(): string
+    {
+        return "SELECT p.partstrat AS kind, CASE WHEN p.partnatts = 1 AND p.partexprs IS NULL THEN a.attname END AS column, pc.relname AS name, pg_get_expr(pc.relpartbound, pc.oid) AS bound
+            FROM pg_partitioned_table p JOIN pg_class c ON c.oid = p.partrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = p.partattrs[0]
+            LEFT JOIN pg_inherits i ON i.inhparent = c.oid LEFT JOIN pg_class pc ON pc.oid = i.inhrelid
+            WHERE n.nspname = COALESCE(?, current_schema()) AND c.relname = ? ORDER BY pc.oid";
+    }
+
+    public function readPartitions(string $table, array $rows): ?Partitioning
+    {
+        $kind = match ($rows[0]['kind']) {
+            'r' => PartitionKind::Range,
+            'l' => PartitionKind::List,
+            default => PartitionKind::Hash,
+        };
+        $column = $rows[0]['column'];
+        $parts = [];
+
+        if (!is_string($column)) {
+            return null;
+        }
+
+        foreach ($rows as $row) {
+            if (!is_string($row['name']) || !str_starts_with($row['name'], $table . '_')) {
+                return null; // none yet, or named otherwise
+            }
+
+            $bound = (string) $row['bound'];
+            $part = match (true) {
+                $bound === 'DEFAULT' => Partition::Rest,
+                preg_match('/^FOR VALUES FROM \((.*)\) TO \((.*)\)$/s', $bound, $m) === 1 => Range::of(self::bound($m[1]), self::bound($m[2])),
+                preg_match('/^FOR VALUES IN \((.*)\)$/s', $bound, $m) === 1 => BoundList::read($m[1]),
+                default => null,
+            };
+            $kind === PartitionKind::Hash || $part === null ?: $parts[substr($row['name'], strlen($table) + 1)] = $part;
+        }
+
+        return new Partitioning($kind, $column, $parts, $kind === PartitionKind::Hash ? count($rows) : 0);
+    }
+
+    private static function bound(string $written): int|string|null
+    {
+        $value = in_array($written, ['MINVALUE', 'MAXVALUE'], true) ? null : BoundList::read($written)[0] ?? null;
+
+        return is_bool($value) ? (int) $value : $value;
     }
 
     public function schemasSql(): string

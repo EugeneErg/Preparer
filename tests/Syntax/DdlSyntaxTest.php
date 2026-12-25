@@ -20,6 +20,8 @@ use EugeneErg\Preparer\Ddl\DropSequence;
 use EugeneErg\Preparer\Ddl\RestartSequence;
 use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Ddl\SetConstraints;
+use EugeneErg\Preparer\Range;
+use EugeneErg\Preparer\Schema\Partition;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateView;
@@ -181,6 +183,29 @@ final class DdlSyntaxTest extends TestCase
         self::assertStringContainsString(
             'ADD CONSTRAINT "goods_price_check" CHECK ("price" > 0)',
             $postgres->compile(Sql::statement('ALTER TABLE goods MODIFY COLUMN price bigint NOT NULL CHECK (price > 0)'))->sql,
+        );
+    }
+
+    #[TestDox('PARTITION BY … (PARTITION … FOR VALUES …); ADD, DROP, DETACH PARTITION')]
+    public function testPartitions(): void
+    {
+        $events = new Table('events', columns: ['at' => Column::date(), 'n' => Column::integer()]);
+        $this->assertSame2(
+            static fn (): Statement => new CreateTable((clone $events)->partitionByRange('at', ['a' => Range::of(null, '2026-01-01'), 'b' => Range::of('2026-01-01', null)])),
+            static fn (): Statement => Sql::statement("CREATE TABLE events (at date NOT NULL, n integer NOT NULL) PARTITION BY RANGE (at) (
+                PARTITION a FOR VALUES FROM (MINVALUE) TO ('2026-01-01'), PARTITION b FOR VALUES FROM ('2026-01-01') TO (MAXVALUE))"),
+        );
+        $this->assertSame2(
+            static fn (): Statement => new CreateTable((clone $events)->partitionByHash('n', 4)),
+            static fn (): Statement => Sql::statement('CREATE TABLE events (at date NOT NULL, n integer NOT NULL) PARTITION BY HASH (n) PARTITIONS 4'),
+        );
+        $this->assertSame2(
+            static fn (): Statement => new AlterTable($events, partitions: ['c' => [1, -2], 'a' => Partition::drop(), 'b' => Partition::detach()]),
+            static fn (): Statement => Sql::statement("ALTER TABLE {$events} ADD PARTITION c FOR VALUES IN (1, -2), DROP PARTITION a, DETACH PARTITION b"),
+        );
+        self::assertStringEndsWith(
+            'CREATE TABLE "events_r" PARTITION OF "events" DEFAULT',
+            (new PostgresCompiler())->compile(Sql::statement('CREATE TABLE events (n integer NOT NULL) PARTITION BY LIST (n) (PARTITION r DEFAULT)'))->sql,
         );
     }
 

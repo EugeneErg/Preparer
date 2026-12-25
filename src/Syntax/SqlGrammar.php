@@ -108,10 +108,35 @@ final class SqlGrammar
                         Peg::ref('query'),
                         Peg::optional(self::ws(Peg::token('data', Peg::pattern('with\s+(?:no\s+)?data\b', 'i')))),
                     ),
-                    Peg::seq(Peg::node('definition', self::sym('('), Peg::ref('tableElement'), Peg::many(self::sym(','), Peg::ref('tableElement')), self::sym(')')), Peg::optional(Peg::ref('onCommit'))),
+                    Peg::seq(Peg::node('definition', self::sym('('), Peg::ref('tableElement'), Peg::many(self::sym(','), Peg::ref('tableElement')), self::sym(')')), Peg::optional(Peg::ref('partitionBy')), Peg::optional(Peg::ref('onCommit'))),
                     Peg::ref('onCommit'),
                 )),
             ),
+            // PostgreSQL's words, all the partitions said with the table, as MySQL has them (docs/partitions.md)
+            'partitionBy' => Peg::node(
+                'partitionBy',
+                self::kw('partition'),
+                self::kw('by'),
+                self::ws(Peg::token('kind', Peg::pattern('(?:range|list|hash)\b', 'i'))),
+                self::sym('('),
+                Peg::ref('name'),
+                self::sym(')'),
+                Peg::choice(
+                    Peg::seq(self::kw('partitions'), Peg::ref('whole')),
+                    Peg::seq(self::sym('('), Peg::ref('partition'), Peg::many(self::sym(','), Peg::ref('partition')), self::sym(')')),
+                ),
+            ),
+            'partition' => Peg::node('partition', self::kw('partition'), Peg::ref('name'), Peg::choice(
+                Peg::token('rest', self::kw('default')),
+                Peg::seq(
+                    self::kw('for'),
+                    self::kw('values'),
+                    Peg::choice(
+                        Peg::node('from', self::kw('from'), self::sym('('), Peg::choice(self::kw('minvalue'), Peg::ref('sum')), self::sym(')'), self::kw('to'), self::sym('('), Peg::choice(Peg::token('endless', self::kw('maxvalue')), Peg::ref('sum')), self::sym(')')),
+                        Peg::node('in', self::kw('in'), self::sym('('), Peg::ref('sum'), Peg::many(self::sym(','), Peg::ref('sum')), self::sym(')')),
+                    ),
+                ),
+            )),
             'onCommit' => Peg::node('onCommit', self::kw('on'), self::kw('commit'), self::ws(Peg::token('what', Peg::pattern('(?:drop|(?:delete|preserve)\s+rows)\b', 'i')))),
             'ddlTarget' => Peg::node('ddlTarget', Peg::choice(
                 Peg::ref('object'),
@@ -261,6 +286,9 @@ final class SqlGrammar
             // of MySQL: PostgreSQL has no places of columns
             'place' => Peg::node('place', Peg::choice(Peg::token('first', self::kw('first')), Peg::seq(self::kw('after'), Peg::ref('name')))),
             'alteration' => Peg::choice(
+                Peg::node('addPartition', self::kw('add'), Peg::ref('partition')),
+                Peg::node('dropPartition', self::kw('drop'), self::kw('partition'), Peg::ref('name')),
+                Peg::node('detachPartition', self::kw('detach'), self::kw('partition'), Peg::ref('name')),
                 Peg::node('addConstraint', self::kw('add'), Peg::ref('tableConstraint')),
                 Peg::node('addIndex', self::kw('add'), Peg::ref('tableIndex')),
                 Peg::node('dropIndexOf', self::kw('drop'), self::kw('index'), Peg::ref('name')),

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Schema\Partition;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Plan\Result;
@@ -114,9 +115,15 @@ final class PostgresPlanner extends StandardPlanner
      * A column's type changed: what kept the old one — a CHECK, an enum — goes with it, so a table not described is
      * read from the database (docs/ddl.md).
      */
+    /** The type of the column they are by is to be known: how a date is written. */
+    private static function laysPartitions(AlterTable $statement): bool
+    {
+        return array_filter($statement->partitions, static fn (mixed $p): bool => !$p instanceof Partition) !== [];
+    }
+
     private static function isUnknown(Statement|CompiledQuery $statement): bool
     {
         return $statement instanceof AlterTable && $statement->table->getColumns() === []
-            && ($statement->getConverted() !== [] || array_filter($statement->getColumnChanges(), static fn (ColumnChange $c): bool => $c->type !== null) !== []);
+            && ($statement->getConverted() !== [] || self::laysPartitions($statement) || array_filter($statement->getColumnChanges(), static fn (ColumnChange $c): bool => $c->type !== null) !== []);
     }
 }

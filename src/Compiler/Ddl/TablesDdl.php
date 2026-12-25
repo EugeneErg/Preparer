@@ -26,6 +26,7 @@ abstract class TablesDdl
         protected readonly ColumnsDdl $columns,
         protected readonly ConstraintsDdl $constraints,
         protected readonly IndexesDdl $indexes,
+        protected readonly PartitionsDdl $partitions,
     ) {
     }
 
@@ -82,6 +83,8 @@ abstract class TablesDdl
             $items[] = $this->constraints->write($table, $constraint);
         }
 
+        $items[] = $this->partitions->item($table) ?? '';
+        [$laid, $parts] = $this->partitions->create($statement, $constraints);
         $items = array_values(array_filter($items, static fn (string $i): bool => $i !== ''));
         [$before, $after] = $this->constraints->around($table, $constraints, ifNotExists: $statement->ifNotExists);
 
@@ -106,7 +109,8 @@ abstract class TablesDdl
             ...($statement->temporary ? $this->columns->temporaryTypes($table, 'create', $statement->ifNotExists) : $this->columns->types($table, 'create')),
             ...$indexes->before,
             ...$before,
-            $this->start($statement) . $name . ' (' . implode(', ', $items) . ')' . $this->onCommit($statement->onCommit) . ($comment !== null && $within ? ' COMMENT = ' . $this->text->spelling->literal($comment) : ''),
+            $this->start($statement) . $name . ' (' . implode(', ', $items) . ')' . ($within ? '' : $laid) . $this->onCommit($statement->onCommit) . ($comment !== null && $within ? ' COMMENT = ' . $this->text->spelling->literal($comment) : '') . ($within ? $laid : ''),
+            ...$parts,
             ...($inside ? [] : array_map(fn (IndexText $i): string => $this->indexes->statement($i, $name, $statement->ifNotExists, false), $indexes->made)),
             ...$indexes->after,
             ...$after,

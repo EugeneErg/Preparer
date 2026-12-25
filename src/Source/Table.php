@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Schema\PartitionKind;
+use EugeneErg\Preparer\Schema\Partitioning;
+use EugeneErg\Preparer\Schema\Partition;
+use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Enum\Dimension;
@@ -61,6 +65,8 @@ final class Table implements Source
     private ?Sample $tableSample = null;
 
     private ?string $tableComment = null;
+
+    private ?Partitioning $tablePartitioning = null;
 
     /**
      * @param TColumns $columns
@@ -170,6 +176,58 @@ final class Table implements Source
         $this->tableComment = $text === '' ? null : $text;
 
         return $this;
+    }
+
+    /**
+     * Laid in parts, each of its own range of a column: rows of an old year go at once, with their partition
+     * (docs/partitions.md).
+     *
+     *     $events->partitionByRange('at', ['y2025' => Range::of('2025-01-01', '2026-01-01'), 'y2026' => Range::of('2026-01-01', null)]);
+     *
+     * @param non-empty-array<string, Range|Partition> $partitions by their names, [from, to)
+     * @return $this
+     */
+    public function partitionByRange(string $column, array $partitions): self
+    {
+        $this->tablePartitioning = new Partitioning(PartitionKind::Range, $column, $partitions);
+
+        return $this;
+    }
+
+    /**
+     * @param non-empty-array<string, Partition|list<int|string|bool|\DateTimeInterface|null>> $partitions by their names, the values of each
+     * @return $this
+     */
+    public function partitionByList(string $column, array $partitions): self
+    {
+        $this->tablePartitioning = new Partitioning(PartitionKind::List, $column, $partitions);
+
+        return $this;
+    }
+
+    /**
+     * Rows laid evenly, by nothing in particular.
+     *
+     * @return $this
+     */
+    public function partitionByHash(string $column, int $partitions): self
+    {
+        $this->tablePartitioning = new Partitioning(PartitionKind::Hash, $column, [], $partitions);
+
+        return $this;
+    }
+
+    /** @internal as the database has it */
+    public function laid(?Partitioning $partitioning): self
+    {
+        $this->tablePartitioning = $partitioning;
+
+        return $this;
+    }
+
+    public function getPartitioning(): ?Partitioning
+    {
+        return $this->tablePartitioning;
     }
 
     public function getComment(): ?string
@@ -323,6 +381,7 @@ final class Table implements Source
         $copy->tableConstraints = $this->tableConstraints;
         $copy->tableSample = $this->tableSample;
         $copy->tableComment = $this->tableComment;
+        $copy->tablePartitioning = $this->tablePartitioning;
 
         return $copy;
     }

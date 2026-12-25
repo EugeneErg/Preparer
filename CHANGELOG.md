@@ -41,6 +41,9 @@
 - **How old values become new ones** when a column changes its type: `Column::integer()->change(using: fn ($old) => $old->replace(' y', '')->toInteger())`, in strings `SET DATA TYPE integer USING …`; in MySQL too, by a column beside.
 - Fixed: `ALTER TABLE` of a table not described with another type and a `CHECK` in one statement failed in PostgreSQL.
 
+- **Partitions**: `$events->partitionByRange('at', ['y2026' => Range::of('2026-01-01', '2027-01-01')])`, `partitionByList()`, `partitionByHash()`; `new AlterTable($events, partitions: ['y2027' => Range::of(…), 'y2025' => Partition::drop(), 'y2024' => Partition::detach()])`; in strings `PARTITION BY RANGE (at) (PARTITION y2026 FOR VALUES FROM (…) TO (…))` (docs/partitions.md).
+- Changed: `$db->schema()->tables()` in PostgreSQL gives no partitions, only the tables they are of.
+
 - **More functions of dates**: a text read by a format, `->toDateTime('d.m.Y')`, `CAST(s AS date FORMAT 'DD.MM.YYYY')`, one that is not written so fails; `Sql::makeDate(2026, 2, 28)`, `Sql::makeTimestamp(…)`, `$t->seconds->toTimestamp()`, `->lastDay()`, `->dateBin(new DateInterval('PT15M'))`, `Sql::localTimestamp()`; in strings `MAKE_DATE`, `MAKE_TIMESTAMP`, `TO_TIMESTAMP`, `LAST_DAY`, `DATE_BIN`, `LOCALTIMESTAMP`.
 
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.

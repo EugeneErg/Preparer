@@ -24,5 +24,8 @@ enum DdlFeature: string
     case OnCommit = 'ON COMMIT of a temporary table (it lives as long as the connection: drop it, new DropTable([$t], temporary: true))';
     case Deferrable = 'a key checked at COMMIT, DEFERRABLE and SET CONSTRAINTS: MySQL checks each row at once, and with the check off never comes back to it (docs/ddl.md)';
     case TemporaryWithoutOverlaps = 'WITHOUT OVERLAPS of a temporary table: MySQL keeps it by triggers, and a temporary table has none';
+    case TemporaryPartitions = 'partitions of a temporary table';
+    case ForeignKeysOfPartitions = 'a foreign key of a table in partitions';
+    case DefaultPartition = 'a partition for the rest: let the last range be without an upper end, Range::of(from, null); a list has none';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }
