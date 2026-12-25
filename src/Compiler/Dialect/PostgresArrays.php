@@ -326,6 +326,16 @@ final class PostgresArrays
     }
 
     /**
+     * has(), contains(), overlaps() by the operators GIN has: they say FALSE where ours say NULL, and TRUE of the same.
+     */
+    public static function found(Func $fn, ArrayOf $of, string $array, string $other): string
+    {
+        $e = self::element($of->elementType(), $of->element);
+
+        return "(CAST($array AS {$e}[]) " . ($fn === Func::ArrayOverlaps ? '&&' : '@>') . ' ' . ($fn === Func::ArrayHas ? "ARRAY[CAST($other AS $e)]" : "CAST($other AS {$e}[])") . ')';
+    }
+
+    /**
      * An array of arrays, jsonb: the same operations by its elements, each converted to and from the
      * inner array's form. =, as the standard says, element by element down to the leaves.
      *

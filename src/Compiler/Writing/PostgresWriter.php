@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresBits;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresStrings;
@@ -296,6 +297,11 @@ final class PostgresWriter extends Writer
     protected function withMaterialized(bool $once): string
     {
         return $once ? ' MATERIALIZED' : ' NOT MATERIALIZED';
+    }
+
+    protected function foundInside(Func $fn, ArrayOf $of, Plain\Applied $v): ?string
+    {
+        return $of->nested() || $of->matrix || $of->elementType() === SqlType::Json ? null : PostgresArrays::found($fn, $of, $this->value($v->arguments[0]), $this->value($v->arguments[1]));
     }
 
     protected function nextValue(Sequence $sequence): string

@@ -434,6 +434,22 @@ final class MySqlArrays
         };
     }
 
+    /** Elements a multi-valued index is made of, and compared by it as they are here: whole numbers, strings by their letters. */
+    public static function isSearched(ColumnType $element): bool
+    {
+        return $element->kind === TypeKind::Integer
+            || $element->kind === TypeKind::String && !$element->fixed && !$element->caseInsensitive && !$element->accentInsensitive;
+    }
+
+    public static function found(Func $fn, ColumnType $element, string $array, string $other): string
+    {
+        return match ($fn) {
+            Func::ArrayHas => '(' . ($element->kind === TypeKind::Integer ? "CAST($other AS SIGNED)" : "CAST($other AS CHAR CHARACTER SET utf8mb4)") . " MEMBER OF ($array))",
+            Func::ArrayContains => "JSON_CONTAINS($array, $other)",
+            default => "JSON_OVERLAPS($array, $other)",
+        };
+    }
+
     /** CAST(a AS T ARRAY): each element read as the old type, written as the new, in its order. */
     public static function cast(string $array, SqlType $from, ?ColumnType $fromDecimal, SqlType $to, ?ColumnType $toDecimal): string
     {

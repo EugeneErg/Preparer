@@ -61,6 +61,14 @@ interface SchemaReading
     public function rawIndex(array $index, string $table): ?string;
 
     /**
+     * The columns of an index of what is inside arrays and JSON, gin() (docs/ddl.md); null for another.
+     *
+     * @param array<string, mixed> $index
+     * @return non-empty-list<string>|null
+     */
+    public function insideColumns(array $index): ?array;
+
+    /**
      * The columns and the language of a full-text index of ours (docs/search.md), or null: PostgreSQL GIN on
      * to_tsvector('simple' | 'russian' | …, column) or our document of several, MySQL FULLTEXT ('simple').
      *

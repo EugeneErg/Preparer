@@ -179,7 +179,9 @@ final class PostgresReading implements SchemaReading
                     FROM generate_series(1, ix.indnkeyatts) AS k(i)
                     LEFT JOIN pg_attribute a ON a.attrelid = ix.indrelid AND ix.indkey[k.i - 1] <> 0 AND a.attnum = ix.indkey[k.i - 1]) AS parts,
                 pg_get_expr(ix.indpred, ix.indrelid) AS \"where\",
-                CASE WHEN am.amname <> 'btree' OR ix.indnatts <> ix.indnkeyatts THEN pg_get_indexdef(ix.indexrelid) END AS raw,
+                (SELECT json_agg(a.attname ORDER BY k.i) FROM generate_series(ix.indnkeyatts + 1, ix.indnatts) AS k(i)
+                    JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ix.indkey[k.i - 1]) AS include,
+                CASE WHEN am.amname <> 'btree' THEN pg_get_indexdef(ix.indexrelid) END AS raw,
                 am.amname AS method, ix.indisvalid AS valid
             FROM pg_index ix
             JOIN pg_class i ON i.oid = ix.indexrelid
@@ -215,6 +217,31 @@ final class PostgresReading implements SchemaReading
         return is_string($parts[0]['column'] ?? null)
             ? (in_array($parts[0]['column'], $solid, true) ? null : $parts[0]['column'])
             : (preg_match('/^\(*("?)((?:[^"]|"")+?)\1\)?::(?:geography|geometry)\)*$/', (string) $parts[0]['expr'], $m) === 1 ? str_replace('""', '"', $m[2]) : null);
+    }
+
+    public function insideColumns(array $index): ?array
+    {
+        $parts = json_decode((string) $index['parts'], true);
+
+        // of other operators, jsonb_path_ops, or with settings: as it is
+        if (($index['method'] ?? null) !== 'gin' || !is_array($parts) || $parts === [] || preg_match('/_ops\b|\)\s+WITH\s+\(/', (string) $index['raw']) === 1) {
+            return null;
+        }
+
+        $columns = [];
+
+        foreach ($parts as $part) {
+            $column = !is_array($part) ? null : (is_string($part['column'] ?? null) ? $part['column']
+                : (preg_match('/^\(*("?)((?:[^"]|"")+?)\1\)?::[a-z ()0-9]+(?:\[\])?\)*$/', (string) $part['expr'], $m) === 1 ? str_replace('""', '"', $m[2]) : null));
+
+            if ($column === null) {
+                return null;
+            }
+
+            $columns[] = $column;
+        }
+
+        return $columns;
     }
 
     public function fulltextColumn(array $index): ?array

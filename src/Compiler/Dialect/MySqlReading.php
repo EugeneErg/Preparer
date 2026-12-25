@@ -147,6 +147,14 @@ final class MySqlReading implements SchemaReading
             ? $parts[0]['column'] : null;
     }
 
+    public function insideColumns(array $index): ?array
+    {
+        $parts = json_decode((string) $index['parts'], true);
+        $part = is_array($parts) && count($parts) === 1 && is_array($parts[0]) ? $parts[0]['expr'] ?? null : null;
+
+        return is_string($part) && preg_match('/^cast\(`((?:[^`]|``)+)` as (?:char\(\d+\)|signed|unsigned)(?: character set \w+)? array\)$/', $part, $m) === 1 ? [str_replace('``', '`', $m[1])] : null;
+    }
+
     public function fulltextColumn(array $index): ?array
     {
         $parts = json_decode((string) $index['parts'], true);
