@@ -359,7 +359,7 @@ final class NameBuilder
     private function columnOf(Table|View|Recursive $source, string $name, Node|Token $node): Expression
     {
         try {
-            return $source->__get($name)->expression;
+            return ($source instanceof Recursive ? $source->named($name) : $source->__get($name))->expression;
         } catch (\LogicException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
@@ -556,7 +556,7 @@ final class NameBuilder
             $source instanceof Rows && $source->getSelect() === [] && count($source->getJoins()) === 1 => $this->known($source->getJoins()[0]->source) ?? [],
             $source instanceof Rows => array_keys($source->getSelect()),
             $source instanceof Changed => array_keys($source->change->getReturning()),
-            $source instanceof Recursive => array_keys($source->getDefinition()->query->getSelect()),
+            $source instanceof Recursive => $source->names(),
             $source instanceof Values => $source->columns,
             $source instanceof Union => array_keys($source->all()),
             $source instanceof Unnest && isset($this->spread[$source]) => [...array_keys(JsonMembers::of($source->value()->expression)), 'ordinality'],

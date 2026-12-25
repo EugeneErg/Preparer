@@ -24,6 +24,7 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresJson;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresRanges;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
+use EugeneErg\Preparer\Compiler\Dialect\PostgresTree;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresUuid;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
@@ -43,6 +44,7 @@ use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Sample;
 use EugeneErg\Preparer\Source\Table;
+use LogicException;
 
 /**
  * PostgreSQL.
@@ -554,6 +556,58 @@ final class PostgresWriter extends Writer
         $sql = self::filtered("$function WITHIN GROUP (ORDER BY " . ($enum ? implode(', ', $order) : $value . ($by->descending ? ' DESC' : '')) . ')', $filter);
 
         return $enum ? '(' . PostgresColumns::textArray($column->values) . ')[' . $sql . ']' : $sql;
+    }
+
+    /** The database's own from version 14, one order of a tree; otherwise by hand. */
+    protected function tree(Plain\With $entry): string
+    {
+        $order = array_values($entry->orders)[0] ?? null;
+        $own = $this->spelling->atLeast('14') && count($entry->orders) < 2;
+
+        foreach ($order->by ?? [] as $column) {
+            $value = $entry->body?->list[$column] ?? throw new LogicException('A tree without a column.');
+            $own = $own && $this->sorted($value) === $this->value($value); // it sorts by the bare columns
+        }
+
+        if (!$own) {
+            return $this->treeByHand($entry);
+        }
+
+        $names = [...$entry->columns, ...array_keys($entry->orders), ...$entry->looped === null ? [] : [$entry->looped]];
+        $path = 'path';
+
+        while (in_array($path, $names, true)) {
+            $path .= '_';
+        }
+
+        return $this->spelling->quote($entry->name) . ' (' . $this->names($entry->columns) . ') AS ('
+            . $this->select($entry->body ?? throw new LogicException('An empty entry of WITH.'), inside: true)
+            . ($entry->distinct ? ' UNION ' : ' UNION ALL ')
+            . $this->select($entry->step ?? throw new LogicException('A recursive entry without a step.')) . ')'
+            . ($order === null ? '' : ' SEARCH ' . ($order->depthFirst ? 'DEPTH' : 'BREADTH') . ' FIRST BY ' . $this->names($order->by) . ' SET ' . $this->names(array_keys($entry->orders)))
+            . ($entry->looped === null ? '' : ' CYCLE ' . $this->names($entry->cycle) . ' SET ' . $this->spelling->quote($entry->looped) . ' USING ' . $this->spelling->quote($path));
+    }
+
+    protected function treeRow(array $values): string
+    {
+        return PostgresTree::row(array_map(fn (Plain\Value $v): string => $this->value($v), $values));
+    }
+
+    protected function treePath(string $row, ?string $before): string
+    {
+        return PostgresTree::path($row, $before);
+    }
+
+    protected function treePassed(string $row, string $path): string
+    {
+        return PostgresTree::passed($row, $path);
+    }
+
+    protected function treeKey(array $values, ?string $level, ?string $before): string
+    {
+        $keys = array_map(fn (Plain\Value $v): string => $this->sorted($v), $values);
+
+        return $level === null ? PostgresTree::path(PostgresTree::row($keys), $before) : PostgresTree::level($level, $keys);
     }
 
     protected function longConcatHint(): string

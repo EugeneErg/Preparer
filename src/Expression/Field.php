@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Source\Changed;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
@@ -49,6 +50,13 @@ final readonly class Field implements Expression
             $this->source instanceof Values => $this->source->typical($this->name),
             default => null,
         };
+    }
+
+    /** The order of a tree, Recursive::depthFirst(), read through queries too. */
+    public static function ofOrder(?Expression $value): bool
+    {
+        return $value instanceof self
+            && ($value->source instanceof Recursive ? isset($value->source->getDefinition()->orders[$value->name]) : self::ofOrder($value->madeOf()));
     }
 
     public function sqlType(): SqlType

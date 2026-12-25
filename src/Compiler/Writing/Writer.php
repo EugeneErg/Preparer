@@ -49,7 +49,9 @@ use EugeneErg\Preparer\Query\Frame;
 use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
+use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Sample;
+use EugeneErg\Preparer\Source\TreeOrder;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 use LogicException;
@@ -199,10 +201,16 @@ abstract class Writer
         return null;
     }
 
+    /** What the statement asks of the database for itself. */
+    protected function hint(): string
+    {
+        return $this->longConcat ? $this->longConcatHint() : '';
+    }
+
     /** The database's hint for the whole statement, after its first word (MySQL: SET_VAR). */
     protected function hinted(string $sql): string
     {
-        $hint = $this->longConcat ? $this->longConcatHint() : '';
+        $hint = $this->hint();
 
         return $hint === '' ? $sql : (string) preg_replace('/^(\w+) /', '$1 ' . $hint . ' ', $sql, 1);
     }
@@ -378,6 +386,11 @@ abstract class Writer
                 $this->checkWithOnce();
             }
 
+            if ($entry->step !== null && $entry->looped . implode('', array_keys($entry->orders)) !== '') {
+                $items[] = $this->tree($entry);
+                continue;
+            }
+
             $items[] = $this->spelling->quote($entry->name)
                 . ($query->recursive ? ' (' . $this->names($entry->columns) . ')' : '')
                 . ' AS' . ($entry->once === null ? '' : $this->withMaterialized($entry->once))
@@ -388,6 +401,104 @@ abstract class Writer
         return $items === [] ? '' : 'WITH ' . ($query->recursive ? 'RECURSIVE ' : '') . implode(', ', $items) . ' ';
     }
 
+    /** A recursive entry with CYCLE or SEARCH. */
+    protected function tree(Plain\With $entry): string
+    {
+        return $this->treeByHand($entry);
+    }
+
+    /**
+     * What CYCLE and SEARCH mean, made of columns of the tree's own: the way to a row, whether the row was on it, the
+     * keys to order by.
+     */
+    protected function treeByHand(Plain\With $entry): string
+    {
+        $anchor = $entry->body ?? throw new LogicException('An empty entry of WITH.');
+        $step = clone ($entry->step ?? throw new LogicException('A recursive entry without a step.'));
+        $self = null;
+
+        foreach ($step->from as $join) {
+            $self = $join->source === $entry ? $this->place($join->place) : $self;
+        }
+
+        if ($self === null) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'CYCLE and SEARCH here need the tree in from() of the step itself, not inside a subquery there.');
+        }
+
+        $names = [...$entry->columns, ...$entry->looped === null ? [] : [$entry->looped], ...array_keys($entry->orders)];
+        $free = static function (string $name) use (&$names): string {
+            while (in_array($name, $names, true)) {
+                $name .= '_';
+            }
+
+            return $names[] = $name;
+        };
+        $place = new Plain\Place($this->alias());
+        $first = $next = [];
+        $start = static fn (string $column): Plain\Value => new Plain\Column($anchor->list[$column]->of, $place, $column);
+        $further = static fn (string $column): Plain\Value => $step->list[$column];
+        $before = fn (string $column): string => $self . '.' . $this->spelling->quote($column);
+
+        if ($entry->looped !== null) {
+            $path = $free('path');
+            $row = $this->treeRow(array_map($further, $entry->cycle));
+            $first[$entry->looped] = 'FALSE';
+            $next[$entry->looped] = $this->treePassed($row, $before($path));
+            $first[$path] = $this->treePath($this->treeRow(array_map($start, $entry->cycle)), null);
+            $next[$path] = $this->treePath($row, $before($path));
+            $step->where[] = $this->raw('NOT ' . $before($entry->looped));
+        }
+
+        if (array_filter($entry->orders, static fn (TreeOrder $o): bool => !$o->depthFirst) !== []) {
+            $level = $free('level');
+            $first[$level] = '0';
+            $next[$level] = $before($level) . ' + 1';
+        }
+
+        foreach ($entry->orders as $name => $order) {
+            $first[$name] = $this->treeKey(array_map($start, $order->by), $order->depthFirst ? null : '0', null);
+            $next[$name] = $this->treeKey(array_map($further, $order->by), $order->depthFirst ? null : $next[$level ?? ''], $before($name));
+        }
+
+        $step->list += array_map($this->raw(...), $next);
+        $columns = [...array_map($start, array_combine($entry->columns, $entry->columns)), ...array_map($this->raw(...), $first)];
+
+        return $this->spelling->quote($entry->name) . ' (' . $this->names([...$entry->columns, ...array_keys($next)]) . ') AS (SELECT '
+            . implode(', ', array_map(fn (Plain\Value $v): string => $this->value($v), $columns))
+            . ' FROM (' . $this->select($anchor, inside: true) . ') AS ' . $this->place($place)
+            . ($entry->distinct ? ' UNION ' : ' UNION ALL ') . $this->select($step) . ')';
+    }
+
+    private function raw(string $sql): Plain\Constant
+    {
+        return new Plain\Constant(new RawSql($sql, $this->spelling->family()));
+    }
+
+    /**
+     * What a row is known by.
+     *
+     * @param list<Plain\Value> $values
+     */
+    abstract protected function treeRow(array $values): string;
+
+    /** The rows on the way: the first, or one more after $before. */
+    abstract protected function treePath(string $row, ?string $before): string;
+
+    abstract protected function treePassed(string $row, string $path): string;
+
+    /**
+     * What rows are ordered by: the keys after those of the parent, or the level and the keys.
+     *
+     * @param list<Plain\Value> $values
+     */
+    abstract protected function treeKey(array $values, ?string $level, ?string $before): string;
+
+    /** The column made by treeKey(), to order by. */
+    protected function treeSort(string $order): string
+    {
+        return $order;
+    }
+
     /** WITH d AS (DELETE … RETURNING …) of PostgreSQL. */
     private function changeWithin(Plain\Insert|Plain\Modify $change): string
     {
@@ -395,7 +506,7 @@ abstract class Writer
     }
 
     /** @param list<string> $names */
-    private function names(array $names): string
+    protected function names(array $names): string
     {
         return implode(', ', array_map(fn (string $name): string => $this->spelling->quote($name), $names));
     }
@@ -411,7 +522,7 @@ abstract class Writer
     protected bool $grouped = false;
 
     /** @param Plain\Union|null $union it is part number $part of */
-    private function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0, bool $inside = false): string
+    protected function select(Plain\Select $s, ?Plain\Union $union = null, int $part = 0, bool $inside = false): string
     {
         $s = $this->adapted($s);
         $around = $this->grouped;
@@ -617,6 +728,7 @@ abstract class Writer
         $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
         // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
         $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Drawn || $of instanceof A\Count || $of instanceof F\IsNull
+            || $of instanceof Field && $of->source instanceof Recursive && Field::ofOrder($of)
             || $of instanceof WindowFunction && in_array($of->name, ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'COUNT'], true);
         $nullable = !$known || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
         $plain = self::isPlain($of);
@@ -641,7 +753,7 @@ abstract class Writer
     }
 
     /** What the value is sorted by. */
-    private function sorted(Plain\Value $value): string
+    protected function sorted(Plain\Value $value): string
     {
         $type = $value->of instanceof Field ? $value->of->columnType() : null;
         $of = ArrayOf::of($value->of);
@@ -650,6 +762,7 @@ abstract class Writer
 
         return match (true) {
             $type !== null && $type->kind === TypeKind::Enum => $this->enumSort($sql, $type->values, $value instanceof Plain\Column && $value->text),
+            Field::ofOrder($value->of) => $this->treeSort($sql),
             // an array of enums: by the positions of its elements in the list, as an enum sorts
             $type !== null && $type->kind === TypeKind::Array && $type->element?->kind === TypeKind::Enum => $this->arraySort(
                 $this->enumPositions($sql, $type->element->values),
@@ -885,7 +998,7 @@ abstract class Writer
     }
 
     /** A value inside JSON: a number, a text, true or false, a date as text; JSON and an array as they are. */
-    private function jsonValue(Plain\Value $value): string
+    protected function jsonValue(Plain\Value $value): string
     {
         $type = $value->of->sqlType();
 

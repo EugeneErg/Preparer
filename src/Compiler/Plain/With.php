@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Plain;
 
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Source\TreeOrder;
 
 /**
  * An entry of WITH, read by its name.
@@ -25,6 +26,15 @@ final class With
     public ?Select $step = null;
 
     public bool $distinct = false;
+
+    /** @var list<string> CYCLE: the columns a row is known by */
+    public array $cycle = [];
+
+    /** The column that marks a row met again. */
+    public ?string $looped = null;
+
+    /** @var array<string, TreeOrder> SEARCH: the orders asked for, by their columns */
+    public array $orders = [];
 
     /** @var array<int, With> the entries it reads */
     public array $reads = [];

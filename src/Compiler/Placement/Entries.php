@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
@@ -167,6 +168,8 @@ final class Entries
 
             try {
                 $entry->distinct = $definition->distinct;
+                $entry->cycle = $definition->cycle;
+                $entry->looped = $definition->looped;
                 $entry->body = $this->part($definition->query, $columns);
                 $entry->step = $this->part($definition->step, $columns);
             } finally {
@@ -176,6 +179,29 @@ final class Entries
         }
 
         return $entry;
+    }
+
+    /** A column of the tree read: one that CYCLE or SEARCH makes is there for those who read the rows, not for the step. */
+    public function readColumn(Field $field): void
+    {
+        if (!$field->source instanceof Recursive) {
+            return;
+        }
+
+        $definition = $field->source->getDefinition();
+        $order = $definition->orders[$field->name] ?? null;
+
+        if ($order === null && $field->name !== $definition->looped) {
+            return;
+        }
+
+        if (isset($this->recursiveSelf[spl_object_id($definition)])) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'The step reads the rows found so far, not whether they are met again or their order: those are of the whole tree.');
+        }
+
+        if ($order !== null) {
+            $this->recursive($field->source)->orders[$field->name] = $order;
+        }
     }
 
     /**

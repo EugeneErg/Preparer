@@ -205,6 +205,7 @@ final class Placing
             return $this->at($node, $selected->expression);
         }
 
+        $this->unwinding->entries->readColumn($field);
         $owner = $node->parent ?? throw new LogicException('A field of the root query.');
 
         if ($owner !== $q) {
