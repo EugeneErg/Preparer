@@ -61,6 +61,7 @@ final class SqlGrammar
                     Peg::ref('dropSequence'),
                     Peg::ref('alterTable'),
                     Peg::ref('commentOn'),
+                    Peg::ref('setConstraints'),
                     Peg::ref('dropTable'),
                     Peg::ref('dropIndex'),
                     Peg::ref('dropView'),
@@ -184,6 +185,16 @@ final class SqlGrammar
                 Peg::token('unique', self::kw('unique')),
                 Peg::node('references', self::kw('references'), Peg::ref('ddlTarget'), Peg::optional(self::sym('('), Peg::ref('name'), self::sym(')')), Peg::many(Peg::ref('refAction'))),
                 Peg::node('check', self::kw('check'), self::sym('('), Peg::ref('expr'), self::sym(')')),
+                Peg::ref('deferrable'),
+            ),
+            // alone it is INITIALLY IMMEDIATE, as in the standard
+            'deferrable' => Peg::node('deferrable', self::kw('deferrable'), Peg::optional(self::kw('initially'), self::ws(Peg::token('initially', Peg::pattern('(?:deferred|immediate)\b', 'i'))))),
+            'setConstraints' => Peg::node(
+                'setConstraints',
+                self::kw('set'),
+                self::kw('constraints'),
+                Peg::choice(self::kw('all'), Peg::seq(Peg::ref('ddlTarget'), Peg::many(self::sym(','), Peg::ref('ddlTarget')))),
+                self::ws(Peg::token('mode', Peg::pattern('(?:deferred|immediate)\b', 'i'))),
             ),
             'refAction' => Peg::node(
                 'refAction',
@@ -209,6 +220,7 @@ final class SqlGrammar
                     ),
                     Peg::node('check', self::kw('check'), self::sym('('), Peg::ref('expr'), self::sym(')')),
                 ),
+                Peg::optional(Peg::ref('deferrable')),
             ),
             'nameList' => Peg::node('nameList', self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
             'alterTable' => Peg::node(

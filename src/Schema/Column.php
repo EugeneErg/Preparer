@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Schema;
 
+use EugeneErg\Preparer\Enum\Deferrable;
 use DateTimeInterface;
 use EugeneErg\Preparer\Ddl\ColumnChange;
 use EugeneErg\Preparer\Ddl\ColumnDrop;
@@ -57,6 +58,8 @@ final readonly class Column
         public bool $nullsEqual = false,
         /** What is written about it in the database. */
         public ?string $comment = null,
+        /** Of its key. */
+        public ?Deferrable $deferrable = null,
     ) {
         if ($generated !== null && ($default !== null || $identity)) {
             throw new InvalidArgumentException('A generated column is always computed: it has no DEFAULT and no identity.');
@@ -677,6 +680,28 @@ final readonly class Column
         }
 
         return $this->with(references: $column->expression, onDelete: $onDelete, onUpdate: $onUpdate);
+    }
+
+    /**
+     * The key is checked at COMMIT, not at each statement: rows may refer to those not there yet, and unique values change
+     * places. PostgreSQL's (docs/ddl.md).
+     *
+     * @param bool $immediate after each statement, until SET CONSTRAINTS says otherwise for the transaction
+     * @return self<T>
+     */
+    public function deferrable(bool $immediate = false): self
+    {
+        return $this->with(deferrable: $immediate ? Deferrable::Immediate : Deferrable::Deferred);
+    }
+
+    /** @internal why deferrable() of it is not known to be of one key; null — it is, or there is none */
+    public function notDeferrable(): ?string
+    {
+        return $this->deferrable === null ? null : match ((int) $this->primaryKey + (int) $this->unique + (int) ($this->references !== null)) {
+            1 => null,
+            0 => 'DEFERRABLE is of a key: primaryKey(), unique() or references().',
+            default => 'The column has several keys: which is DEFERRABLE is said of the table, CONSTRAINT … FOREIGN KEY (…) … DEFERRABLE, $table->foreignKey(…, deferrable: true).',
+        };
     }
 
     /** @return self<T> */
