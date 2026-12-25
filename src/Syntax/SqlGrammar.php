@@ -126,6 +126,7 @@ final class SqlGrammar
                 Peg::ref('indexPart'),
                 Peg::many(self::sym(','), Peg::ref('indexPart')),
                 self::sym(')'),
+                Peg::optional(Peg::node('include', self::kw('include'), Peg::ref('nameList'))),
                 Peg::optional(Peg::ref('nullsEqual')),
                 Peg::optional(Peg::node('indexWhere', self::kw('where'), Peg::ref('expr'))),
             ),

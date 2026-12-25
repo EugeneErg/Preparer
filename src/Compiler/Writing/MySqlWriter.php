@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\ArrayValue;
 use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSequences;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlBits;
@@ -685,6 +687,21 @@ final class MySqlWriter extends Writer
     protected function withMaterialized(bool $once): string
     {
         return '';
+    }
+
+    /** By what a multi-valued index has; it knows NULLs as equal, so where there may be one the full condition stands beside. */
+    protected function foundInside(Func $fn, ArrayOf $of, Plain\Applied $v): ?string
+    {
+        if ($of->nested() || $of->matrix || !MySqlArrays::isSearched($of->element) || !$this->spelling->atLeast('8.0.17')) {
+            return null;
+        }
+
+        $found = MySqlArrays::found($fn, $of->element, $this->value($v->arguments[0]), $this->value($v->arguments[1]));
+        $other = $v->call->arguments->toArray()[1];
+
+        return $fn === Func::ArrayHas || $other instanceof ArrayValue && !$other->arguments->any(static fn (Expression $e): bool => !$e instanceof Literal || $e->value === null)
+            ? $found
+            : '(' . $found . ' AND ' . $this->written($v) . ')';
     }
 
     protected function nextValue(Sequence $sequence): string

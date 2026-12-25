@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Compiler\Dialect\MySqlArrays;
+use EugeneErg\Preparer\Ddl\CreateIndex;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -46,6 +50,40 @@ final class MySqlIndexesDdl extends IndexesDdl
         }
 
         return new IndexText('SPATIAL', $name, '(' . $this->text->quote($column) . ')');
+    }
+
+    /** InnoDB reads them from the index as any of its columns; in a unique one they would be a part of what is unique. */
+    protected function included(CreateIndex $statement): array
+    {
+        if ($statement->include !== [] && $statement->unique) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'INCLUDE of a unique index: in MySQL its columns would be a part of the key. Make a second index, not unique, of the same columns with these (docs/ddl.md).');
+        }
+
+        foreach ($statement->include as $column) {
+            $field = $statement->table->__get($column)->expression;
+
+            if ($field instanceof Field && ($type = $field->columnType()) !== null) {
+                $this->columns->checkKeyType($type, $column);
+            }
+        }
+
+        return [array_map($this->text->quote(...), $statement->include), ''];
+    }
+
+    /** A multi-valued index, of one array: an entry for each of its elements. */
+    protected function ofInside(string $name, array $parts, Table $table, string $where): IndexText
+    {
+        $part = count($parts) === 1 ? $parts[0] : throw new PlacementException(PlacementError::FeatureNotSupported, 'gin() of several columns: MySQL has one array in an index.');
+        $type = $part instanceof Field && $part->source === $table ? $part->columnType() : null;
+        $as = $type?->kind === TypeKind::Array && $type->element !== null && MySqlArrays::isSearched($type->element) ? match (true) {
+            $type->element->kind === TypeKind::Integer => $type->element->unsigned ? 'UNSIGNED' : 'SIGNED',
+            $type->element->length !== null => sprintf('CHAR(%d)', $type->element->length),
+            default => null,
+        } : null;
+
+        return $as === null
+            ? throw new PlacementException(PlacementError::FeatureNotSupported, 'gin() in MySQL is of a described column with an array of whole numbers, or of strings of a known length, Column::array(Column::varchar(20)) (docs/ddl.md).')
+            : new IndexText('', $name, '((CAST(' . $this->text->quote($part->name) . " AS $as ARRAY)))");
     }
 
     protected function ofVector(string $name, string $column): IndexText

@@ -83,6 +83,9 @@ abstract class Writer
 
     protected bool $inTable = false;
 
+    /** @var array<int, Plain\Applied> conditions rows are chosen by */
+    private array $holds = [];
+
     /** @var array<int, array<string, int>> by the expression written: how many times it asks each sequence for a number */
     private array $numbers = [];
 
@@ -762,6 +765,10 @@ abstract class Writer
      */
     protected function allOf(array $conditions): string
     {
+        foreach ($conditions as $condition) {
+            $this->holding($condition);
+        }
+
         return implode(' AND ', array_map(
             fn (Plain\Value $c): string => count($conditions) > 1 && ($c->of instanceof F\AnyOf || $c->of instanceof RawSql) ? '(' . $this->value($c) . ')' : $this->value($c),
             $conditions,
@@ -1205,10 +1212,40 @@ abstract class Writer
 
     // ---------------------------------------------------------------- functions
 
+    /** In a condition rows are chosen by, NULL is the same as FALSE: so it is for what AND and OR are of there. */
+    private function holding(Plain\Value $v): void
+    {
+        if (!$v instanceof Plain\Applied) {
+            return;
+        }
+
+        $this->holds[spl_object_id($v)] = $v;
+
+        if ($v->call instanceof F\AllOf || $v->call instanceof F\AnyOf) {
+            foreach ($v->arguments as $argument) {
+                $this->holding($argument);
+            }
+        }
+    }
+
+    /**
+     * What an index finds rows by, for a condition on an array of a column (docs/ddl.md): TRUE for the same rows, though FALSE
+     * may stand for NULL. Null — written as anywhere else.
+     */
+    private function found(Plain\Applied $v): ?string
+    {
+        $c = $v->call;
+
+        return isset($this->holds[spl_object_id($v)]) && $c instanceof F\Call && in_array($c->fn, [Func::ArrayHas, Func::ArrayContains, Func::ArrayOverlaps], true)
+            && ($v->arguments[0] ?? null) instanceof Plain\Column && $v->arguments[0]->of instanceof Field && $v->arguments[0]->of->source instanceof Table
+            ? $this->foundInside($c->fn, ArrayOf::parse(explode('|', (string) $c->option)[0]), $v)
+            : null;
+    }
+
     /** The next number of a sequence has to be asked for once: a function written of its argument several times would take several. */
     private function applied(Plain\Applied $v): string
     {
-        $sql = $this->written($v);
+        $sql = $this->found($v) ?? $this->written($v);
         // COALESCE(f(x), CASE … x …): the second is for a mistake only, when the first is NULL
         $counted = str_starts_with($sql, 'COALESCE(') && ($rest = strpos($sql, ', CASE WHEN ')) !== false ? substr($sql, 0, $rest) : $sql;
         $given = [];
@@ -1243,7 +1280,7 @@ abstract class Writer
         return $of instanceof F\NextValue ? [$this->nextValue($of->sequence) => 1] : $this->numbers[spl_object_id($of)] ?? [];
     }
 
-    private function written(Plain\Applied $v): string
+    protected function written(Plain\Applied $v): string
     {
         $v = MetBytes::call($v);
         $c = $v->call;
@@ -1879,6 +1916,9 @@ abstract class Writer
 
     /** A new uuid per row, version 4. */
     abstract protected function randomUuid(): string;
+
+    /** @see found() */
+    abstract protected function foundInside(Func $fn, ArrayOf $of, Plain\Applied $v): ?string;
 
     abstract protected function nextValue(Sequence $sequence): string;
 

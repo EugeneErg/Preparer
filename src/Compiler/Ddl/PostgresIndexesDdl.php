@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Compiler\Dialect\PostgresArrays;
+use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresFigures;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -43,6 +48,27 @@ final class PostgresIndexesDdl extends IndexesDdl
         };
 
         return new IndexText('', $name, "USING gist ($of)");
+    }
+
+    /** Of a column as conditions read it: of integer[] — as bigint[]. */
+    protected function ofInside(string $name, array $parts, Table $table, string $where): IndexText
+    {
+        return new IndexText('', $name, 'USING gin (' . implode(', ', array_map(function (Expression $part) use ($table): string {
+            if (!$part instanceof Field || $part->source !== $table) {
+                return '(' . $this->text->expression($part, $table) . ')';
+            }
+
+            $column = $this->text->quote($part->name);
+            $type = $part->columnType();
+            $read = match ($type?->kind) {
+                TypeKind::Array => $type->matrix || $type->element?->kind === TypeKind::Array ? 'jsonb' : PostgresArrays::type(ArrayOf::ofColumn($type) ?? throw new \LogicException('An array without elements.')),
+                TypeKind::Json => 'jsonb',
+                TypeKind::TextVector, TypeKind::Raw, null => null,
+                default => throw new \LogicException(sprintf('"%s" has nothing inside: gin() is of an array or JSON (docs/ddl.md).', $part->name)),
+            };
+
+            return $type === null || $read === null || $this->columns->type($type) === $read ? $column : "(CAST($column AS $read))";
+        }, $parts)) . ')' . $where);
     }
 
     protected function ofVector(string $name, string $column): IndexText

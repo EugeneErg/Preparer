@@ -20,6 +20,8 @@ use InvalidArgumentException;
  *         'phone' => Index::on('phone', 'created'),                             // users_phone_idx
  *         'email' => Index::on(fn (Table $t) => $t->email->lower())->unique(),
  *         'last' => Index::on(fn (Table $t) => new Order($t->created->expression, true)),
+ *         'user' => Index::on('user_id')->include('total'),
+ *         'tags' => Index::on('tags')->gin(),                                   // has(), contains() of an array
  *         'bio' => Index::on('bio')->fulltext(),
  *         'ix_old' => Index::on('fax')->exact(),                                // ix_old
  *     ])
@@ -44,6 +46,9 @@ final readonly class Index
         /** The key is the name in the database. */
         public bool $exact = false,
         private bool $nullsEqual = false,
+        /** @var list<string> */
+        private array $include = [],
+        private bool $gin = false,
     ) {
     }
 
@@ -67,6 +72,24 @@ final readonly class Index
     public function fulltext(string $language = 'simple'): self
     {
         return $this->with(fulltext: $language === 'simple' ?: $language);
+    }
+
+    /**
+     * Columns kept in the index beside its own: a query of these alone does not go to the table for them. No order and no
+     * uniqueness of theirs. In MySQL they stand last in the index, which does the same; of a unique one — E15.
+     */
+    public function include(string $column, string ...$more): self
+    {
+        return $this->with(include: [$column, ...array_values($more)]);
+    }
+
+    /**
+     * For search by what is inside: an array — has(), contains(), overlaps(); JSON — contains() (docs/ddl.md). In MySQL of one
+     * array of whole numbers or of strings of a known length, and such a column takes no NULL inside its arrays.
+     */
+    public function gin(): self
+    {
+        return $this->with(gin: true);
     }
 
     /** For figures, of one column (docs/geometry.md). */
@@ -153,10 +176,13 @@ final readonly class Index
             fulltext: $this->fulltext,
             spatial: $this->spatial,
             nullsEqual: $this->nullsEqual,
+            include: $this->include,
+            gin: $this->gin,
         );
     }
 
-    private function with(?bool $unique = null, bool|string|null $fulltext = null, ?bool $spatial = null, ?Closure $where = null, ?bool $exact = null, ?bool $nullsEqual = null): self
+    /** @param list<string>|null $include */
+    private function with(?bool $unique = null, bool|string|null $fulltext = null, ?bool $spatial = null, ?Closure $where = null, ?bool $exact = null, ?bool $nullsEqual = null, ?array $include = null, ?bool $gin = null): self
     {
         return new self(
             $this->parts,
@@ -167,6 +193,8 @@ final readonly class Index
             $this->made,
             $exact ?? $this->exact,
             $nullsEqual ?? $this->nullsEqual,
+            $include ?? $this->include,
+            $gin ?? $this->gin,
         );
     }
 }

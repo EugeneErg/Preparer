@@ -511,9 +511,16 @@ final class DdlBuilder
             ? $parts[0]->expression
             : null;
 
-        // USING gin (to_tsvector('simple', column)): the full-text index (docs/search.md); GIN is otherwise PostgreSQL's alone
-        if (($node->get('gin') !== null) !== ($vector !== null)) {
+        // USING gin (to_tsvector('simple', column)): the full-text index (docs/search.md); otherwise of arrays and JSON (docs/ddl.md)
+        if ($node->get('gin') === null && $vector !== null) {
             throw $this->tree->error($node, "A full-text index: CREATE INDEX name ON table USING gin (to_tsvector('simple', column)) (docs/search.md).");
+        }
+
+        $include = $this->tree->first($node, 'include', false);
+        $gin = $node->get('gin') !== null && $vector === null;
+
+        if ($include !== null && $node->get('gin') !== null || $gin && $node->get('unique') !== null) {
+            throw $this->tree->error($node, 'An index USING gin is not unique and has no INCLUDE.');
         }
 
         return new CreateIndex(
@@ -526,6 +533,8 @@ final class DdlBuilder
             $vector === null ? false : ($vector->language === 'simple' ? true : $vector->language),
             concurrently: $node->get('concurrently') !== null,
             nullsEqual: $node->get('nullsEqual') !== null,
+            include: $include === null ? [] : array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($this->tree->first($include, 'nameList'), 'name')),
+            gin: $gin,
         );
     }
 

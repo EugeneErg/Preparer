@@ -71,6 +71,7 @@ abstract class IndexesDdl
         return match (true) {
             $statement->searchLanguage() !== null => $this->fulltext($statement),
             $statement->spatial => $this->spatial($statement),
+            $statement->gin => $this->inside($statement),
             default => $this->plain($statement),
         };
     }
@@ -82,6 +83,7 @@ abstract class IndexesDdl
         }
 
         $parts = [];
+        $include = $this->included($statement);
 
         foreach ($statement->parts as $part) {
             $descending = $part instanceof Order && $part->descending;
@@ -103,9 +105,47 @@ abstract class IndexesDdl
         return new IndexText(
             $statement->unique ? 'UNIQUE' : '',
             $statement->name,
-            '(' . implode(', ', $parts) . ')' . ($statement->nullsEqual ? $this->text->need(DdlFeature::NullsEqual) . ' NULLS NOT DISTINCT' : '') . ($statement->where === null ? '' : ' WHERE ' . $this->text->expression($statement->where->expression, $statement->table)),
+            '(' . implode(', ', $include[0] === [] ? $parts : [...$parts, ...$include[0]]) . ')' . $include[1] . ($statement->nullsEqual ? $this->text->need(DdlFeature::NullsEqual) . ' NULLS NOT DISTINCT' : '') . ($statement->where === null ? '' : ' WHERE ' . $this->text->expression($statement->where->expression, $statement->table)),
         );
     }
+
+    /**
+     * Columns kept beside: as last of its own, or a clause after them.
+     *
+     * @return array{list<string>, string}
+     */
+    protected function included(CreateIndex $statement): array
+    {
+        foreach ($statement->include as $column) {
+            $statement->table->__get($column); // it is there
+        }
+
+        return [[], $statement->include === [] ? '' : ' INCLUDE (' . $this->text->names($statement->include) . ')'];
+    }
+
+    private function inside(CreateIndex $statement): IndexText
+    {
+        if ($statement->ifNotExists) {
+            $this->text->need(DdlFeature::IndexIfExists);
+        }
+
+        if ($statement->where !== null) {
+            $this->text->need(DdlFeature::PartialIndexes);
+        }
+
+        $parts = array_map(static fn (AbstractType|Order $p): Expression => $p instanceof AbstractType
+            ? $p->expression
+            : throw new LogicException('An index of what is inside has no order.'), $statement->parts);
+
+        return $this->ofInside($statement->name, $parts, $statement->table, $statement->where === null ? '' : ' WHERE ' . $this->text->expression($statement->where->expression, $statement->table));
+    }
+
+    /**
+     * An index for search inside arrays and JSON (docs/ddl.md): of what the conditions are written over.
+     *
+     * @param non-empty-list<Expression> $parts
+     */
+    abstract protected function ofInside(string $name, array $parts, Table $table, string $where): IndexText;
 
     private function indexPart(CreateIndex $statement, Expression $expression): string
     {

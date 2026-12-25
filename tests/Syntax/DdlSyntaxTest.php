@@ -93,6 +93,27 @@ final class DdlSyntaxTest extends TestCase
         Sql::select("SELECT nextval('numbers') AS n");
     }
 
+    #[TestDox('CREATE INDEX … INCLUDE (…), USING gin (…)')]
+    public function testIndexKinds(): void
+    {
+        $posts = new Table('posts', columns: ['id' => Column::integer(), 'user_id' => Column::integer(), 'tags' => Column::array(Column::varchar(20)), 'marks' => Column::array(Column::text())]);
+        $this->assertSame2(
+            static fn (): Statement => new CreateIndex('i', $posts, [$posts->user_id], include: ['id']),
+            static fn (): Statement => Sql::statement("CREATE INDEX i ON {$posts} (user_id) INCLUDE (id)"),
+        );
+        $this->assertSame2(
+            static fn (): Statement => new CreateIndex('i', $posts, [$posts->tags], gin: true),
+            static fn (): Statement => Sql::statement("CREATE INDEX i ON {$posts} USING gin (tags)"),
+        );
+        $postgres = new PostgresCompiler();
+        self::assertSame('CREATE INDEX "i" ON "posts" USING gin ((CAST("tags" AS text[])))', $postgres->compile(new CreateIndex('i', $posts, [$posts->tags], gin: true))->sql);
+        self::assertSame('CREATE INDEX "i" ON "posts" USING gin ("marks")', $postgres->compile(new CreateIndex('i', $posts, [$posts->marks], gin: true))->sql);
+
+        $this->expectException(SyntaxException::class);
+        $this->expectExceptionMessage('USING gin is not unique');
+        Sql::statement("CREATE UNIQUE INDEX i ON {$posts} USING gin (tags)");
+    }
+
     #[TestDox('COMMENT ON TABLE and COLUMN; COMMENT inside a definition is told the one spelling')]
     public function testComments(): void
     {

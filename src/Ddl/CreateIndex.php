@@ -35,7 +35,19 @@ final readonly class CreateIndex implements DdlStatement
         public bool $concurrently = false,
         /** Of a unique one: NULLs are equal there, NULLS NOT DISTINCT; PostgreSQL's from version 15. */
         public bool $nullsEqual = false,
+        /** @var list<string> columns kept beside its own: INCLUDE */
+        public array $include = [],
+        /** For search inside arrays and JSON: USING gin (docs/ddl.md). */
+        public bool $gin = false,
     ) {
+        if ($gin && ($unique || $include !== [] || $fulltext !== false || $spatial)) {
+            throw new InvalidArgumentException('An index of what is inside, gin(), is neither unique, spatial nor full-text, and has no include().');
+        }
+
+        if ($include !== [] && ($fulltext !== false || $spatial)) {
+            throw new InvalidArgumentException('A full-text or a spatial index has no include().');
+        }
+
         if ($nullsEqual && !$unique) {
             throw new InvalidArgumentException('Whether NULLs are equal is asked of a unique index only.');
         }

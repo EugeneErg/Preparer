@@ -182,6 +182,19 @@ final readonly class SchemaSteps
                 continue;
             }
 
+            $inside = $this->reading->insideColumns($row);
+
+            if ($inside !== null && array_filter($inside, static fn (string $c): bool => !in_array(($source->getColumns()[$c] ?? null)?->type->kind, [TypeKind::Array, TypeKind::Json], true)) === []) {
+                $indexes[] = new CreateIndex(
+                    (string) $row['name'],
+                    $source,
+                    array_map(static fn (string $c): AbstractType => $source->__get($c), $inside),
+                    where: is_string($row['where']) ? new BooleanType($this->reading->readCondition($row['where'], $source)) : null,
+                    gin: true,
+                );
+                continue;
+            }
+
             $raw = $this->reading->rawIndex($row, $quoted);
 
             if ($raw !== null) {
@@ -203,7 +216,7 @@ final readonly class SchemaSteps
             }
 
             $where = is_string($row['where']) ? new BooleanType($this->reading->readCondition($row['where'], $source)) : null;
-            $indexes[] = new CreateIndex((string) $row['name'], $source, $parts, (bool) $row['unique'], where: $where, nullsEqual: (bool) ($row['nulls_equal'] ?? false));
+            $indexes[] = new CreateIndex((string) $row['name'], $source, $parts, (bool) $row['unique'], where: $where, nullsEqual: (bool) ($row['nulls_equal'] ?? false), include: self::strings($row['include'] ?? null));
         }
 
         return $indexes;
@@ -319,6 +332,14 @@ final readonly class SchemaSteps
         }
 
         return new View($name, $query, $schema, (bool) $row['materialized'], $columns, CheckOption::tryFrom(strtoupper((string) ($row['check_option'] ?? ''))));
+    }
+
+    /** @return list<string> */
+    private static function strings(mixed $json): array
+    {
+        $list = is_string($json) ? json_decode($json, true) : $json;
+
+        return is_array($list) ? array_values(array_filter($list, 'is_string')) : [];
     }
 
     /** @return list<array<string, mixed>> */
