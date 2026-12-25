@@ -24,11 +24,12 @@ final class PostgresDdl
         $columns = new PostgresColumnsDdl($text);
         $constraints = new PostgresConstraintsDdl($text, $columns);
         $indexes = new PostgresIndexesDdl($text, $columns);
+        $partitions = new PostgresPartitionsDdl($text);
 
         return new StandardDdl(
             $text,
-            new PostgresTablesDdl($text, $columns, $constraints, $indexes),
-            new AlterDdl($text, $columns, $constraints, $indexes),
+            new PostgresTablesDdl($text, $columns, $constraints, $indexes, $partitions),
+            new AlterDdl($text, $columns, $constraints, $indexes, $partitions),
             $indexes,
             new PostgresFunctionsDdl($text, $columns),
             new PostgresProceduresDdl($text, $columns),

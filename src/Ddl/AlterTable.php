@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Ddl;
 
+use EugeneErg\Preparer\Schema\Partitioning;
+use EugeneErg\Preparer\Schema\Partition;
+use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\IndexDrop;
 use EugeneErg\Preparer\Schema\IndexChange;
 use EugeneErg\Preparer\Schema\Index;
@@ -29,6 +32,8 @@ use EugeneErg\Preparer\Type\AbstractType;
  *         'ix_old' => Index::drop()->exact(),
  *     ], comment: 'People who signed up');
  *
+ * The partitions of a table that has them (docs/partitions.md): partitions: ['y2027' => Range::of(…), 'y2024' => Partition::drop()].
+ *
  * Indexes read the columns as they are after the change, by their new names.
  */
 final class AlterTable implements DdlStatement
@@ -47,10 +52,15 @@ final class AlterTable implements DdlStatement
     /**
      * @param array<string, Column<AbstractType>|ColumnChange|ColumnDrop> $columns
      * @param array<string, Index|IndexChange|IndexDrop> $indexes
+     * @param array<string, Range|Partition|list<int|string|bool|\DateTimeInterface|null>> $partitions new ones, Partition::drop(), Partition::detach()
      * @param string|null $comment another comment of the table, '' — none; null — as it is
      */
-    public function __construct(public readonly Table $table, array $columns = [], array $indexes = [], public readonly ?string $comment = null)
+    public function __construct(public readonly Table $table, array $columns = [], array $indexes = [], public readonly ?string $comment = null, public readonly array $partitions = [])
     {
+        foreach ($partitions as $name => $partition) {
+            Partitioning::check(null, (string) $name, $partition);
+        }
+
         $this->indexes = $indexes;
 
         foreach ($columns as $name => $column) {

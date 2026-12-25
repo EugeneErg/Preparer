@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Range;
+use EugeneErg\Preparer\Schema\PartitionKind;
+use EugeneErg\Preparer\Schema\Partitioning;
 use EugeneErg\Preparer\Compiler\Ddl\MySqlExclusion;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -47,6 +50,44 @@ final class MySqlReading implements SchemaReading
     {
         return "SELECT TABLE_NAME AS name FROM information_schema.TABLES
             WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COMMENT NOT IN ('" . MySqlSequences::MARK . "', '" . MySqlExclusion::MARK . "') ORDER BY TABLE_NAME";
+    }
+
+    public function partitionsSql(): string
+    {
+        return "SELECT PARTITION_METHOD AS kind, PARTITION_EXPRESSION AS `column`, PARTITION_NAME AS name, PARTITION_DESCRIPTION AS bound
+            FROM information_schema.PARTITIONS WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? AND PARTITION_NAME IS NOT NULL AND SUBPARTITION_NAME IS NULL
+            ORDER BY PARTITION_ORDINAL_POSITION";
+    }
+
+    public function readPartitions(string $table, array $rows): ?Partitioning
+    {
+        $kind = match ($rows[0]['kind']) {
+            'RANGE COLUMNS' => PartitionKind::Range,
+            'LIST COLUMNS' => PartitionKind::List,
+            'KEY' => PartitionKind::Hash,
+            default => null,
+        };
+
+        if ($kind === null || preg_match('/^`((?:[^`]|``)+)`$/', (string) $rows[0]['column'], $m) !== 1) {
+            return null;
+        }
+
+        $parts = [];
+        $before = null;
+
+        foreach ($kind === PartitionKind::Hash ? [] : $rows as $row) {
+            $values = $row['bound'] === 'MAXVALUE' ? [null] : BoundList::read((string) $row['bound']);
+
+            if ($kind === PartitionKind::Range) {
+                $upper = is_bool($values[0]) ? (int) $values[0] : $values[0];
+                $values = Range::of($before, $upper);
+                $before = $upper;
+            }
+
+            $parts[(string) $row['name']] = $values;
+        }
+
+        return new Partitioning($kind, str_replace('``', '`', $m[1]), $parts, $kind === PartitionKind::Hash ? count($rows) : 0);
     }
 
     public function sequencesSql(): string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Schema\Partitioning;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Expression\Expression;
@@ -119,6 +120,16 @@ interface SchemaReading
 
     /** Rows {name}: the schemas (MySQL: databases) one may read, without the system ones. */
     public function schemasSql(): string;
+
+    /** {kind, column, name, bound} of the partitions of a table (schema, table), in their order. */
+    public function partitionsSql(): string;
+
+    /**
+     * {kind, column, name, bound} as an object; null — in partitions some other way.
+     *
+     * @param non-empty-list<array<string, mixed>> $rows
+     */
+    public function readPartitions(string $table, array $rows): ?Partitioning;
 
     /** {name, start, step} of the sequences of a schema (schema), besides those of columns. */
     public function sequencesSql(): string;

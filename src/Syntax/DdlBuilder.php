@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Schema\PartitionKind;
+use EugeneErg\Preparer\Schema\Partitioning;
+use EugeneErg\Preparer\Schema\Partition;
+use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Compiler\Ddl\ProceduresDdl;
@@ -223,7 +227,76 @@ final class DdlBuilder
             $this->addTo($table, $this->constraint($constraint, $table));
         }
 
+        if (($by = $this->tree->first($node, 'partitionBy', false)) !== null) {
+            $this->partitionBy($table, $by);
+        }
+
         return new CreateTable($table, $ifNotExists, $temporary, $onCommit);
+    }
+
+    private function partitionBy(Table $table, Node $by): void
+    {
+        $column = $this->name($by);
+        $count = $this->whole($by);
+
+        try {
+            $table->laid(new Partitioning(
+                PartitionKind::from(strtoupper($this->tree->token($by, 'kind')->value)),
+                $column,
+                $this->partitions($by),
+                $count ?? 0,
+            ));
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($by, $e->getMessage());
+        }
+    }
+
+    /** @return array<string, Range|Partition|list<int|string|bool|\DateTimeInterface|null>> */
+    private function partitions(Node $node): array
+    {
+        $partitions = [];
+
+        foreach ($this->tree->nodes($node) as $change) {
+            $part = $change->name === 'addPartition' ? $this->tree->first($change, 'partition') : $change;
+            $what = match ($change->name) {
+                'dropPartition' => Partition::Drop,
+                'detachPartition' => Partition::Detach,
+                'addPartition', 'partition' => $this->partition($part),
+                default => null,
+            };
+
+            if ($what !== null) {
+                $name = $this->name($part);
+                $partitions[$name] = isset($partitions[$name]) ? throw $this->tree->twice($part, $name) : $what;
+            }
+        }
+
+        return $partitions;
+    }
+
+    /** @return Range|Partition|list<int|string|bool|\DateTimeInterface|null> */
+    private function partition(Node $part): Range|Partition|array
+    {
+        $value = function (Node $node): int|string|bool|null {
+            $value = $this->builder->expressions->expr($node, new Scope());
+            $value = $value instanceof Literal ? $value->value : throw $this->tree->error($node, 'A value of a partition is written as it is: 5, \'2026-01-01\'.');
+
+            return is_float($value) ? throw $this->tree->error($node, 'A value of a partition is a whole number, a text or a date.') : $value;
+        };
+
+        if (($in = $this->tree->first($part, 'in', false)) !== null) {
+            return array_map($value, $this->tree->nodes($in));
+        }
+
+        if (($from = $this->tree->first($part, 'from', false)) === null) {
+            return Partition::Rest;
+        }
+
+        $ends = array_map($value, $this->tree->nodes($from));
+        $upper = $from->get('endless') === null ? array_pop($ends) : null;
+        $lower = $ends[0] ?? null;
+
+        return is_bool($lower) || is_bool($upper) ? throw $this->tree->error($from, 'A range is of numbers, texts or dates.') : Range::of($lower, $upper);
     }
 
     private function alterTable(Node $node): DdlStatement
@@ -234,7 +307,7 @@ final class DdlBuilder
             return new RenameTable($table, $this->name($rename));
         }
 
-        $alter = new AlterTable($table);
+        $alter = new AlterTable($table, partitions: $this->partitions($node));
 
         foreach ($this->tree->nodes($node) as $change) {
             match ($change->name) {

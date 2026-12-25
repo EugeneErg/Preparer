@@ -33,6 +33,7 @@ class AlterDdl
         protected readonly ColumnsDdl $columns,
         protected readonly ConstraintsDdl $constraints,
         protected readonly IndexesDdl $indexes,
+        protected readonly PartitionsDdl $partitions,
     ) {
     }
 
@@ -231,7 +232,7 @@ class AlterDdl
         }
 
         // an index goes before its column would take it along, and is made of the columns as they have become
-        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments, ...$kept];
+        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments, ...$kept, ...$this->partitions->alter($statement)];
 
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
     }
