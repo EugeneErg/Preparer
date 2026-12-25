@@ -49,6 +49,8 @@ class AlterDdl
         // the types of columns (docs/ddl.md, Т1): made before the ALTER TABLE, dropped after it
         $before = [];
         $after = [];
+        // what keeps constraints, made last
+        $kept = [];
 
         $changes = $this->columnChanges($statement);
         // the columns changed besides their names
@@ -159,10 +161,16 @@ class AlterDdl
                 }
             } elseif ($kind === 'addConstraint') {
                 assert($change[1] instanceof Constraint);
-                $clauses[] = 'ADD ' . $this->constraints->write($table, $change[1]);
+                $written = $this->constraints->write($table, $change[1]);
+                $clauses = $written === '' ? $clauses : [...$clauses, 'ADD ' . $written];
+                [$around, $made] = $this->constraints->around($table, [$change[1]], $statement->getKnown(), filled: true);
+                array_push($before, ...$around);
+                array_push($kept, ...$made);
             } else {
                 assert($change[1] instanceof Constraint || is_string($change[1]));
-                $clauses[] = $this->constraints->drop($change[1], $table->getName());
+                $dropped = $this->constraints->drop($change[1], $table->getName());
+                $clauses = $dropped === '' ? $clauses : [...$clauses, $dropped];
+                array_push($before, ...($change[1] instanceof Constraint ? $this->constraints->beforeDrop($change[1], $table) : []));
             }
         }
 
@@ -196,7 +204,7 @@ class AlterDdl
         }
 
         // an index goes before its column would take it along, and is made of the columns as they have become
-        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments];
+        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments, ...$kept];
 
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
     }

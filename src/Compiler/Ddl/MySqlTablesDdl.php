@@ -4,12 +4,32 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Schema\ConstraintKind;
+use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 
 /** @internal */
 final class MySqlTablesDdl extends TablesDdl
 {
+    /** Ranges that may not overlap are kept by triggers, and those say the table's name: the constraint keeps its own. */
+    protected function renamed(RenameTable $statement): array
+    {
+        $table = $statement->known ?? $statement->table;
+        $renamed = new Table($statement->newName, $table->getSchema(), $table->getColumns());
+        $made = [];
+
+        foreach ($table->getConstraints() as $constraint) {
+            if ($constraint->kind === ConstraintKind::Exclusion) {
+                $exclusion = new MySqlExclusion($this->text, $table, $table, $constraint);
+                array_push($made, ...$exclusion->drop(), ...$exclusion->on($renamed));
+            }
+        }
+
+        return $made;
+    }
+
     public function truncate(array $tables, bool $restartIdentity, bool $cascade): array
     {
         if (!$restartIdentity) {

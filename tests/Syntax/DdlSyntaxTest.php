@@ -140,6 +140,28 @@ final class DdlSyntaxTest extends TestCase
         Sql::statement('CREATE TABLE t (id integer NOT NULL UNIQUE REFERENCES users (id) DEFERRABLE)');
     }
 
+    #[TestDox('UNIQUE (… WITHOUT OVERLAPS) [WHERE (…)]; EXCLUDE is told the one spelling')]
+    public function testWithoutOverlaps(): void
+    {
+        $columns = ['room' => Column::integer(), 'during' => Column::range(Column::integer()), 'off' => Column::boolean()];
+        $bookings = new Table('bookings', columns: $columns);
+        $bookings->unique(['room'], 'one_at_a_time', withoutOverlaps: 'during', where: $bookings->off->not());
+        $this->assertSame2(
+            static fn (): Statement => new CreateTable($bookings),
+            static fn (): Statement => Sql::statement('CREATE TABLE bookings (room integer NOT NULL, during int4range NOT NULL, off boolean NOT NULL,
+                CONSTRAINT one_at_a_time UNIQUE (room, during WITHOUT OVERLAPS) WHERE (NOT off))'),
+        );
+        $plain = new Table('bookings', columns: $columns);
+        self::assertSame(
+            'ALTER TABLE "bookings" ADD CONSTRAINT "bookings_room_during_excl" EXCLUDE USING gist ("room" WITH =, "during" WITH &&) DEFERRABLE INITIALLY DEFERRED',
+            (new PostgresCompiler())->compile(Sql::statement("ALTER TABLE {$plain} ADD UNIQUE (room, during WITHOUT OVERLAPS) DEFERRABLE INITIALLY DEFERRED"))->sql,
+        );
+
+        $this->expectException(SyntaxException::class);
+        $this->expectExceptionMessage('Write UNIQUE (room, during WITHOUT OVERLAPS)');
+        Sql::statement('ALTER TABLE bookings ADD EXCLUDE USING gist (room WITH =, during WITH &&)');
+    }
+
     #[TestDox('COMMENT ON TABLE and COLUMN; COMMENT inside a definition is told the one spelling')]
     public function testComments(): void
     {

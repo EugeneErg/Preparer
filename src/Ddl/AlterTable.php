@@ -39,6 +39,8 @@ final class AlterTable implements DdlStatement
     /** What the database itself says of the table, for a dialect that writes a column anew (MySQL's SHOW CREATE TABLE). */
     private ?string $written = null;
 
+    private ?Table $known = null;
+
     /** @var array<string, Index|IndexChange|IndexDrop> */
     private array $indexes = [];
 
@@ -157,6 +159,36 @@ final class AlterTable implements DdlStatement
     {
         $alter = clone $this;
         $alter->written = $createTable;
+
+        return $alter;
+    }
+
+    /** @internal with the table as the database has it, for a dialect that has to know the types of its columns */
+    public function known(Table $table): self
+    {
+        $alter = clone $this;
+        $alter->known = $table;
+
+        return $alter;
+    }
+
+    /** @internal */
+    public function getKnown(): Table
+    {
+        return $this->known ?? $this->table;
+    }
+
+    /**
+     * @internal constraints dropped by their names, as what they are
+     * @param array<string, Constraint> $constraints
+     */
+    public function resolved(array $constraints): self
+    {
+        $alter = clone $this;
+        $alter->changes = array_map(
+            static fn (array $c): array => $c[0] === 'dropConstraint' && is_string($c[1] ?? null) && isset($constraints[$c[1]]) ? ['dropConstraint', $constraints[$c[1]]] : $c,
+            $this->changes,
+        );
 
         return $alter;
     }

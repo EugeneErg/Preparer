@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Schema\ConstraintKind;
+use EugeneErg\Preparer\Schema\Constraint;
+use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
@@ -47,6 +51,7 @@ use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Value\Types;
 use Generator;
 use LogicException;
+use Throwable;
 
 /**
  * MySQL: RETURNING, MERGE and changes in WITH are several queries (docs/returning.md, docs/merge.md), a function is
@@ -119,6 +124,7 @@ final class MySqlPlanner extends StandardPlanner
                 $statement instanceof CreateProcedure && $statement->orReplace => yield from $this->replacedProcedure($statement),
                 $statement instanceof CreateTrigger => yield from ($statement->orReplace ? (new MySqlTriggers($this->mysql))->replaced($statement) : (new MySqlTriggers($this->mysql))->created($statement)),
                 $statement instanceof DropTrigger => yield from (new MySqlTriggers($this->mysql))->dropped($statement),
+                $statement instanceof AlterTable && self::excludes($statement) => yield from $this->excluding($statement, $compiled),
                 default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
             };
         }
@@ -142,12 +148,116 @@ final class MySqlPlanner extends StandardPlanner
             $statement = is_string($written) ? $statement->written($written) : $statement;
         }
 
+        // ranges that may not overlap are kept by triggers: made of the types of columns, dropped and renamed with the constraint
+        if ($statement instanceof AlterTable && ($statement->table->getColumns() === [] && self::excludes($statement) || self::dropsByName($statement) || self::gone($statement) !== [])) {
+            $known = yield from (new SchemaSteps($this->mysql->schema()))->table($statement->table->getName(), $statement->table->getSchema());
+            $statement = $known === null ? $statement : $statement->known($known)->resolved(self::exclusions($known));
+
+            foreach ($known === null ? [] : self::kept($statement, $known) as $name => $constraint) {
+                assert($known !== null);
+                $lost = array_intersect(self::gone($statement), [...$constraint->columns, $constraint->withoutOverlaps, ...($constraint->check === null ? [] : Walk::columnsOf($constraint->check, $known))]);
+
+                if ($lost !== []) {
+                    throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+                        'The column "%s" is of the constraint "%s", and MySQL would refuse every row after its triggers lose it: drop the constraint, change the column, add it again (docs/ddl.md).',
+                        implode('", "', $lost),
+                        $name,
+                    ));
+                }
+            }
+        }
+
+        if ($statement instanceof RenameTable) {
+            $known = yield from (new SchemaSteps($this->mysql->schema()))->table($statement->table->getName(), $statement->table->getSchema());
+            $statement = $known === null || self::exclusions($known) === [] ? $statement : new RenameTable($statement->table, $statement->newName, $known);
+        }
+
         // in an open transaction a full-text search reads the text itself: its index sees only committed rows (docs/search.md)
         if ($inTransaction && $statement instanceof Statement && ($compiled === null || $compiled->searchSeesUncommitted === false)) {
             return $this->mysql->inTransaction()->compile($statement);
         }
 
         return yield from parent::text($statement, $compiled, $inTransaction);
+    }
+
+    private static function excludes(AlterTable $statement): bool
+    {
+        return array_filter($statement->getChanges(), static fn (array $c): bool => $c[0] === 'addConstraint' && $c[1] instanceof Constraint && $c[1]->kind === ConstraintKind::Exclusion) !== [];
+    }
+
+    private static function dropsByName(AlterTable $statement): bool
+    {
+        return array_filter($statement->getChanges(), static fn (array $c): bool => $c[0] === 'dropConstraint' && is_string($c[1] ?? null)) !== [];
+    }
+
+    /** @return list<string> columns renamed or dropped */
+    private static function gone(AlterTable $statement): array
+    {
+        return array_values(array_map(
+            static fn (array $c): string => is_string($c[1] ?? null) ? $c[1] : '',
+            array_filter($statement->getChanges(), static fn (array $c): bool => in_array($c[0], ['renameColumn', 'dropColumn'], true)),
+        ));
+    }
+
+    /** @return array<string, Constraint> those that stay */
+    private static function kept(AlterTable $statement, Table $known): array
+    {
+        $kept = self::exclusions($known);
+
+        foreach ($statement->getChanges() as $change) {
+            if ($change[0] === 'dropConstraint' && ($change[1] ?? null) instanceof Constraint) {
+                unset($kept[$change[1]->nameIn($known->getName())]);
+            }
+        }
+
+        return $kept;
+    }
+
+    /** @return array<string, Constraint> */
+    private static function exclusions(Table $table): array
+    {
+        $found = [];
+
+        foreach ($table->getConstraints() as $constraint) {
+            $found += $constraint->kind === ConstraintKind::Exclusion ? [$constraint->nameIn($table->getName()) => $constraint] : [];
+        }
+
+        return $found;
+    }
+
+    /**
+     * Rows that overlap already are found when the constraint keeps new ones off: found — it is taken away again.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function excluding(AlterTable $statement, ?CompiledQuery $compiled): Generator
+    {
+        $query = yield from $this->text($statement, $compiled, false);
+
+        foreach ($query->statements() as $sql) {
+            if (!str_starts_with($sql, 'SET @preparer_checked')) {
+                yield $query->part($sql);
+                continue;
+            }
+
+            try {
+                yield $query->part($sql);
+            } catch (Throwable $e) {
+                foreach ($statement->getChanges() as $change) {
+                    if ($change[0] === 'addConstraint' && $change[1] instanceof Constraint && $change[1]->kind === ConstraintKind::Exclusion) {
+                        $drop = $this->mysql->compile((new AlterTable($statement->table))->dropConstraint($change[1]));
+
+                        foreach ($drop->statements() as $undo) {
+                            yield from self::quietly($drop->part($undo));
+                        }
+                    }
+                }
+
+                throw $e;
+            }
+        }
+
+        return new Result([], 0);
     }
 
     /** One statement of DDL or rights is atomic in MySQL 8.0; several are each by itself, settings of the session around them aside. */

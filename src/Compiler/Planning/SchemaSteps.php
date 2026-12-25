@@ -100,7 +100,7 @@ final readonly class SchemaSteps
         $tableConstraints = [];
 
         foreach ($constraints as $constraint) {
-            if ($constraint['kind'] !== 'c') {
+            if ($constraint['kind'] !== 'c' && $constraint['kind'] !== 'x') {
                 $this->constraint($constraint, $name, $definitions, $tableConstraints);
             }
         }
@@ -114,7 +114,11 @@ final readonly class SchemaSteps
 
         // checks last: they are read over the table itself
         foreach ($constraints as $constraint) {
-            if ($constraint['kind'] === 'c') {
+            if ($constraint['kind'] === 'x') {
+                $made = Constraint::withoutOverlaps(self::list($constraint['columns']), self::list($constraint['ref_columns'])[0] ?? '', is_string($constraint['check']) ? $this->reading->readCondition($constraint['check'], $table) : null);
+                $made = $constraint['name'] === $made->nameIn($name) ? $made : Constraint::withoutOverlaps($made->columns, (string) $made->withoutOverlaps, $made->check, (string) $constraint['name']);
+                $table->addConstraint((bool) ($constraint['deferrable'] ?? false) ? $made->deferrable(immediate: !(bool) $constraint['deferred']) : $made);
+            } elseif ($constraint['kind'] === 'c') {
                 $condition = $this->reading->readCondition((string) $constraint['check'], $table);
                 $conventional = Constraint::check($condition);
                 $table->addConstraint($constraint['name'] === $conventional->nameIn($name) ? $conventional : Constraint::check($condition, (string) $constraint['name']));

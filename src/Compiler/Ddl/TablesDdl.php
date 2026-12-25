@@ -51,8 +51,14 @@ abstract class TablesDdl
         }
 
         return $this->text->supports(DdlFeature::IndexesOfTable)
-            ? [implode(', ', [$sql, ...$indexes])]
+            ? [implode(', ', [$sql, ...$indexes]), ...$this->renamed($statement)]
             : [$sql, ...$indexes, ...$this->columns->renameTypes($table, $statement->newName, null)];
+    }
+
+    /** @return list<string> what names the table inside itself, made anew */
+    protected function renamed(RenameTable $statement): array
+    {
+        return [];
     }
 
     /** @return non-empty-list<string> */
@@ -70,8 +76,17 @@ abstract class TablesDdl
             $items[] = $this->columns->definition($table, $name, $statement->temporary ? $this->columns->temporary($column) : $column);
         }
 
-        foreach ($this->constraints->all($table) as $constraint) {
+        $constraints = $this->constraints->all($table);
+
+        foreach ($constraints as $constraint) {
             $items[] = $this->constraints->write($table, $constraint);
+        }
+
+        $items = array_values(array_filter($items, static fn (string $i): bool => $i !== ''));
+        [$before, $after] = $this->constraints->around($table, $constraints, ifNotExists: $statement->ifNotExists);
+
+        if ($statement->temporary && $after !== []) {
+            $this->text->need(DdlFeature::TemporaryWithoutOverlaps);
         }
 
         $name = $this->text->name($table);
@@ -90,9 +105,11 @@ abstract class TablesDdl
         return [
             ...($statement->temporary ? $this->columns->temporaryTypes($table, 'create', $statement->ifNotExists) : $this->columns->types($table, 'create')),
             ...$indexes->before,
+            ...$before,
             $this->start($statement) . $name . ' (' . implode(', ', $items) . ')' . $this->onCommit($statement->onCommit) . ($comment !== null && $within ? ' COMMENT = ' . $this->text->spelling->literal($comment) : ''),
             ...($inside ? [] : array_map(fn (IndexText $i): string => $this->indexes->statement($i, $name, $statement->ifNotExists, false), $indexes->made)),
             ...$indexes->after,
+            ...$after,
             ...$comments,
         ];
     }

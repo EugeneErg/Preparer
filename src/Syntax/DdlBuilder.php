@@ -465,6 +465,13 @@ final class DdlBuilder
         $constraint = match ($body->name) {
             'primaryKey' => Constraint::primaryKey($columns($lists[0]), $name),
             'unique' => Constraint::unique($columns($lists[0]), $name, $body->get('nullsEqual') !== null),
+            'withoutOverlaps' => (function () use ($body, $columns, $table, $name): Constraint {
+                $names = $columns($body);
+                $where = $this->tree->nodes($body)[0] ?? null;
+
+                return Constraint::withoutOverlaps(array_slice($names, 0, -1), $names[count($names) - 1], $where === null ? null : $this->condition($where, $table), $name);
+            })(),
+            'exclude' => throw $this->tree->error($body, 'Write UNIQUE (room, during WITHOUT OVERLAPS) [WHERE (…)] (one spelling per operation: docs/syntax.md, C5).'),
             'foreignKey' => (function () use ($body, $lists, $columns, $name): Constraint {
                 $target = $this->table($this->tree->first($body, 'ddlTarget'));
                 [$onDelete, $onUpdate] = $this->actions($body);

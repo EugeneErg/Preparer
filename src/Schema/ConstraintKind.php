@@ -10,4 +10,6 @@ enum ConstraintKind
     case Unique;
     case ForeignKey;
     case Check;
+    /** UNIQUE (a, b WITHOUT OVERLAPS): no two rows of equal a have ranges b that overlap. */
+    case Exclusion;
 }
