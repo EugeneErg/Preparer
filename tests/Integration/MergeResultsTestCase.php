@@ -7,9 +7,12 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use Tests\Connection;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Sql;
@@ -96,6 +99,48 @@ abstract class MergeResultsTestCase extends TestCase
         self::assertSame(1601, $this->db()->execute((new MergeQuery($orders, $next, $next->getInteger('id')->equals($orders->getInteger('id')->plus(1))))
             ->whenMatchedUpdate(['total' => $next->getInteger('total')])));
         self::assertEquals([[1100, 1101], [1101, 1102], [1102, 1103], [1700, 1700]], $this->table('SELECT id, total FROM orders WHERE id IN (1100, 1101, 1102, 1700) ORDER BY id'));
+    }
+
+    #[TestDox('A source of three rows by chance is three rows; MySQL reads it by several statements and refuses it')]
+    public function testSourceByChance(): void
+    {
+        $columns = ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()];
+        $users = new Table('users', columns: $columns);
+        $new = new Table('new_users', columns: $columns);
+        $this->pdo?->exec('DROP TABLE IF EXISTS new_users');
+        $this->pdo?->exec('CREATE TABLE new_users (id int PRIMARY KEY, name varchar(20))');
+        $this->pdo?->exec("INSERT INTO new_users VALUES (1, 'x'), (2, 'x'), (3, 'x'), (4, 'x'), (5, 'x'), (6, 'x')");
+        $merge = static fn (Rows $from, ?\EugeneErg\Preparer\Type\BooleanType $when = null): MergeQuery => (new MergeQuery($users, $from, $new->id->equals($users->id)))
+            ->whenMatchedUpdate(['name' => $new->name], $when)
+            ->whenNotMatchedInsert(['id' => $new->id, 'name' => $new->name]);
+        $chance = [
+            $merge((new Rows(limit: 3))->from($new)->orderBy(Sql::random())),
+            $merge((new Rows(limit: 3))->from($new)),
+            $merge((new Rows())->from($new), Sql::random()->less(0.5)),
+        ];
+
+        if ($this->db()->family() === 'mysql') {
+            foreach ($chance as $query) {
+                try {
+                    $this->db()->execute($query);
+                    self::fail('Not refused.');
+                } catch (PlacementException $e) {
+                    self::assertSame(PlacementError::FeatureNotSupported, $e->error);
+                }
+            }
+
+            // read once it may be any
+            $this->db()->execute((new MergeQuery($users, (new Rows(limit: 1))->from($new)->where($new->id->greater(4))->orderBy(Sql::random()), $new->id->equals($users->id)))
+                ->whenNotMatchedInsert(['id' => $new->id, 'name' => $new->name]));
+            self::assertCount(4, $this->table('SELECT * FROM users'));
+        } else {
+            self::assertSame(3, $this->db()->execute($chance[0]));
+        }
+
+        $this->pdo?->exec('DELETE FROM users WHERE id > 3');
+        $this->pdo?->exec("UPDATE users SET name = 'o'");
+        self::assertSame(4, $this->db()->execute($merge((new Rows(limit: 4))->from($new)->orderBy($new->id, true))));
+        self::assertEquals([[1, 'o'], [2, 'o'], [3, 'x'], [4, 'x'], [5, 'x'], [6, 'x']], $this->table('SELECT * FROM users ORDER BY id'));
     }
 
     #[TestDox('A key of several columns')]
