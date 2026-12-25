@@ -54,6 +54,22 @@ enum Func: string
     case Lpad = 'lpad';
     case Rpad = 'rpad';
     case Reverse = 'reverse';
+    case Repeat = 'repeat';
+    /** the option: the number of the part, when it is known, and whether the separator is known not to be empty (SplitPart) */
+    case SplitPart = 'split_part';
+    /** a string cut into an array of strings; '' is no elements */
+    case SplitToArray = 'split_to_array';
+    /** the elements in one string, NULLs left out; of an array of strings */
+    case JoinArray = 'join_array';
+    case ConcatWs = 'concat_ws';
+    case Overlay = 'overlay';
+    /** letters one for one; the option: both lists as JSON, when they are known */
+    case Translate = 'translate';
+    case Initcap = 'initcap';
+    // the option: the Encoding, then b when the value is bytes and not a text
+    case Encode = 'encode';
+    case Decode = 'decode';
+    case OctetLength = 'octet_length';
     // in hex digits; the option: the bits of sha2, then b when the value is bytes and not a text
     case Md5 = 'md5';
     case Sha1 = 'sha1';

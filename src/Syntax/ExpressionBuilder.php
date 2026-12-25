@@ -85,6 +85,7 @@ final class ExpressionBuilder
             'call' => $this->builder->calls->call($node, $scope),
             'cast' => $this->builder->casts->cast($node, $scope),
             'position' => new Call(Func::Position, SqlType::Integer, null, ...$this->builder->comparisons->each($parts, $scope)),
+            'overlay' => $this->builder->functions->text($node, 'overlay', $this->builder->comparisons->each($parts, $scope)),
             'substringFrom' => new Call(Func::Substring, SqlType::String, null, ...$this->builder->comparisons->each($parts, $scope)),
             'timestampdiff' => $this->tree->native ? $this->builder->functions->diff($node, strtolower($this->tree->token($node, 'unit')->value), $this->expr($parts[1], $scope), $this->expr($parts[0], $scope))
                 : throw $this->tree->error($node, "Write date_diff('unit', from, to) (one spelling per operation: docs/syntax.md, C5)."),

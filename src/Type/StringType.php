@@ -194,6 +194,92 @@ final readonly class StringType extends AbstractType
         return new self(new Call(Func::Reverse, SqlType::String, null, $this->expression));
     }
 
+    /** $times over; none or less — an empty string. */
+    public function repeat(NumericType|int $times): self
+    {
+        return new self(new Call(Func::Repeat, SqlType::String, null, $this->expression, $this->number($times)));
+    }
+
+    /**
+     * What stands between the separators, by its number: 1 is the first, -1 the last; none such — an empty string.
+     * 'ann@mail.com' ->splitPart('@', 2) is 'mail.com'.
+     */
+    public function splitPart(self|string $separator, NumericType|int $part): self
+    {
+        if ($part === 0) {
+            throw new \InvalidArgumentException('The parts are counted from 1, and from -1 at the end: there is no part 0.');
+        }
+
+        $by = $this->operand($separator);
+        $number = $this->number($part);
+        $known = $by instanceof Literal && $by->value !== null && $by->value !== '';
+
+        return new self(new Call(Func::SplitPart, SqlType::String, ($number instanceof Literal ? $number->value : '') . '|' . ($known ? 'known' : ''), $this->expression, $by, $number));
+    }
+
+    /**
+     * Cut by the separator into an array of strings: 'a,b' ->split(',') is ['a', 'b']; an empty string has no elements.
+     *
+     * @return ArrayType<self>
+     */
+    public function split(self|string $separator): ArrayType
+    {
+        /** @var ArrayType<self> of its own column type */
+        return new ArrayType(new \EugeneErg\Preparer\Expression\Function\ArrayCall(
+            Func::SplitToArray,
+            new \EugeneErg\Preparer\Expression\ArrayOf(\EugeneErg\Preparer\Schema\ColumnType::text()),
+            null,
+            $this->expression,
+            $this->operand($separator),
+        ));
+    }
+
+    /** $with written over $length characters (as many as it has) from the $from-th: '79161234567' ->overlay('***', 5) is '7916***4567'. */
+    public function overlay(self|string $with, NumericType|int $from, NumericType|int|null $length = null): self
+    {
+        if (is_int($from) && $from < 1) {
+            throw new \InvalidArgumentException(sprintf('Characters are counted from 1: there is no %d.', $from));
+        }
+
+        return new self(new Call(Func::Overlay, SqlType::String, is_int($from) ? 'known' : null, $this->expression, $this->operand($with), $this->number($from), ...($length === null ? [] : [$this->number($length)])));
+    }
+
+    /**
+     * Each character of $from becomes the one at its place in $to, all at once; those with no place there are left out:
+     * '+7 (916)' ->translate('+ ()', '') is '7916'.
+     */
+    public function translate(self|string $from, self|string $to): self
+    {
+        [$a, $b] = [$this->operand($from), $this->operand($to)];
+        $known = $a instanceof Literal && $b instanceof Literal && is_string($a->value) && is_string($b->value) && mb_check_encoding([$a->value, $b->value], 'UTF-8');
+
+        return new self(new Call(Func::Translate, SqlType::String, $known ? json_encode([$a->value, $b->value], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) : null, $this->expression, $a, $b));
+    }
+
+    /** Each word with a capital letter, its other letters small. PostgreSQL's: MySQL has none (E15). */
+    public function initcap(): self
+    {
+        return new self(new Call(Func::Initcap, SqlType::String, null, $this->expression));
+    }
+
+    /** The bytes, or the text in UTF-8, written in hex or base64. */
+    public function encode(\EugeneErg\Preparer\Enum\Encoding $as): self
+    {
+        return new self(new Call(Func::Encode, SqlType::String, $as->value . (Bytes::of($this->expression) ? '|b' : '|'), $this->expression));
+    }
+
+    /** The bytes written so in this text; another text fails. */
+    public function decode(\EugeneErg\Preparer\Enum\Encoding $from): self
+    {
+        return new self(new Call(Func::Decode, SqlType::String, $from->value, $this->expression));
+    }
+
+    /** How many bytes it takes: of a text in UTF-8, whatever the column keeps. */
+    public function octetLength(): NumericType
+    {
+        return new NumericType(new Call(Func::OctetLength, SqlType::Integer, Bytes::of($this->expression) ? '|b' : '|', $this->expression));
+    }
+
     /** MD5, 32 hex digits, of the text in UTF-8 or of the bytes: to tell values apart, not for passwords. */
     public function md5(): self
     {

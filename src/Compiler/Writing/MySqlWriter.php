@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Writing;
 
 use EugeneErg\Preparer\Compiler\Dialect\MySqlBits;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlStrings;
 use EugeneErg\Preparer\Expression\Bits;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlZones;
@@ -874,12 +875,21 @@ final class MySqlWriter extends Writer
                 default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed; MICROSECOND: exact
             },
             Func::DayOfWeek => "(WEEKDAY($a) + 1)",
+            Func::Repeat, Func::SplitPart, Func::SplitToArray, Func::JoinArray, Func::ConcatWs, Func::Overlay, Func::Translate, Func::Initcap, Func::Encode, Func::Decode, Func::OctetLength => $this->ofString($fn, $option, $args),
             // of a text its bytes in UTF-8, whatever the column keeps
             Func::Md5, Func::Sha1, Func::Sha2 => strtoupper($fn->value) . '('
                 . (str_ends_with((string) $option, 'b') ? $a : "CONVERT($a USING utf8mb4)")
                 . ($fn === Func::Sha2 ? ', ' . (int) $option : '') . ')',
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
         };
+    }
+
+    /** @param list<string> $args */
+    private function ofString(Func $fn, ?string $option, array $args): string
+    {
+        $this->longConcat = $this->longConcat || $fn === Func::JoinArray;
+
+        return MySqlStrings::call($fn, $option, $args);
     }
 
     protected function stringAgg(string $value, string $separator, array $order, ?string $filter): string
