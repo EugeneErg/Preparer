@@ -38,6 +38,9 @@
 - **A rule of a column**: `$email = Column::varchar(255)->check(fn ($v) => $v->like('%@%'))`, a type of your own for any number of tables; changed by `Column::keep()->check(…)`, taken away by `->withoutCheck()`.
 - Changed: `CHECK (…)` of a column in strings is named after it, `orders_total_check`, not by a hash. `MODIFY COLUMN … CHECK (…)` lost its CHECK; it does not now.
 
+- **How old values become new ones** when a column changes its type: `Column::integer()->change(using: fn ($old) => $old->replace(' y', '')->toInteger())`, in strings `SET DATA TYPE integer USING …`; in MySQL too, by a column beside.
+- Fixed: `ALTER TABLE` of a table not described with another type and a `CHECK` in one statement failed in PostgreSQL.
+
 - **More functions of dates**: a text read by a format, `->toDateTime('d.m.Y')`, `CAST(s AS date FORMAT 'DD.MM.YYYY')`, one that is not written so fails; `Sql::makeDate(2026, 2, 28)`, `Sql::makeTimestamp(…)`, `$t->seconds->toTimestamp()`, `->lastDay()`, `->dateBin(new DateInterval('PT15M'))`, `Sql::localTimestamp()`; in strings `MAKE_DATE`, `MAKE_TIMESTAMP`, `TO_TIMESTAMP`, `LAST_DAY`, `DATE_BIN`, `LOCALTIMESTAMP`.
 
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.

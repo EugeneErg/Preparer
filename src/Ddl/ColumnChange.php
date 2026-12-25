@@ -43,13 +43,21 @@ final readonly class ColumnChange
         /** @var (\Closure(AbstractType): BooleanType)|null */
         public ?\Closure $check = null,
         public bool $dropsCheck = false,
+        /** @var (\Closure(AbstractType): AbstractType)|null how the old value becomes one of the new type */
+        public ?\Closure $using = null,
     ) {
     }
 
-    /** Another type, NOT NULL and DEFAULT kept. */
-    public function type(ColumnType $type): self
+    /**
+     * Another type, NOT NULL and DEFAULT kept.
+     *
+     * @template V of AbstractType = MixedType
+     * @param (\Closure(V): AbstractType)|null $using see Column::change()
+     */
+    public function type(ColumnType $type, ?\Closure $using = null): self
     {
-        return $this->with(new self(type: $type));
+        /** @var (\Closure(AbstractType): AbstractType)|null $using */
+        return $this->with(new self(type: $type, using: $using));
     }
 
     public function notNull(): self
@@ -81,7 +89,8 @@ final readonly class ColumnChange
     /**
      * Another rule of its values instead of the one it has, if any. What it is given is a value of the column.
      *
-     * @param \Closure(MixedType): BooleanType $rule
+     * @template V of AbstractType = MixedType
+     * @param \Closure(V): BooleanType $rule
      */
     public function check(\Closure $rule): self
     {
@@ -126,7 +135,7 @@ final readonly class ColumnChange
             comment: $next->comment ?? $this->comment,
         ) : new self($next->applied($this->column));
 
-        return new self($said->column, $said->type, $said->nullable, $said->default, $said->dropsDefault, $next->newName ?? $this->newName, $place->after, $place->first, $said->comment, $check->check, $check->dropsCheck);
+        return new self($said->column, $said->type, $said->nullable, $said->default, $said->dropsDefault, $next->newName ?? $this->newName, $place->after, $place->first, $said->comment, $check->check, $check->dropsCheck, $next->using ?? $this->using);
     }
 
     /** @internal */

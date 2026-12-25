@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
@@ -234,6 +236,57 @@ abstract class SchemaResultsTestCase extends TestCase
         $db->execute(new AlterTable($bare, ['letter' => Column::keep()->withoutCheck(), 'more' => Column::integer()->default(1)->check(static fn ($v) => $v->lessOrEquals($bare->getInteger('id')))]));
         $db->execute((new Rows())->insert($renamed, ['id' => 2, 'letter' => 'nein']));
         $refused('s_hand_more_check', $renamed, ['id' => 0, 'letter' => 'a']);
+    }
+
+    #[TestDox('using: old values become new ones by an expression; indexes, keys, rules, the place and the comment stay')]
+    public function testUsing(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $t = new Table('s_hand', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'age' => Column::varchar(20)->unique()->default('1 y')->comment('Of a person'),
+            'mark' => Column::char(1)->check(static fn ($v) => $v->in('l', 'h')),
+            'cents' => Column::integer(1),
+        ], indexes: ['both' => Index::on('mark', 'age')]);
+        $db->execute(new CreateTable($t));
+        $db->execute(Sql::statement("INSERT INTO {$t} (id, age, mark, cents) VALUES (1, '10 y', 'l', 5), (2, '7 y', 'h', 120)"));
+
+        $fails = static function (AlterTable $alter) use ($db): void {
+            try {
+                $db->execute($alter);
+                self::fail('Not refused.');
+            } catch (QueryException) {
+                self::assertSame(['id', 'age', 'mark', 'cents'], array_map(strval(...), array_keys(($db->schema()->table('s_hand') ?? new Table('no'))->getColumns())));
+            }
+        };
+        // a value that does not go, and two that become one: nothing is changed
+        $fails(new AlterTable($t, ['age' => Column::integer()->change(using: static fn (StringType $old) => $old->toInteger())]));
+        $fails(new AlterTable($t, ['age' => Column::integer()->change(using: static fn (StringType $old) => $old->replace(' y', '')->toInteger()->times(0))]));
+
+        $db->execute(new AlterTable($t, [
+            'age' => Column::integer()->comment('Of a person')->change(using: static fn (StringType $old) => $old->replace(' y', '')->toInteger()),
+            'mark' => Column::enum(['low', 'high'])->change(using: static fn (StringType $old) => Sql::case()->when($old->equals('l'), 'low')->else('high'))->withoutCheck(),
+            'cents' => Column::decimal(10, 2)->change(using: static fn (NumericType $old) => $old->divide(100))->rename('price'),
+        ]));
+        $read = $db->schema()->table('s_hand') ?? new Table('no');
+        self::assertSame(['id', 'age', 'mark', 'price'], array_map(strval(...), array_keys($read->getColumns())));
+        self::assertSame('Of a person', $read->getColumns()['age']->comment);
+        self::assertEqualsCanonicalizing([['id'], ['age']], $read->getKeys());
+        self::assertCount(1, $db->schema()->indexes('s_hand'));
+        self::assertEquals(
+            [['age' => 10, 'mark' => 'low', 'price' => '0.05'], ['age' => 7, 'mark' => 'high', 'price' => '1.20']],
+            $db->fetchAll((new Rows())->from($read)->orderBy($read->id)->select(['age' => $read->age, 'mark' => $read->mark, 'price' => $read->price])),
+        );
+
+        // of a table not described: the types are known all the same
+        $db->execute(new AlterTable(new Table('s_hand'), ['price' => Column::integer()->change(using: static fn (NumericType $old) => $old->times(100)->toInteger())]));
+        self::assertSame(5, $db->fetchValue(Sql::select('SELECT h.price FROM s_hand h WHERE h.id = 1')));
+        $db->execute(Sql::statement("ALTER TABLE s_hand ALTER COLUMN price SET DATA TYPE bigint, ADD CHECK (price > 0)"));
+
+        // in a string; NOT NULL stays
+        $db->execute(Sql::statement("ALTER TABLE s_hand ALTER COLUMN age SET DATA TYPE varchar(10) USING CONCAT(CAST(age AS text), ' years')"));
+        self::assertSame('10 years', $db->fetchValue(Sql::select('SELECT h.age FROM s_hand h WHERE h.id = 1')));
+        self::assertFalse(($db->schema()->table('s_hand') ?? $read)->getColumns()['age']->nullable);
     }
 
     #[TestDox('comments of a table and its columns: made, read back, kept by other changes, changed and taken away')]

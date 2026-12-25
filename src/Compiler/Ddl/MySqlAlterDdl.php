@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Source\Table;
+use LogicException;
 
 /** @internal */
 final class MySqlAlterDdl extends AlterDdl
@@ -29,6 +30,127 @@ final class MySqlAlterDdl extends AlterDdl
         return $statement->getWritten() === null
             ? $asked || ($statement->table->getColumns()[$column] ?? null)?->check !== null
             : str_contains($statement->getWritten(), 'CONSTRAINT ' . $this->text->quote($name) . ' ');
+    }
+
+    /** The end of the name of the column the new values are counted in. */
+    public const USING = '_using';
+
+    /**
+     * MySQL has no USING: a column beside is generated of the old one, and takes its place. A value that does not go fails the
+     * first statement, with nothing changed; what is written meanwhile is counted too; the last one does all the rest at
+     * once (docs/ddl.md).
+     */
+    public function write(AlterTable $statement): array
+    {
+        $before = [];
+
+        foreach ($statement->getChanges() as $change) {
+            $said = $change[0] === 'alterColumn' ? $change[3] ?? null : $change[2] ?? null;
+
+            if (!$said instanceof ColumnChange || $said->using === null) {
+                continue;
+            }
+
+            $name = (string) $change[1];
+            $type = $said->column->type ?? $said->type ?? throw new LogicException('using: of no type.');
+            $type = (new Table($statement->table->getName(), $statement->table->getSchema(), [$name => Column::of($type)]))->getColumns()[$name]->type;
+            $alter = 'ALTER TABLE ' . $this->text->name($statement->table) . ' ';
+            $new = $this->text->quote($name . self::USING) . ' ' . $this->columns->type($type);
+            $before[] = $alter . 'ADD COLUMN ' . $new . ' GENERATED ALWAYS AS (' . $this->columns->converted($statement, $name, $said->using, $type) . ') STORED AFTER ' . $this->text->quote($name);
+        }
+
+        return [...$before, ...parent::write($statement)];
+    }
+
+    protected function using(AlterTable $statement, string $name, string $to, ColumnType $type, ColumnChange $change, string $clause): string
+    {
+        if ($change->using === null) {
+            return $clause;
+        }
+
+        $written = $statement->getWritten() ?? throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+            'using: of "%s": MySQL makes the column anew with all that is on it, which is not known here: run the statement by Connection, which reads it from the database (docs/ddl.md).',
+            $name,
+        ));
+        $quoted = $this->text->quote($name);
+        // an index may be of several of them: all are said once, with the first
+        [$drops, $adds] = $statement->getConverted()[0] === $name ? $this->standing($statement, $written) : [[], []];
+        $clause = (string) preg_replace('/^(?:MODIFY COLUMN |CHANGE COLUMN `(?:[^`]|``)+` )/', '', $clause);
+
+        return implode(', ', [...$drops, 'DROP COLUMN ' . $quoted, 'CHANGE COLUMN ' . $this->text->quote($name . self::USING) . ' ' . $clause, ...$adds]);
+    }
+
+    /**
+     * What stands on the converted columns, from SHOW CREATE TABLE: dropped before they go, and added to the new ones.
+     *
+     * @return array{list<string>, list<string>}
+     */
+    private function standing(AlterTable $statement, string $written): array
+    {
+        [$drops, $adds, $names, $gone] = [[], [], [], []];
+
+        foreach ($statement->getConverted() as $name) {
+            $names[$this->text->quote($name)] = $this->text->quote($name);
+            $gone[$this->text->quote($statement->table->getName() . '_' . $name . '_type')] = true; // of the old type
+        }
+
+        // a rule said anew is dropped with it
+        $rules = [];
+
+        foreach ($statement->getChanges() as $change) {
+            if ($change[0] === 'renameColumn' && isset($names[$this->text->quote((string) $change[1])])) {
+                $names[$this->text->quote((string) $change[1])] = $this->text->quote((string) $change[2]);
+            } elseif ($change[0] === 'columnCheck') {
+                $rules[] = $this->text->quote(ConstraintsDdl::checkName($statement->table, (string) $change[1]));
+            }
+        }
+
+        foreach (explode("\n", $written) as $line) {
+            $line = rtrim(trim($line), ',');
+            $at = strpos($line, '(');
+
+            if ($at === false || preg_match('/^(?:(PRIMARY) KEY|(?:UNIQUE |FULLTEXT |SPATIAL )?KEY (`(?:[^`]|``)+`)|CONSTRAINT (`(?:[^`]|``)+`) (CHECK|FOREIGN))/', $line, $m) !== 1) {
+                continue;
+            }
+
+            $moved = strtr(substr($line, $at), $names);
+
+            if (array_filter(array_keys($names), static fn (string $n): bool => str_contains(substr($line, $at), $n)) === []) {
+                continue;
+            }
+
+            if (($m[4] ?? '') === 'FOREIGN') {
+                throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('using: a column of the foreign key %s: MySQL makes the column anew. Drop the key, change the column, add the key again.', $m[3]));
+            }
+
+            if (($m[4] ?? '') === 'CHECK') {
+                if (in_array($m[3], $rules, true)) {
+                    continue;
+                }
+
+                $drops[] = 'DROP CHECK ' . $m[3];
+
+                if (isset($gone[$m[3]])) {
+                    continue;
+                }
+            } else {
+                $drops[] = $m[1] === 'PRIMARY' ? 'DROP PRIMARY KEY' : 'DROP INDEX ' . $m[2];
+            }
+
+            $adds[] = 'ADD ' . substr($line, 0, $at) . $moved;
+        }
+
+        return [$drops, $adds];
+    }
+
+    protected function dropsByUsing(ColumnChange $change): bool
+    {
+        return $change->using !== null;
+    }
+
+    protected function withoutDefault(Table $table, string $name, ColumnChange $change): array
+    {
+        return [];
     }
 
     protected function place(ColumnChange $change): string
@@ -114,14 +236,16 @@ final class MySqlAlterDdl extends AlterDdl
         $newName = $this->text->quote($to ?? $name);
         $type = $change->type === null ? null : (new Table($table->getName(), $table->getSchema(), [$name => Column::of($change->type)]))->getColumns()[$name]->type;
         $range = $type === null ? null : $this->columns->check($type, $newName);
-        $before = $type !== null && str_contains((string) $statement->getWritten(), 'CONSTRAINT ' . $this->text->quote($check) . ' ')
+        $before = $type !== null && $change->using === null && str_contains((string) $statement->getWritten(), 'CONSTRAINT ' . $this->text->quote($check) . ' ')
             ? $this->constraints->drop($check, $table->getName()) . ', '
             : '';
         $default = $change->default === null ? null : ($change->default instanceof Now
             ? 'DEFAULT CURRENT_TIMESTAMP' . $written->fraction($type === null ? null : $this->columns->type($type))
             : $this->columns->default($this->text->expression($change->default, $table), $change->default instanceof Literal && !$written->takesNoLiteral(), false, $type ?? ColumnType::raw('unknown')));
 
-        return ['written', $name, $before . ($to === null ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $quoted . ' ') . $written->write($newName, $type === null ? null : $this->columns->type($type), $change->nullable, $default, $change->dropsDefault, $change->comment === null ? null : $this->text->spelling->literal($change->comment)) . $this->place($change)
-            . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->text->quote($newCheck) . ' CHECK (' . $range . ')')];
+        $clause = ($to === null ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $quoted . ' ') . $written->write($newName, $type === null ? null : $this->columns->type($type), $change->nullable, $default, $change->dropsDefault, $change->comment === null ? null : $this->text->spelling->literal($change->comment)) . $this->place($change);
+        $clause = $type === null ? $clause : $this->using($statement, $name, $to ?? $name, $type, $change, $clause);
+
+        return ['written', $name, $before . $clause . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->text->quote($newCheck) . ' CHECK (' . $range . ')')];
     }
 }

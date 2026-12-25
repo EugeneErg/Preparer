@@ -72,7 +72,7 @@ final class PostgresPlanner extends StandardPlanner
     {
         if ($statement instanceof AlterTable && self::isUnknown($statement)) {
             $table = yield from (new SchemaSteps($this->reading))->table($statement->table->getName(), $statement->table->getSchema());
-            $statement = $table === null ? $statement : $statement->of($table);
+            $statement = $table === null ? $statement : $statement->known($table);
         }
 
         return yield from parent::text($statement, $compiled, $inTransaction);
@@ -117,6 +117,6 @@ final class PostgresPlanner extends StandardPlanner
     private static function isUnknown(Statement|CompiledQuery $statement): bool
     {
         return $statement instanceof AlterTable && $statement->table->getColumns() === []
-            && array_filter($statement->getColumnChanges(), static fn (ColumnChange $c): bool => $c->type !== null) !== [];
+            && ($statement->getConverted() !== [] || array_filter($statement->getColumnChanges(), static fn (ColumnChange $c): bool => $c->type !== null) !== []);
     }
 }

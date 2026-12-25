@@ -242,7 +242,7 @@ final class DdlBuilder
                 'dropColumn' => $alter->column($this->name($change), Column::drop()),
                 'renameColumn' => $alter->column($this->names($change)[0], Column::rename($this->names($change)[1])),
                 'modifyColumn' => $alter->column($this->name($this->tree->first($change, 'columnDef')), $this->placed($this->column($this->tree->first($change, 'columnDef'), $table)->change(), $change)),
-                'alterColumn' => $this->alterColumn($alter, $change),
+                'alterColumn' => $this->alterColumn($alter, $change, $table),
                 'addConstraint' => $alter->addConstraint($this->constraint($this->tree->first($change, 'tableConstraint'), $table)),
                 'dropConstraint' => $alter->dropConstraint($this->name($change)),
                 'addIndex' => $alter->index($this->name($this->tree->first($change, 'tableIndex')), $this->index($this->tree->first($change, 'tableIndex'))),
@@ -356,7 +356,7 @@ final class DdlBuilder
     }
 
     /** ALTER COLUMN … SET DATA TYPE / SET NOT NULL / SET DEFAULT…: one change, the rest of the column kept. */
-    private function alterColumn(AlterTable $alter, Node $change): void
+    private function alterColumn(AlterTable $alter, Node $change, Table $table): void
     {
         $name = $this->name($change);
 
@@ -365,7 +365,22 @@ final class DdlBuilder
                 $this->tree->canonical($type, 'ALTER COLUMN x SET DATA TYPE t');
             }
 
-            $alter->column($name, Column::keep()->type($this->type($this->tree->first($type, 'type'))));
+            $using = $this->tree->first($type, 'using', false);
+            $value = null;
+
+            if ($using !== null) {
+                // over the table as it is known when it is run
+                $value = function (AbstractType $old) use ($using): AbstractType {
+                    $table = $old->expression instanceof Field && $old->expression->source instanceof Table ? $old->expression->source : throw new \LogicException('A column of no table.');
+                    $scope = new Scope(new Rows());
+                    $scope->add($table, $table->getName());
+
+                    return AbstractType::of($this->builder->expressions->expr($this->tree->nodes($using)[0], $scope));
+                };
+                $value($table->__get($name)); // a mistake is told now
+            }
+
+            $alter->column($name, Column::keep()->type($this->type($this->tree->first($type, 'type')), $value));
         } elseif (($default = $this->tree->first($change, 'setDefault', false)) !== null) {
             $alter->column($name, Column::keep()->default(AbstractType::of($this->builder->expressions->expr($this->tree->nodes($default)[0], new Scope()))));
         } elseif ($change->get('setNotNull') !== null) {

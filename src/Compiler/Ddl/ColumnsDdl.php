@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Literal;
@@ -12,6 +14,7 @@ use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
+use InvalidArgumentException;
 
 /**
  * Columns: their types as this database has them, DEFAULT, GENERATED, and what a type needs beside it — a CHECK, a type of
@@ -181,7 +184,7 @@ abstract class ColumnsDdl
      *
      * @return list<string>
      */
-    public function retypeEnum(string $table, string $column, ColumnType $type): array
+    public function retypeEnum(string $table, string $column, ColumnType $type, ?string $using = null): array
     {
         return [];
     }
@@ -233,6 +236,23 @@ abstract class ColumnsDdl
 
     /** The value of a generated column in the form its type is kept in: writeColumn(), of functions a generated column takes. */
     abstract protected function generatedValue(ColumnType $type, string $sql): string;
+
+    /**
+     * What a value of the column becomes when its type is changed.
+     *
+     * @param \Closure(AbstractType): mixed $using
+     * @param ColumnType|null $type as a column of it holds the value; null — the value itself
+     */
+    public function converted(AlterTable $statement, string $name, \Closure $using, ?ColumnType $type): string
+    {
+        $value = $using($statement->getKnown()->__get($name));
+        $sql = $value instanceof AbstractType
+            // of the column given, or of the statement's own table, not described
+            ? $this->text->expression($value->expression, Walk::columnsOf($value->expression, $statement->table) === [] ? $statement->getKnown() : $statement->table)
+            : throw new InvalidArgumentException(sprintf('using: of "%s" gives a value: fn ($old) => $old->toInteger().', $name));
+
+        return $type === null ? $sql : $this->generatedValue($type, $sql);
+    }
 
     /** GENERATED ALWAYS AS ($expression) STORED, or VIRTUAL: computed when read. */
     abstract protected function generatedColumn(string $expression, bool $stored): string;

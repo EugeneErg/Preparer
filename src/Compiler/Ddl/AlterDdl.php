@@ -79,13 +79,14 @@ class AlterDdl
                 $place = $this->place($said);
                 // a column given here is named as one of the table
                 $column = (new Table($table->getName(), $table->getSchema(), [$name => $column]))->getColumns()[$name];
-                $old = $table->getColumns()[$name] ?? null;
+                $old = $statement->getKnown()->getColumns()[$name] ?? null;
+                array_push($before, ...$this->withoutDefault($table, $name, $said));
 
                 if ($kind === 'addColumn') {
                     array_push($before, ...$this->columns->own($column->type)['create']);
                 } elseif ($this->columns->own($column->type)['create'] !== []) {
                     array_push($before, ...$this->withoutOldDefault($table, $name, $old));
-                    array_push($before, ...$this->columns->retypeEnum($this->text->name($table), $this->text->quote($name), $column->type));
+                    array_push($before, ...$this->columns->retypeEnum($this->text->name($table), $this->text->quote($name), $column->type, $said->using === null ? null : $this->columns->converted($statement, $name, $said->using, null)));
                 } elseif ($old !== null) {
                     array_push($after, ...$this->columns->own($old->type)['drop']);
                 }
@@ -115,7 +116,7 @@ class AlterDdl
                     // (before the statement that moves the column to an enum), the new one added where the database does not
                     $check = $table->getName() . '_' . $name . '_type';
 
-                    if ($old !== null && $this->columns->check($old->type, $this->text->quote($name)) !== null) {
+                    if ($old !== null && !$this->dropsByUsing($said) && $this->columns->check($old->type, $this->text->quote($name)) !== null) {
                         $drop = $this->constraints->drop($check, $table->getName());
                         $this->columns->own($column->type)['create'] === [] ? $clauses[] = $drop : array_unshift($before, 'ALTER TABLE ' . $this->text->name($table) . ' ' . $drop);
                     }
@@ -142,19 +143,20 @@ class AlterDdl
                         $altered[] = 'ADD CONSTRAINT ' . $this->text->quote($newName) . ' CHECK (' . $newCheck . ')';
                     }
 
-                    $altered[0] .= $place;
+                    $altered[0] = $this->using($statement, $name, $to, $column->type, $said, $altered[0] . $place);
                     array_push($clauses, ...$altered);
                 }
             } elseif ($kind === 'changeColumn') {
                 assert($change[2] instanceof ColumnChange);
                 $comments = [...$comments, ...$this->columns->commented($table, $names[(string) $change[1]] ?? (string) $change[1], $change[2]->comment)];
-                $clauses = [...$clauses, ...$this->changeColumn($table, (string) $change[1], $change[2], $before, $after)];
+                array_push($before, ...$this->withoutDefault($table, (string) $change[1], $change[2]));
+                $clauses = [...$clauses, ...$this->changeColumn($statement, (string) $change[1], $change[2], $before, $after)];
             } elseif ($kind === 'written') {
                 // a column written anew by the database's dialect
                 $clauses[] = (string) $change[2];
             } elseif ($kind === 'dropColumn') {
                 $clauses[] = 'DROP COLUMN ' . $this->text->quote((string) $change[1]);
-                $old = $table->getColumns()[(string) $change[1]] ?? null;
+                $old = $statement->getKnown()->getColumns()[(string) $change[1]] ?? null;
                 array_push($after, ...($old === null ? [] : $this->columns->own($old->type)['drop']));
             } elseif ($kind === 'renameColumn') {
                 array_push($after, ...$this->columns->renameTypes($table, $table->getName(), [(string) $change[1], (string) $change[2]]));
@@ -180,7 +182,7 @@ class AlterDdl
                 }
 
                 if ($rule !== null) {
-                    $clauses[] = $this->constraints->addCheck($table, $to, $column ?? $table->getColumns()[$name] ?? null, $rule);
+                    $clauses[] = $this->constraints->addCheck($table, $to, $column ?? $statement->getKnown()->getColumns()[$name] ?? null, $rule);
                 }
             } elseif ($kind === 'addConstraint') {
                 assert($change[1] instanceof Constraint);
@@ -234,6 +236,30 @@ class AlterDdl
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
     }
 
+    /** The clause of another type, with how the old values become new ones. */
+    protected function using(AlterTable $statement, string $name, string $to, ColumnType $type, ColumnChange $change, string $clause): string
+    {
+        return $change->using === null || $this->columns->own($type)['create'] !== [] ? $clause : $clause . ' USING ' . $this->columns->converted($statement, $name, $change->using, $type);
+    }
+
+    /** Whether the CHECK of the old type goes with using(). */
+    protected function dropsByUsing(ColumnChange $change): bool
+    {
+        return false;
+    }
+
+    /**
+     * A default that is said anew: PostgreSQL would turn the old one into the new type first, and it may not go.
+     *
+     * @return list<string>
+     */
+    protected function withoutDefault(Table $table, string $name, ColumnChange $change): array
+    {
+        return $change->using !== null && ($change->column !== null || $change->default !== null || $change->dropsDefault)
+            ? ['ALTER TABLE ' . $this->text->name($table) . ' ALTER COLUMN ' . $this->text->quote($name) . ' DROP DEFAULT']
+            : [];
+    }
+
     /** Whether the old rule of a column goes in one statement with the rest: where a statement is all that is done as a whole. */
     protected function together(): bool
     {
@@ -279,10 +305,11 @@ class AlterDdl
      * @param list<string> $after
      * @return list<string>
      */
-    private function changeColumn(Table $table, string $name, ColumnChange $change, array &$before, array &$after): array
+    private function changeColumn(AlterTable $statement, string $name, ColumnChange $change, array &$before, array &$after): array
     {
+        $table = $statement->table;
         $quoted = $this->text->quote($name);
-        $old = $table->getColumns()[$name] ?? null;
+        $old = $statement->getKnown()->getColumns()[$name] ?? null;
         $of = 'ALTER COLUMN ' . $quoted . ' ';
         $clauses = [];
         $this->place($change);
@@ -303,9 +330,9 @@ class AlterDdl
             }
 
             if ($this->columns->own($column->type)['create'] !== []) {
-                array_push($before, ...$this->columns->retypeEnum($this->text->name($table), $quoted, $column->type));
+                array_push($before, ...$this->columns->retypeEnum($this->text->name($table), $quoted, $column->type, $change->using === null ? null : $this->columns->converted($statement, $name, $change->using, null)));
             } else {
-                $clauses[] = $of . 'TYPE ' . $this->columns->type($column->type);
+                $clauses[] = $this->using($statement, $name, $name, $column->type, $change, $of . 'TYPE ' . $this->columns->type($column->type));
                 array_push($after, ...($old === null ? [] : $this->columns->own($old->type)['drop']));
             }
 

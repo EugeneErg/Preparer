@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Schema;
 
+use EugeneErg\Preparer\Type\MixedType;
 use EugeneErg\Preparer\Enum\Deferrable;
 use DateTimeInterface;
 use EugeneErg\Preparer\Ddl\ColumnChange;
@@ -540,10 +541,17 @@ final readonly class Column
         return $this->with(default: null);
     }
 
-    /** In AlterTable: the column of that name becomes exactly this one — NOT NULL and without DEFAULT unless they are said. */
-    public function change(): ColumnChange
+    /**
+     * In AlterTable: the column of that name becomes exactly this one — NOT NULL and without DEFAULT unless they are said.
+     *
+     * @template V of AbstractType = MixedType
+     * @param (\Closure(V): AbstractType)|null $using how a value there becomes one of the new type, when the
+     *     database does not do it itself: fn ($old) => $old->replace(' y', '')->toInteger()
+     */
+    public function change(?\Closure $using = null): ColumnChange
     {
-        return new ColumnChange($this->placed(), after: $this->after, first: $this->first);
+        /** @var (\Closure(AbstractType): AbstractType)|null $using */
+        return new ColumnChange($this->placed(), after: $this->after, first: $this->first, using: $using);
     }
 
     /**
