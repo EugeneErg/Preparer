@@ -80,6 +80,11 @@ final class AlterTable implements DdlStatement
             $this->changes[] = ['renameColumn', $name, $column->newName];
         }
 
+        // last, over what the column has become
+        if ($column instanceof ColumnChange && ($column->dropsCheck || ($rule = $column->check ?? $column->column?->check) !== null)) {
+            $this->changes[] = ['columnCheck', $name, $column->newName ?? $name, $column->dropsCheck ? null : $rule, $column->column];
+        }
+
         return $this;
     }
 
@@ -197,6 +202,12 @@ final class AlterTable implements DdlStatement
     public function getWritten(): ?string
     {
         return $this->written;
+    }
+
+    /** @internal */
+    public function hasColumnChecks(): bool
+    {
+        return in_array('columnCheck', array_column($this->changes, 0), true);
     }
 
     /**

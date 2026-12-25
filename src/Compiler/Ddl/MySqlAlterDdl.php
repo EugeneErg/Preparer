@@ -18,6 +18,19 @@ use EugeneErg\Preparer\Source\Table;
 /** @internal */
 final class MySqlAlterDdl extends AlterDdl
 {
+    protected function together(): bool
+    {
+        return true;
+    }
+
+    /** There is no IF EXISTS: what the database wrote of the table says it, or its description. */
+    protected function hasCheck(AlterTable $statement, string $column, string $name, bool $asked): bool
+    {
+        return $statement->getWritten() === null
+            ? $asked || ($statement->table->getColumns()[$column] ?? null)?->check !== null
+            : str_contains($statement->getWritten(), 'CONSTRAINT ' . $this->text->quote($name) . ' ');
+    }
+
     protected function place(ColumnChange $change): string
     {
         return $change->first ? ' FIRST' : ($change->after === null ? '' : ' AFTER ' . $this->text->quote($change->after));

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Ddl;
 
+use EugeneErg\Preparer\Type\MixedType;
+use EugeneErg\Preparer\Type\BooleanType;
 use DateTimeInterface;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Now;
@@ -38,6 +40,9 @@ final readonly class ColumnChange
         public bool $first = false,
         /** '' — taken away */
         public ?string $comment = null,
+        /** @var (\Closure(AbstractType): BooleanType)|null */
+        public ?\Closure $check = null,
+        public bool $dropsCheck = false,
     ) {
     }
 
@@ -73,6 +78,22 @@ final readonly class ColumnChange
         return $this->with(new self(newName: $name));
     }
 
+    /**
+     * Another rule of its values instead of the one it has, if any. What it is given is a value of the column.
+     *
+     * @param \Closure(MixedType): BooleanType $rule
+     */
+    public function check(\Closure $rule): self
+    {
+        /** @var \Closure(AbstractType): BooleanType $rule */
+        return $this->with(new self(check: $rule));
+    }
+
+    public function withoutCheck(): self
+    {
+        return $this->with(new self(dropsCheck: true));
+    }
+
     /** Another comment; an empty one takes it away. */
     public function comment(string $text): self
     {
@@ -96,6 +117,7 @@ final readonly class ColumnChange
     {
         $default = $next->default !== null || $next->dropsDefault ? $next : $this;
         $place = $next->hasPlace() ? $next : $this;
+        $check = $next->check !== null || $next->dropsCheck ? $next : $this;
         $said = $this->column === null ? new self(
             type: $next->type ?? $this->type,
             nullable: $next->nullable ?? $this->nullable,
@@ -104,7 +126,7 @@ final readonly class ColumnChange
             comment: $next->comment ?? $this->comment,
         ) : new self($next->applied($this->column));
 
-        return new self($said->column, $said->type, $said->nullable, $said->default, $said->dropsDefault, $next->newName ?? $this->newName, $place->after, $place->first, $said->comment);
+        return new self($said->column, $said->type, $said->nullable, $said->default, $said->dropsDefault, $next->newName ?? $this->newName, $place->after, $place->first, $said->comment, $check->check, $check->dropsCheck);
     }
 
     /** @internal */

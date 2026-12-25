@@ -26,8 +26,8 @@ final class Given
     {
         $type = $column->type;
 
-        if ($column->default !== null || $column->identity || $column->primaryKey || $column->unique || $column->references !== null || $column->generated !== null) {
-            throw new InvalidArgumentException(sprintf('"%s" of %s has a type only: no DEFAULT, no key, no reference.', $parameter, $of));
+        if ($column->default !== null || $column->identity || $column->primaryKey || $column->unique || $column->references !== null || $column->generated !== null || $column->check !== null) {
+            throw new InvalidArgumentException(sprintf('"%s" of %s has a type only: no DEFAULT, no key, no reference, no check.', $parameter, $of));
         }
 
         if (in_array($type->kind, [TypeKind::Enum, TypeKind::Set], true) && !$type->caseInsensitive && $type->raw === null) {

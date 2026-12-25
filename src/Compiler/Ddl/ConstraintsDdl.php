@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Enum\Deferrable;
 use EugeneErg\Preparer\Expression\Field;
@@ -11,6 +14,7 @@ use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\ReferenceAction;
 use EugeneErg\Preparer\Source\Table;
+use InvalidArgumentException;
 use LogicException;
 
 /**
@@ -48,10 +52,55 @@ abstract class ConstraintsDdl
             if ($column->references !== null) {
                 $result[] = self::later(Constraint::foreignKey([$name], [$column->references], $column->onDelete, $column->onUpdate), $column->deferrable);
             }
+
+            if ($column->check !== null) {
+                $result[] = self::ofColumn($table, (string) $name, $column->check, $table->__get((string) $name));
+            }
         }
 
         return array_merge($primary === [] ? [] : [self::later(Constraint::primaryKey($primary), $later)], $result, $table->getConstraints());
     }
+
+    /**
+     * The rule of a column, named by it.
+     *
+     * @param \Closure(AbstractType): mixed $rule
+     */
+    private static function ofColumn(Table $table, string $name, \Closure $rule, AbstractType $value): Constraint
+    {
+        $condition = $rule($value);
+
+        return $condition instanceof BooleanType
+            ? Constraint::check($condition, self::checkName($table, $name))
+            : throw new InvalidArgumentException(sprintf('check() of "%s" gives a condition: fn ($v) => $v->greater(0).', $name));
+    }
+
+    public static function checkName(Table $table, string $column): string
+    {
+        return $table->getName() . '_' . $column . '_check';
+    }
+
+    /**
+     * "ADD CONSTRAINT … CHECK (…)" of a column added or changed.
+     *
+     * @param Column<AbstractType>|null $column as it becomes; null — not known besides the table's description
+     * @param \Closure(AbstractType): mixed $rule
+     */
+    public function addCheck(Table $table, string $name, ?Column $column, \Closure $rule): string
+    {
+        $columns = $table->getColumns();
+
+        if ($columns !== [] && $column !== null) {
+            $table = new Table($table->getName(), $table->getSchema(), [...$columns, $name => $column]);
+        }
+
+        $value = $columns === [] && $column !== null ? $table->column($name, $column) : $table->__get($name);
+
+        return 'ADD ' . $this->write($table, self::ofColumn($table, $name, $rule, $value));
+    }
+
+    /** "DROP CONSTRAINT …" of the rule of a column; IF EXISTS where the database has it. */
+    abstract public function dropCheck(string $name): string;
 
     private static function later(Constraint $constraint, ?Deferrable $deferrable): Constraint
     {

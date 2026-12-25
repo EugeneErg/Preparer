@@ -19,6 +19,11 @@ final class PostgresConstraintsDdl extends ConstraintsDdl
             . ($constraint->deferrable === null ? '' : ' ' . $constraint->deferrable->value);
     }
 
+    public function dropCheck(string $name): string
+    {
+        return 'DROP CONSTRAINT IF EXISTS ' . $this->text->quote($name);
+    }
+
     public function drop(Constraint|string $constraint, string $table): string
     {
         return 'DROP CONSTRAINT ' . $this->text->quote(is_string($constraint) ? $constraint : $constraint->nameIn($table));

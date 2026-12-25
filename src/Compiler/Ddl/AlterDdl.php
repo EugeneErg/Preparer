@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\ColumnChange;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -51,6 +52,8 @@ class AlterDdl
         $after = [];
         // what keeps constraints, made last
         $kept = [];
+        // rules of columns dropped first of all
+        $first = [];
 
         $changes = $this->columnChanges($statement);
         // the columns changed besides their names
@@ -98,7 +101,14 @@ class AlterDdl
                     $clauses[] = 'ADD COLUMN ' . $definition . $place;
 
                     foreach ($this->constraints->all(new Table($table->getName(), $table->getSchema(), [$name => $column])) as $constraint) {
-                        $clauses[] = 'ADD ' . $this->constraints->write($table, $constraint);
+                        // a rule may read the other columns too
+                        if ($constraint->kind !== ConstraintKind::Check) {
+                            $clauses[] = 'ADD ' . $this->constraints->write($table, $constraint);
+                        }
+                    }
+
+                    if ($column->check !== null) {
+                        $clauses[] = $this->constraints->addCheck($table, $name, $column, $column->check);
                     }
                 } else {
                     // the CHECK that keeps the column inside its type follows the type: the old one dropped first
@@ -159,6 +169,19 @@ class AlterDdl
                     $groups[] = [];
                     $clauses = &$groups[count($groups) - 1];
                 }
+            } elseif ($kind === 'columnCheck') {
+                [, $name, $to, $rule, $column] = $change;
+                assert(is_string($name) && is_string($to) && ($rule === null || $rule instanceof \Closure) && ($column === null || $column instanceof Column));
+                $old = ConstraintsDdl::checkName($table, $name);
+
+                // before all the rest: the old rule may not be of the new type or name
+                if ($this->hasCheck($statement, $name, $old, $rule === null)) {
+                    $first[] = $this->constraints->dropCheck($old);
+                }
+
+                if ($rule !== null) {
+                    $clauses[] = $this->constraints->addCheck($table, $to, $column ?? $table->getColumns()[$name] ?? null, $rule);
+                }
             } elseif ($kind === 'addConstraint') {
                 assert($change[1] instanceof Constraint);
                 $written = $this->constraints->write($table, $change[1]);
@@ -195,6 +218,8 @@ class AlterDdl
         }
 
         unset($clauses);
+        $groups[0] = [...$this->together() ? $first : [], ...$groups[0]];
+        $before = [...$first === [] || $this->together() ? [] : ['ALTER TABLE ' . $this->text->name($table) . ' ' . implode(', ', $first)], ...$before];
         $statements = [];
 
         foreach ($groups as $group) {
@@ -207,6 +232,18 @@ class AlterDdl
         $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments, ...$kept];
 
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
+    }
+
+    /** Whether the old rule of a column goes in one statement with the rest: where a statement is all that is done as a whole. */
+    protected function together(): bool
+    {
+        return false;
+    }
+
+    /** Whether there is, or may be, a rule of the column to drop. */
+    protected function hasCheck(AlterTable $statement, string $column, string $name, bool $asked): bool
+    {
+        return true;
     }
 
     /** @return array{list<string>, list<string>, IndexSet} the names of those dropped, those renamed as statements, those made */
