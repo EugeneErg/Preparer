@@ -844,6 +844,8 @@ final class MySqlWriter extends Writer
             Func::JsonMerge => MySqlJson::merge($a, $args[1]),
             Func::Format => MySqlZones::format($a, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
+            Func::MakeDate, Func::MakeTimestamp, Func::ToTimestamp, Func::LastDay, Func::DateBin, Func::LocalTimestamp => MySqlDates::made($fn, $option, $args),
+            Func::ParseDate => MySqlZones::read($a, (string) $option, $this->spelling->literal(...)),
             Func::Position => "POSITION($a IN $b)",
             Func::DateTrunc => match ($option) {
                 'week' => "CAST(DATE($a) - INTERVAL WEEKDAY($a) DAY AS DATETIME)",

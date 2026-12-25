@@ -7,6 +7,8 @@ namespace EugeneErg\Preparer\Type;
 use DateTimeZone;
 use EugeneErg\Preparer\Expression\DateFormat;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
+use EugeneErg\Preparer\Expression\Function\MomentCall;
+use EugeneErg\Preparer\Expression\Moment;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Enum\TimeUnit;
@@ -190,6 +192,43 @@ final readonly class DateTimeType extends AbstractType
             $zone instanceof DateTimeZone => $zone->getName(),
             default => $zone,
         }));
+    }
+
+    /** The last day of its month, at 00:00. */
+    public function lastDay(): self
+    {
+        return new self(new MomentCall(Func::LastDay, false, null, $this->expression));
+    }
+
+    /**
+     * The beginning of the period of this length it is in: ->dateBin(new DateInterval('PT15M')) of 10:38 is 10:30. The periods
+     * are counted from $from: Monday, January 1, 2001, 00:00 (UTC for a moment). A day is 24 hours; months have no one length,
+     * they are ->truncate(TimeUnit::Month).
+     */
+    public function dateBin(DateInterval|DurationType $length, self|DateTimeInterface|null $from = null): self
+    {
+        $period = $length instanceof DurationType ? $length->expression : new Literal($length);
+
+        if ($period->sqlType() !== SqlType::Duration) {
+            throw new InvalidArgumentException('A period of dateBin() is of days, hours, minutes and seconds: months have no one length, take truncate(TimeUnit::Month).');
+        }
+
+        if ($period instanceof Literal && $period->value <= 0) {
+            throw new InvalidArgumentException('A period of dateBin() is longer than nothing.');
+        }
+
+        $moment = Moment::known($this->expression);
+        $from ??= new \DateTimeImmutable('2001-01-01 00:00:00', new DateTimeZone('UTC'));
+        $from = $from instanceof self ? $from->expression : new Literal($from);
+
+        return new self(new MomentCall(
+            Func::DateBin,
+            $moment === true,
+            $moment === null ? null : ($moment ? 'moment' : 'clock'),
+            $period,
+            $this->expression,
+            $moment === true && $from instanceof Literal ? $from->asMoment() : $from,
+        ));
     }
 
     /** As a text, by the letters of DateTime::format(): 'd.m.Y H:i' (docs/functions.md, Dates as text). */

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Enum\Func;
+
 /**
  * Dates, intervals and what is between them.
  *
@@ -21,6 +23,57 @@ final class MySqlDates
 
     /** A mixed interval's text: months, then seconds to the microsecond. */
     public const INTERVAL_TEXT = '^-?[0-9]+ -?[0-9]+[.][0-9]{6}$';
+
+    /**
+     * Dates made and cut (docs/functions.md), with a failure where MySQL gives NULL: a day the month lacks, a moment before 1970.
+     *
+     * @param list<string> $args
+     */
+    public static function made(Func $fn, ?string $option, array $args): string
+    {
+        $a = $args[0] ?? '';
+
+        return match ($fn) {
+            Func::MakeDate => self::make($args),
+            Func::MakeTimestamp => self::make($args),
+            Func::ToTimestamp => "CASE WHEN $a IS NOT NULL AND FROM_UNIXTIME(CAST($a AS DECIMAL(20, 6))) IS NULL THEN "
+                . MySqlRefusal::fail("CONCAT('MySQL knows moments from 1970 on only: ', $a)", 'DATETIME(6)') . " ELSE FROM_UNIXTIME(CAST($a AS DECIMAL(20, 6))) END",
+            Func::LastDay => "CAST(LAST_DAY($a) AS DATETIME)",
+            Func::DateBin => self::bin($a, $args[1] ?? '', $args[2] ?? '', $option),
+            default => 'LOCALTIMESTAMP(6)',
+        };
+    }
+
+    /** @param list<string> $args a year, a month, a day, and it may be an hour, a minute, seconds */
+    private static function make(array $args): string
+    {
+        [$y, $m, $d] = array_map(static fn (string $n): string => "CAST($n AS SIGNED)", array_slice($args, 0, 3));
+        $month = "CONCAT(LPAD($y, 4, '0'), '-', LPAD($m, 2, '0'), '-01')";
+        $right = "$y BETWEEN 1 AND 9999 AND $m BETWEEN 1 AND 12 AND $d BETWEEN 1 AND DAY(LAST_DAY($month))";
+        $made = "(CAST($month AS DATETIME(6)) + INTERVAL $d - 1 DAY)";
+
+        if (isset($args[5])) {
+            [$h, $i] = ["CAST($args[3] AS SIGNED)", "CAST($args[4] AS SIGNED)"];
+            $s = "CAST($args[5] AS DECIMAL(20, 6))";
+            $right .= " AND ($h BETWEEN 0 AND 23 AND $i BETWEEN 0 AND 59 AND $s BETWEEN 0 AND 60 OR $h = 24 AND $i = 0 AND $s = 0)";
+            $made = "($made + INTERVAL (($h * 60 + $i) * 60 + $s) * 1000000 MICROSECOND)";
+        }
+
+        return 'CASE WHEN ' . implode(' OR ', array_map(static fn (string $n): string => "$n IS NULL", $args)) . " THEN NULL WHEN $right THEN $made ELSE "
+            . MySqlRefusal::fail("CONCAT_WS(' ', 'no such date:', " . implode(', ', $args) . ')', 'DATETIME(6)') . ' END';
+    }
+
+    /** The time since the beginning of its period taken away; of a moment by its seconds, the clocks may have been turned within the period. */
+    private static function bin(string $length, string $date, string $from, ?string $option): string
+    {
+        $since = static fn (string $passed): string => "MOD(MOD($passed, $length) + $length, $length)";
+        $seconds = static fn (string $d): string => "UNIX_TIMESTAMP($d)";
+        $bin = $option === 'moment'
+            ? "FROM_UNIXTIME({$seconds($date)} - {$since("CAST(({$seconds($date)} - {$seconds($from)}) * 1000000 AS SIGNED)")} / 1000000)"
+            : "($date - INTERVAL {$since("TIMESTAMPDIFF(MICROSECOND, $from, $date)")} MICROSECOND)";
+
+        return "CASE WHEN $length <= 0 THEN " . MySqlRefusal::fail("CONCAT('a period is longer than nothing: ', $length)", 'DATETIME(6)') . " ELSE $bin END";
+    }
 
     /** The months of a mixed interval's number. */
     public static function intervalMonths(string $code): string

@@ -1299,6 +1299,7 @@ abstract class Writer
             $c instanceof F\ArrayValue => $this->arrayValue($raw, $c->of),
             $c instanceof F\RangeCall => $this->call($c->fn, $c->option, $typed($raw), $types),
             $c instanceof F\ArrayCall => $this->call($c->fn, $c->option, $raw, $types),
+            $c instanceof F\MomentCall => $this->call($c->fn, $c->option, $typed($args), $types),
             $c instanceof F\Call => $this->call($c->fn, $c->option, $typed($args), $types),
             default => throw new LogicException('No rendering for ' . $c::class),
         };
