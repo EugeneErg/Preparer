@@ -35,6 +35,9 @@
 
 - **Ranges that may not overlap**: `$bookings->unique(['room'], withoutOverlaps: 'during', where: $bookings->cancelled->not())`, in strings `UNIQUE (room, during WITHOUT OVERLAPS) WHERE (…)`: a room is not booked twice for the same time. PostgreSQL's `EXCLUDE`; in MySQL triggers and a table of locks of our own (docs/ddl.md).
 
+- **A rule of a column**: `$email = Column::varchar(255)->check(fn ($v) => $v->like('%@%'))`, a type of your own for any number of tables; changed by `Column::keep()->check(…)`, taken away by `->withoutCheck()`.
+- Changed: `CHECK (…)` of a column in strings is named after it, `orders_total_check`, not by a hash. `MODIFY COLUMN … CHECK (…)` lost its CHECK; it does not now.
+
 - **More functions of dates**: a text read by a format, `->toDateTime('d.m.Y')`, `CAST(s AS date FORMAT 'DD.MM.YYYY')`, one that is not written so fails; `Sql::makeDate(2026, 2, 28)`, `Sql::makeTimestamp(…)`, `$t->seconds->toTimestamp()`, `->lastDay()`, `->dateBin(new DateInterval('PT15M'))`, `Sql::localTimestamp()`; in strings `MAKE_DATE`, `MAKE_TIMESTAMP`, `TO_TIMESTAMP`, `LAST_DAY`, `DATE_BIN`, `LOCALTIMESTAMP`.
 
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.

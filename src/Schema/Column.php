@@ -60,6 +60,8 @@ final readonly class Column
         public ?string $comment = null,
         /** Of its key. */
         public ?Deferrable $deferrable = null,
+        /** @var (\Closure(AbstractType): BooleanType)|null what its values are to be: see check() */
+        public ?\Closure $check = null,
     ) {
         if ($generated !== null && ($default !== null || $identity)) {
             throw new InvalidArgumentException('A generated column is always computed: it has no DEFAULT and no identity.');
@@ -391,7 +393,7 @@ final readonly class Column
     public static function array(self $element, ?int $max = null): self
     {
         /** @var self<\EugeneErg\Preparer\Type\ArrayType<E>> */
-        return new self(ColumnType::array($element->type, $max));
+        return new self(ColumnType::array(self::plain($element), $max));
     }
 
     /**
@@ -404,7 +406,7 @@ final readonly class Column
     public static function range(self $element): self
     {
         /** @var self<\EugeneErg\Preparer\Type\RangeType<E>> */
-        return new self(ColumnType::rangeOf($element->type));
+        return new self(ColumnType::rangeOf(self::plain($element)));
     }
 
     /**
@@ -417,7 +419,7 @@ final readonly class Column
     public static function multirange(self $element): self
     {
         /** @var self<\EugeneErg\Preparer\Type\MultiRangeType<E>> */
-        return new self(ColumnType::multirangeOf($element->type));
+        return new self(ColumnType::multirangeOf(self::plain($element)));
     }
 
     /**
@@ -431,7 +433,7 @@ final readonly class Column
     public static function matrix(self $element, ?int $rows = null): self
     {
         /** @var self<\EugeneErg\Preparer\Type\ArrayType<\EugeneErg\Preparer\Type\ArrayType<E>>> */
-        return new self(ColumnType::matrix($element->type, $rows));
+        return new self(ColumnType::matrix(self::plain($element), $rows));
     }
 
     /** @return self<MonthsType> an interval of whole months: INTERVAL YEAR TO MONTH */
@@ -656,6 +658,25 @@ final readonly class Column
     }
 
     /**
+     * A rule of its values, kept by the database: CHECK. NULL is let through, whether it may be there is notNull(). A column
+     * kept in a variable is a type of your own, for any number of tables:
+     *
+     *     $email = Column::varchar(255)->check(fn ($v) => $v->like('%@%'));
+     *
+     * Said twice — both.
+     *
+     * @param \Closure(T): BooleanType $rule
+     * @return self<T>
+     */
+    public function check(\Closure $rule): self
+    {
+        /** @var \Closure(AbstractType): BooleanType $rule what it is given is a value of this column */
+        $before = $this->check;
+
+        return $this->with(check: $before === null ? $rule : static fn (AbstractType $v): BooleanType => $before($v)->and($rule($v)));
+    }
+
+    /**
      * What the column is, kept in the database beside it.
      *
      * @return self<T>
@@ -702,6 +723,12 @@ final readonly class Column
             0 => 'DEFERRABLE is of a key: primaryKey(), unique() or references().',
             default => 'The column has several keys: which is DEFERRABLE is said of the table, CONSTRAINT … FOREIGN KEY (…) … DEFERRABLE, $table->foreignKey(…, deferrable: true).',
         };
+    }
+
+    /** @param self<AbstractType> $element of an array or a range: a type, and no rule the database could keep */
+    private static function plain(self $element): ColumnType
+    {
+        return $element->check === null ? $element->type : throw new InvalidArgumentException('check() of an element is kept by no database: give the rule to the column.');
     }
 
     /** @return self<T> */

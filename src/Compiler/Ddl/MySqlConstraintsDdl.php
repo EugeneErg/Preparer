@@ -51,6 +51,11 @@ final class MySqlConstraintsDdl extends ConstraintsDdl
         return $constraint->kind === ConstraintKind::Exclusion ? (new MySqlExclusion($this->text, $table, $table, $constraint))->drop() : [];
     }
 
+    public function dropCheck(string $name): string
+    {
+        return 'DROP CHECK ' . $this->text->quote($name);
+    }
+
     public function drop(Constraint|string $constraint, string $table): string
     {
         if (is_string($constraint)) {

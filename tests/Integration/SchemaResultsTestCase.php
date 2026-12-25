@@ -198,6 +198,44 @@ abstract class SchemaResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('a rule of a column: one of its own type for any table, changed, kept through a new name and type, taken away')]
+    public function testColumnCheck(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $email = Column::varchar(255)->check(static fn ($v) => $v->like('%@%'));
+        $users = new Table('s_users', columns: ['id' => Column::integer()->primaryKey(), 'email' => $email]);
+        $hand = new Table('s_hand', columns: ['id' => Column::integer()->primaryKey(), 'mail' => $email->nullable()->check(static fn ($v) => $v->length()->greater(5))]);
+        $db->execute(new CreateTable($users));
+        $db->execute(new CreateTable($hand));
+        $refused = static function (string $name, Table $table, array $row) use ($db): void {
+            try {
+                $db->execute((new Rows())->insert($table, $row));
+                self::fail($name);
+            } catch (QueryException $e) {
+                self::assertStringContainsString($name, $e->getMessage());
+            }
+        };
+        $refused('s_users_email_check', $users, ['id' => 1, 'email' => 'x']);
+        $refused('s_hand_mail_check', $hand, ['id' => 1, 'mail' => 'x']);
+        $refused('s_hand_mail_check', $hand, ['id' => 1, 'mail' => 'x@y']); // both rules
+        $db->execute((new Rows())->insert($users, ['id' => 1, 'email' => 'x@y']));
+        $db->execute((new Rows())->insert($hand, ['id' => 1, 'mail' => null]));
+
+        // of a table not described: the old rule is found by the database's word
+        $bare = new Table('s_hand');
+        $db->execute(new AlterTable($bare, ['mail' => Column::keep()->check(static fn ($v) => $v->equals('all'))]));
+        $refused('s_hand_mail_check', $hand, ['id' => 2, 'mail' => 'long@enough']);
+        $db->execute(new AlterTable($bare, ['mail' => Column::rename('letter')->check(static fn ($v) => $v->notEquals('no'))]));
+        $renamed = new Table('s_hand', columns: ['id' => Column::integer(), 'letter' => Column::varchar(255)->nullable()]);
+        $refused('s_hand_letter_check', $renamed, ['id' => 2, 'letter' => 'no']);
+        $db->execute((new Rows())->from($renamed)->delete($renamed));
+        $db->execute(new AlterTable($bare, ['letter' => Column::varchar(10)->check(static fn ($v) => $v->notEquals('nein'))->nullable()->change()]));
+        $refused('s_hand_letter_check', $renamed, ['id' => 2, 'letter' => 'nein']);
+        $db->execute(new AlterTable($bare, ['letter' => Column::keep()->withoutCheck(), 'more' => Column::integer()->default(1)->check(static fn ($v) => $v->lessOrEquals($bare->getInteger('id')))]));
+        $db->execute((new Rows())->insert($renamed, ['id' => 2, 'letter' => 'nein']));
+        $refused('s_hand_more_check', $renamed, ['id' => 0, 'letter' => 'a']);
+    }
+
     #[TestDox('comments of a table and its columns: made, read back, kept by other changes, changed and taken away')]
     public function testComments(): void
     {

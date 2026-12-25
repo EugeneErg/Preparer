@@ -198,16 +198,11 @@ final class DdlBuilder
         }
 
         $columns = [];
-        $checks = [];
 
         foreach ($this->tree->all($definition, 'columnDef') as $columnNode) {
-            [$column, $check] = $this->column($columnNode, null);
+            $column = $this->column($columnNode, null);
             $columnName = $this->name($columnNode);
             $columns[$columnName] = isset($columns[$columnName]) ? throw $this->tree->twice($columnNode, $columnName) : $column;
-
-            if ($check !== null) {
-                $checks[] = $check;
-            }
         }
 
         $table = new Table($name, $schema, $columns, $this->indexes($definition));
@@ -220,8 +215,8 @@ final class DdlBuilder
             }
         }
 
-        foreach ($checks as $check) {
-            $table->check($this->condition($check, $table));
+        foreach ($columns as $name => $column) {
+            $column->check === null ? null : ($column->check)($table->__get((string) $name));
         }
 
         foreach ($this->tree->all($definition, 'tableConstraint') as $constraint) {
@@ -246,7 +241,7 @@ final class DdlBuilder
                 'addColumn' => $this->addColumn($alter, $change, $table),
                 'dropColumn' => $alter->column($this->name($change), Column::drop()),
                 'renameColumn' => $alter->column($this->names($change)[0], Column::rename($this->names($change)[1])),
-                'modifyColumn' => $alter->column($this->name($this->tree->first($change, 'columnDef')), $this->placed($this->column($this->tree->first($change, 'columnDef'), $table)[0]->change(), $change)),
+                'modifyColumn' => $alter->column($this->name($this->tree->first($change, 'columnDef')), $this->placed($this->column($this->tree->first($change, 'columnDef'), $table)->change(), $change)),
                 'alterColumn' => $this->alterColumn($alter, $change),
                 'addConstraint' => $alter->addConstraint($this->constraint($this->tree->first($change, 'tableConstraint'), $table)),
                 'dropConstraint' => $alter->dropConstraint($this->name($change)),
@@ -340,12 +335,7 @@ final class DdlBuilder
     private function addColumn(AlterTable $alter, Node $change, Table $table): void
     {
         $definition = $this->tree->first($change, 'columnDef');
-        [$column, $check] = $this->column($definition, $table);
-        $alter->column($this->name($definition), $this->placed($column, $change));
-
-        if ($check !== null) {
-            $alter->addConstraint(Constraint::check($this->condition($check, $table)));
-        }
+        $alter->column($this->name($definition), $this->placed($this->column($definition, $table), $change));
     }
 
     /**
@@ -387,11 +377,10 @@ final class DdlBuilder
         }
     }
 
-    /** @return array{Column<AbstractType>, ?Node} the column, and its CHECK for the table */
-    private function column(Node $node, ?Table $table): array
+    /** @return Column<AbstractType> */
+    private function column(Node $node, ?Table $table): Column
     {
         $column = Column::of($this->type($this->tree->first($node, 'type')));
-        $check = null;
         $said = array_filter($node->children, static fn ($c): bool => $c instanceof Token && in_array($c->name, ['notNull', 'nullable', 'primaryKey', 'identity', 'always'], true));
 
         if ($said === []) {
@@ -424,7 +413,11 @@ final class DdlBuilder
             };
 
             if ($option->name === 'check') {
-                $check = $this->tree->nodes($option)[0];
+                $condition = $this->tree->nodes($option)[0];
+                $column = $column->check(fn (AbstractType $v): BooleanType => $this->condition(
+                    $condition,
+                    $v->expression instanceof Field && $v->expression->source instanceof Table ? $v->expression->source : throw new \LogicException('A rule of no table.'),
+                ));
             }
         }
 
@@ -432,7 +425,7 @@ final class DdlBuilder
             throw $this->tree->error($later, $wrong);
         }
 
-        return [$column, $check];
+        return $column;
     }
 
     /**

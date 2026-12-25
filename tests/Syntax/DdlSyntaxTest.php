@@ -162,6 +162,28 @@ final class DdlSyntaxTest extends TestCase
         Sql::statement('ALTER TABLE bookings ADD EXCLUDE USING gist (room WITH =, during WITH &&)');
     }
 
+    #[TestDox('CHECK of a column: made with it, changed with it, dropped')]
+    public function testColumnCheck(): void
+    {
+        $positive = Column::integer()->check(static fn ($v) => $v->greater(0));
+        $goods = new Table('goods');
+        $this->assertSame2(
+            static fn (): Statement => new AlterTable($goods, ['price' => $positive]),
+            static fn (): Statement => Sql::statement('ALTER TABLE goods ADD COLUMN price integer NOT NULL CHECK (price > 0)'),
+        );
+        $postgres = new PostgresCompiler();
+        self::assertSame(
+            'ALTER TABLE "goods" DROP CONSTRAINT IF EXISTS "goods_price_check";' . "\n" . 'ALTER TABLE "goods" RENAME COLUMN "price" TO "cost";' . "\n"
+                . 'ALTER TABLE "goods" ADD CONSTRAINT "goods_cost_check" CHECK ("cost" > 5)',
+            $postgres->compile(new AlterTable($goods, ['price' => Column::rename('cost')->check(static fn ($v) => $v->greater(5))]))->sql,
+        );
+        self::assertSame('ALTER TABLE "goods" DROP CONSTRAINT IF EXISTS "goods_price_check"', $postgres->compile(new AlterTable($goods, ['price' => Column::keep()->withoutCheck()]))->sql);
+        self::assertStringContainsString(
+            'ADD CONSTRAINT "goods_price_check" CHECK ("price" > 0)',
+            $postgres->compile(Sql::statement('ALTER TABLE goods MODIFY COLUMN price bigint NOT NULL CHECK (price > 0)'))->sql,
+        );
+    }
+
     #[TestDox('COMMENT ON TABLE and COLUMN; COMMENT inside a definition is told the one spelling')]
     public function testComments(): void
     {
@@ -189,12 +211,11 @@ final class DdlSyntaxTest extends TestCase
                     'id' => Column::bigInt()->identity()->primaryKey(),
                     'user_id' => Column::bigInt()->notNull()->references($users->getInteger('id'), ReferenceAction::Cascade),
                     'code' => Column::uuid()->nullable(),
-                    'total' => Column::decimal(12, 2)->notNull()->default(0),
+                    'total' => Column::decimal(12, 2)->notNull()->default(0)->check(static fn ($v) => $v->greaterOrEquals(0)),
                     'paid' => Column::boolean()->notNull()->default(false),
                     'created_at' => Column::timestampTz()->notNull()->default(Sql::now()),
                     'payload' => Column::json()->nullable(),
                 ]);
-                $orders->check($orders->total->greaterOrEquals(0));
                 $orders->addConstraint(Constraint::unique(['code'], 'orders_code'));
 
                 return new CreateTable($orders, ifNotExists: true);

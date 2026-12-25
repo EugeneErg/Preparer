@@ -142,7 +142,7 @@ final class MySqlPlanner extends StandardPlanner
     public function text(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, bool $inTransaction): Generator
     {
         // a column of MySQL is changed by writing it anew: as SHOW CREATE TABLE has it, that nothing is lost
-        if ($statement instanceof AlterTable && $statement->getColumnChanges() !== []) {
+        if ($statement instanceof AlterTable && ($statement->getColumnChanges() !== [] || $statement->hasColumnChecks())) {
             $answer = yield new CompiledQuery('SHOW CREATE TABLE ' . $this->mysql->schema()->name($statement->table->getName(), $statement->table->getSchema()));
             $written = array_values($answer->rows()[0] ?? [])[1] ?? null;
             $statement = is_string($written) ? $statement->written($written) : $statement;
