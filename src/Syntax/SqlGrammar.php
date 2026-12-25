@@ -119,18 +119,26 @@ final class SqlGrammar
             'columnDef' => Peg::node('columnDef', Peg::ref('name'), Peg::ref('type'), Peg::many(Peg::ref('columnOption'))),
             'type' => Peg::node(
                 'type',
-                self::ws(Peg::token('typeName', Peg::pattern(
-                    '(?:double\s+precision|character\s+varying|timestamp\s+with(?:out)?\s+time\s+zone|time\s+with(?:out)?\s+time\s+zone'
-                    . '|interval\s+year\s+to\s+month|interval\s+day\s+to\s+second|[A-Za-z_]\w*)',
-                    'i',
-                ))),
-                Peg::optional(self::sym('('), Peg::choice(
-                    Peg::seq(self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
-                    // geometry(Point, 4326): PostGIS's spelling (docs/geometry.md)
-                    Peg::seq(self::ws(Peg::token('shape', Peg::pattern('[A-Za-z]\w*'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
-                    // ENUM('a', 'b')
-                    Peg::seq(self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))), Peg::many(self::sym(','), self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))))),
-                ), self::sym(')')),
+                Peg::choice(
+                    // timestamp(0) with time zone: its size stands in the middle
+                    Peg::seq(
+                        self::ws(Peg::token('typeName', Peg::pattern('(?:timestamp|time)\b', 'i'))),
+                        Peg::optional(self::sym('('), self::ws(Peg::token('size', Peg::pattern('\d+'))), self::sym(')')),
+                        self::ws(Peg::token('zone', Peg::pattern('with(?:out)?\s+time\s+zone\b', 'i'))),
+                    ),
+                    Peg::seq(self::ws(Peg::token('typeName', Peg::pattern(
+                        '(?:double\s+precision|character\s+varying'
+                        . '|interval\s+year\s+to\s+month|interval\s+day\s+to\s+second|[A-Za-z_]\w*)',
+                        'i',
+                    ))),
+                    Peg::optional(self::sym('('), Peg::choice(
+                        Peg::seq(self::ws(Peg::token('size', Peg::pattern('\d+'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
+                        // geometry(Point, 4326): PostGIS's spelling (docs/geometry.md)
+                        Peg::seq(self::ws(Peg::token('shape', Peg::pattern('[A-Za-z]\w*'))), Peg::optional(self::sym(','), self::ws(Peg::token('size', Peg::pattern('\d+'))))),
+                        // ENUM('a', 'b')
+                        Peg::seq(self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))), Peg::many(self::sym(','), self::ws(Peg::token('value', Peg::pattern("'(?:[^']|'')*'"))))),
+                    ), self::sym(')'))),
+                ),
                 Peg::optional(Peg::token('unsigned', self::kw('unsigned'))),
                 Peg::optional(self::kw('collate'), self::ws(Peg::token('collation', Peg::pattern('[A-Za-z_]\w*')))),
                 // T ARRAY[n] of the standard; T[] is PostgreSQL's spelling of it

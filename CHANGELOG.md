@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: `timestamp(0) with time zone` and `time(3) with time zone` in strings; the size was taken only after the words, `timestamp with time zone(0)`, which is not SQL and is refused now.
 - **A tree that goes in a circle, and the order of a tree**: `Recursive::of($roots, $step, cycle: ['id'])` stops at a row that has been on the way to itself and marks it, `$tree->looped()`; `->orderBy($tree->depthFirst('name'))` is branch after branch, `breadthFirst('name')` level after level. In strings `CYCLE id SET looped USING path`, `SEARCH DEPTH FIRST BY name SET ord`. PostgreSQL has them from version 14; for older ones and for MySQL, which has none, they are made there.
 
 - **More aggregates**: different pairs, `->count([$o->city, $o->street], distinct: true)`, `COUNT(DISTINCT a, b)`; `->anyValue($x)`, `ANY_VALUE(x)`; `STDDEV_POP`, `VAR_POP`, `COVAR_POP` by `population: true`; the line through points, `->regression($y, $x)->slope()`, `REGR_SLOPE(y, x)` and the rest of them. The answers are the same in both databases.

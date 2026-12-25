@@ -469,7 +469,8 @@ final class DdlBuilder
     private function type(Node $node): ColumnType
     {
         $written = trim($this->tree->token($node, 'typeName')->value);
-        $name = strtolower((string) preg_replace('/\s+/', ' ', $written));
+        $zone = $node->get('zone');
+        $name = strtolower((string) preg_replace('/\s+/', ' ', $written . ($zone instanceof Token ? ' ' . trim($zone->value) : '')));
         $sizes = array_map(static fn (Token $t): int => (int) $t->value, $this->tree->tokens($node, 'size'));
         $size = fn (string $what): int => $sizes[0] ?? throw $this->tree->error($node, sprintf('%s needs its %s: %s(…).', strtoupper($name), $what, $name));
 
@@ -487,7 +488,8 @@ final class DdlBuilder
             'mediumblob' => 'varbinary(16777215)'][$name] ?? null;
 
         if ($one !== null) {
-            $this->tree->canonical($node, $one);
+            // the size where it stands: timestamp(3) with time zone
+            $this->tree->canonical($node, isset($sizes[0]) ? (string) preg_replace('/^(?:timestamp|time)(?!\()/', '$0(' . $sizes[0] . ')', $one) : $one);
         }
 
         // a name both databases use means what PostgreSQL means by it (text: no limit, timestamp: no zone, json: as written)
