@@ -102,7 +102,7 @@ abstract class ReturningResultsTestCase extends TestCase
         self::assertSame([[2, 'x'], [3, 'c']], $this->sorted($this->db()->fetchAll($insert->select(['id' => $u->getInteger('id'), 'name' => $u->getString('name')]))));
 
         $u = $users();
-        $insert = (new InsertQuery($u, new Values(['id' => 3, 'name' => 'y'], ['id' => 4, 'name' => 'd'])))->onConflictDoNothing('id')->select(['id' => $u->getInteger('id')]);
+        $insert = (new InsertQuery($u, new Values(['id' => 3, 'name' => 'y'], ['id' => 4, 'name' => 'd'])))->onConflictDoNothing(['id'])->select(['id' => $u->getInteger('id')]);
         self::assertSame([[4]], $this->sorted($this->db()->fetchAll($insert)));
         self::assertSame('c', $this->db()->fetchValue(Sql::select('SELECT name FROM r_users WHERE id = 3')));
     }

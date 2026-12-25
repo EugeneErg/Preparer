@@ -19,7 +19,10 @@ use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Union;
@@ -1071,7 +1074,7 @@ abstract class QueriesResultsTestCase extends TestCase
         $lower = $hire('Ops', 1);
         $this->db()->execute($lower->onConflictUpdate(['name'], ['salary' => $lower->excluded($staff->salary)], $staff->salary->less($lower->excluded($staff->salary))));
         $this->db()->execute($hire('New', 5)->onConflictUpdate(['name'], ['salary' => 0]));
-        $this->db()->execute($hire('QA', 99)->onConflictDoNothing('name'));
+        $this->db()->execute($hire('QA', 99)->onConflictDoNothing(['name']));
         $this->db()->execute($hire('Jr', 99)->onConflictDoNothing());
 
         $staff = self::staff();
@@ -1089,6 +1092,82 @@ abstract class QueriesResultsTestCase extends TestCase
         ], $this->db()->fetchAll(new SelectQuery([
             'name' => $staff->name, 'team' => $staff->team, 'salary' => $staff->salary, 'boss_id' => $staff->boss_id,
         ], (new Rows())->from($staff)->orderBy($staff->name))));
+    }
+
+    #[TestDox('The key of an upsert: the row is found by it and by no other, in MySQL too, whatever is described; by an expression')]
+    public function testConflictKey(): void
+    {
+        $t = new Table('q_keys', columns: [
+            'id' => Column::integer()->identity()->primaryKey(),
+            'mail' => Column::varchar(50)->nullable(),
+            'phone' => Column::varchar(20)->nullable()->unique(),
+            'n' => Column::integer()->notNull()->default(0),
+        ], indexes: ['mail' => Index::on(static fn (Table $t) => $t->getString('mail')->lower())->unique()]);
+        $db = $this->db();
+        $bare = new Table('q_keys');
+        $rows = static fn (): array => array_map(array_values(...), $db->fetchAll(Sql::select('SELECT mail, phone, n FROM q_keys ORDER BY id')));
+
+        foreach ([$t, $bare] as $of) {
+            $db->execute(new DropTable([$t], ifExists: true));
+            $db->execute(new CreateTable($t));
+            $db->execute(new InsertQuery($t, new Values(['mail' => 'ann', 'phone' => '1'], ['mail' => 'bob', 'phone' => '2'])));
+            $mail = $of->getString('mail');
+            $add = static fn (?string $mail, string $phone): InsertQuery => (new Rows())->insert($of, ['mail' => $mail, 'phone' => $phone]);
+
+            $db->execute($add('ANN', '3')->onConflictUpdate([$mail->lower()], ['n' => 1]));
+            self::assertSame([['ann', '1', 1], ['bob', '2', 0]], $rows());
+            $db->execute($add('x', '2')->onConflictUpdate(['phone'], ['mail' => 'bill', 'n' => $of->getInteger('n')->plus(5)]));
+            self::assertSame([['ann', '1', 1], ['bill', '2', 5]], $rows());
+            $db->execute($add('BILL', '9')->onConflictDoNothing([$mail->lower()]));
+            $db->execute($add('new', '3')->onConflictUpdate([$of->getString('phone')], ['n' => 7]));
+            self::assertSame([['ann', '1', 1], ['bill', '2', 5], ['new', '3', 0]], $rows());
+
+            // another person's phone: neither changed nor passed over in silence
+            foreach ([
+                $add('other', '1')->onConflictUpdate([$mail->lower()], ['n' => 100]),
+                $add('other', '1')->onConflictDoNothing([$mail->lower()]),
+                $add(null, '1')->onConflictUpdate([$mail->lower()], ['n' => 100], $of->getInteger('n')->less(0)),
+                (new Rows())->from(new Values(['p' => '1']))->insert($of, ['phone' => '1'])->onConflictUpdate([$mail->lower()], ['n' => 100]),
+            ] as $i => $query) {
+                try {
+                    $db->execute($query);
+                    self::fail("Nothing said of the phone: $i.");
+                } catch (QueryException) {
+                    self::assertSame([['ann', '1', 1], ['bill', '2', 5], ['new', '3', 0]], $rows());
+                }
+            }
+
+            // rows of a query, a text of another collation
+            $from = new Values(['m' => 'ANN'], ['m' => 'zed']);
+            $db->execute((new Rows())->from($from)->insert($of, ['mail' => $from->getString('m')])->onConflictUpdate([$mail->lower()], ['n' => 50]));
+            $db->execute(Sql::insert("INSERT INTO q_keys (mail, n) SELECT v.m, 1 FROM (VALUES ('Zed')) AS v (m) ON CONFLICT (LOWER(mail)) DO UPDATE SET n = excluded.n + 1"));
+            self::assertSame([['ann', '1', 50], ['bill', '2', 5], ['new', '3', 0], ['zed', null, 2]], $rows());
+        }
+    }
+
+    #[TestDox('A unique index of some rows: its condition is said, among; MySQL has no such index')]
+    public function testConflictAmong(): void
+    {
+        $t = new Table('q_live', columns: [
+            'mail' => Column::varchar(50)->notNull(),
+            'gone' => Column::integer()->nullable(),
+            'n' => Column::integer()->notNull()->default(0),
+        ], indexes: $this->db()->family() === 'mysql' ? [] : ['live' => Index::on('mail')->unique()->where(static fn (Table $t) => $t->getInteger('gone')->same(null)->or($t->getInteger('gone')->equals(5)))]);
+        $live = $t->gone->same(null)->or($t->gone->equals(5));
+        $insert = (new Rows())->insert($t, ['mail' => 'a']);
+
+        if ($this->db()->family() === 'mysql') {
+            $this->expectException(PlacementException::class);
+            $this->db()->execute($insert->onConflictUpdate(['mail'], ['n' => 1], among: $live));
+        }
+
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute(new InsertQuery($t, new Values(['mail' => 'a', 'gone' => 1], ['mail' => 'a', 'gone' => null])));
+        $this->db()->execute($insert->onConflictUpdate(['mail'], ['n' => 1], among: $live));
+        $this->db()->execute($insert->onConflictDoNothing(['mail'], among: $live));
+        $this->db()->execute(Sql::insert("INSERT INTO {$t} (mail) VALUES ('a') ON CONFLICT (mail) WHERE gone IS NOT DISTINCT FROM NULL OR gone = 5 DO UPDATE SET n = {$t}.n + 1"));
+        self::assertSame([[null, 2], [1, 0]], array_map(array_values(...), $this->db()->fetchAll(Sql::select("SELECT gone, n FROM {$t} ORDER BY n DESC"))));
     }
 
     #[TestDox('Several rows from Values: INSERT … VALUES (…), (…), with an upsert; the same from the string syntax')]

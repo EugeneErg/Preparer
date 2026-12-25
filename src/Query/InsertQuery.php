@@ -60,38 +60,63 @@ final class InsertQuery extends Change
     }
 
     /**
-     * A row that breaks a unique key is skipped. With $columns — only a conflict on that key
-     * (ON CONFLICT (…) DO NOTHING); without — on any unique key (docs/queries.md, §4).
+     * A row that breaks a unique key is skipped: that key, onConflictDoNothing(['email']), or, without it, any
+     * (docs/queries.md, §4).
+     *
+     * @param list<string|AbstractType> $key as of onConflictUpdate()
      */
     #[\NoDiscard('onConflictDoNothing() changes nothing here: it returns another insert.')]
-    public function onConflictDoNothing(string ...$columns): self
+    public function onConflictDoNothing(array $key = [], ?BooleanType $among = null): self
     {
+        if ($key === [] && $among !== null) {
+            throw new InvalidArgumentException('Among which rows a key is unique is said with the key: onConflictDoNothing([\'email\'], among: …).');
+        }
+
         $insert = clone $this;
-        $insert->onConflict = new OnConflict(array_values($columns));
+        $insert->onConflict = new OnConflict($this->key($key), among: $among);
 
         return $insert;
     }
 
     /**
-     * Upsert: a row that conflicts on the key $columns updates the existing row instead.
+     * Upsert: a row that conflicts on the key updates the existing row instead. The key is said by what it is
+     * unique by: columns, ['email'], or expressions, [$users->email->lower()].
      * Values: the existing row's columns are fields of the table ($users->visits), the new row's are
      * excluded('visits'); all of them are read before any is changed, in both dialects.
      * $where: update only when it holds (otherwise the row is left as it is).
      *
-     * @param non-empty-list<string> $columns
+     * @param non-empty-list<string|AbstractType> $key
      * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|null> $set column => value
+     * @param BooleanType|null $among where the unique index has a condition, the same one: among: $users->deleted_at->isNull()
      */
     #[\NoDiscard('onConflictUpdate() changes nothing here: it returns another insert.')]
-    public function onConflictUpdate(array $columns, array $set, ?BooleanType $where = null): self
+    public function onConflictUpdate(array $key, array $set, ?BooleanType $where = null, ?BooleanType $among = null): self
     {
+        if ($key === []) { // @phpstan-ignore identical.alwaysFalse (not everyone runs PHPStan)
+            throw new InvalidArgumentException('An upsert needs its key: by which one the row is found, onConflictUpdate([\'email\'], […]).');
+        }
+
         if ($set === []) {
             throw new InvalidArgumentException('An upsert needs at least one column to update.');
         }
 
         $insert = clone $this;
-        $insert->onConflict = new OnConflict($columns, AbstractType::ofValues($set), $where);
+        $insert->onConflict = new OnConflict($this->key($key), AbstractType::ofValues($set), $where, $among);
 
         return $insert;
+    }
+
+    /**
+     * @param array<string|AbstractType> $key
+     *
+     * @return list<string|AbstractType> a column by its name
+     */
+    private function key(array $key): array
+    {
+        return array_map(
+            fn (string|AbstractType $k): string|AbstractType => !is_string($k) && $k->expression instanceof Field && $k->expression->source === $this->into ? $k->expression->name : $k,
+            array_values($key),
+        );
     }
 
     /**

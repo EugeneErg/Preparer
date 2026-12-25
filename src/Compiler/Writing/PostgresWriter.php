@@ -932,9 +932,10 @@ final class PostgresWriter extends Writer
         return 'EXCLUDED.%s';
     }
 
-    protected function onConflict(string $table, array $key, string $first, ?array $set, ?string $where): string
+    protected function onConflict(Plain\Insert $insert, Plain\Conflict $conflict, ?array $set, ?string $where): string
     {
-        $on = ' ON CONFLICT' . ($key === [] ? '' : ' (' . implode(', ', $key) . ')');
+        $key = array_map(fn (string|Plain\Value $k): string => is_string($k) ? $this->spelling->quote($k) : '(' . $this->ofIndex($k) . ')', $conflict->key);
+        $on = ' ON CONFLICT' . ($key === [] ? '' : ' (' . implode(', ', $key) . ')') . ($conflict->among === null ? '' : ' WHERE ' . $this->ofIndex($conflict->among));
 
         return $set === null ? $on . ' DO NOTHING' : $on . ' DO UPDATE SET '
             . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set))
