@@ -57,6 +57,7 @@ final class SqlGrammar
                     Peg::ref('dropTrigger'),
                     Peg::ref('dropDatabase'),
                     Peg::ref('alterTable'),
+                    Peg::ref('commentOn'),
                     Peg::ref('dropTable'),
                     Peg::ref('dropIndex'),
                     Peg::ref('dropView'),
@@ -150,6 +151,7 @@ final class SqlGrammar
             'columnOption' => Peg::choice(
                 Peg::token('notNull', Peg::seq(self::kw('not'), self::kw('null'))),
                 Peg::token('nullable', self::kw('null')),
+                Peg::token('commented', Peg::seq(self::kw('comment'), self::ws(Peg::pattern("'(?:[^']|'')*+'")))), // refused: a statement of its own
                 Peg::node('default', self::kw('default'), Peg::ref('sum')),
                 Peg::token('identity', Peg::choice(
                     Peg::seq(self::kw('generated'), self::kw('by'), self::kw('default'), self::kw('as'), self::kw('identity')),
@@ -207,6 +209,18 @@ final class SqlGrammar
                     Peg::node('renameTable', self::kw('rename'), self::kw('to'), Peg::ref('name')),
                     Peg::seq(Peg::ref('alteration'), Peg::many(self::sym(','), Peg::ref('alteration'))),
                 ),
+            ),
+            // COMMENT ON TABLE t IS 'x', COMMENT ON COLUMN [s.]t.a IS 'x' of PostgreSQL; the standard has none
+            'commentOn' => Peg::node(
+                'commentOn',
+                self::kw('comment'),
+                self::kw('on'),
+                Peg::choice(
+                    Peg::seq(self::kw('table'), Peg::ref('ddlTarget')),
+                    Peg::node('commentColumn', self::kw('column'), Peg::choice(Peg::ref('object'), Peg::ref('name')), self::sym('.'), Peg::ref('member name'), Peg::optional(self::sym('.'), Peg::ref('member name'))),
+                ),
+                self::kw('is'),
+                Peg::choice(Peg::token('none', self::kw('null')), self::ws(Peg::token('text', Peg::pattern("'(?<value>(?:[^']|'')*+)'")))),
             ),
             // of MySQL: PostgreSQL has no places of columns
             'place' => Peg::node('place', Peg::choice(Peg::token('first', self::kw('first')), Peg::seq(self::kw('after'), Peg::ref('name')))),

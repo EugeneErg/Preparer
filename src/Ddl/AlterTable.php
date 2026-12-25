@@ -27,7 +27,7 @@ use EugeneErg\Preparer\Type\AbstractType;
  *         'total' => Index::on('total')->unique()->change(), // another under the same name
  *         'name' => Index::rename('full_name'),
  *         'ix_old' => Index::drop()->exact(),
- *     ]);
+ *     ], comment: 'People who signed up');
  *
  * Indexes read the columns as they are after the change, by their new names.
  */
@@ -45,8 +45,9 @@ final class AlterTable implements DdlStatement
     /**
      * @param array<string, Column<AbstractType>|ColumnChange|ColumnDrop> $columns
      * @param array<string, Index|IndexChange|IndexDrop> $indexes
+     * @param string|null $comment another comment of the table, '' — none; null — as it is
      */
-    public function __construct(public readonly Table $table, array $columns = [], array $indexes = [])
+    public function __construct(public readonly Table $table, array $columns = [], array $indexes = [], public readonly ?string $comment = null)
     {
         $this->indexes = $indexes;
 
@@ -144,7 +145,7 @@ final class AlterTable implements DdlStatement
     /** @internal the same changes of a table as the database has it */
     public function of(Table $table): self
     {
-        $alter = new self($table);
+        $alter = new self($table, comment: $this->comment);
         $alter->changes = $this->changes;
         $alter->indexes = $this->indexes;
 

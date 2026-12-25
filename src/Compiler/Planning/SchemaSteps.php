@@ -105,6 +105,7 @@ final readonly class SchemaSteps
         }
 
         $table = new Table($name, $schema, $definitions);
+        $table->comment((string) ($columns[0]['table_comment'] ?? ''));
 
         foreach ($tableConstraints as $constraint) {
             $table->addConstraint($constraint);
@@ -324,7 +325,7 @@ final readonly class SchemaSteps
      */
     private function column(array $row, ColumnType $type, Table $shell): Column
     {
-        $column = Column::of($type);
+        $column = Column::of($type)->comment((string) ($row['comment'] ?? ''));
 
         if ((bool) $row['nullable']) {
             $column = $column->nullable();

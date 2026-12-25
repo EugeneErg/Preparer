@@ -18,7 +18,7 @@ final class PostgresDdl
     public static function of(Spelling $spelling, \Closure $queries): StandardDdl
     {
         $text = new DdlText($spelling, $queries, lacks: [
-            DdlFeature::ReplaceMaterializedView, DdlFeature::RenameWithOtherChanges, DdlFeature::IndexesOfTable,
+            DdlFeature::ReplaceMaterializedView, DdlFeature::RenameWithOtherChanges, DdlFeature::IndexesOfTable, DdlFeature::CommentsInside,
             ...($spelling->atLeast('15') ? [] : [DdlFeature::NullsEqual]),
         ]);
         $columns = new PostgresColumnsDdl($text);

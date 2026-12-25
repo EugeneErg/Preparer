@@ -156,8 +156,9 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
             new \EugeneErg\Preparer\Ddl\AlterTable($users, ['name' => Column::rename('title')->type(\EugeneErg\Preparer\Schema\ColumnType::varchar(50))->default('none')]),
             new \EugeneErg\Preparer\Ddl\AlterTable($users, ['title' => Column::varchar(60)->nullable()->default('x')->change()->rename('name')]),
             new \EugeneErg\Preparer\Ddl\AlterTable($users, ['name' => Column::rename('level')->withoutDefault()]),
-        ] as $alter) {
-            self::assertCount($my ? 1 : 2, $db->compile($alter)->statements());
+        ] as $i => $alter) {
+            // written as a whole, of a table not described: its comment is taken away too, by a statement in PostgreSQL
+            self::assertCount($my ? 1 : ($i === 1 ? 3 : 2), $db->compile($alter)->statements());
             self::assertTrue($db->isAtomic($alter));
             $db->execute($alter);
         }

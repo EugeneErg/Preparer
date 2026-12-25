@@ -87,8 +87,9 @@ final class MySqlReading implements SchemaReading
     {
         return "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE = 'YES' AS nullable,
                 COLUMN_DEFAULT AS `default`, EXTRA AS extra, EXTRA LIKE '%auto_increment%' AS identity, COLLATION_NAME AS collation,
-                SRS_ID AS srid, NULLIF(GENERATION_EXPRESSION, '') AS `generated`
-            FROM information_schema.COLUMNS
+                SRS_ID AS srid, NULLIF(GENERATION_EXPRESSION, '') AS `generated`, NULLIF(COLUMN_COMMENT, '') AS comment,
+                (SELECT NULLIF(t.TABLE_COMMENT, '') FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME) AS table_comment
+            FROM information_schema.COLUMNS c
             WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
     }
 

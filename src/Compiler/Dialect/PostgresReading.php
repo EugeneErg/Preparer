@@ -113,7 +113,8 @@ final class PostgresReading implements SchemaReading
                 (SELECT et.typname FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_name,
                 (SELECT NULLIF(tn.nspname, n.nspname) FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid)
                     JOIN pg_namespace tn ON tn.oid = et.typnamespace WHERE t.oid = a.atttypid) AS type_schema,
-                (SELECT obj_description(et.oid, 'pg_type') FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_comment
+                (SELECT obj_description(et.oid, 'pg_type') FROM pg_type t JOIN pg_type et ON et.oid = COALESCE(NULLIF(t.typelem, 0), t.oid) WHERE t.oid = a.atttypid) AS type_comment,
+                col_description(a.attrelid, a.attnum) AS comment, obj_description(c.oid, 'pg_class') AS table_comment
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace

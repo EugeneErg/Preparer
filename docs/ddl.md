@@ -239,6 +239,19 @@ new AlterTable($users, [
 - Переименование вместе с другим изменением той же колонки в MySQL — один оператор, `CHANGE COLUMN a b …`; два — только если просто
   собрать запрос (`compile()`) без базы и без описания таблицы.
 
+**Комментарии.** Хранятся в базе рядом с таблицей и колонкой:
+
+```php
+$goods = (new Table('goods', columns: ['price' => Column::decimal(10, 2)->comment('С НДС')]))->comment('Товары');
+new AlterTable($goods, ['price' => Column::keep()->comment('Без НДС')], comment: 'Товары магазина');
+```
+
+- Пустой текст убирает комментарий. Остальные изменения колонки его сохраняют; `change()` без `->comment()` убирает: колонка станет ровно такой.
+- В строке: `COMMENT ON TABLE goods IS '…'`, `COMMENT ON COLUMN goods.price IS '…'` (`IS NULL` — убрать).
+- Чтение схемы возвращает их: `$table->getComment()`, `$table->getColumns()['price']->comment`.
+- MySQL хранит их в определении: у таблицы до 2048 знаков, у колонки до 1024. В PostgreSQL это отдельные операторы после `CREATE TABLE`; при
+  `ifNotExists: true` они меняют комментарии и у таблицы, которая уже была.
+
 **Место колонки.** `->after('email')`, `->first()`.
 
 | | MySQL | PostgreSQL |

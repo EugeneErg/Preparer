@@ -7,6 +7,7 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
 use Tests\Connection;
+use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\SqlType;
@@ -55,6 +56,56 @@ abstract class SchemaResultsTestCase extends TestCase
         foreach (['s_lines', 's_orders', 's_users', 's_hand'] as $name) {
             $this->db->execute(new DropTable([new Table($name)], ifExists: true));
         }
+    }
+
+    #[TestDox('comments of a table and its columns: made, read back, kept by other changes, changed and taken away')]
+    public function testComments(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $said = "it's \\ \"both\"\n100% ? `x` /* c */ , COMMENT 'no'";
+        $t = (new Table('s_hand', columns: [
+            'id' => Column::bigInt()->identity()->primaryKey()->comment('The number'),
+            'price' => Column::decimal(10, 2)->nullable()->comment($said),
+            'mark' => Column::integer(1)->default(3)->comment('With a CHECK'),
+            'plain' => Column::integer(),
+        ]))->comment($said);
+        $db->execute(new CreateTable($t));
+        $comments = static function () use ($db): array {
+            $read = $db->schema()->table('s_hand') ?? throw new \LogicException('No table.');
+
+            return ['' => $read->getComment(), ...array_map(static fn (Column $c): ?string => $c->comment, $read->getColumns())];
+        };
+        self::assertSame(['' => $said, 'id' => 'The number', 'price' => $said, 'mark' => 'With a CHECK', 'plain' => null], $comments());
+
+        // made anew of what was read
+        $read = $db->schema()->table('s_hand') ?? throw new \LogicException('No table.');
+        $db->execute(new DropTable([$t]));
+        $db->execute(new CreateTable($read));
+        self::assertSame($said, $comments()['price']);
+
+        // of a table not described: the other changes keep it
+        $hand = new Table('s_hand');
+        $db->execute(new AlterTable($hand, ['price' => Column::keep()->notNull(), 'mark' => Column::keep()->default(5)]));
+        self::assertSame([$said, 'With a CHECK'], [$comments()['price'], $comments()['mark']]);
+
+        $db->execute(new AlterTable($hand, [
+            'price' => Column::keep()->comment("New, isn't it")->rename('cost'),
+            'mark' => Column::keep()->comment(''),
+            'added' => Column::text()->nullable()->comment('Added'),
+        ], comment: 'Goods'));
+        self::assertSame(['' => 'Goods', 'id' => 'The number', 'cost' => "New, isn't it", 'mark' => null, 'plain' => null, 'added' => 'Added'], $comments());
+        self::assertFalse($db->schema()->table('s_hand')->getColumns()['cost']->nullable);
+
+        // written as a whole: exactly what is said
+        $db->execute(new AlterTable($hand, ['cost' => Column::decimal(12, 2)->change(), 'plain' => Column::integer()->comment('p')->change()]));
+        self::assertSame([null, 'p'], [$comments()['cost'], $comments()['plain']]);
+
+        $db->execute(Sql::statement("COMMENT ON TABLE s_hand IS 'It''s'"));
+        $db->execute(Sql::statement("COMMENT ON COLUMN s_hand.cost IS 'With VAT'"));
+        $db->execute(Sql::statement("COMMENT ON COLUMN {$hand}.id IS NULL"));
+        self::assertSame(["It's", 'With VAT', null], [$comments()[''], $comments()['cost'], $comments()['id']]);
+        $db->execute(Sql::statement('COMMENT ON TABLE s_hand IS NULL'));
+        self::assertNull($comments()['']);
     }
 
     #[TestDox('a CHECK with quotes, backslashes and line breaks in its values is read back as it was')]

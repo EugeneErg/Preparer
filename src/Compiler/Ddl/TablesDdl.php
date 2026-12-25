@@ -78,12 +78,21 @@ abstract class TablesDdl
         $inside = $this->text->supports(DdlFeature::IndexesOfTable);
         array_push($items, ...($inside ? array_map(fn (IndexText $i): string => $i->clause($this->text->spelling), $indexes->made) : []));
 
+        $comment = $table->getComment();
+        $within = $this->text->supports(DdlFeature::CommentsInside);
+        $comments = $comment === null || $within ? [] : ['COMMENT ON TABLE ' . $name . ' IS ' . $this->text->spelling->literal($comment)];
+
+        foreach ($table->getColumns() as $column => $definition) {
+            array_push($comments, ...$this->columns->commented($table, (string) $column, $definition->comment));
+        }
+
         return [
             ...$this->columns->types($table, 'create'),
             ...$indexes->before,
-            'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $name . ' (' . implode(', ', $items) . ')',
+            'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $name . ' (' . implode(', ', $items) . ')' . ($comment !== null && $within ? ' COMMENT = ' . $this->text->spelling->literal($comment) : ''),
             ...($inside ? [] : array_map(fn (IndexText $i): string => $this->indexes->statement($i, $name, $statement->ifNotExists, false), $indexes->made)),
             ...$indexes->after,
+            ...$comments,
         ];
     }
 

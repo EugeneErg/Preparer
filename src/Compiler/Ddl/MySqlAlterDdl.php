@@ -108,7 +108,7 @@ final class MySqlAlterDdl extends AlterDdl
             ? 'DEFAULT CURRENT_TIMESTAMP' . $written->fraction($type === null ? null : $this->columns->type($type))
             : $this->columns->default($this->text->expression($change->default, $table), $change->default instanceof Literal && !$written->takesNoLiteral(), false, $type ?? ColumnType::raw('unknown')));
 
-        return ['written', $name, $before . ($to === null ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $quoted . ' ') . $written->write($newName, $type === null ? null : $this->columns->type($type), $change->nullable, $default, $change->dropsDefault) . $this->place($change)
+        return ['written', $name, $before . ($to === null ? 'MODIFY COLUMN ' : 'CHANGE COLUMN ' . $quoted . ' ') . $written->write($newName, $type === null ? null : $this->columns->type($type), $change->nullable, $default, $change->dropsDefault, $change->comment === null ? null : $this->text->spelling->literal($change->comment)) . $this->place($change)
             . ($range === null ? '' : ', ADD CONSTRAINT ' . $this->text->quote($newCheck) . ' CHECK (' . $range . ')')];
     }
 }

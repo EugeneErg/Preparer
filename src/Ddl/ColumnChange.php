@@ -36,6 +36,8 @@ final readonly class ColumnChange
         public ?string $newName = null,
         public ?string $after = null,
         public bool $first = false,
+        /** '' — taken away */
+        public ?string $comment = null,
     ) {
     }
 
@@ -71,6 +73,12 @@ final readonly class ColumnChange
         return $this->with(new self(newName: $name));
     }
 
+    /** Another comment; an empty one takes it away. */
+    public function comment(string $text): self
+    {
+        return $this->with(new self(comment: $text));
+    }
+
     /** Right after that column (MySQL). */
     public function after(string $column): self
     {
@@ -93,9 +101,10 @@ final readonly class ColumnChange
             nullable: $next->nullable ?? $this->nullable,
             default: $default->default,
             dropsDefault: $default->dropsDefault,
+            comment: $next->comment ?? $this->comment,
         ) : new self($next->applied($this->column));
 
-        return new self($said->column, $said->type, $said->nullable, $said->default, $said->dropsDefault, $next->newName ?? $this->newName, $place->after, $place->first);
+        return new self($said->column, $said->type, $said->nullable, $said->default, $said->dropsDefault, $next->newName ?? $this->newName, $place->after, $place->first, $said->comment);
     }
 
     /** @internal */
@@ -107,13 +116,13 @@ final readonly class ColumnChange
     /** @internal a database's own ALTER COLUMN … SET / DROP DEFAULT does it */
     public function onlyDefault(): bool
     {
-        return $this->type === null && $this->nullable === null && !$this->hasPlace() && !$this->default instanceof Now;
+        return $this->type === null && $this->nullable === null && $this->comment === null && !$this->hasPlace() && !$this->default instanceof Now;
     }
 
     /** @internal anything besides the name */
     public function changes(): bool
     {
-        return $this->type !== null || $this->nullable !== null || $this->default !== null || $this->dropsDefault || $this->hasPlace();
+        return $this->type !== null || $this->nullable !== null || $this->default !== null || $this->dropsDefault || $this->comment !== null || $this->hasPlace();
     }
 
     /**
@@ -129,6 +138,8 @@ final readonly class ColumnChange
             true => $column->nullable(),
             false => $column->notNull(),
         };
+
+        $column = $this->comment === null ? $column : $column->comment($this->comment);
 
         return match (true) {
             $this->default !== null => $column->default(AbstractType::of($this->default)),
