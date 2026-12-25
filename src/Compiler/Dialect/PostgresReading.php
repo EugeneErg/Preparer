@@ -132,6 +132,7 @@ final class PostgresReading implements SchemaReading
         return 'SELECT con.conname AS name, con.contype AS kind, ' . $columns('con.conkey', 'con.conrelid') . ' AS columns,
                 NULLIF(fn.nspname, n.nspname) AS ref_schema, fc.relname AS ref_table, '
             . $columns('con.confkey', 'con.confrelid') . ' AS ref_columns, '
+            . "(SELECT COALESCE(CAST(to_jsonb(ix) ->> 'indnullsnotdistinct' AS boolean), FALSE) FROM pg_index ix WHERE ix.indexrelid = con.conindid AND con.contype = 'u') AS nulls_equal, "
             . $action('con.confdeltype') . ' AS on_delete, ' . $action('con.confupdtype') . " AS on_update,
                 CASE WHEN con.contype = 'c' THEN pg_get_expr(con.conbin, con.conrelid) END AS \"check\"
             FROM pg_constraint con
@@ -158,7 +159,7 @@ final class PostgresReading implements SchemaReading
 
     public function indexesSql(): string
     {
-        return "SELECT i.relname AS name, ix.indisunique AS \"unique\",
+        return "SELECT i.relname AS name, ix.indisunique AS \"unique\", COALESCE(CAST(to_jsonb(ix) ->> 'indnullsnotdistinct' AS boolean), FALSE) AS nulls_equal,
                 (SELECT json_agg(json_build_object(
                         'expr', pg_get_indexdef(ix.indexrelid, k.i, true),
                         'column', a.attname,

@@ -311,6 +311,7 @@ final class DdlBuilder
                 'default' => $column->default(AbstractType::of($this->builder->expressions->expr($this->tree->nodes($option)[0], new Scope()))),
                 'references' => $this->references($column, $option),
                 'generated' => $this->generated($column, $option),
+                'uniqueNulls' => $column->unique(nullsEqual: true),
                 default => $column,
             };
 
@@ -345,7 +346,7 @@ final class DdlBuilder
 
         return match ($body->name) {
             'primaryKey' => Constraint::primaryKey($columns($lists[0]), $name),
-            'unique' => Constraint::unique($columns($lists[0]), $name),
+            'unique' => Constraint::unique($columns($lists[0]), $name, $body->get('nullsEqual') !== null),
             'foreignKey' => (function () use ($body, $lists, $columns, $name): Constraint {
                 $target = $this->table($this->tree->first($body, 'ddlTarget'));
                 [$onDelete, $onUpdate] = $this->actions($body);
@@ -438,6 +439,7 @@ final class DdlBuilder
             $where === null ? null : new BooleanType($this->builder->expressions->expr($this->tree->nodes($where)[0], $scope)),
             $vector === null ? false : ($vector->language === 'simple' ? true : $vector->language),
             concurrently: $node->get('concurrently') !== null,
+            nullsEqual: $node->get('nullsEqual') !== null,
         );
     }
 

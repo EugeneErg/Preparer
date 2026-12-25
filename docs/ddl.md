@@ -283,6 +283,16 @@ new AlterTable($users, [], indexes: [
 
 В строке: `CREATE TABLE t (…, INDEX n (a, b DESC), UNIQUE INDEX n (LOWER(a)))`, `ALTER TABLE t ADD [UNIQUE] INDEX n (a), DROP INDEX n, RENAME INDEX a TO b`. Это SQL: имена здесь — как написаны.
 
+**Равны ли `NULL`.** В уникальном ключе их может быть сколько угодно: каждый `NULL` считается другим. Чтобы второй был повтором:
+
+```php
+Index::on('email')->unique(nullsEqual: true)              // CREATE UNIQUE INDEX … (email) NULLS NOT DISTINCT
+Column::integer()->nullable()->unique(nullsEqual: true)   // a integer NULL UNIQUE NULLS NOT DISTINCT
+$t->unique(['a', 'b'], nullsEqual: true)                  // UNIQUE NULLS NOT DISTINCT (a, b)
+```
+
+PostgreSQL с версии 15; в старых и в MySQL этого нет — E15.
+
 - Индексы видят колонки такими, какими они станут: новые и под новыми именами.
 - В MySQL всё это один `CREATE TABLE` или `ALTER TABLE`; в PostgreSQL — несколько операторов, `Connection` выполняет их в одной транзакции.
   Не создался индекс — в обеих базах не появится и колонка из того же изменения.

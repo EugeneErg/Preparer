@@ -53,6 +53,8 @@ final readonly class Column
         /** Where it stands: after(), first(). */
         public ?string $after = null,
         public bool $first = false,
+        /** Of a unique one: NULLs are equal. */
+        public bool $nullsEqual = false,
     ) {
         if ($generated !== null && ($default !== null || $identity)) {
             throw new InvalidArgumentException('A generated column is always computed: it has no DEFAULT and no identity.');
@@ -638,10 +640,14 @@ final readonly class Column
         return $this->with(primaryKey: true, nullable: false);
     }
 
-    /** @return self<T> */
-    public function unique(): self
+    /**
+     * @param bool $nullsEqual a row with NULL there is one, as with any other value (NULLS NOT DISTINCT, PostgreSQL 15); NULLs differ otherwise
+     *
+     * @return self<T>
+     */
+    public function unique(bool $nullsEqual = false): self
     {
-        return $this->with(unique: true);
+        return $this->with(unique: true, nullsEqual: $nullsEqual);
     }
 
     /**

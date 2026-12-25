@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
+use InvalidArgumentException;
 
 /**
  * CREATE [UNIQUE] INDEX on columns or expressions of the table: [$users->email], [$users->email->lower()];
@@ -32,7 +33,12 @@ final readonly class CreateIndex implements DdlStatement
         public bool $spatial = false,
         /** Without stopping those who write to the table: CONCURRENTLY, not in a transaction; MySQL's LOCK = NONE. */
         public bool $concurrently = false,
+        /** Of a unique one: NULLs are equal there, NULLS NOT DISTINCT; PostgreSQL's from version 15. */
+        public bool $nullsEqual = false,
     ) {
+        if ($nullsEqual && !$unique) {
+            throw new InvalidArgumentException('Whether NULLs are equal is asked of a unique index only.');
+        }
     }
 
     /** The language of a full-text index ('simple' for true), null for another index. */

@@ -27,6 +27,7 @@ final readonly class Constraint
         public ReferenceAction $onDelete = ReferenceAction::NoAction,
         public ReferenceAction $onUpdate = ReferenceAction::NoAction,
         public ?Expression $check = null,
+        public bool $nullsEqual = false,
     ) {
     }
 
@@ -36,10 +37,13 @@ final readonly class Constraint
         return new self(ConstraintKind::PrimaryKey, $name, $columns);
     }
 
-    /** @param list<string> $columns */
-    public static function unique(array $columns, ?string $name = null): self
+    /**
+     * @param list<string> $columns
+     * @param bool $nullsEqual a row with NULL there is one, as with any other value (NULLS NOT DISTINCT, PostgreSQL 15); NULLs differ otherwise
+     */
+    public static function unique(array $columns, ?string $name = null, bool $nullsEqual = false): self
     {
-        return new self(ConstraintKind::Unique, $name, $columns);
+        return new self(ConstraintKind::Unique, $name, $columns, nullsEqual: $nullsEqual);
     }
 
     /**
