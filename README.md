@@ -2,7 +2,7 @@
 
 Typed SQL query builder for PHP 8.2+. Sources (tables, arrays, unions, subqueries) and functions are objects; aliases, lifting values out of subqueries, correlation and LATERAL are computed by the compiler. Where a query is ambiguous, the compiler refuses instead of guessing.
 
-Status: SELECT (with query copies and recursion, INTERSECT/EXCEPT, window functions, locking), INSERT (with upsert), UPDATE, DELETE, DDL (tables, views, indexes, schemas) and access (users, roles, rights) compile for PostgreSQL and MySQL 8.0; every case of the spec is also run on real PostgreSQL 16 and MySQL 8.0.
+Status: SELECT (with query copies and recursion, INTERSECT/EXCEPT, window functions, locking), INSERT (with upsert), UPDATE, DELETE, DDL (tables, views, indexes, schemas) and access (users, roles, rights) compile for PostgreSQL and MySQL 8.0; every case of the spec is also run on real PostgreSQL 16, 18 and MySQL 8.0.
 
 ```php
 $query = Sql::select("
