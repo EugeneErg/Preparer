@@ -46,6 +46,7 @@ final class Bytes
             $e instanceof CaseWhen => self::any(self::results($e->arguments->toArray())),
             $e instanceof Coalesce, $e instanceof Concat, $e instanceof Call && in_array($e->fn, [Func::Nullif, Func::Greatest, Func::Least], true)
                 => self::any($e->arguments->toArray()),
+            $e instanceof Call => $e->fn === Func::Decode,
             default => false,
         };
     }

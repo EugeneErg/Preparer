@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
+use EugeneErg\Preparer\Enum\Encoding;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -63,6 +64,8 @@ final class FunctionBuilder
         $other = [
             'sha' => 'SHA1(x)', 'sha224' => 'SHA2(x, 224)', 'sha256' => 'SHA2(x, 256)', 'sha384' => 'SHA2(x, 384)', 'sha512' => 'SHA2(x, 512)',
             'uuid' => 'GEN_RANDOM_UUID() or UUIDV7()',
+            'hex' => "ENCODE(x, 'hex')", 'unhex' => "DECODE(x, 'hex')", 'to_base64' => "ENCODE(x, 'base64')", 'from_base64' => "DECODE(x, 'base64')",
+            'substring_index' => "SPLIT_PART(x, ',', 1)", 'bit_length' => 'OCTET_LENGTH(x) * 8',
         ][$name] ?? null;
 
         if ($other !== null) {
@@ -101,6 +104,8 @@ final class FunctionBuilder
             'atan2' => [2, 2], 'degrees' => [1, 1], 'radians' => [1, 1],
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
+            'repeat' => [2, 2], 'split_part' => [3, 3], 'string_to_array' => [2, 2], 'array_to_string' => [2, 3], 'concat_ws' => [2, null], 'translate' => [3, 3],
+            'initcap' => [1, 1], 'encode' => [2, 2], 'decode' => [2, 2], 'octet_length' => [1, 1],
             'md5' => [1, 1], 'sha1' => [1, 1], 'sha2' => [2, 2], 'gen_random_uuid' => [0, 0], 'uuidv7' => [0, 0],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
             'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
@@ -255,6 +260,7 @@ final class FunctionBuilder
             'gen_random_uuid' => new NewUuid(false),
             'uuidv7' => new NewUuid(true),
             'md5', 'sha1', 'sha2' => $this->hash($node, $name, $first, $arguments[1] ?? null),
+            'repeat', 'split_part', 'string_to_array', 'array_to_string', 'concat_ws', 'translate', 'initcap', 'encode', 'decode', 'octet_length' => $this->text($node, $name, $arguments),
             'now', 'current_timestamp' => new Now(),
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
             'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
@@ -292,6 +298,42 @@ final class FunctionBuilder
                 new Call(Func::DateTrunc, SqlType::DateTime, 'day', $arguments[1]),
             ), // calendar days, as MySQL's DATEDIFF
             default => $call(Func::from($name), SqlType::String, ...$arguments),
+        };
+    }
+
+    /** @param list<Expression> $arguments */
+    public function text(Node $node, string $name, array $arguments): Expression
+    {
+        $text = fn (int $i): StringType => in_array($arguments[$i]->sqlType(), [SqlType::String, SqlType::Unknown], true)
+            ? new StringType($arguments[$i])
+            : throw $this->tree->error($node, sprintf('%s is of texts: CAST(x AS text).', strtoupper($name)));
+        // a number known now is checked now
+        $number = static fn (int $i): NumericType|int => $arguments[$i] instanceof Literal && is_int($arguments[$i]->value) ? $arguments[$i]->value : new NumericType($arguments[$i]);
+        $encoding = fn (): Encoding => ($arguments[1] instanceof Literal && is_string($arguments[1]->value) ? Encoding::tryFrom(strtolower($arguments[1]->value)) : null)
+            ?? throw $this->tree->error($node, sprintf("%s(x, 'hex') or 'base64': which one is written out.", strtoupper($name)));
+
+        return $this->said($node, fn (): Expression => (match ($name) {
+            'repeat' => $text(0)->repeat($number(1)),
+            'split_part' => $text(0)->splitPart($text(1), $number(2)),
+            'string_to_array' => $text(0)->split($text(1)),
+            'array_to_string' => $this->builder->arrays->array($node, $arguments[0])->toString($text(1), $this->nothing($node, $arguments[2] ?? null)),
+            'concat_ws' => \EugeneErg\Preparer\Sql::concatWs($text(0), ...array_map(static fn (Expression $e): StringType => new StringType($e), array_slice(\EugeneErg\Preparer\Expression\Cast::texts(...$arguments), 1))),
+            'overlay' => $text(0)->overlay($text(1), $number(2), isset($arguments[3]) ? $number(3) : null),
+            'translate' => $text(0)->translate($text(1), $text(2)),
+            'initcap' => $text(0)->initcap(),
+            'encode' => $text(0)->encode($encoding()),
+            'decode' => $text(0)->decode($encoding()),
+            default => $text(0)->octetLength(),
+        })->expression);
+    }
+
+    /** ARRAY_TO_STRING(a, ',', '-'): what is written for NULL. */
+    private function nothing(Node $node, ?Expression $written): ?string
+    {
+        return match (true) {
+            $written === null => null,
+            $written instanceof Literal && is_string($written->value) => $written->value,
+            default => throw $this->tree->error($node, "ARRAY_TO_STRING(a, ',', '-'): what stands for NULL is written out."),
         };
     }
 

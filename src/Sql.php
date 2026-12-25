@@ -166,6 +166,18 @@ final class Sql
         return new StringType(new Literal($value instanceof Secret ? $value : Secret::of($value), SqlType::String));
     }
 
+    /** CONCAT_WS: the parts in one string, $separator between them; NULLs are left out, where ->concat() is NULL for one of them. */
+    public static function concatWs(StringType|string $separator, StringType|string ...$parts): StringType
+    {
+        if ($parts === []) {
+            throw new \InvalidArgumentException('CONCAT_WS() joins at least one value.');
+        }
+
+        $of = static fn (StringType|string $s): Expression => $s instanceof StringType ? $s->expression : new Literal($s);
+
+        return new StringType(new Call(Func::ConcatWs, SqlType::String, null, $of($separator), ...array_map($of, array_values($parts))));
+    }
+
     /**
      * The greatest of the values, NULLs skipped (NULL only when all are), in both databases.
      *

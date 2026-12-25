@@ -80,6 +80,16 @@ They are doubles, so `sin(radians(30))` is 0.49999999999999994: round what is sh
 | `->replace('a', 'b')` | `replace(s, 'a', 'b')` | every occurrence |
 | `->position('c')` | `position('c' IN s)` | 0 when absent |
 | `->left(3)`, `->right(3)`, `->padLeft(5, '0')`, `->padRight(5)`, `->reverse()` | `left`, `right`, `lpad`, `rpad`, `reverse` | |
+| `->repeat(3)` | `REPEAT(s, 3)` | none for 0 and less |
+| `->splitPart('@', 2)` | `SPLIT_PART(s, '@', 2)` | from 1, from the end from -1; a part that is not there is `''` |
+| `->split(',')` | `STRING_TO_ARRAY(s, ',')` | an array of strings; of `''` it is empty |
+| `$array->toString(', ')`, `->toString(', ', '-')` | `ARRAY_TO_STRING(a, ', ')`, `…, '-')` | NULLs are left out, or written so |
+| `Sql::concatWs(' ', $a, $b)` | `CONCAT_WS(' ', a, b)` | NULLs are left out; `->concat()` is NULL for one of them |
+| `->overlay('***', 5, 3)` | `OVERLAY(s PLACING '***' FROM 5 FOR 3)` | without the last one, over as many as are written |
+| `->translate('ab', 'xy')` | `TRANSLATE(s, 'ab', 'xy')` | letters one for one, all at once; one with no pair is left out. In MySQL both lists are known beforehand |
+| `->initcap()` | `INITCAP(s)` | PostgreSQL only: E15 |
+| `->encode(Encoding::Hex)`, `->decode(Encoding::Base64)` | `ENCODE(b, 'hex')`, `DECODE(s, 'base64')` | bytes, or a text in UTF-8, as a text and back; base64 in lines of 76. A text that is not of it fails |
+| `->octetLength()` | `OCTET_LENGTH(s)` | bytes; a text in UTF-8 |
 | `->toInteger()`, `->toNumeric()`, `->toDateTime()` | `CAST(s AS …)` | a text that is not one fails: see Conversions |
 
 | `->md5()`, `->sha2(256)` | `MD5(s)`, `SHA2(s, 256)` | in hex digits; of a text in UTF-8 or of bytes; 224, 256, 384 or 512 bits. PostgreSQL: `ENCODE(SHA256(…), 'hex')` |

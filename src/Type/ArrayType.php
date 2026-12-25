@@ -181,6 +181,30 @@ final readonly class ArrayType extends AbstractType
     }
 
     /**
+     * The elements in one string, $separator between them: ['a', 'b'] ->toString(', ') is 'a, b'. NULLs are left out, or
+     * written as $null; an empty array is an empty string. Elements of other types are cast to text first.
+     */
+    public function toString(StringType|string $separator, ?string $null = null): StringType
+    {
+        $of = $this->elements();
+
+        if ($of->nested() || $of->matrix) {
+            throw new InvalidArgumentException('An array of arrays has no one string: take the elements first, or ->toJson().');
+        }
+
+        $strings = $of->elementType() === SqlType::String ? $this : $this->cast(ColumnType::text());
+
+        return new StringType(new Call(
+            Func::JoinArray,
+            SqlType::String,
+            null,
+            $strings->expression,
+            $separator instanceof StringType ? $separator->expression : new Literal($separator),
+            ...($null === null ? [] : [new Literal($null)]),
+        ));
+    }
+
+    /**
      * Equal as the standard says: the same count and each element equal; NULL where it depends on a NULL
      * element ([1, NULL] = [1, NULL] is NULL). same() takes NULL as a value.
      *
