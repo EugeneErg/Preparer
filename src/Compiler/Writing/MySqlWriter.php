@@ -842,7 +842,7 @@ final class MySqlWriter extends Writer
             Func::IsJson => MySqlJson::isJson($a, (string) $option),
             Func::JsonKind => MySqlJson::jsonKind($a),
             Func::JsonRemove => MySqlJson::remove($a, count($args) === 2 ? $a : $this->call(Func::JsonGet, null, array_slice($args, 0, -1), array_slice($types, 0, -1)), array_slice($args, 1), array_slice($types, 1)),
-            Func::JsonStripNulls => throw new PlacementException(PlacementError::FeatureNotSupported, 'JSON_STRIP_NULLS(): MySQL has none, and nothing that goes through JSON of any depth.'),
+            Func::JsonStripNulls => MySqlJson::stripNulls($a),
             Func::JsonLength => MySqlJson::ofKind($a, 'ARRAY', "JSON_LENGTH($a)", 'SIGNED', 'the elements'),
             Func::JsonKeys => MySqlJson::ofKind($a, 'OBJECT', "JSON_KEYS($a)", 'JSON', 'the names'),
             Func::JsonValues => MySqlJson::ofKind($a, 'OBJECT', "COALESCE(JSON_EXTRACT($a, '$.*'), JSON_ARRAY())", 'JSON', 'the values'),
@@ -894,7 +894,7 @@ final class MySqlWriter extends Writer
     /** @param list<string> $args */
     private function ofString(Func $fn, ?string $option, array $args): string
     {
-        $this->longConcat = $this->longConcat || $fn === Func::JoinArray;
+        $this->longConcat = $this->longConcat || $fn === Func::JoinArray || $fn === Func::Initcap || $fn === Func::Translate && $option === null;
 
         return MySqlStrings::call($fn, $option, $args);
     }

@@ -256,7 +256,7 @@ final readonly class StringType extends AbstractType
         return new self(new Call(Func::Translate, SqlType::String, $known ? json_encode([$a->value, $b->value], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) : null, $this->expression, $a, $b));
     }
 
-    /** Each word with a capital letter, its other letters small. PostgreSQL's: MySQL has none (E15). */
+    /** Each word with a capital letter, its other letters small. */
     public function initcap(): self
     {
         return new self(new Call(Func::Initcap, SqlType::String, null, $this->expression));

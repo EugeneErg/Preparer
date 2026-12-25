@@ -7,7 +7,6 @@ namespace Tests\Integration;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\Encoding;
-use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Rows;
@@ -94,6 +93,13 @@ abstract class StringsResultsTestCase extends TestCase
         yield $of("TRANSLATE('xyabc', 'xyabc', 'abcab')", 'abcab');
         yield $of("TRANSLATE('aAa', 'aa', 'bc')", 'bAb');
         yield $of("TRANSLATE(t.none, 'ab', 'ba')", null);
+        yield $of("TRANSLATE(t.s, LEFT(t.s, 1), 'b')", 'bnn@mbil.com');
+        yield $of("TRANSLATE(t.s, SPLIT_PART(t.s, '@', 1), 'n')", 'n@mnil.com');
+        yield $of("TRANSLATE(t.s, t.none, 'n')", null);
+        yield $of("TRANSLATE('', t.s, 'n')", '');
+        yield $of("INITCAP('ann mARY-lee 1st')", 'Ann Mary-Lee 1st');
+        yield $of("INITCAP('')", '');
+        yield $of('INITCAP(t.none)', null);
         yield $of("ENCODE(t.body, 'hex')", '0041ff');
         yield $of("ENCODE(t.body, 'base64')", 'AEH/');
         yield $of("ENCODE('Аня', 'hex')", 'd090d0bdd18f');
@@ -179,20 +185,13 @@ abstract class StringsResultsTestCase extends TestCase
         yield ['HEX(t.s)', "Write ENCODE(x, 'hex')"];
     }
 
-    #[TestDox('What MySQL has no way to do is refused: INITCAP, TRANSLATE by letters of a column')]
-    public function testPostgresOnly(): void
+    #[TestDox('A long text is not cut; letters that turn into one another by lists of columns')]
+    public function testLongPieces(): void
     {
         $t = self::table();
-        $mysql = $this->db()->family() === 'mysql';
-
-        foreach (['Ann Mary-Lee' => Sql::value('ann mARY-lee')->initcap(), 'bnn@mbil.com' => $t->s->translate($t->s->left(1), 'b')] as $expected => $value) {
-            try {
-                self::assertSame($expected, $this->db()->fetchValue((new Rows())->from($t)->select(['v' => $value])));
-                self::assertFalse($mysql);
-            } catch (PlacementException $e) {
-                self::assertTrue($mysql, $e->getMessage());
-            }
-        }
+        $this->db()->execute((new Rows())->from($t)->update($t, ['s' => str_repeat("ann's жук-Ёж\n", 500), 'none' => 'nж']));
+        $row = $this->db()->fetchOne((new Rows())->from($t)->select(['words' => $t->s->initcap(), 'letters' => $t->s->translate($t->none, $t->none->reverse())]));
+        self::assertSame(['words' => str_repeat("Ann'S Жук-Ёж\n", 500), 'letters' => str_repeat("aжж's nук-Ёn\n", 500)], $row);
     }
 
     private function db(): Connection

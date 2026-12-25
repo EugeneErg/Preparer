@@ -6,8 +6,6 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
 
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
-use EugeneErg\Preparer\Exception\PlacementError;
-use EugeneErg\Preparer\Exception\PlacementException;
 
 /**
  * Strings in MySQL, with the answers of PostgreSQL (docs/functions.md): SUBSTRING_INDEX() of a part that is not there is
@@ -33,8 +31,8 @@ final class MySqlStrings
             Func::JoinArray => self::join($a, $b, $args[2] ?? null),
             Func::ConcatWs => 'CONCAT_WS(' . implode(', ', $args) . ')',
             Func::Overlay => self::overlay($a, $b, $c, $args[3] ?? "CHAR_LENGTH($b)", $option !== null),
-            Func::Translate => self::translate($a, $option),
-            Func::Initcap => throw self::refused('INITCAP(): MySQL has none, and no other way to the first letter of each word.'),
+            Func::Translate => $option === null ? self::byLetters($a, $b, $c) : self::translate($a, $option),
+            Func::Initcap => self::pieces($a, 'LOWER(%s)', '([[:alnum:]]+)', 'CONCAT(UPPER(LEFT(w.x, 1)), SUBSTRING(w.x, 2))'),
             Func::Encode => explode('|', (string) $option)[0] === 'hex' ? 'LOWER(HEX(' . self::bytes($option, $a) . '))' : 'TO_BASE64(' . self::bytes($option, $a) . ')',
             Func::Decode => self::decode($a, $option === 'hex'),
             Func::OctetLength => 'OCTET_LENGTH(' . self::bytes($option, $a) . ')',
@@ -99,12 +97,8 @@ final class MySqlStrings
      * One REPLACE() for a letter, in such an order that none finds what another has written: a letter after the one it
      * turns into. Letters that turn into one another go through the mark.
      */
-    private static function translate(string $s, ?string $option): string
+    private static function translate(string $s, string $option): string
     {
-        if ($option === null) {
-            throw self::refused('TRANSLATE() by letters that are not known beforehand: in MySQL it is a REPLACE() for each of them.');
-        }
-
         /** @var array{string, string} $lists */
         $lists = json_decode($option, true, flags: JSON_THROW_ON_ERROR);
         [$from, $to] = array_map(static fn (string $t): array => $t === '' ? [] : mb_str_split($t, 1, 'UTF-8'), $lists);
@@ -182,8 +176,29 @@ final class MySqlStrings
         return MySqlRefusal::when("CONCAT('a text with U+10FFFD in it: ', LEFT($s, 50))", $type);
     }
 
-    private static function refused(string $why): PlacementException
+    /** TRANSLATE() by lists that are values of the query: each letter as a row, looked for in the first list. */
+    private static function byLetters(string $s, string $from, string $to): string
     {
-        return new PlacementException(PlacementError::FeatureNotSupported, $why);
+        $place = "LOCATE(CONVERT(w.x USING utf8mb4) COLLATE utf8mb4_bin, CONVERT($from USING utf8mb4) COLLATE utf8mb4_bin)";
+
+        return "CASE WHEN $from IS NOT NULL AND $to IS NOT NULL THEN "
+            . self::pieces($s, '%s', '((?s).)', "CASE WHEN CHAR_LENGTH(w.x) = 0 OR $place = 0 THEN w.x ELSE SUBSTRING($to, $place, 1) END") . ' END';
+    }
+
+    /**
+     * A text cut before every piece the pattern finds, each made anew, and put together again.
+     *
+     * @param string $as what the text is made first, a format of sprintf()
+     * @param string $piece the new piece of w.x
+     */
+    private static function pieces(string $s, string $as, string $pattern, string $piece): string
+    {
+        $mark = self::MARK;
+        $text = "CONVERT($s USING utf8mb4)";
+        $cut = 'REGEXP_REPLACE(' . sprintf($as, $text) . ", '$pattern', '{$mark}\$1')";
+
+        return "CASE WHEN LOCATE('$mark', $text) > 0 THEN " . self::marked($s, 'CHAR') . " ELSE (SELECT GROUP_CONCAT($piece ORDER BY w.n SEPARATOR '')"
+            . " FROM JSON_TABLE(CAST(CONCAT('[', REPLACE(JSON_QUOTE($cut), '$mark', '\",\"'), ']') AS JSON), '\$[*]' COLUMNS (n FOR ORDINALITY, x "
+            . MySqlArrays::element(SqlType::String) . " PATH '\$')) AS w) END";
     }
 }
