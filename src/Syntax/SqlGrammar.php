@@ -207,6 +207,19 @@ final class SqlGrammar
                 Peg::optional(self::kw('constraint'), Peg::node('constraintName', Peg::ref('name'))),
                 Peg::choice(
                     Peg::node('primaryKey', self::kw('primary'), self::kw('key'), Peg::ref('nameList')),
+                    // UNIQUE (room, during WITHOUT OVERLAPS) of the standard; WHERE (…) — of the rows it holds for, as EXCLUDE has it
+                    Peg::node(
+                        'withoutOverlaps',
+                        self::kw('unique'),
+                        self::sym('('),
+                        Peg::many(Peg::ref('name'), self::sym(',')),
+                        Peg::ref('name'),
+                        self::kw('without'),
+                        self::kw('overlaps'),
+                        self::sym(')'),
+                        Peg::optional(self::kw('where'), self::sym('('), Peg::ref('expr'), self::sym(')')),
+                    ),
+                    Peg::node('exclude', self::kw('exclude'), Peg::pattern("(?:[^()']|'[^']*'|(\\((?:[^()']|'[^']*'|(?1))*\\)))*")), // refused: one spelling
                     Peg::node('unique', self::kw('unique'), Peg::optional(Peg::ref('nullsEqual')), Peg::ref('nameList')),
                     Peg::node(
                         'foreignKey',

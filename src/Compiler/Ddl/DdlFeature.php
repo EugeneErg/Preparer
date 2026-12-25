@@ -23,5 +23,6 @@ enum DdlFeature: string
     case CommentsInside = 'COMMENT in the definition of a table and a column';
     case OnCommit = 'ON COMMIT of a temporary table (it lives as long as the connection: drop it, new DropTable([$t], temporary: true))';
     case Deferrable = 'a key checked at COMMIT, DEFERRABLE and SET CONSTRAINTS: MySQL checks each row at once, and with the check off never comes back to it (docs/ddl.md)';
+    case TemporaryWithoutOverlaps = 'WITHOUT OVERLAPS of a temporary table: MySQL keeps it by triggers, and a temporary table has none';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Schema;
 
+use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Enum\Deferrable;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
@@ -30,6 +31,8 @@ final readonly class Constraint
         public ?Expression $check = null,
         public bool $nullsEqual = false,
         public ?Deferrable $deferrable = null,
+        /** The range that may not overlap among rows of the same columns; $check — the rows it is for. */
+        public ?string $withoutOverlaps = null,
     ) {
     }
 
@@ -80,6 +83,18 @@ final readonly class Constraint
         );
     }
 
+    /**
+     * UNIQUE (room, during WITHOUT OVERLAPS): no two rows of one room have ranges that overlap (docs/ddl.md).
+     *
+     * @param list<string> $columns none — no two rows at all
+     * @param string $range a column of a range, or of several
+     * @param BooleanType|Expression|null $where only of the rows it holds for
+     */
+    public static function withoutOverlaps(array $columns, string $range, BooleanType|Expression|null $where = null, ?string $name = null): self
+    {
+        return new self(ConstraintKind::Exclusion, $name, $columns, check: $where instanceof BooleanType ? $where->expression : $where, withoutOverlaps: $range);
+    }
+
     public static function check(Expression|\EugeneErg\Preparer\Type\BooleanType $condition, ?string $name = null): self
     {
         return new self(ConstraintKind::Check, $name, check: $condition instanceof Expression ? $condition : $condition->expression);
@@ -106,7 +121,9 @@ final readonly class Constraint
             $this->references,
             $this->onDelete,
             $this->onUpdate,
+            check: $this->check,
             nullsEqual: $this->nullsEqual,
+            withoutOverlaps: $this->withoutOverlaps,
             deferrable: $immediate ? Deferrable::Immediate : Deferrable::Deferred,
         );
     }
@@ -117,6 +134,7 @@ final readonly class Constraint
         return $this->name ?? match ($this->kind) {
             ConstraintKind::PrimaryKey => $table . '_pkey',
             ConstraintKind::Unique => $table . '_' . implode('_', $this->columns) . '_key',
+            ConstraintKind::Exclusion => $table . '_' . implode('_', [...$this->columns, (string) $this->withoutOverlaps]) . '_excl',
             ConstraintKind::ForeignKey => $table . '_' . implode('_', $this->columns) . '_fkey',
             // by the condition's structure without object ids: the same name in every run and dialect
             ConstraintKind::Check => $table . '_' . substr(md5((string) preg_replace('/#\d+/', '', (string) $this->check?->identity())), 0, 8) . '_check',

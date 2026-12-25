@@ -70,6 +70,10 @@ abstract class ConstraintsDdl
     {
         $sql = 'CONSTRAINT ' . $this->text->quote($constraint->nameIn($table->getName())) . ' ';
 
+        if ($constraint->kind === ConstraintKind::Exclusion) {
+            return $this->exclusion($table, $constraint);
+        }
+
         if ($constraint->kind !== ConstraintKind::Check) {
             foreach ($constraint->columns as $column) {
                 $definition = $table->getColumns()[$column] ?? null;
@@ -109,6 +113,28 @@ abstract class ConstraintsDdl
         return $sql;
     }
 
-    /** The clause of ALTER TABLE that drops it. */
+    /** The clause of ranges that may not overlap; '' — none is needed. */
+    abstract protected function exclusion(Table $table, Constraint $constraint): string;
+
+    /**
+     * Statements around the one that makes a table or adds constraints to it.
+     *
+     * @param list<Constraint> $constraints
+     * @param Table|null $known the table as the database has it, when $table does not say the types
+     * @param bool $filled the table is there already and may have rows
+     * @return array{list<string>, list<string>} before it, after it
+     */
+    public function around(Table $table, array $constraints, ?Table $known = null, bool $filled = false, bool $ifNotExists = false): array
+    {
+        return [[], []];
+    }
+
+    /** @return list<string> statements before the one that drops it */
+    public function beforeDrop(Constraint $constraint, Table $table): array
+    {
+        return [];
+    }
+
+    /** The clause of ALTER TABLE that drops it; '' — none is needed. */
     abstract public function drop(Constraint|string $constraint, string $table): string;
 }

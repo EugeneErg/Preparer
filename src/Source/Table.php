@@ -402,11 +402,21 @@ final class Table implements Source
      * @param list<string> $columns
      * @param bool $nullsEqual a row with NULL there is one, as with any other value (NULLS NOT DISTINCT, PostgreSQL 15); NULLs differ otherwise
      * @param bool $deferrable checked at COMMIT; PostgreSQL's (docs/ddl.md)
+     * @param string|null $withoutOverlaps a column of a range: rows of the same $columns are there, their ranges do not overlap (docs/ddl.md)
+     * @param BooleanType|null $where of withoutOverlaps: only among the rows it holds for
      * @return $this
      */
-    public function unique(array $columns, ?string $name = null, bool $nullsEqual = false, bool $deferrable = false): self
+    public function unique(array $columns, ?string $name = null, bool $nullsEqual = false, bool $deferrable = false, ?string $withoutOverlaps = null, ?BooleanType $where = null): self
     {
-        $constraint = Constraint::unique($columns, $name, $nullsEqual);
+        if ($where !== null && $withoutOverlaps === null) {
+            throw new InvalidArgumentException('where: is of withoutOverlaps:. Unique among some of the rows is an index: Index::on(…)->unique()->where(…).');
+        }
+
+        if ($withoutOverlaps !== null && $nullsEqual) {
+            throw new InvalidArgumentException('Rows with NULL never conflict where ranges may not overlap: nullsEqual: is not of it.');
+        }
+
+        $constraint = $withoutOverlaps === null ? Constraint::unique($columns, $name, $nullsEqual) : Constraint::withoutOverlaps($columns, $withoutOverlaps, $where, $name);
         $this->tableConstraints[] = $deferrable ? $constraint->deferrable() : $constraint;
 
         return $this;

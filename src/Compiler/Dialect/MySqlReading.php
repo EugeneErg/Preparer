@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Dialect;
 
+use EugeneErg\Preparer\Compiler\Ddl\MySqlExclusion;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
@@ -45,7 +46,7 @@ final class MySqlReading implements SchemaReading
     public function tablesSql(): string
     {
         return "SELECT TABLE_NAME AS name FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COMMENT <> '" . MySqlSequences::MARK . "' ORDER BY TABLE_NAME";
+            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COMMENT NOT IN ('" . MySqlSequences::MARK . "', '" . MySqlExclusion::MARK . "') ORDER BY TABLE_NAME";
     }
 
     public function sequencesSql(): string
@@ -107,7 +108,8 @@ final class MySqlReading implements SchemaReading
             FROM information_schema.KEY_COLUMN_USAGE k
             WHERE k.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND k.TABLE_NAME = tc.TABLE_NAME AND k.CONSTRAINT_NAME = tc.CONSTRAINT_NAME)";
 
-        return "SELECT NULLIF(tc.CONSTRAINT_NAME, 'PRIMARY') AS name,
+        return "WITH g AS (SELECT COALESCE(?, DATABASE()) AS s, ? AS t)
+            SELECT NULLIF(tc.CONSTRAINT_NAME, 'PRIMARY') AS name,
                 CASE tc.CONSTRAINT_TYPE WHEN 'PRIMARY KEY' THEN 'p' WHEN 'UNIQUE' THEN 'u' WHEN 'FOREIGN KEY' THEN 'f' ELSE 'c' END AS kind,
                 " . $keys('COLUMN_NAME') . ' AS columns, ' . $keys('REFERENCED_COLUMN_NAME') . " AS ref_columns,
                 NULLIF(rc.UNIQUE_CONSTRAINT_SCHEMA, tc.TABLE_SCHEMA) AS ref_schema, rc.REFERENCED_TABLE_NAME AS ref_table,
@@ -117,10 +119,15 @@ final class MySqlReading implements SchemaReading
                 ON rc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND rc.TABLE_NAME = tc.TABLE_NAME AND rc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
             LEFT JOIN information_schema.CHECK_CONSTRAINTS cc
                 ON tc.CONSTRAINT_TYPE = 'CHECK' AND cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-            WHERE tc.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND tc.TABLE_NAME = ?
+            WHERE tc.TABLE_SCHEMA = (SELECT g.s FROM g) AND tc.TABLE_NAME = (SELECT g.t FROM g)
                 AND NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS st WHERE st.TABLE_SCHEMA = tc.TABLE_SCHEMA
                     AND st.TABLE_NAME = tc.TABLE_NAME AND st.INDEX_NAME = tc.CONSTRAINT_NAME AND st.EXPRESSION IS NOT NULL)
-            ORDER BY tc.CONSTRAINT_NAME";
+            UNION ALL
+            SELECT LEFT(x.TRIGGER_NAME, CHAR_LENGTH(x.TRIGGER_NAME) - 7), 'x', JSON_EXTRACT(x.`is`, '$.columns'), JSON_ARRAY(JSON_UNQUOTE(JSON_EXTRACT(x.`is`, '$.withoutOverlaps'))),
+                NULL, NULL, NULL, NULL, JSON_UNQUOTE(NULLIF(JSON_EXTRACT(x.`is`, '$.where'), CAST('null' AS JSON)))
+            FROM (SELECT tr.TRIGGER_NAME, CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(tr.ACTION_STATEMENT, '/* preparer ', -1), ' */', 1) AS JSON) AS `is` FROM information_schema.TRIGGERS tr
+                WHERE tr.TRIGGER_SCHEMA = (SELECT g.s FROM g) AND tr.EVENT_OBJECT_TABLE = (SELECT g.t FROM g) AND tr.EVENT_MANIPULATION = 'INSERT' AND tr.ACTION_STATEMENT LIKE 'BEGIN /* preparer {%') x
+            ORDER BY name";
     }
 
     public function indexesSql(): string
@@ -135,6 +142,8 @@ final class MySqlReading implements SchemaReading
                     WHERE tc.TABLE_SCHEMA = s.TABLE_SCHEMA AND tc.TABLE_NAME = s.TABLE_NAME)
                     OR s.INDEX_NAME IN (SELECT st.INDEX_NAME FROM information_schema.STATISTICS st WHERE st.TABLE_SCHEMA = s.TABLE_SCHEMA
                         AND st.TABLE_NAME = s.TABLE_NAME AND st.EXPRESSION IS NOT NULL))
+                AND NOT EXISTS (SELECT 1 FROM information_schema.TRIGGERS tr WHERE tr.TRIGGER_SCHEMA = s.TABLE_SCHEMA AND tr.EVENT_OBJECT_TABLE = s.TABLE_NAME
+                    AND tr.TRIGGER_NAME = CONCAT(s.INDEX_NAME, '_insert') AND tr.ACTION_STATEMENT LIKE 'BEGIN /* preparer {%')
             GROUP BY s.INDEX_NAME
             ORDER BY s.INDEX_NAME";
     }

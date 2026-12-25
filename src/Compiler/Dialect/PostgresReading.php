@@ -134,24 +134,29 @@ final class PostgresReading implements SchemaReading
 
     public function constraintsSql(): string
     {
-        $columns = static fn (string $keys, string $relation): string => "(SELECT json_agg(a.attname ORDER BY k.i)
-            FROM unnest($keys) WITH ORDINALITY AS k(num, i) JOIN pg_attribute a ON a.attrelid = $relation AND a.attnum = k.num)";
+        $columns = static fn (string $keys, string $relation, string $which = 'TRUE'): string => "(SELECT json_agg(a.attname ORDER BY k.i)
+            FROM unnest($keys) WITH ORDINALITY AS k(num, i) JOIN pg_attribute a ON a.attrelid = $relation AND a.attnum = k.num WHERE $which)";
         $action = static fn (string $code): string => "CASE $code WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE'
             WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END";
 
-        return 'SELECT con.conname AS name, con.contype AS kind, ' . $columns('con.conkey', 'con.conrelid') . ' AS columns,
+        // of ranges that may not overlap: by = of columns and && of one, in PostgreSQL 18 UNIQUE (… WITHOUT OVERLAPS) too
+        $overlaps = "(con.contype IN ('x', 'u') AND con.conexclop IS NOT NULL AND 0 <> ALL (con.conkey)
+            AND (SELECT COUNT(*) FILTER (WHERE o.oprname = '&&') = 1 AND bool_and(o.oprname IN ('=', '&&')) FROM pg_operator o WHERE o.oid = ANY (con.conexclop)))";
+
+        return 'SELECT con.conname AS name, CASE WHEN ' . $overlaps . " THEN 'x' ELSE con.contype END AS kind, " . $columns('con.conkey', 'con.conrelid', 'con.conexclop IS NULL OR (SELECT o.oprname FROM pg_operator o WHERE o.oid = con.conexclop[k.i]) = \'=\'') . ' AS columns,
                 NULLIF(fn.nspname, n.nspname) AS ref_schema, fc.relname AS ref_table, '
-            . $columns('con.confkey', 'con.confrelid') . ' AS ref_columns, '
+            . 'CASE WHEN con.conexclop IS NOT NULL THEN ' . $columns('con.conkey', 'con.conrelid', '(SELECT o.oprname FROM pg_operator o WHERE o.oid = con.conexclop[k.i]) = \'&&\'')
+            . ' ELSE ' . $columns('con.confkey', 'con.confrelid') . ' END AS ref_columns, '
             . "(SELECT COALESCE(CAST(to_jsonb(ix) ->> 'indnullsnotdistinct' AS boolean), FALSE) FROM pg_index ix WHERE ix.indexrelid = con.conindid AND con.contype = 'u') AS nulls_equal, "
             . $action('con.confdeltype') . ' AS on_delete, ' . $action('con.confupdtype') . " AS on_update,
-                CASE WHEN con.contype = 'c' THEN pg_get_expr(con.conbin, con.conrelid) END AS \"check\",
+                CASE con.contype WHEN 'c' THEN pg_get_expr(con.conbin, con.conrelid) WHEN 'x' THEN (SELECT pg_get_expr(ix.indpred, ix.indrelid) FROM pg_index ix WHERE ix.indexrelid = con.conindid) END AS \"check\",
                 con.condeferrable AS deferrable, con.condeferred AS deferred
             FROM pg_constraint con
             JOIN pg_class c ON c.oid = con.conrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
             LEFT JOIN pg_class fc ON fc.oid = con.confrelid
             LEFT JOIN pg_namespace fn ON fn.oid = fc.relnamespace
-            WHERE n.nspname = COALESCE(?, current_schema()) AND c.relname = ? AND con.contype IN ('p', 'u', 'f', 'c')
+            WHERE n.nspname = COALESCE(?, current_schema()) AND c.relname = ? AND (con.contype IN ('p', 'u', 'f', 'c') OR $overlaps)
             ORDER BY con.conname";
     }
 
