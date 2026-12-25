@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **More aggregates**: different pairs, `->count([$o->city, $o->street], distinct: true)`, `COUNT(DISTINCT a, b)`; `->anyValue($x)`, `ANY_VALUE(x)`; `STDDEV_POP`, `VAR_POP`, `COVAR_POP` by `population: true`; the line through points, `->regression($y, $x)->slope()`, `REGR_SLOPE(y, x)` and the rest of them. The answers are the same in both databases.
+
 - **A sample of a table**, `TABLESAMPLE` of the standard: `$some = $orders->sample(10)` is about 10 percent of its rows by chance, `seed: 5` the same ones again, `pages: true` by whole pages; in strings `FROM orders o TABLESAMPLE BERNOULLI (10) REPEATABLE (5)`, `SYSTEM`. MySQL has none, it is made there. **Changed**: `tablesample` is a word of the language now, a column named so is written in quotes.
 
 - **Whether JSON has another in it**: `$o->data->contains(['vip' => true, 'to' => ['city' => 'Haifa']])`, in a string `data @> CAST('{"vip": true}' AS json)`. The answers are PostgreSQL's in both databases: MySQL's `JSON_CONTAINS` finds `1` in `[[1]]` and `{"a": 1}` in `{"a": [1]}`.

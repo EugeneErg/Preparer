@@ -962,14 +962,22 @@ abstract class Writer
             return $this->percentile($aggregate, (string) $value, $this->orders($v->order), $filter);
         }
 
+        if ($aggregate instanceof A\AnyValue) {
+            return $this->anyValue((string) $value, $aggregate->sqlType(), $filter);
+        }
+
+        if ($aggregate instanceof A\Count && $aggregate->others !== []) {
+            return $this->countDistinct([(string) $value, ...array_map(fn (Plain\Order $o): string => $this->value($o->value), $v->order)], $filter);
+        }
+
         return $this->aggregate(match (true) {
             $aggregate instanceof A\Count => 'COUNT',
             $aggregate instanceof A\Sum => 'SUM',
             $aggregate instanceof A\Avg => 'AVG',
             $aggregate instanceof A\Min => 'MIN',
             $aggregate instanceof A\Max => 'MAX',
-            $aggregate instanceof A\StdDev => 'STDDEV_SAMP',
-            $aggregate instanceof A\Variance => 'VAR_SAMP',
+            $aggregate instanceof A\StdDev => $aggregate->population ? 'STDDEV_POP' : 'STDDEV_SAMP',
+            $aggregate instanceof A\Variance => $aggregate->population ? 'VAR_POP' : 'VAR_SAMP',
             $aggregate instanceof A\BitAnd => 'BIT_AND',
             $aggregate instanceof A\BitOr => 'BIT_OR',
             $aggregate instanceof A\BitXor => 'BIT_XOR',
@@ -1730,6 +1738,16 @@ abstract class Writer
      * @param list<string> $order the value itself, ascending or not
      */
     abstract protected function mode(A\Mode $of, string $value, array $order, ?string $filter): string;
+
+    /** One of the values that are not NULL, whichever. */
+    abstract protected function anyValue(string $value, SqlType $type, ?string $filter): string;
+
+    /**
+     * How many different rows of these values there are; a row with a NULL among them is not counted.
+     *
+     * @param non-empty-list<string> $values
+     */
+    abstract protected function countDistinct(array $values, ?string $filter): string;
 
     abstract protected function covariance(A\Covariance $of, string $value, string $other, ?string $filter): string;
 

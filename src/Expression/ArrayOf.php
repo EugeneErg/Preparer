@@ -71,6 +71,7 @@ final readonly class ArrayOf
             $expression instanceof Field && $expression->source instanceof Table
                 => ($type = $expression->columnType()) === null ? null : self::ofColumn($type),
             $expression instanceof ValueQuery => self::of($expression->value),
+            $expression instanceof Aggregate\AnyValue => self::of($expression->of),
             $expression instanceof OfColumn => self::ofColumn($expression->ofColumn()),
             $expression instanceof Field && $expression->source instanceof \EugeneErg\Preparer\Source\Unnest => $expression->source->elementOf($expression->name),
             $expression instanceof Coalesce, $expression instanceof CaseWhen, $expression instanceof Call => self::first($expression->arguments->toArray()),

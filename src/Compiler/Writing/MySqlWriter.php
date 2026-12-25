@@ -908,6 +908,21 @@ final class MySqlWriter extends Writer
         return MySqlPercentile::mode($of, $value, $order, $filter);
     }
 
+    /** ANY_VALUE of MySQL is of any row, a NULL too: the least is one of the values. */
+    protected function anyValue(string $value, SqlType $type, ?string $filter): string
+    {
+        return $type->isFigure()
+            ? throw new PlacementException(PlacementError::FeatureNotSupported, 'ANY_VALUE of a figure in MySQL: it gives that of any row, NULL too, and has no other aggregate of figures.')
+            : $this->aggregate('MIN', $value, false, $filter);
+    }
+
+    protected function countDistinct(array $values, ?string $filter): string
+    {
+        $values[0] = $filter === null ? $values[0] : "CASE WHEN $filter THEN $values[0] END";
+
+        return 'COUNT(DISTINCT ' . implode(', ', $values) . ')';
+    }
+
     protected function covariance(\EugeneErg\Preparer\Expression\Aggregate\Covariance $of, string $value, string $other, ?string $filter): string
     {
         return MySqlCovariance::of($of, $value, $other, $filter);

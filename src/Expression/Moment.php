@@ -60,7 +60,7 @@ final class Moment
                 Func::Cast, Func::CurrentDate => $value->type === SqlType::DateTime ? false : null,
                 default => null,
             },
-            $value instanceof Min, $value instanceof Max => $value->value === null ? null : self::known($value->value),
+            $value instanceof Min, $value instanceof Max, $value instanceof Aggregate\AnyValue => $value->value === null ? null : self::known($value->value),
             default => null,
         };
     }

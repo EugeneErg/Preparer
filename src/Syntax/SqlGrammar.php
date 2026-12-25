@@ -1020,7 +1020,7 @@ final class SqlGrammar
                 Peg::node('exists', self::kw('exists'), Peg::choice(Peg::ref('object'), Peg::node('subquery', self::sym('('), Peg::ref('query'), self::sym(')')), Peg::ref('name'))),
                 Peg::node(
                     'call',
-                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|percentile_cont|percentile_disc|mode|median|corr|covar_pop|covar_samp|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_samp|stddev|var_samp|variance|bit_and|bit_or|bit_xor)(?=\\s*\\()', 'i'))),
+                    self::ws(Peg::token('function', Peg::pattern('(?:count|sum|avg|min|max|any_value|percentile_cont|percentile_disc|mode|median|corr|covar_pop|covar_samp|regr_[a-z0-9]+|listagg|string_agg|group_concat|array_agg|range_agg|bool_and|bool_or|every|some|stddev_pop|stddev_samp|stddev|var_pop|var_samp|variance|bit_and|bit_or|bit_xor)(?=\\s*\\()', 'i'))),
                     self::sym('('),
                     Peg::choice(
                         Peg::token('star', self::sym('*')),
@@ -1028,9 +1028,9 @@ final class SqlGrammar
                         Peg::seq(
                             Peg::optional(Peg::token('distinct', self::kw('distinct'))),
                             Peg::ref('expr'),
-                            Peg::optional(self::sym(','), Peg::node('separator', Peg::ref('expr'))),
+                            Peg::many(self::sym(','), Peg::node('separator', Peg::ref('expr'))), // of COUNT(DISTINCT a, b) — the other values
                             Peg::optional(Peg::node('order', self::kw('order'), self::kw('by'), Peg::ref('orderItem'), Peg::many(self::sym(','), Peg::ref('orderItem')))),
-                            Peg::optional(Peg::node('separator', self::kw('separator'), Peg::ref('expr'))),
+                            Peg::optional(Peg::token('separatorWord', self::kw('separator')), Peg::node('separator', Peg::ref('expr'))),
                         ),
                     ),
                     self::sym(')'),

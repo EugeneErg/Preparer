@@ -77,7 +77,11 @@ $q = Sql::select("
 | `LIMIT n [OFFSET m]` | то же, что `OFFSET m ROWS FETCH FIRST n ROWS ONLY`: единственное исключение из С5 | `new Rows(limit: n, offset: m)` |
 | `{$sub}.count()`, `{$sub}.sum(…)`, `.min/.max/.avg` | агрегат **по строкам `$sub`**, где бы ни стоял (Р1); метод через точку — как `MethodTemplate` старого Preparer | `$sub->count()` |
 | `MODE() WITHIN GROUP (ORDER BY city)` | самое частое значение | `$q->mode($o->city)` |
-| `CORR(x, y)`, `COVAR_SAMP(x, y)`, `COVAR_POP(x, y)` | связь двух величин: от −1 до 1; ковариация | `$q->corr($x, $y)`, `$q->covariance($x, $y)` |
+| `CORR(x, y)`, `COVAR_SAMP(x, y)`, `COVAR_POP(x, y)` | связь двух величин: от −1 до 1; ковариация | `$q->corr($x, $y)`, `$q->covariance($x, $y)`, `population: true` |
+| `COUNT(DISTINCT a, b)` | сколько разных пар; пара с NULL не считается | `$q->count([$a, $b], distinct: true)` |
+| `ANY_VALUE(x)` | любое значение группы, не NULL | `$q->anyValue($x)` |
+| `VAR_POP(x)`, `STDDEV_POP(x)`; `VAR_SAMP`, `STDDEV_SAMP` | разброс: строки — всё, что есть; строки — выборка | `$q->variance($x, population: true)`, `$q->stdDev($x)` |
+| `REGR_SLOPE(y, x)`, `REGR_INTERCEPT`, `REGR_R2`, … | прямая через точки: наклон, сдвиг, насколько точна | `$q->regression($y, $x)->slope()` |
 | `GROUP BY a, ROLLUP (b)`, `ROLLUP ((a, b), c)` | итоги внутри каждого `a`; список — один шаг (docs/functions.md) | `$q->groupBy($a)->groupByRollup($b)` |
 | `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total)`, `PERCENTILE_DISC(…)` | медиана и процентили (docs/functions.md); строк источника — `o.median(o.total)`, `o.percentile_cont(o.total, 0.9)` | `$q->median($o->total)`, `$q->percentileCont($o->total, 0.9)` |
 | `JSON_ARRAYAGG(JSON_OBJECT('id' VALUE o.id) ORDER BY o.id)`, `JSON_ARRAY(…)`, `JSON_OBJECTAGG(k VALUE x)` | JSON из значений и строк (docs/functions.md, JSON); строк источника — `o.json_arrayagg(…)` | `Sql::jsonObject()`, `$q->jsonArrayAgg()` |
