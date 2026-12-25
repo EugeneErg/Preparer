@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Query\GroupingSets;
 use EugeneErg\Preparer\Query\Join;
@@ -486,6 +487,20 @@ final class Rows implements Source
         $first = new DeleteQuery($table, $this);
 
         return $more === [] ? $first : new SeveralChanges($first, ...array_map(fn (Table $t): DeleteQuery => new DeleteQuery($t, $this), array_values($more)));
+    }
+
+    /**
+     * new MergeQuery($table, $this, $on): these rows brought into $table, each to its pair by $on; what is done with a
+     * pair and with a row that has none say when…() (docs/merge.md):
+     *
+     *     (new Rows())->from($delivery)->merge($stock, $delivery->id->equals($stock->id))
+     *         ->whenMatchedUpdate(['amount' => $delivery->amount])
+     *         ->whenNotMatchedInsert(['id' => $delivery->id, 'amount' => $delivery->amount]);
+     */
+    #[\NoDiscard('merge() changes nothing by itself: it returns the statement to run.')]
+    public function merge(Table $table, BooleanType $on): MergeQuery
+    {
+        return new MergeQuery($table, $this->only() ?? $this, $on);
     }
 
     /**

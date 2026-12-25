@@ -47,6 +47,7 @@ use EugeneErg\Preparer\Expression\RangeOf;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Frame;
+use EugeneErg\Preparer\Query\MergeCase;
 use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -254,22 +255,27 @@ abstract class Writer
             . ' USING ' . $this->source($merge->using) . ' ON ' . $this->allOf($merge->using->on);
 
         foreach ($merge->clauses as $clause) {
-            $sql .= ' WHEN ' . ($clause->matched ? '' : 'NOT ') . 'MATCHED' . ($clause->when === null ? '' : ' AND ' . $this->allOf([$clause->when])) . ' THEN ';
+            $sql .= ' WHEN ' . $this->mergeCase($clause->case) . ($clause->when === null ? '' : ' AND ' . $this->allOf([$clause->when])) . ' THEN ';
 
             if ($clause->nothing) {
                 $sql .= 'DO NOTHING';
             } elseif ($clause->set === null) {
                 $sql .= 'DELETE';
-            } elseif ($clause->matched) {
+            } elseif ($clause->case !== MergeCase::NotMatched) {
                 $set = $this->assigned($clause->set);
                 $sql .= 'UPDATE SET ' . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set));
             } else {
-                $sql .= 'INSERT ' . ($clause->set === [] ? 'DEFAULT VALUES' : '(' . $this->names(array_map('strval', array_keys($clause->set))) . ') VALUES ('
+                $sql .= 'INSERT ' . ($clause->set === [] ? 'DEFAULT VALUES' : '(' . $this->names(array_map('strval', array_keys($clause->set))) . ')' . ($clause->overriding === null ? '' : $this->overriding($clause->overriding)) . ' VALUES ('
                     . implode(', ', array_map(fn (Plain\Value $v): string => $this->value($v), $clause->set)) . ')');
             }
         }
 
-        return $this->with($statement) . $sql;
+        return $this->with($statement) . $sql . $this->returnedRows($merge->returning, $this->oldSaid());
+    }
+
+    protected function mergeCase(MergeCase $case): string
+    {
+        return $case->value;
     }
 
     protected function overriding(Overriding $whose): string
@@ -535,9 +541,13 @@ abstract class Writer
     }
 
     /** WITH d AS (DELETE … RETURNING …) of PostgreSQL. */
-    private function changeWithin(Plain\Insert|Plain\Modify $change): string
+    private function changeWithin(Plain\Insert|Plain\Modify|Plain\Merge $change): string
     {
-        return $change instanceof Plain\Modify ? $this->modify($change) : $this->insert($change, new Plain\Statement($change, [], false, 0, []));
+        return match (true) {
+            $change instanceof Plain\Modify => $this->modify($change),
+            $change instanceof Plain\Merge => $this->merge($change, new Plain\Statement($change, [], false, 0, [])),
+            default => $this->insert($change, new Plain\Statement($change, [], false, 0, [])),
+        };
     }
 
     /** @param list<string> $names */

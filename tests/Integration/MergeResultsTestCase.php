@@ -6,9 +6,11 @@ namespace Tests\Integration;
 
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Enum\Overriding;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Schema\Column;
@@ -143,6 +145,141 @@ abstract class MergeResultsTestCase extends TestCase
         self::assertEquals([[1, 'o'], [2, 'o'], [3, 'x'], [4, 'x'], [5, 'x'], [6, 'x']], $this->table('SELECT * FROM users ORDER BY id'));
     }
 
+    /**
+     * @param list<list<int|string|null>> $users after it
+     * @param list<string> $returned
+     */
+    #[DataProvider('bySource')]
+    #[TestDox('What the source has not, and what is returned: $_dataName')]
+    public function testBySource(string $sql, array $users, array $returned): void
+    {
+        foreach ([$sql, "$sql RETURNING u.id, u.name AS now"] as $i => $text) {
+            $this->setUp();
+            $merge = Sql::statement($text); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+
+            if ($this->isOld()) {
+                try {
+                    $this->db()->execute($merge);
+                    self::fail('Not refused.');
+                } catch (PlacementException $e) {
+                    self::assertSame(PlacementError::FeatureNotSupported, $e->error);
+                }
+
+                continue;
+            }
+
+            if ($i === 0) {
+                self::assertSame(count($returned), $this->db()->execute($merge));
+            } else {
+                $rows = array_map(static fn (array $row): string => json_encode(array_values($row), JSON_THROW_ON_ERROR), $this->db()->fetchAll($merge));
+                sort($rows);
+                self::assertSame($returned, $rows);
+            }
+
+            self::assertEquals($users, $this->table('SELECT * FROM users ORDER BY id'));
+        }
+    }
+
+    /** @return iterable<string, array{string, list<list<int|string|null>>, list<string>}> */
+    public static function bySource(): iterable
+    {
+        $from = "MERGE INTO users u USING (VALUES (1, 'A'), (7, 'new')) v (id, name) ON v.id = u.id ";
+        yield 'a full list' => [$from . 'WHEN MATCHED THEN UPDATE SET name = v.name WHEN NOT MATCHED THEN INSERT (id, name) VALUES (v.id, v.name) WHEN NOT MATCHED BY SOURCE THEN DELETE', [[1, 'A'], [7, 'new']], ['[1,"A"]', '[2,"b"]', '[3,"c"]', '[7,"new"]']];
+        yield 'delete only' => [$from . 'WHEN NOT MATCHED BY SOURCE THEN DELETE', [[1, 'a']], ['[2,"b"]', '[3,"c"]']];
+        yield 'update' => [$from . "WHEN NOT MATCHED BY SOURCE THEN UPDATE SET name = u.name || '-' WHEN NOT MATCHED BY TARGET THEN INSERT (id) VALUES (v.id)", [[1, 'a'], [2, 'b-'], [3, 'c-'], [7, 'def']], ['[2,"b-"]', '[3,"c-"]', '[7,"def"]']];
+        yield 'several' => [$from . "WHEN NOT MATCHED BY SOURCE AND u.id = 2 THEN DO NOTHING WHEN NOT MATCHED BY SOURCE AND u.name = 'c' THEN UPDATE SET name = 'z' WHEN NOT MATCHED BY SOURCE THEN DELETE WHEN MATCHED THEN DELETE", [[2, 'b'], [3, 'z']], ['[1,"a"]', '[3,"z"]']];
+        yield 'unknown is not a pair' => ['MERGE INTO users u USING (VALUES (1, 1), (2, NULL)) v (id, n) ON v.id = u.id AND v.n = 1 WHEN NOT MATCHED BY SOURCE THEN DELETE', [[1, 'a']], ['[2,"b"]', '[3,"c"]']];
+        yield 'what the pair is by is changed' => ["MERGE INTO users u USING (VALUES ('a'), ('b')) v (name) ON v.name = u.name WHEN MATCHED THEN UPDATE SET name = 'c' WHEN NOT MATCHED BY SOURCE THEN UPDATE SET name = 'a'", [[1, 'c'], [2, 'c'], [3, 'a']], ['[1,"c"]', '[2,"c"]', '[3,"a"]']];
+        yield 'another row by the same key' => ["MERGE INTO users u USING (VALUES (1, 'A'), (2, 'b')) v (id, name) ON v.id = u.id AND v.name = u.name WHEN NOT MATCHED THEN INSERT (id, name) VALUES (v.id, v.name) WHEN NOT MATCHED BY SOURCE THEN DELETE", [[1, 'A'], [2, 'b']], ['[1,"A"]', '[1,"a"]', '[3,"c"]']];
+        yield 'a condition with a subquery' => ["MERGE INTO users u USING (VALUES (1), (2)) v (id) ON v.id = u.id WHEN NOT MATCHED BY SOURCE AND EXISTS (FROM orders o WHERE o.id = u.id) THEN UPDATE SET name = 'o'", [[1, 'a'], [2, 'b'], [3, 'o']], ['[3,"o"]']];
+        yield 'twice in the source' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN NOT MATCHED BY SOURCE THEN DELETE", [[1, 'a'], [2, 'b']], ['[3,"c"]']];
+    }
+
+    #[TestDox('A chain of rows; the same in one MERGE as in its string')]
+    public function testChain(): void
+    {
+        $columns = ['id' => Column::integer()->primaryKey(), 'name' => Column::varchar(20)->nullable()];
+        $users = new Table('users', columns: $columns);
+        $new = new Values(['id' => 1, 'name' => 'x'], ['id' => 9, 'name' => 'y'], ['id' => 10, 'name' => 'no']);
+        $merge = (new Rows())->from($new)->merge($users, $new->getInteger('id')->equals($users->id))
+            ->whenMatchedUpdate(['name' => $new->getString('name')])
+            ->whenNotMatchedInsert(['id' => $new->getInteger('id'), 'name' => $new->getString('name')]);
+        $postgres = new PostgresCompiler(version: '18.0');
+        self::assertStringStartsWith('MERGE INTO "users" AS "t1" USING (VALUES ', $postgres->compile($merge)->sql);
+        self::assertStringEndsWith(' WHEN NOT MATCHED BY SOURCE THEN DELETE RETURNING old."name" AS "was", "t1"."id" AS "id"', $postgres->compile($merge->whenNotMatchedBySourceDelete()->select(['was' => $users->old()->name, 'id' => $users->id]))->sql);
+        self::assertSame(3, $this->db()->execute($merge));
+
+        $merge = (new Rows())->from($new)->where($new->getInteger('id')->less(10))->merge($users, $new->getInteger('id')->equals($users->id))
+            ->whenNotMatchedBySourceDelete($users->id->less(10))
+            ->whenNotMatchedBySourceNothing();
+
+        if (!$this->isOld()) {
+            self::assertSame(2, $this->db()->execute($merge));
+            self::assertEquals([[1, 'x'], [9, 'y'], [10, 'no']], $this->table('SELECT * FROM users ORDER BY id'));
+        }
+    }
+
+    #[TestDox('A row twice in the source is an error by the short way of MySQL too, and nothing is changed')]
+    public function testTwice(): void
+    {
+        foreach (['UPDATE SET name = CAST(o.id AS text)', "UPDATE SET name = 'q'", 'DELETE'] as $do) {
+            $merge = "MERGE INTO users u USING orders o ON o.user_id = u.id WHEN MATCHED THEN $do WHEN NOT MATCHED THEN INSERT (id) VALUES (o.id)";
+
+            try {
+                $this->db()->execute(Sql::statement($merge));
+                self::fail('Not refused.');
+            } catch (QueryException $e) {
+                self::assertSame('21000', $e->sqlState(), $do . $e->getMessage());
+            }
+
+            self::assertEquals([[1, 'a'], [2, 'b'], [3, 'c']], $this->table('SELECT * FROM users ORDER BY id'));
+        }
+    }
+
+    #[TestDox('Its rows read by the query around it: PostgreSQL; MySQL makes it by several statements and refuses')]
+    public function testWithin(): void
+    {
+        $query = Sql::statement("WITH m AS (MERGE INTO users u USING orders o ON o.id = u.id WHEN MATCHED AND o.id < 3 THEN UPDATE SET name = 'm' RETURNING u.id, o.total) SELECT SUM(m.total) AS total FROM m");
+
+        if ($this->db()->family() === 'mysql' || $this->isOld()) {
+            $this->expectException(PlacementException::class);
+        }
+
+        self::assertEquals(30, $this->db()->fetchValue($query));
+        self::assertEquals([[1, 'm'], [2, 'm'], [3, 'c']], $this->table('SELECT * FROM users ORDER BY id'));
+    }
+
+    #[TestDox('A number of ours where the table numbers by itself')]
+    public function testOverriding(): void
+    {
+        $mysql = $this->db()->family() === 'mysql';
+        $this->pdo?->exec('DROP TABLE IF EXISTS numbered');
+        $this->pdo?->exec('CREATE TABLE numbered (id int ' . ($mysql ? 'AUTO_INCREMENT' : 'GENERATED ALWAYS AS IDENTITY') . ' PRIMARY KEY, name varchar(20))');
+        $string = Sql::statement("MERGE INTO numbered n USING users u ON u.id = n.id WHEN NOT MATCHED AND u.id = 3 THEN INSERT (id, name) OVERRIDING SYSTEM VALUE VALUES (u.id, u.name)");
+        self::assertSame(1, $this->db()->execute($string));
+
+        $users = new Table('users');
+        $numbered = new Table('numbered');
+        $merge = static fn (Overriding $whose): MergeQuery => (new Rows())->from($users)->where($users->getInteger('id')->equals(2))
+            ->merge($numbered, $users->getInteger('id')->equals($numbered->getInteger('id')))
+            ->whenNotMatchedInsert(['id' => $users->getInteger('id'), 'name' => $users->getString('name')], overriding: $whose);
+        self::assertSame(1, $this->db()->execute($merge(Overriding::System)));
+        self::assertEquals([[2, 'b'], [3, 'c']], $this->table('SELECT * FROM numbered ORDER BY id'));
+        $this->pdo?->exec('DELETE FROM numbered');
+
+        if ($mysql) {
+            $this->expectException(PlacementException::class);
+        }
+
+        $this->db()->execute($merge(Overriding::User));
+        self::assertEquals([[1, 'b']], $this->table('SELECT * FROM numbered'));
+    }
+
+    private function isOld(): bool
+    {
+        return $this->db()->family() !== 'mysql' && version_compare((string) ($this->pdo?->getAttribute(PDO::ATTR_SERVER_VERSION) ?? ''), '17', '<');
+    }
+
     #[TestDox('A key of several columns')]
     public function testKeyOfSeveralColumns(): void
     {
@@ -198,9 +335,10 @@ abstract class MergeResultsTestCase extends TestCase
         yield 'unmatched reads target' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN NOT MATCHED THEN INSERT (id, name) VALUES (o.id, u.name)", 'No source named "u"'];
         yield 'unreachable' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN MATCHED THEN DELETE WHEN MATCHED AND o.id = 1 THEN DELETE", 'WHEN MATCHED without a condition takes every such row'];
         yield 'insert matched' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN MATCHED THEN INSERT (id) VALUES (1)", 'WHEN MATCHED has the row already'];
-        yield 'by source' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN NOT MATCHED BY SOURCE THEN DELETE", 'WHEN NOT MATCHED BY SOURCE is not supported'];
+        yield 'by source' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN NOT MATCHED BY SOURCE THEN INSERT (id) VALUES (1)", 'WHEN NOT MATCHED BY SOURCE has the row already'];
+        yield 'by source reads the source' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN NOT MATCHED BY SOURCE AND o.id = 1 THEN DELETE", 'No source named "o"'];
+        yield 'matched by source' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN MATCHED BY SOURCE THEN DELETE", 'WHEN MATCHED is of both'];
         yield 'update unmatched' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN NOT MATCHED THEN DELETE", 'WHEN NOT MATCHED has no row to change'];
-        yield 'returning' => ["MERGE INTO users u USING orders o ON o.user_id = u.id WHEN MATCHED THEN DELETE RETURNING u.id", 'RETURNING of MERGE is not supported yet'];
     }
 
     private function db(): Connection

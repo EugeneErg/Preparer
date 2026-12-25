@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Plain;
 
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Source\TreeOrder;
 
@@ -18,9 +19,9 @@ final class With
     public ?Select $body = null;
 
     /** Instead of the body: a change whose returned rows are read. */
-    public Insert|Modify|null $change = null;
+    public Insert|Modify|Merge|null $change = null;
 
-    public InsertQuery|ModifyingQuery|null $written = null;
+    public InsertQuery|ModifyingQuery|MergeQuery|null $written = null;
 
     /** Of a recursive one. */
     public ?Select $step = null;

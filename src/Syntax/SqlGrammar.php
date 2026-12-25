@@ -620,7 +620,7 @@ final class SqlGrammar
                 self::kw('as'),
                 self::sym('('),
                 // d AS (DELETE … RETURNING …): the rows changed
-                Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('query')),
+                Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'), Peg::ref('query')),
                 self::sym(')'),
                 // of a recursive one, as the standard has them
                 Peg::optional(Peg::node(
@@ -913,6 +913,7 @@ final class SqlGrammar
                         'mergeInsert',
                         self::kw('insert'),
                         Peg::optional(self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
+                        Peg::optional(self::ws(Peg::token('overriding', Peg::pattern('overriding\s+(?<whose>system|user)\s+value\b', 'i')))),
                         Peg::choice(
                             Peg::token('defaultValues', Peg::seq(self::kw('default'), self::kw('values'))),
                             Peg::seq(self::kw('values'), Peg::ref('valuesRow')),

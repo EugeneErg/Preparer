@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\UpdateQuery;
 use EugeneErg\Preparer\Source\Rows;
@@ -53,7 +54,7 @@ final class Entries
         }
 
         $entry = $this->entry(spl_object_id($change), null, []);
-        $entry->written = $change instanceof InsertQuery || $change instanceof ModifyingQuery ? $change : throw new \LogicException('Unknown change.'); // written last, when what is taken of its rows is known
+        $entry->written = $change instanceof InsertQuery || $change instanceof ModifyingQuery || $change instanceof MergeQuery ? $change : throw new \LogicException('Unknown change.'); // written last, when what is taken of its rows is known
 
         return $entry;
     }
@@ -74,7 +75,11 @@ final class Entries
             $change->takeAny();
             $this->writing[] = $entry;
             $changes = (new Unwinding($this->aliases, $this))->changes;
-            $entry->change = $change instanceof InsertQuery ? $changes->insert($change) : $changes->modify($change);
+            $entry->change = match (true) {
+                $change instanceof InsertQuery => $changes->insert($change),
+                $change instanceof MergeQuery => $changes->merge($change),
+                default => $changes->modify($change),
+            };
             array_pop($this->writing);
 
             return true;
@@ -91,6 +96,8 @@ final class Entries
         if ($reader instanceof InsertQuery) {
             $reader->source === null ? null : $rows->from($reader->source);
             $rows = $rows->listed($reader->getSet());
+        } elseif ($reader instanceof MergeQuery) {
+            $rows->from($reader->using);
         } elseif ($reader instanceof ModifyingQuery) {
             foreach ($reader->getJoins() as $join) {
                 $rows->from($join->source);

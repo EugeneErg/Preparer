@@ -71,7 +71,7 @@ final class Reading
     }
 
     /** @return list<Table> what it reads, its own rows apart */
-    public static function ofBody(Select|Insert|Modify|Several|Value $in): array
+    public static function ofBody(Select|Insert|Modify|Merge|Several|Value $in): array
     {
         if ($in instanceof Several) {
             return array_merge([], ...array_map(self::ofBody(...), $in->changes));
@@ -83,6 +83,7 @@ final class Reading
                 ...array_values($in->conflict->set ?? []), ...($in->conflict?->where === null ? [] : [$in->conflict->where]),
             ],
             $in instanceof Modify => [...array_values($in->set ?? []), ...$in->where, ...array_values($in->returning), ...$in->orderBy],
+            $in instanceof Merge => [$in->using, ...array_merge([], ...array_map(static fn (MergeWhen $w): array => [$w->when, ...array_values($w->set ?? [])], $in->clauses)), ...array_values($in->returning)],
             default => [$in],
         };
 

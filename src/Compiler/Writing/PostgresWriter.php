@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSeries;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Query\Frame;
+use EugeneErg\Preparer\Query\MergeCase;
 use EugeneErg\Preparer\Query\Span;
 use EugeneErg\Preparer\Compiler\Dialect\IntervalOrder;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresArrays;
@@ -618,7 +619,22 @@ final class PostgresWriter extends Writer
 
     protected function merge(Plain\Merge $merge, Plain\Statement $statement): string
     {
-        return $this->spelling->atLeast('15') ? parent::merge($merge, $statement) : throw new PlacementException(PlacementError::FeatureNotSupported, 'MERGE is of PostgreSQL from version 15.');
+        if (!$this->spelling->atLeast('15')) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'MERGE is of PostgreSQL from version 15.');
+        }
+
+        if ($merge->returning !== [] && !$this->spelling->atLeast('17')) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'What MERGE has changed: PostgreSQL returns it from version 17.');
+        }
+
+        return parent::merge($merge, $statement);
+    }
+
+    protected function mergeCase(MergeCase $case): string
+    {
+        return $case === MergeCase::NotMatchedBySource && !$this->spelling->atLeast('17')
+            ? throw new PlacementException(PlacementError::FeatureNotSupported, 'WHEN NOT MATCHED BY SOURCE is of PostgreSQL from version 17: before it, DELETE or UPDATE … WHERE NOT EXISTS beside the MERGE, in one transaction.')
+            : parent::mergeCase($case);
     }
 
     protected function adapted(Plain\Select $select): Plain\Select
@@ -936,7 +952,7 @@ final class PostgresWriter extends Writer
 
     protected function noOld(Old $old): \Throwable
     {
-        return new PlacementException(PlacementError::FeatureNotSupported, sprintf('What "%s" of "%s" was before an upsert: PostgreSQL says it from version 18.', $old->column, $old->table->getName()));
+        return new PlacementException(PlacementError::FeatureNotSupported, sprintf('What "%s" of "%s" was before an upsert or a MERGE: PostgreSQL says it from version 18.', $old->column, $old->table->getName()));
     }
 
     /**

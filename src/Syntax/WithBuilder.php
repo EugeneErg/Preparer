@@ -208,7 +208,11 @@ final class WithBuilder
     /** @param list<string>|null $columns */
     private function changed(Node $node, ?array $columns, string $name): Changed
     {
-        $change = $node->name === 'insert' ? $this->builder->changes->insert($node) : $this->builder->changes->modifying($node);
+        $change = match ($node->name) {
+            'insert' => $this->builder->changes->insert($node),
+            'merge' => $this->builder->changes->merge($node),
+            default => $this->builder->changes->modifying($node),
+        };
 
         if ($change->getReturning() === []) {
             throw $this->tree->error($node, sprintf('"%s" is read by what the change returns: add RETURNING id, ….', $name));

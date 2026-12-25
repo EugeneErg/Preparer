@@ -15,8 +15,7 @@ use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Call;
-use EugeneErg\Preparer\Query\InsertQuery;
-use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -33,7 +32,7 @@ final class ResultColumns
     {
         $values = match (true) {
             $statement instanceof SelectQuery => $statement->getSelect(),
-            $statement instanceof InsertQuery, $statement instanceof ModifyingQuery => $statement->getReturning(),
+            $statement instanceof Change => $statement->getReturning(),
             $statement instanceof CallProcedure => $statement->returned(),
             default => [],
         };

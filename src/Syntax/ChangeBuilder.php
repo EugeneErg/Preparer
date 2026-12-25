@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Expression\JsonPatch;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeCase;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -316,41 +317,57 @@ final class ChangeBuilder
             throw $this->tree->error($node, 'MERGE … USING takes a source.');
         }
 
-        if (($returning = $this->tree->first($node, 'returning', false)) !== null) {
-            throw $this->tree->error($returning, 'RETURNING of MERGE is not supported yet: read the rows after it.');
-        }
-
         $outside->add($using, $scope->nameOf($using));
+        $alone = new Scope(); // of a row of the table that has none
+        $alone->add($table, $scope->nameOf($table));
         $merge = new MergeQuery($table, $using, $this->builder->expressions->condition($this->tree->first($node, 'on'), $scope));
 
         foreach ($this->tree->all($node, 'mergeWhen') as $clause) {
-            $matched = $clause->get('unmatched') === null;
             $by = $clause->get('by');
-
-            if ($by instanceof Token && ($matched || stripos($by->value, 'source') !== false)) {
-                throw $this->tree->error($by, 'WHEN NOT MATCHED BY SOURCE is not supported: rows without a pair are deleted by DELETE … WHERE NOT EXISTS (FROM …).');
-            }
+            $case = match (true) {
+                $clause->get('unmatched') === null => $by instanceof Token ? throw $this->tree->error($by, 'WHEN MATCHED is of both: BY SOURCE and BY TARGET go with NOT MATCHED.') : MergeCase::Matched,
+                $by instanceof Token && stripos($by->value, 'source') !== false => MergeCase::NotMatchedBySource,
+                default => MergeCase::NotMatched,
+            };
+            $rows = match ($case) {
+                MergeCase::Matched => $scope,
+                MergeCase::NotMatched => $outside,
+                MergeCase::NotMatchedBySource => $alone,
+            };
 
             $and = $this->tree->first($clause, 'and also', false);
 
             try {
-                $when = $and === null ? null : $this->builder->expressions->condition($and, $matched ? $scope : $outside);
+                $when = $and === null ? null : $this->builder->expressions->condition($and, $rows);
 
-                match (true) {
-                    $clause->get('nothing') !== null => $matched ? $merge->whenMatchedNothing($when) : $merge->whenNotMatchedNothing($when),
-                    ($insert = $this->tree->first($clause, 'mergeInsert', false)) !== null => $matched
-                        ? throw $this->tree->error($insert, 'WHEN MATCHED has the row already: UPDATE SET …, DELETE or DO NOTHING.')
-                        : $merge->whenNotMatchedInsert($this->mergeInsert($insert, $table, $outside), $when),
-                    !$matched => throw $this->tree->error($clause, 'WHEN NOT MATCHED has no row to change: INSERT (…) VALUES (…) or DO NOTHING.'),
-                    $clause->get('delete') !== null => $merge->whenMatchedDelete($when),
-                    default => $merge->whenMatchedUpdate($this->assignments($clause, $scope, $table), $when),
+                $insert = $this->tree->first($clause, 'mergeInsert', false);
+                $nothing = $clause->get('nothing') !== null;
+                $delete = $clause->get('delete') !== null;
+                $merge = match ($case) {
+                    MergeCase::NotMatched => match (true) {
+                        $nothing => $merge->whenNotMatchedNothing($when),
+                        $insert !== null => $merge->whenNotMatchedInsert($this->mergeInsert($insert, $table, $outside), $when, ($whose = $insert->get('overriding')) instanceof Token ? Overriding::from(strtoupper($whose->groups['whose'])) : null),
+                        default => throw $this->tree->error($clause, 'WHEN NOT MATCHED has no row to change: INSERT (…) VALUES (…) or DO NOTHING.'),
+                    },
+                    MergeCase::Matched => match (true) {
+                        $nothing => $merge->whenMatchedNothing($when),
+                        $insert !== null => throw $this->tree->error($insert, 'WHEN MATCHED has the row already: UPDATE SET …, DELETE or DO NOTHING.'),
+                        $delete => $merge->whenMatchedDelete($when),
+                        default => $merge->whenMatchedUpdate($this->assignments($clause, $scope, $table), $when),
+                    },
+                    MergeCase::NotMatchedBySource => match (true) {
+                        $nothing => $merge->whenNotMatchedBySourceNothing($when),
+                        $insert !== null => throw $this->tree->error($insert, 'WHEN NOT MATCHED BY SOURCE has the row already: UPDATE SET …, DELETE or DO NOTHING.'),
+                        $delete => $merge->whenNotMatchedBySourceDelete($when),
+                        default => $merge->whenNotMatchedBySourceUpdate($this->assignments($clause, $alone, $table), $when),
+                    },
                 };
             } catch (\InvalidArgumentException $e) {
                 throw $this->tree->error($clause, $e->getMessage());
             }
         }
 
-        return $merge;
+        return $merge->returning($this->returned($node, $scope, $table));
     }
 
     /** @return array<string, AbstractType> */

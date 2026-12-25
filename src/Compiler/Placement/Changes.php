@@ -106,6 +106,10 @@ final class Changes
 
         $list = [];
 
+        foreach ($merge->getReturning() as $name => $value) {
+            $list["r.$name"] = $value;
+        }
+
         foreach ($merge->getClauses() as $i => $clause) {
             if ($clause->when !== null) {
                 $list["w$i"] = $clause->when;
@@ -116,7 +120,10 @@ final class Changes
             }
         }
 
+        $around = $this->unwinding->old;
+        $this->unwinding->old ??= [$merge->into, OldRow::Said];
         $select = $this->unwinding->queries->build($this->unwinding->tree->tree((new Rows())->from($merge->into)->from($merge->using, $merge->on)->listed($list)));
+        $this->unwinding->old = $around;
 
         if (count($select->from) !== 2 || $select->from[0]->source !== $merge->into || $select->where !== [] || $select->from[1]->lateral) {
             throw new PlacementException(PlacementError::JoinTypeNotSupported, 'MERGE is of two sources: put what it needs into the query of USING.');
@@ -131,10 +138,16 @@ final class Changes
                 $set[$column] = $select->list["v$i.$column"];
             }
 
-            $clauses[] = new Plain\MergeWhen($clause->matched, $select->list["w$i"] ?? null, $set, $clause->nothing);
+            $clauses[] = new Plain\MergeWhen($clause->case, $select->list["w$i"] ?? null, $set, $clause->nothing, $clause->overriding);
         }
 
-        return new Plain\Merge($merge->into, $select->from[0]->place, $select->from[1], $clauses);
+        $returning = [];
+
+        foreach ($merge->getReturning() as $name => $_) {
+            $returning[$name] = $select->list["r.$name"];
+        }
+
+        return new Plain\Merge($merge->into, $select->from[0]->place, $select->from[1], $clauses, $returning);
     }
 
     /**

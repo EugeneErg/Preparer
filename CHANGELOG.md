@@ -5,6 +5,13 @@
 - **What a row was before its change**: `$raise->select(['was' => $orders->old()->total, 'now' => $orders->total])`, in strings `RETURNING old.total AS was, total`. PostgreSQL says it itself from version 18; before it, and in MySQL, the rows of an UPDATE are locked and read first. Of an upsert it is PostgreSQL 18 only.
 - Changed: the row not inserted is asked of the table, `$products->excluded()->stock`, so an upsert is one chain; `$insert->excluded($products->stock)` is gone.
 
+- **`MERGE` at the end of a chain**: `(new Rows())->from($delivery)->merge($stock, $delivery->id->equals($stock->id))->whenMatchedUpdate([…])->whenNotMatchedInsert([…])`; `new MergeQuery(…)` is the same.
+- **What the source has not**: `->whenNotMatchedBySourceDelete()`, `…Update([…])`, `…Nothing()`, `WHEN NOT MATCHED BY SOURCE THEN DELETE`; and the rows a `MERGE` has changed, `$merge->select([…])`, `RETURNING …`. PostgreSQL has both from version 17; in MySQL they are made by `Connection`.
+- `OVERRIDING SYSTEM VALUE` in the insert of a `MERGE`: `->whenNotMatchedInsert([…], overriding: Overriding::System)`.
+- In MySQL a `MERGE` of one action for each case is three statements, nothing is read into PHP and no key of the table is needed.
+- Changed: each `when…()` of `MergeQuery` returns another query, as everything else does; what it was called on stays as it was.
+- Fixed in MySQL: a condition or a value of `MERGE` that reads the same table by a subquery saw it half changed; with several clauses it is refused now.
+
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.
 
 - Fixed: `timestamp(0) with time zone` and `time(3) with time zone` in strings; the size was taken only after the words, `timestamp with time zone(0)`, which is not SQL and is refused now.
