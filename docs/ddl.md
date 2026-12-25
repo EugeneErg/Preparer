@@ -148,6 +148,25 @@ new Table('users', columns: ['email' => $c->string(255)->unique()]);
 
 Имена ограничений, если не заданы, — по соглашению PostgreSQL, одинаково в обеих базах, чтобы `dropConstraint(Constraint::unique(['email']))` нашёл то же имя: `users_pkey`, `users_email_key`, `orders_user_id_fkey`, `users_<md5>_check`.
 
+## Временные таблицы
+
+Видны только своему соединению и исчезают вместе с ним:
+
+```php
+$found = new Table('found', columns: ['id' => Column::integer()->primaryKey()]);
+$db->execute(new CreateTable($found, temporary: true));
+$db->execute(new DropTable([$found], temporary: true));     // только временную, общую с тем же именем не тронет
+```
+
+- `temporary: true` есть и у `CreateTableAs`, `CreateTableLike`. В строке: `CREATE TEMPORARY TABLE …`, `DROP TEMPORARY TABLE [IF EXISTS] …`.
+- Временная таблица закрывает собой общую с тем же именем, пока жива.
+- Создать и удалить её можно внутри транзакции в обеих базах. После `ROLLBACK` в PostgreSQL созданной таблицы нет, в MySQL она остаётся.
+- `onCommit: OnCommit::Drop` (`ON COMMIT DROP`) — удалить в конце транзакции, `OnCommit::DeleteRows` — очищать. Только PostgreSQL; в MySQL отказ. Вне
+  транзакции таблица с `ON COMMIT DROP` исчезает сразу после создания.
+- `$db->schema()` их не показывает. Поэтому для `RETURNING` в MySQL опишите её колонки: прочесть ключ неоткуда.
+- MySQL не читает временную таблицу дважды в одном запросе (`Can't reopen table`): соединить её саму с собой нельзя, и `MERGE` в неё со вставкой тоже.
+- `AlterTable`, `TruncateTable`, индексы отдельной командой в MySQL завершают транзакцию и для временной таблицы: внутри неё — отказ.
+
 ## Чтение схемы
 
 ```php

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Compiler\Ddl\ProceduresDdl;
 use EugeneErg\Preparer\Routine\ProcedureBody;
 use EugeneErg\Preparer\Schema\DbProcedure;
@@ -91,6 +92,7 @@ final class DdlBuilder
                 $this->nonEmpty(array_map(fn (Node $t): Table => $this->table($t), $this->tree->all($node, 'ddlTarget')), $node),
                 $node->get('ifExists') !== null,
                 $node->get('cascade') !== null,
+                $node->get('temporary') !== null,
             ),
             'truncate' => $this->truncate($node),
             'createIndex' => $this->createIndex($node),
@@ -142,21 +144,39 @@ final class DdlBuilder
 
     // ------------------------------------------------------------ tables
 
+    private function onCommit(Node $table, bool $temporary): ?OnCommit
+    {
+        $said = $this->tree->first($table, 'onCommit', false) ?? (($as = $this->tree->first($table, 'as', false)) === null ? null : $this->tree->first($as, 'onCommit', false));
+
+        if ($said === null) {
+            return null;
+        }
+
+        if (!$temporary) {
+            throw $this->tree->error($said, 'ON COMMIT is of a temporary table: CREATE TEMPORARY TABLE.');
+        }
+
+        // PRESERVE ROWS is what is without it
+        return OnCommit::tryFrom(strtoupper((string) preg_replace('/\s+/', ' ', trim($this->tree->token($said, 'what')->value))));
+    }
+
     private function createTable(Node $node): DdlStatement
     {
         $target = $this->tree->first($node, 'ddlTarget');
         $ifNotExists = $node->get('ifNotExists') !== null;
+        $temporary = $node->get('temporary') !== null;
+        $onCommit = $this->onCommit($node, $temporary);
 
         if (($as = $this->tree->first($node, 'as', false)) !== null) {
             $data = $as->get('data');
 
-            return new CreateTableAs($this->table($target), $this->namedQuery($as), $ifNotExists, !$data instanceof Token || preg_match('/\sno\s/i', $data->value) !== 1);
+            return new CreateTableAs($this->table($target), $this->namedQuery($as), $ifNotExists, !$data instanceof Token || preg_match('/\sno\s/i', $data->value) !== 1, $temporary, $onCommit);
         }
 
         if (($like = $this->tree->first($node, 'like', false)) !== null) {
             return $like->get('all') === null
                 ? throw $this->tree->error($like, 'LIKE alone copies names and types without defaults, keys and indexes, and MySQL has no such copy: write (LIKE t INCLUDING ALL).')
-                : new CreateTableLike($this->table($target), $this->table($this->tree->first($like, 'ddlTarget')), $ifNotExists);
+                : new CreateTableLike($this->table($target), $this->table($this->tree->first($like, 'ddlTarget')), $ifNotExists, $temporary, $onCommit);
         }
 
         $definition = $this->tree->first($node, 'definition', false);
@@ -166,7 +186,7 @@ final class DdlBuilder
 
             return $table->getColumns() === []
                 ? throw $this->tree->error($node, 'CREATE TABLE needs its columns: (…), AS SELECT …, or a table object with them.')
-                : new CreateTable($table, $ifNotExists);
+                : new CreateTable($table, $ifNotExists, $temporary, $onCommit);
         }
 
         [$name, $schema] = $this->tableName($target);
@@ -206,7 +226,7 @@ final class DdlBuilder
             $this->addTo($table, $this->constraint($constraint, $table));
         }
 
-        return new CreateTable($table, $ifNotExists);
+        return new CreateTable($table, $ifNotExists, $temporary, $onCommit);
     }
 
     private function alterTable(Node $node): DdlStatement

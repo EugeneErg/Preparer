@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Ddl\CreateTableLike;
+use EugeneErg\Preparer\Ddl\CreateTableAs;
+use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
@@ -64,6 +68,10 @@ final class MySqlPlanner extends StandardPlanner
     {
         $statement = $statement instanceof SelectQuery ? $statement->statement() : $statement;
 
+        if ($statement instanceof Statement && self::temporary($statement)) {
+            return new Plan(Transaction::Any, $statement, $this, $this->mysql->compile($statement));
+        }
+
         if ($statement instanceof DdlStatement || $statement instanceof AccessStatement) {
             return new Plan(Transaction::Outside, $statement, $this);
         }
@@ -87,10 +95,16 @@ final class MySqlPlanner extends StandardPlanner
         }
     }
 
+    /** Made and dropped without a commit of the transaction open; ROLLBACK does not undo it (docs/ddl.md). */
+    private static function temporary(Statement|CompiledQuery $statement): bool
+    {
+        return ($statement instanceof CreateTable || $statement instanceof CreateTableAs || $statement instanceof CreateTableLike || $statement instanceof DropTable) && $statement->temporary;
+    }
+
     public function steps(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, array $bind, bool $inTransaction): Generator
     {
         if ($statement instanceof DdlStatement || $statement instanceof AccessStatement) {
-            if ($inTransaction) {
+            if ($inTransaction && !self::temporary($statement)) {
                 throw new LogicException(sprintf(
                     'MySQL commits the open transaction at %s: what was done in it could not be undone any more. Run it outside (docs/ddl.md).',
                     $statement instanceof DdlStatement ? 'DDL' : 'a statement of rights',

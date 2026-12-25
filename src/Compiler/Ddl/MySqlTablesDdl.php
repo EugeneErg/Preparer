@@ -24,6 +24,11 @@ final class MySqlTablesDdl extends TablesDdl
         return array_map(static fn (string $t): string => 'TRUNCATE TABLE ' . $t, $tables);
     }
 
+    protected function dropTemporary(bool $ifExists, array $tables): string
+    {
+        return 'DROP TEMPORARY TABLE ' . ($ifExists ? 'IF EXISTS ' : '') . implode(', ', array_map($this->text->name(...), $tables));
+    }
+
     protected function withoutData(string $query): string
     {
         return 'SELECT * FROM (' . $query . ') AS `q` LIMIT 0';

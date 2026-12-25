@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Compiler\PostgresCompiler;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Enum\CheckOption;
+use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Ddl\DropDatabase;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
 use EugeneErg\Preparer\Ddl\CreateDatabase;
@@ -42,6 +43,30 @@ use PHPUnit\Framework\TestCase;
 /** DDL in the string syntax: each case written as a string and with objects, the same SQL in both dialects (docs/ddl.md). */
 final class DdlSyntaxTest extends TestCase
 {
+    #[TestDox('CREATE TEMPORARY TABLE, DROP TEMPORARY TABLE; ON COMMIT is of a temporary one')]
+    public function testTemporary(): void
+    {
+        $found = new Table('found', columns: ['id' => Column::integer()]);
+        $this->assertSame2(
+            static fn (): Statement => new CreateTable($found, temporary: true),
+            static fn (): Statement => Sql::statement('CREATE TEMPORARY TABLE found (id integer NOT NULL) ON COMMIT PRESERVE ROWS'),
+        );
+        $this->assertSame2(
+            static fn (): Statement => new DropTable([$found], ifExists: true, temporary: true),
+            static fn (): Statement => Sql::statement("DROP TEMPORARY TABLE IF EXISTS {$found}"),
+        );
+        $postgres = new PostgresCompiler();
+        self::assertSame('CREATE TEMPORARY TABLE "found" ("id" integer NOT NULL) ON COMMIT DROP', $postgres->compile(new CreateTable($found, temporary: true, onCommit: OnCommit::Drop))->sql);
+        self::assertSame(
+            'CREATE TEMPORARY TABLE "found" ON COMMIT DELETE ROWS AS SELECT 1 AS "id"',
+            $postgres->compile(Sql::statement('CREATE TEMPORARY TABLE found ON COMMIT DELETE ROWS AS SELECT 1 AS id'))->sql,
+        );
+
+        $this->expectException(SyntaxException::class);
+        $this->expectExceptionMessage('ON COMMIT is of a temporary table');
+        Sql::statement('CREATE TABLE found (id integer NOT NULL) ON COMMIT DROP');
+    }
+
     #[TestDox('CREATE, ALTER, DROP SEQUENCE and NEXT VALUE FOR')]
     public function testSequences(): void
     {

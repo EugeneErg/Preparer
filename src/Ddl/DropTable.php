@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Source\Table;
 /**
  * DROP TABLE. $cascade drops what depends on the tables too (views, foreign keys) — PostgreSQL only:
  * MySQL accepts the word and ignores it, so there it is refused rather than meaning something else.
+ * $temporary drops temporary ones alone, never a table of that name that all see; in MySQL also inside a transaction.
  */
 final readonly class DropTable implements DdlStatement
 {
@@ -17,6 +18,7 @@ final readonly class DropTable implements DdlStatement
         public array $tables,
         public bool $ifExists = false,
         public bool $cascade = false,
+        public bool $temporary = false,
     ) {
     }
 }
