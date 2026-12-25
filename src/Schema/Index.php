@@ -43,6 +43,7 @@ final readonly class Index
         private ?Closure $made = null,
         /** The key is the name in the database. */
         public bool $exact = false,
+        private bool $nullsEqual = false,
     ) {
     }
 
@@ -52,10 +53,14 @@ final readonly class Index
         return new self([$part, ...array_values($more)]);
     }
 
-    /** No two rows of the same values. */
-    public function unique(): self
+    /**
+     * No two rows of the same values.
+     *
+     * @param bool $nullsEqual a row with NULL there is one, as with any other value (NULLS NOT DISTINCT, PostgreSQL 15); NULLs differ otherwise
+     */
+    public function unique(bool $nullsEqual = false): self
     {
-        return $this->with(unique: true);
+        return $this->with(unique: true, nullsEqual: $nullsEqual);
     }
 
     /** For search in the texts of its columns as in one (docs/search.md); of a language: PostgreSQL's. */
@@ -147,10 +152,11 @@ final readonly class Index
             where: $this->where === null ? null : ($this->where)($table),
             fulltext: $this->fulltext,
             spatial: $this->spatial,
+            nullsEqual: $this->nullsEqual,
         );
     }
 
-    private function with(?bool $unique = null, bool|string|null $fulltext = null, ?bool $spatial = null, ?Closure $where = null, ?bool $exact = null): self
+    private function with(?bool $unique = null, bool|string|null $fulltext = null, ?bool $spatial = null, ?Closure $where = null, ?bool $exact = null, ?bool $nullsEqual = null): self
     {
         return new self(
             $this->parts,
@@ -160,6 +166,7 @@ final readonly class Index
             $where ?? $this->where,
             $this->made,
             $exact ?? $this->exact,
+            $nullsEqual ?? $this->nullsEqual,
         );
     }
 }

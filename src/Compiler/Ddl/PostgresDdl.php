@@ -17,7 +17,10 @@ final class PostgresDdl
     /** @param \Closure(): Writer $queries */
     public static function of(Spelling $spelling, \Closure $queries): StandardDdl
     {
-        $text = new DdlText($spelling, $queries, lacks: [DdlFeature::ReplaceMaterializedView, DdlFeature::RenameWithOtherChanges, DdlFeature::IndexesOfTable]);
+        $text = new DdlText($spelling, $queries, lacks: [
+            DdlFeature::ReplaceMaterializedView, DdlFeature::RenameWithOtherChanges, DdlFeature::IndexesOfTable,
+            ...($spelling->atLeast('15') ? [] : [DdlFeature::NullsEqual]),
+        ]);
         $columns = new PostgresColumnsDdl($text);
         $constraints = new PostgresConstraintsDdl($text, $columns);
         $indexes = new PostgresIndexesDdl($text, $columns);

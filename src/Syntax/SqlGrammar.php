@@ -108,12 +108,14 @@ final class SqlGrammar
             'tableElement' => Peg::choice(Peg::ref('tableConstraint'), Peg::ref('tableIndex'), Peg::ref('columnDef')),
             // MySQL's: in CREATE TABLE and after ADD; in PostgreSQL a statement after it
             'tableIndex' => Peg::node('tableIndex', Peg::optional(Peg::token('unique', self::kw('unique'))), self::kw('index'), Peg::ref('name'), Peg::ref('indexOf')),
+            'nullsEqual' => Peg::token('nullsEqual', Peg::seq(self::kw('nulls'), self::kw('not'), self::kw('distinct'))),
             'indexOf' => Peg::seq(
                 Peg::optional(Peg::token('gin', Peg::seq(self::kw('using'), self::kw('gin')))),
                 self::sym('('),
                 Peg::ref('indexPart'),
                 Peg::many(self::sym(','), Peg::ref('indexPart')),
                 self::sym(')'),
+                Peg::optional(Peg::ref('nullsEqual')),
                 Peg::optional(Peg::node('indexWhere', self::kw('where'), Peg::ref('expr'))),
             ),
             'columnDef' => Peg::node('columnDef', Peg::ref('name'), Peg::ref('type'), Peg::many(Peg::ref('columnOption'))),
@@ -165,6 +167,7 @@ final class SqlGrammar
                     Peg::optional(self::ws(Peg::token('kept', Peg::pattern('(?:stored|virtual)\b', 'i')))),
                 ),
                 Peg::token('primaryKey', Peg::seq(self::kw('primary'), self::kw('key'))),
+                Peg::node('uniqueNulls', self::kw('unique'), Peg::ref('nullsEqual')),
                 Peg::token('unique', self::kw('unique')),
                 Peg::node('references', self::kw('references'), Peg::ref('ddlTarget'), Peg::optional(self::sym('('), Peg::ref('name'), self::sym(')')), Peg::many(Peg::ref('refAction'))),
                 Peg::node('check', self::kw('check'), self::sym('('), Peg::ref('expr'), self::sym(')')),
@@ -180,7 +183,7 @@ final class SqlGrammar
                 Peg::optional(self::kw('constraint'), Peg::node('constraintName', Peg::ref('name'))),
                 Peg::choice(
                     Peg::node('primaryKey', self::kw('primary'), self::kw('key'), Peg::ref('nameList')),
-                    Peg::node('unique', self::kw('unique'), Peg::ref('nameList')),
+                    Peg::node('unique', self::kw('unique'), Peg::optional(Peg::ref('nullsEqual')), Peg::ref('nameList')),
                     Peg::node(
                         'foreignKey',
                         self::kw('foreign'),

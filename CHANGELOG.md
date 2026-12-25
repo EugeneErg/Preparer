@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.
+
 - Fixed: `timestamp(0) with time zone` and `time(3) with time zone` in strings; the size was taken only after the words, `timestamp with time zone(0)`, which is not SQL and is refused now.
 
 - **The key of an upsert** may be of expressions, `->onConflictUpdate([$users->email->lower()], […])`, `ON CONFLICT (LOWER(email))`, and of an index of some rows, `among: $users->deleted_at->isNull()`, `ON CONFLICT (email) WHERE deleted_at IS NULL`.
