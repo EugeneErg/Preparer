@@ -190,6 +190,22 @@ final class Sql
         return new DateTimeType(new MomentCall($fn, false, null, ...array_map(static fn (NumericType|int|float $n): Expression => $n instanceof NumericType ? $n->expression : new Literal($n), array_values($numbers))));
     }
 
+    /** π, a double. */
+    public static function pi(): NumericType
+    {
+        return new NumericType(new Call(Func::Pi, SqlType::Float, null));
+    }
+
+    /** The character of a code in Unicode: 1046 is 'Ж'. What is no code fails. */
+    public static function chr(NumericType|int $code): StringType
+    {
+        if (is_int($code) && ($code < 1 || $code > 0x10FFFF || $code >= 0xD800 && $code <= 0xDFFF)) {
+            throw new \InvalidArgumentException(sprintf('No character has the code %d.', $code));
+        }
+
+        return new StringType(new Call(Func::Chr, SqlType::String, null, $code instanceof NumericType ? $code->expression : new Literal($code)));
+    }
+
     /** CONCAT_WS: the parts in one string, $separator between them; NULLs are left out, where ->concat() is NULL for one of them. */
     public static function concatWs(StringType|string $separator, StringType|string ...$parts): StringType
     {

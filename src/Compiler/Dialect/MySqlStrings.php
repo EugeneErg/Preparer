@@ -34,6 +34,10 @@ final class MySqlStrings
             Func::Translate => $option === null ? self::byLetters($a, $b, $c) : self::translate($a, $option),
             Func::Initcap => self::pieces($a, 'LOWER(%s)', '([[:alnum:]]+)', 'CONCAT(UPPER(LEFT(w.x, 1)), SUBSTRING(w.x, 2))'),
             Func::Encode => explode('|', (string) $option)[0] === 'hex' ? 'LOWER(HEX(' . self::bytes($option, $a) . '))' : 'TO_BASE64(' . self::bytes($option, $a) . ')',
+            // its own ASCII() is of the first byte
+            Func::Ascii => "CASE WHEN CHAR_LENGTH($a) = 0 THEN 0 ELSE CAST(CONV(HEX(CONVERT(LEFT($a, 1) USING utf32)), 16, 10) AS SIGNED) END",
+            Func::Chr => "CASE WHEN $a IS NULL THEN NULL WHEN CAST($a AS SIGNED) BETWEEN 1 AND 55295 OR CAST($a AS SIGNED) BETWEEN 57344 AND 1114111 THEN CONVERT(CHAR(CAST($a AS SIGNED) USING utf32) USING utf8mb4) ELSE "
+                . MySqlRefusal::when("CONCAT('no character has the code ', $a)", 'CHAR') . ' END',
             Func::Decode => self::decode($a, $option === 'hex'),
             Func::OctetLength => 'OCTET_LENGTH(' . self::bytes($option, $a) . ')',
             default => throw new \LogicException('Not a function of strings: ' . $fn->value),

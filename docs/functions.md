@@ -29,6 +29,11 @@ Sql::select("SELECT status, LISTAGG(code, ', ') WITHIN GROUP (ORDER BY id DESC) 
 | `->root(3)` | `root(x, 3)` (ours) | of −8 it is −2; an even one of a negative number fails. A whole root is whole |
 | `->exp()`, `->ln()`, `->log(10)` | `exp(x)`, `ln(x)`, `log(10, x)` | `log(x)` alone is refused: of 10 in PostgreSQL, of e in MySQL |
 | `->mod(3)`, `->power(2)` | `mod(x, 3)`, `power(x, 2)` | the remainder has the sign of x |
+| `->widthBucket(0, 100, 5)` | `WIDTH_BUCKET(x, 0, 100, 5)` | into which of 5 equal parts from 0 to 100 it falls: 45 is in the 3rd. Below them 0, from 100 on 6 |
+| `->gcd($b)`, `->lcm($b)` | `GCD(a, b)`, `LCM(a, b)` | of whole numbers: of 12 and 18 they are 6 and 36 |
+| `->factorial()` | `FACTORIAL(n)` | in MySQL up to 50, further fails |
+| `Sql::pi()` | `PI()` | |
+| `->toHex()` | `TO_HEX(n)` | 255 is `ff` |
 | `->toInteger()`, `->toString()` | `CAST(x AS integer)`, `CAST(x AS text)` | a fraction is rounded, halves away from zero |
 
 `$a->divide($b)`, `a / b` is exact, never a whole division: MySQL's own keeps 4 digits, so `round(2 / 3, 6)` was 0.666700 there — it is
@@ -43,6 +48,7 @@ What there is no answer for — `ln(0)`, `sqrt(-1)`, `asin(2)` — fails in both
 |---|---|---|
 | `->bitAnd(4)`, `->bitOr(4)`, `->bitXor(4)` | `flags & 4`, `flags \| 4`, `flags # 4` | the standard has no such operators, so they are PostgreSQL's |
 | `->bitNot()` | `~flags` | of 5 it is −6 |
+| `->bitCount()` | `BIT_COUNT(flags)` | how many are set: of 22 it is 3 |
 | `->shiftLeft(2)`, `->shiftRight(2)` | `flags << 2`, `flags >> 2` | from 0 to 63 bits, further fails; −8 >> 1 is −4 |
 | `$q->bitAnd($t->flags)`, `bitOr()`, `bitXor()` | `BIT_AND(flags)`, `BIT_OR(flags)`, `BIT_XOR(flags)` | of the rows of a group; NULLs skipped, NULL over no rows. `BIT_XOR` is in PostgreSQL from 14 |
 
@@ -90,6 +96,7 @@ They are doubles, so `sin(radians(30))` is 0.49999999999999994: round what is sh
 | `->initcap()` | `INITCAP(s)` | each word with a capital, the rest of it small |
 | `->encode(Encoding::Hex)`, `->decode(Encoding::Base64)` | `ENCODE(b, 'hex')`, `DECODE(s, 'base64')` | bytes, or a text in UTF-8, as a text and back; base64 in lines of 76. A text that is not of it fails |
 | `->octetLength()` | `OCTET_LENGTH(s)` | bytes; a text in UTF-8 |
+| `->ascii()`, `Sql::chr(1046)` | `ASCII(s)`, `CHR(1046)` | the code of the first character in Unicode, and the character of a code: `Ж`. MySQL's own `ASCII` is of the first byte |
 | `->toInteger()`, `->toNumeric()`, `->toDateTime()` | `CAST(s AS …)` | a text that is not one fails: see Conversions |
 
 | `->md5()`, `->sha2(256)` | `MD5(s)`, `SHA2(s, 256)` | in hex digits; of a text in UTF-8 or of bytes; 224, 256, 384 or 512 bits. PostgreSQL: `ENCODE(SHA256(…), 'hex')` |

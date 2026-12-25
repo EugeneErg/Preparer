@@ -434,6 +434,7 @@ final class PostgresWriter extends Writer
             Func::JsonContains => "($a @> $args[1])",
             Func::JsonMerge => "($a || $args[1])",
             Func::Round, Func::Floor, Func::Ceil, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => PostgresNumbers::call($fn, $option, $args),
+            Func::Pi, Func::Gcd, Func::Lcm, Func::Factorial, Func::ToHex, Func::WidthBucket, Func::BitCount => PostgresNumbers::counted($fn, $args),
             Func::BitAnd, Func::BitOr, Func::BitXor, Func::BitNot, Func::ShiftLeft, Func::ShiftRight => PostgresBits::call($fn, $a, $b, $option === Bits::KNOWN || $this->inTable),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
@@ -483,7 +484,7 @@ final class PostgresWriter extends Writer
             Func::DayOfWeek => "CAST(EXTRACT(ISODOW FROM $a) AS integer)",
             // in hex, as MySQL gives it
             Func::Sha2 => sprintf("ENCODE(SHA%d(%s), 'hex')", (int) $option, self::bytesOf((string) $option, $args[0])),
-            Func::Repeat, Func::SplitPart, Func::SplitToArray, Func::JoinArray, Func::ConcatWs, Func::Overlay, Func::Translate, Func::Initcap, Func::Encode, Func::Decode, Func::OctetLength => PostgresStrings::call($fn, $option, $args, self::bytesOf(...)),
+            Func::Repeat, Func::SplitPart, Func::SplitToArray, Func::JoinArray, Func::ConcatWs, Func::Overlay, Func::Translate, Func::Initcap, Func::Encode, Func::Decode, Func::OctetLength, Func::Ascii, Func::Chr => PostgresStrings::call($fn, $option, $args, self::bytesOf(...)),
             Func::Sha1 => throw new PlacementException(PlacementError::FeatureNotSupported, 'SHA1(): PostgreSQL has it in an extension only, pgcrypto. SHA2(x, 256) is in both.'),
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
         };

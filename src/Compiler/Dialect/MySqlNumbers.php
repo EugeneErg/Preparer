@@ -16,6 +16,48 @@ use LogicException;
  */
 final class MySqlNumbers
 {
+    /**
+     * Those MySQL has not: made so that they answer as PostgreSQL.
+     *
+     * @param list<string> $args
+     */
+    public static function counted(Func $fn, array $args): string
+    {
+        $whole = array_map(static fn (string $n): string => "CAST($n AS SIGNED)", $args);
+        [$a, $b] = array_pad($whole, 2, '');
+
+        return match ($fn) {
+            Func::Pi => 'CAST(PI() AS DOUBLE)', // it is written with 6 digits otherwise
+            Func::BitCount => "BIT_COUNT($a)",
+            Func::ToHex => "LOWER(HEX($a))",
+            Func::Gcd => self::gcd($a, $b),
+            // of nothing and anything it is 0
+            Func::Lcm => "CASE WHEN $a = 0 OR $b = 0 THEN $a * $b ELSE ABS($a DIV " . self::gcd($a, $b) . " * $b) END",
+            Func::Factorial => "CASE WHEN $a IS NULL THEN NULL WHEN $a BETWEEN 0 AND 50 THEN"
+                . " (WITH RECURSIVE f (n, v) AS (SELECT 0, CAST(1 AS DECIMAL(65, 0)) UNION ALL SELECT f.n + 1, f.v * (f.n + 1) FROM f WHERE f.n < $a) SELECT MAX(f.v) FROM f) ELSE "
+                . MySqlRefusal::when("CONCAT('MySQL keeps the factorial of 0 to 50, not of ', $a)", 'DECIMAL(65, 0)') . ' END',
+            Func::WidthBucket => self::bucket(...array_map(static fn (string $n): string => "CAST($n AS DECIMAL(50, 20))", array_slice($args, 0, 3)), ...[$whole[3]]),
+            default => throw new LogicException('Not counted: ' . $fn->value),
+        };
+    }
+
+    /** By Euclid: the remainder instead of the greater, until nothing remains. */
+    private static function gcd(string $a, string $b): string
+    {
+        return "(WITH RECURSIVE g (a, b) AS (SELECT ABS($a), ABS($b) UNION ALL SELECT g.b, g.a % g.b FROM g WHERE g.b <> 0) SELECT g.a FROM g WHERE g.b = 0)";
+    }
+
+    /** Whole division, that a part is not rounded up to the next one. */
+    private static function bucket(string $x, string $low, string $high, string $count): string
+    {
+        $part = static fn (string $from, string $to): string => "(($from - $to) * $count)";
+
+        return "CASE WHEN $x IS NULL OR $low IS NULL OR $high IS NULL OR $count IS NULL THEN NULL"
+            . " WHEN $count < 1 OR $low = $high THEN " . MySqlRefusal::when("CONCAT_WS(' ', 'no parts from', $low, 'to', $high, 'by', $count)", 'SIGNED')
+            . " WHEN $low < $high THEN CASE WHEN $x < $low THEN 0 WHEN $x >= $high THEN $count + 1 ELSE {$part($x, $low)} DIV ($high - $low) + 1 END"
+            . " ELSE CASE WHEN $x > $low THEN 0 WHEN $x <= $high THEN $count + 1 ELSE {$part($low, $x)} DIV ($low - $high) + 1 END END";
+    }
+
     /** @param list<string> $args */
     public static function call(Func $fn, ?string $option, array $args, ?SqlType $type): string
     {

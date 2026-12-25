@@ -66,6 +66,7 @@ final class FunctionBuilder
         $other = [
             'sha' => 'SHA1(x)', 'sha224' => 'SHA2(x, 224)', 'sha256' => 'SHA2(x, 256)', 'sha384' => 'SHA2(x, 384)', 'sha512' => 'SHA2(x, 512)',
             'uuid' => 'GEN_RANDOM_UUID() or UUIDV7()',
+            'ord' => 'ASCII(x)',
             'jsonb_array_length' => 'JSON_ARRAY_LENGTH(json)', 'json_length' => 'JSON_ARRAY_LENGTH(json)', 'jsonb_object_keys' => 'JSON_KEYS(json)', 'json_object_keys' => 'JSON_KEYS(json)',
             'jsonb_strip_nulls' => 'JSON_STRIP_NULLS(json)', 'json_set' => 'SET data.to.zip = x in an UPDATE', 'jsonb_set' => 'SET data.to.zip = x in an UPDATE',
             'json_merge_patch' => 'a || b', 'json_serialize' => 'CAST(json AS text)', 'json_scalar' => "CAST('5' AS jsonb)",
@@ -112,6 +113,7 @@ final class FunctionBuilder
             'atan2' => [2, 2], 'degrees' => [1, 1], 'radians' => [1, 1],
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
             'rtrim' => [1, 1], 'replace' => [3, 3], 'left' => [2, 2], 'right' => [2, 2], 'lpad' => [3, 3], 'rpad' => [3, 3], 'reverse' => [1, 1],
+            'pi' => [0, 0], 'gcd' => [2, 2], 'lcm' => [2, 2], 'factorial' => [1, 1], 'width_bucket' => [4, 4], 'bit_count' => [1, 1], 'to_hex' => [1, 1], 'ascii' => [1, 1], 'chr' => [1, 1],
             'repeat' => [2, 2], 'split_part' => [3, 3], 'string_to_array' => [2, 2], 'array_to_string' => [2, 3], 'concat_ws' => [2, null], 'translate' => [3, 3],
             'initcap' => [1, 1], 'encode' => [2, 2], 'decode' => [2, 2], 'octet_length' => [1, 1],
             'md5' => [1, 1], 'sha1' => [1, 1], 'sha2' => [2, 2], 'gen_random_uuid' => [0, 0], 'uuidv7' => [0, 0],
@@ -268,7 +270,8 @@ final class FunctionBuilder
             'gen_random_uuid' => new NewUuid(false),
             'uuidv7' => new NewUuid(true),
             'md5', 'sha1', 'sha2' => $this->hash($node, $name, $first, $arguments[1] ?? null),
-            'repeat', 'split_part', 'string_to_array', 'array_to_string', 'concat_ws', 'translate', 'initcap', 'encode', 'decode', 'octet_length' => $this->text($node, $name, $arguments),
+            'repeat', 'split_part', 'string_to_array', 'array_to_string', 'concat_ws', 'translate', 'initcap', 'encode', 'decode', 'octet_length', 'ascii' => $this->text($node, $name, $arguments),
+            'pi', 'gcd', 'lcm', 'factorial', 'width_bucket', 'bit_count', 'to_hex', 'chr' => $this->counted($node, $name, $arguments),
             'now', 'current_timestamp' => new Now(),
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
             'localtimestamp', 'make_date', 'make_timestamp', 'to_timestamp', 'last_day', 'date_bin' => $this->date($node, $name, $arguments),
@@ -314,6 +317,27 @@ final class FunctionBuilder
     }
 
     /** @param list<Expression> $arguments */
+    private function counted(Node $node, string $name, array $arguments): Expression
+    {
+        $of = array_map(fn (Expression $e): NumericType => in_array($e->sqlType(), [SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::Unknown], true)
+            ? new NumericType($e)
+            : throw $this->tree->error($node, sprintf('%s takes numbers.', strtoupper($name))), $arguments);
+        // a number known now is checked now
+        $known = static fn (int $i): NumericType|int => $arguments[$i] instanceof Literal && is_int($arguments[$i]->value) ? $arguments[$i]->value : $of[$i];
+
+        return $this->said($node, fn (): Expression => (match ($name) {
+            'pi' => \EugeneErg\Preparer\Sql::pi(),
+            'gcd' => $of[0]->gcd($of[1]),
+            'lcm' => $of[0]->lcm($of[1]),
+            'factorial' => $of[0]->factorial(),
+            'width_bucket' => $of[0]->widthBucket($of[1], $of[2], $known(3)),
+            'bit_count' => $of[0]->bitCount(),
+            'to_hex' => $of[0]->toHex(),
+            default => \EugeneErg\Preparer\Sql::chr($known(0)),
+        })->expression);
+    }
+
+    /** @param list<Expression> $arguments */
     private function date(Node $node, string $name, array $arguments): Expression
     {
         $of = fn (Expression $e, SqlType ...$types): Expression => in_array($e->sqlType(), [...$types, SqlType::Unknown], true)
@@ -353,6 +377,7 @@ final class FunctionBuilder
             'overlay' => $text(0)->overlay($text(1), $number(2), isset($arguments[3]) ? $number(3) : null),
             'translate' => $text(0)->translate($text(1), $text(2)),
             'initcap' => $text(0)->initcap(),
+            'ascii' => $text(0)->ascii(),
             'encode' => $text(0)->encode($encoding()),
             'decode' => $text(0)->decode($encoding()),
             default => $text(0)->octetLength(),

@@ -180,6 +180,64 @@ final readonly class NumericType extends AbstractType
         return new self(new Call(Func::Sign, SqlType::Integer, null, $this->expression));
     }
 
+    /**
+     * Into which of $count equal parts from $low to $high it falls: 45 ->widthBucket(0, 100, 5) is 3. Below $low it is 0, from
+     * $high on $count + 1; the ends may go down, from 100 to 0.
+     */
+    public function widthBucket(self|int|float|string $low, self|int|float|string $high, self|int $count): self
+    {
+        if (is_int($count) && $count < 1) {
+            throw new \InvalidArgumentException(sprintf('There is at least one part, not %d.', $count));
+        }
+
+        return new self(new Call(Func::WidthBucket, SqlType::Integer, null, $this->expression, $this->operand($low), $this->operand($high), $count instanceof self ? self::whole($count->expression) : new Literal($count)));
+    }
+
+    /** The greatest number both are divided by: 12 and 18 — 6. */
+    public function gcd(self|int $other): self
+    {
+        return $this->ofWhole(Func::Gcd, SqlType::Integer, $other);
+    }
+
+    /** The least number divided by both: 4 and 6 — 12. */
+    public function lcm(self|int $other): self
+    {
+        return $this->ofWhole(Func::Lcm, SqlType::Integer, $other);
+    }
+
+    /** 5 is 1 · 2 · 3 · 4 · 5, 120; of a number below 0 it fails, in MySQL above 50 too. */
+    public function factorial(): self
+    {
+        return $this->ofWhole(Func::Factorial, SqlType::Numeric);
+    }
+
+    /** In hex, small letters: 255 is ff; of a number below 0 its 64 bits. */
+    public function toHex(): StringType
+    {
+        return new StringType(new Call(Func::ToHex, SqlType::String, null, self::whole($this->expression)));
+    }
+
+    /** How many of the 64 bits are set. */
+    public function bitCount(): self
+    {
+        return $this->ofWhole(Func::BitCount, SqlType::Integer);
+    }
+
+    private function ofWhole(Func $function, SqlType $type, self|int ...$others): self
+    {
+        return new self(new Call($function, $type, null, self::whole($this->expression), ...array_map(
+            static fn (self|int $n): Expression => $n instanceof self ? self::whole($n->expression) : new Literal($n),
+            array_values($others),
+        )));
+    }
+
+    private static function whole(Expression $value): Expression
+    {
+        return in_array($value->sqlType(), [SqlType::Integer, SqlType::Unknown], true)
+            ? $value
+            : throw new \InvalidArgumentException('It is of whole numbers: make it one first, ->toInteger(), CAST(x AS integer).');
+    }
+
     /** The bits both have: flags & 4. Whole numbers only, 64 bits (docs/functions.md, Bits). */
     public function bitAnd(self|int $value): self
     {
