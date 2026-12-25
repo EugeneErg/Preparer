@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Fixed in MySQL: `MERGE` from rows that are others each time, `ORDER BY RANDOM() LIMIT 3` or a limit without an order, changed other rows than it inserted by, more than the three; so did a condition with `RANDOM()`. The rows are read there by several statements, and such a `MERGE` is refused.
-
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.
 
 - Fixed: `timestamp(0) with time zone` and `time(3) with time zone` in strings; the size was taken only after the words, `timestamp with time zone(0)`, which is not SQL and is refused now.
@@ -12,6 +10,8 @@
 - In MySQL a key is taken for any table, described or not: MySQL finds the row by any unique key, so the row found is compared by the one asked for, and when it is another one the statement fails. It was refused when the table was not described or had more keys, and **was silent** about a unique key described in `indexes:` — the row of another person could be changed.
 - Changed: `->onConflictDoNothing(['email'])` takes a list, as `onConflictUpdate()` does; it was `onConflictDoNothing('email')`.
 - **A tree that goes in a circle, and the order of a tree**: `Recursive::of($roots, $step, cycle: ['id'])` stops at a row that has been on the way to itself and marks it, `$tree->looped()`; `->orderBy($tree->depthFirst('name'))` is branch after branch, `breadthFirst('name')` level after level. In strings `CYCLE id SET looped USING path`, `SEARCH DEPTH FIRST BY name SET ord`. PostgreSQL has them from version 14; for older ones and for MySQL, which has none, they are made there.
+
+- Fixed in MySQL: `MERGE` from rows that are others each time, `ORDER BY RANDOM() LIMIT 3` or a limit without an order, changed other rows than it inserted by, more than the three; so did a condition with `RANDOM()`. The rows are read there by several statements, and such a `MERGE` is refused.
 
 - **More aggregates**: different pairs, `->count([$o->city, $o->street], distinct: true)`, `COUNT(DISTINCT a, b)`; `->anyValue($x)`, `ANY_VALUE(x)`; `STDDEV_POP`, `VAR_POP`, `COVAR_POP` by `population: true`; the line through points, `->regression($y, $x)->slope()`, `REGR_SLOPE(y, x)` and the rest of them. The answers are the same in both databases.
 
