@@ -10,7 +10,12 @@ use Tests\Connection;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Compiler\MySqlCompiler;
+use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ReferenceAction;
@@ -285,6 +290,56 @@ abstract class SchemaResultsTestCase extends TestCase
         $this->pdo()->exec('DROP INDEX s_users_other' . ($this instanceof MySqlSchemaTest ? ' ON s_users' : ''));
         $db->execute($raw[0]);
         self::assertCount(3, $db->schema()->indexes('s_users'));
+    }
+
+    #[TestDox('NULLS NOT DISTINCT: the second NULL is a duplicate; read back; MySQL and PostgreSQL before 15 have none')]
+    public function testNullsEqual(): void
+    {
+        $db = $this->db();
+        $t = new Table('s_nulls', columns: [
+            'a' => Column::integer()->nullable()->unique(nullsEqual: true),
+            'b' => Column::integer()->nullable(),
+            'c' => Column::integer()->nullable(),
+        ], indexes: ['c' => Index::on('c')->unique(nullsEqual: true)->where(static fn (Table $t) => $t->getInteger('b')->greater(0))]);
+        $t->unique(['a', 'b'], nullsEqual: true);
+        $string = 'CREATE TABLE s_nulls (a integer NULL UNIQUE NULLS NOT DISTINCT, b integer NULL, c integer NULL, UNIQUE NULLS NOT DISTINCT (a, b))';
+        $index = 'CREATE UNIQUE INDEX s_nulls_c_idx ON s_nulls (c) NULLS NOT DISTINCT WHERE b > 0';
+
+        foreach ($this instanceof MySqlSchemaTest ? [$db, new MySqlCompiler()] : [new PostgresCompiler(version: '14.0')] as $lacks) {
+            foreach ([$string, $index] as $sql) {
+                try {
+                    $lacks->compile(Sql::statement($sql));
+                    self::fail('Compiled: ' . $sql);
+                } catch (PlacementException $e) {
+                    self::assertSame(PlacementError::FeatureNotSupported, $e->error);
+                }
+            }
+        }
+
+        if ($this instanceof MySqlSchemaTest) {
+            return;
+        }
+
+        $db->execute(new CreateTable($t));
+        $read = $db->schema()->table('s_nulls');
+        self::assertNotNull($read);
+        $sql = $db->compile(new CreateTable($read))->sql;
+        self::assertSame($db->compile(Sql::statement($string))->sql, $sql);
+        self::assertSame([$db->compile(Sql::statement($index))->sql], array_map(static fn ($i): string => $db->compile($i)->sql, $db->schema()->indexes('s_nulls')));
+        $db->execute((new Rows())->insert($t, ['a' => 1, 'b' => 5]));
+
+        foreach ([['a' => 1, 'b' => 6], ['a' => 2, 'b' => 7]] as $i => $row) {
+            try {
+                $db->execute((new Rows())->insert($t, $row));
+                self::fail("Inserted: $i");
+            } catch (\EugeneErg\Preparer\Exception\QueryException) {
+                self::assertSame(1, $db->fetchValue(Sql::select('SELECT COUNT(*) AS n FROM s_nulls')));
+            }
+        }
+
+        $db->execute((new Rows())->insert($t, ['c' => 1]));
+        $this->expectException(\EugeneErg\Preparer\Exception\QueryException::class); // the second NULL in a
+        $db->execute((new Rows())->insert($t, ['c' => 2]));
     }
 
     /** An index our objects do not hold, named s_users_other (GIN, FULLTEXT…). */

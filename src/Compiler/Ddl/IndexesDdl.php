@@ -103,7 +103,7 @@ abstract class IndexesDdl
         return new IndexText(
             $statement->unique ? 'UNIQUE' : '',
             $statement->name,
-            '(' . implode(', ', $parts) . ')' . ($statement->where === null ? '' : ' WHERE ' . $this->text->expression($statement->where->expression, $statement->table)),
+            '(' . implode(', ', $parts) . ')' . ($statement->nullsEqual ? $this->text->need(DdlFeature::NullsEqual) . ' NULLS NOT DISTINCT' : '') . ($statement->where === null ? '' : ' WHERE ' . $this->text->expression($statement->where->expression, $statement->table)),
         );
     }
 

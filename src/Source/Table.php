@@ -342,11 +342,12 @@ final class Table implements Source
 
     /**
      * @param list<string> $columns
+     * @param bool $nullsEqual a row with NULL there is one, as with any other value (NULLS NOT DISTINCT, PostgreSQL 15); NULLs differ otherwise
      * @return $this
      */
-    public function unique(array $columns, ?string $name = null): self
+    public function unique(array $columns, ?string $name = null, bool $nullsEqual = false): self
     {
-        $this->tableConstraints[] = Constraint::unique($columns, $name);
+        $this->tableConstraints[] = Constraint::unique($columns, $name, $nullsEqual);
 
         return $this;
     }

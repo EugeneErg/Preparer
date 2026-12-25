@@ -201,7 +201,7 @@ final readonly class SchemaSteps
             }
 
             $where = is_string($row['where']) ? new BooleanType($this->reading->readCondition($row['where'], $source)) : null;
-            $indexes[] = new CreateIndex((string) $row['name'], $source, $parts, (bool) $row['unique'], where: $where);
+            $indexes[] = new CreateIndex((string) $row['name'], $source, $parts, (bool) $row['unique'], where: $where, nullsEqual: (bool) ($row['nulls_equal'] ?? false));
         }
 
         return $indexes;
@@ -372,10 +372,12 @@ final readonly class SchemaSteps
 
                 return;
             case 'u':
+                $nullsEqual = (bool) ($row['nulls_equal'] ?? false); // of PostgreSQL from version 15
+
                 if ($single !== null && $name === Constraint::unique($names)->nameIn($tableName)) {
-                    $columns[$single] = $columns[$single]->unique();
+                    $columns[$single] = $columns[$single]->unique($nullsEqual);
                 } else {
-                    $table[] = Constraint::unique($names, $name === Constraint::unique($names)->nameIn($tableName) ? null : $name);
+                    $table[] = Constraint::unique($names, $name === Constraint::unique($names)->nameIn($tableName) ? null : $name, $nullsEqual);
                 }
 
                 return;

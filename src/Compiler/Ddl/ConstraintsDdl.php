@@ -38,7 +38,7 @@ abstract class ConstraintsDdl
             }
 
             if ($column->unique) {
-                $result[] = Constraint::unique([$name]);
+                $result[] = Constraint::unique([$name], nullsEqual: $column->nullsEqual);
             }
 
             if ($column->references !== null) {
@@ -65,7 +65,7 @@ abstract class ConstraintsDdl
 
         return $sql . match ($constraint->kind) {
             ConstraintKind::PrimaryKey => 'PRIMARY KEY (' . $this->text->names($constraint->columns) . ')',
-            ConstraintKind::Unique => 'UNIQUE (' . $this->text->names($constraint->columns) . ')',
+            ConstraintKind::Unique => 'UNIQUE ' . ($constraint->nullsEqual ? $this->text->need(DdlFeature::NullsEqual) . 'NULLS NOT DISTINCT ' : '') . '(' . $this->text->names($constraint->columns) . ')',
             ConstraintKind::ForeignKey => $this->foreignKey($constraint),
             ConstraintKind::Check => $this->text->need(DdlFeature::CheckConstraints)
                 . 'CHECK (' . $this->text->expression($constraint->check ?? throw new LogicException('No condition.'), $table) . ')',
