@@ -138,7 +138,7 @@ final class Changes
                 $set[$column] = $select->list["v$i.$column"];
             }
 
-            $clauses[] = new Plain\MergeWhen($clause->case, $select->list["w$i"] ?? null, $set, $clause->nothing);
+            $clauses[] = new Plain\MergeWhen($clause->case, $select->list["w$i"] ?? null, $set, $clause->nothing, $clause->overriding);
         }
 
         $returning = [];

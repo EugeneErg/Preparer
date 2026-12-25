@@ -6,6 +6,7 @@ namespace Tests\Integration;
 
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
+use EugeneErg\Preparer\Enum\Overriding;
 use Tests\Connection;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -246,6 +247,32 @@ abstract class MergeResultsTestCase extends TestCase
 
         self::assertEquals(30, $this->db()->fetchValue($query));
         self::assertEquals([[1, 'm'], [2, 'm'], [3, 'c']], $this->table('SELECT * FROM users ORDER BY id'));
+    }
+
+    #[TestDox('A number of ours where the table numbers by itself')]
+    public function testOverriding(): void
+    {
+        $mysql = $this->db()->family() === 'mysql';
+        $this->pdo?->exec('DROP TABLE IF EXISTS numbered');
+        $this->pdo?->exec('CREATE TABLE numbered (id int ' . ($mysql ? 'AUTO_INCREMENT' : 'GENERATED ALWAYS AS IDENTITY') . ' PRIMARY KEY, name varchar(20))');
+        $string = Sql::statement("MERGE INTO numbered n USING users u ON u.id = n.id WHEN NOT MATCHED AND u.id = 3 THEN INSERT (id, name) OVERRIDING SYSTEM VALUE VALUES (u.id, u.name)");
+        self::assertSame(1, $this->db()->execute($string));
+
+        $users = new Table('users');
+        $numbered = new Table('numbered');
+        $merge = static fn (Overriding $whose): MergeQuery => (new Rows())->from($users)->where($users->getInteger('id')->equals(2))
+            ->merge($numbered, $users->getInteger('id')->equals($numbered->getInteger('id')))
+            ->whenNotMatchedInsert(['id' => $users->getInteger('id'), 'name' => $users->getString('name')], overriding: $whose);
+        self::assertSame(1, $this->db()->execute($merge(Overriding::System)));
+        self::assertEquals([[2, 'b'], [3, 'c']], $this->table('SELECT * FROM numbered ORDER BY id'));
+        $this->pdo?->exec('DELETE FROM numbered');
+
+        if ($mysql) {
+            $this->expectException(PlacementException::class);
+        }
+
+        $this->db()->execute($merge(Overriding::User));
+        self::assertEquals([[1, 'b']], $this->table('SELECT * FROM numbered'));
     }
 
     private function isOld(): bool

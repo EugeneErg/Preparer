@@ -346,7 +346,7 @@ final class ChangeBuilder
                 $merge = match ($case) {
                     MergeCase::NotMatched => match (true) {
                         $nothing => $merge->whenNotMatchedNothing($when),
-                        $insert !== null => $merge->whenNotMatchedInsert($this->mergeInsert($insert, $table, $outside), $when),
+                        $insert !== null => $merge->whenNotMatchedInsert($this->mergeInsert($insert, $table, $outside), $when, ($whose = $insert->get('overriding')) instanceof Token ? Overriding::from(strtoupper($whose->groups['whose'])) : null),
                         default => throw $this->tree->error($clause, 'WHEN NOT MATCHED has no row to change: INSERT (…) VALUES (…) or DO NOTHING.'),
                     },
                     MergeCase::Matched => match (true) {

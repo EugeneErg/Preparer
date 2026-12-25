@@ -265,7 +265,7 @@ abstract class Writer
                 $set = $this->assigned($clause->set);
                 $sql .= 'UPDATE SET ' . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set));
             } else {
-                $sql .= 'INSERT ' . ($clause->set === [] ? 'DEFAULT VALUES' : '(' . $this->names(array_map('strval', array_keys($clause->set))) . ') VALUES ('
+                $sql .= 'INSERT ' . ($clause->set === [] ? 'DEFAULT VALUES' : '(' . $this->names(array_map('strval', array_keys($clause->set))) . ')' . ($clause->overriding === null ? '' : $this->overriding($clause->overriding)) . ' VALUES ('
                     . implode(', ', array_map(fn (Plain\Value $v): string => $this->value($v), $clause->set)) . ')');
             }
         }

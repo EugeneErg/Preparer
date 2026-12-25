@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;
+use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -369,7 +370,18 @@ final class MySqlMerge
     {
         $new = $this->new($merge);
 
-        return $new === null ? 0 : (yield $this->compile($new[0]->insert($merge->into->copy(), $new[1]))->bind($this->bind))->count();
+        if ($new === null) {
+            return 0;
+        }
+
+        $insert = $new[0]->insert($merge->into->copy(), $new[1]);
+
+        foreach ($this->clauses($merge, MergeCase::NotMatched) as [$clause]) {
+            // USER VALUE is refused by the writer, so it is not to be lost behind another
+            $insert = $clause->overriding === null || $insert->getOverriding() === Overriding::User ? $insert : $insert->overriding($clause->overriding);
+        }
+
+        return (yield $this->compile($insert)->bind($this->bind))->count();
     }
 
     /** @return array{Rows, array<string, AbstractType>}|null the rows of the source to insert, and what of them; null — nothing is inserted */

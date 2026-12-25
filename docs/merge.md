@@ -17,6 +17,7 @@ $db->execute((new Rows())->from($delivery)
 - `WHEN` проверяются сверху вниз, для строки выполняется первый подходящий и больше ни одного. NULL в условии — не подходит.
 - `USING` — любой источник: таблица, `(VALUES (…)) v (…)`, `(FROM orders GROUP BY user_id) x`. Объектами — любые строки: с `where()`, `groupBy()`, соединениями.
 - `WHEN MATCHED` — `UPDATE SET`, `DELETE`, `DO NOTHING`; `WHEN NOT MATCHED` — `INSERT`, `DO NOTHING`, значения только из `USING`.
+- Своё число в колонку `GENERATED ALWAYS AS IDENTITY`: `INSERT (id) OVERRIDING SYSTEM VALUE VALUES (d.id)`, `whenNotMatchedInsert([…], overriding: Overriding::System)`. В MySQL оно берётся и так; `USER VALUE` там нет.
 - Если строке подошли несколько строк `USING` и по ним её надо изменить дважды, это ошибка, как в стандарте.
 - `execute()` возвращает, сколько строк вставлено, изменено и удалено.
 - Каждый `when…()` возвращает новый запрос, прежний не меняется. `$rows->merge($stock, $on)` — то же, что `new MergeQuery($stock, $rows, $on)`.

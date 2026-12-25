@@ -7,6 +7,7 @@
 
 - **`MERGE` at the end of a chain**: `(new Rows())->from($delivery)->merge($stock, $delivery->id->equals($stock->id))->whenMatchedUpdate([…])->whenNotMatchedInsert([…])`; `new MergeQuery(…)` is the same.
 - **What the source has not**: `->whenNotMatchedBySourceDelete()`, `…Update([…])`, `…Nothing()`, `WHEN NOT MATCHED BY SOURCE THEN DELETE`; and the rows a `MERGE` has changed, `$merge->select([…])`, `RETURNING …`. PostgreSQL has both from version 17; in MySQL they are made by `Connection`.
+- `OVERRIDING SYSTEM VALUE` in the insert of a `MERGE`: `->whenNotMatchedInsert([…], overriding: Overriding::System)`.
 - In MySQL a `MERGE` of one action for each case is three statements, nothing is read into PHP and no key of the table is needed.
 - Changed: each `when…()` of `MergeQuery` returns another query, as everything else does; what it was called on stays as it was.
 - Fixed in MySQL: a condition or a value of `MERGE` that reads the same table by a subquery saw it half changed; with several clauses it is refused now.

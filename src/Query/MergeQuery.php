@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Source\Table;
@@ -65,11 +66,14 @@ final class MergeQuery extends Change
         return $this->clause(new MergeClause(MergeCase::Matched, $when, null, true));
     }
 
-    /** @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value, of the source only; none — a row of defaults */
+    /**
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value, of the source only; none — a row of defaults
+     * @param Overriding|null $overriding whose number an identity column takes, as overriding() of an insert
+     */
     #[\NoDiscard('whenNotMatchedInsert() changes nothing here: it returns another query.')]
-    public function whenNotMatchedInsert(array $set, ?BooleanType $when = null): self
+    public function whenNotMatchedInsert(array $set, ?BooleanType $when = null, ?Overriding $overriding = null): self
     {
-        return $this->clause(new MergeClause(MergeCase::NotMatched, $when, AbstractType::ofValues($set)));
+        return $this->clause(new MergeClause(MergeCase::NotMatched, $when, AbstractType::ofValues($set), overriding: $overriding));
     }
 
     /** The row of the source is passed by. */

@@ -913,6 +913,7 @@ final class SqlGrammar
                         'mergeInsert',
                         self::kw('insert'),
                         Peg::optional(self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
+                        Peg::optional(self::ws(Peg::token('overriding', Peg::pattern('overriding\s+(?<whose>system|user)\s+value\b', 'i')))),
                         Peg::choice(
                             Peg::token('defaultValues', Peg::seq(self::kw('default'), self::kw('values'))),
                             Peg::seq(self::kw('values'), Peg::ref('valuesRow')),
