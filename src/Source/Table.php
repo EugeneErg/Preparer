@@ -77,6 +77,10 @@ final class Table implements Source
                 throw new InvalidArgumentException(sprintf('"%s": an array of JSON is JSON itself, Column::json(); its elements are read by ->asArray(Column::json([…])).', $column));
             }
 
+            if (($wrong = $definition->notDeferrable()) !== null) {
+                throw new InvalidArgumentException(sprintf('"%s": %s', $column, $wrong));
+            }
+
             $type = $this->ownType((string) $column, $definition->type);
 
             if ($type !== $definition->type) {
@@ -277,10 +281,15 @@ final class Table implements Source
      */
     public function getKeys(): array
     {
+        // one checked later may be of two rows until then
         $keys = [];
         $primary = [];
 
         foreach ($this->tableColumns as $name => $column) {
+            if ($column->deferrable !== null) {
+                continue;
+            }
+
             if ($column->primaryKey) {
                 $primary[] = (string) $name;
             }
@@ -295,7 +304,7 @@ final class Table implements Source
         }
 
         foreach ($this->tableConstraints as $constraint) {
-            if (in_array($constraint->kind, [ConstraintKind::PrimaryKey, ConstraintKind::Unique], true)) {
+            if ($constraint->deferrable === null && in_array($constraint->kind, [ConstraintKind::PrimaryKey, ConstraintKind::Unique], true)) {
                 $keys[] = $constraint->columns;
             }
         }
@@ -392,11 +401,13 @@ final class Table implements Source
     /**
      * @param list<string> $columns
      * @param bool $nullsEqual a row with NULL there is one, as with any other value (NULLS NOT DISTINCT, PostgreSQL 15); NULLs differ otherwise
+     * @param bool $deferrable checked at COMMIT; PostgreSQL's (docs/ddl.md)
      * @return $this
      */
-    public function unique(array $columns, ?string $name = null, bool $nullsEqual = false): self
+    public function unique(array $columns, ?string $name = null, bool $nullsEqual = false, bool $deferrable = false): self
     {
-        $this->tableConstraints[] = Constraint::unique($columns, $name, $nullsEqual);
+        $constraint = Constraint::unique($columns, $name, $nullsEqual);
+        $this->tableConstraints[] = $deferrable ? $constraint->deferrable() : $constraint;
 
         return $this;
     }
@@ -404,6 +415,7 @@ final class Table implements Source
     /**
      * @param list<string> $columns
      * @param non-empty-list<AbstractType> $references columns of one other table, in the same order
+     * @param bool $deferrable checked at COMMIT; PostgreSQL's (docs/ddl.md)
      * @return $this
      */
     public function foreignKey(
@@ -412,11 +424,13 @@ final class Table implements Source
         ReferenceAction $onDelete = ReferenceAction::NoAction,
         ReferenceAction $onUpdate = ReferenceAction::NoAction,
         ?string $name = null,
+        bool $deferrable = false,
     ): self {
         $fields = array_map(static fn (AbstractType $r): Field => $r->expression instanceof Field
             ? $r->expression
             : throw new InvalidArgumentException('A foreign key references columns: $table->column.'), $references);
-        $this->tableConstraints[] = Constraint::foreignKey($columns, $fields, $onDelete, $onUpdate, $name);
+        $constraint = Constraint::foreignKey($columns, $fields, $onDelete, $onUpdate, $name);
+        $this->tableConstraints[] = $deferrable ? $constraint->deferrable() : $constraint;
 
         return $this;
     }

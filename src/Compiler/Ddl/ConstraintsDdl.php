@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Ddl\SetConstraints;
+use EugeneErg\Preparer\Enum\Deferrable;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Schema\ConstraintKind;
@@ -31,22 +33,37 @@ abstract class ConstraintsDdl
     {
         $primary = [];
         $result = [];
+        $later = null;
 
         foreach ($table->getColumns() as $name => $column) {
             if ($column->primaryKey) {
                 $primary[] = $name;
+                $later ??= $column->deferrable;
             }
 
             if ($column->unique) {
-                $result[] = Constraint::unique([$name], nullsEqual: $column->nullsEqual);
+                $result[] = self::later(Constraint::unique([$name], nullsEqual: $column->nullsEqual), $column->deferrable);
             }
 
             if ($column->references !== null) {
-                $result[] = Constraint::foreignKey([$name], [$column->references], $column->onDelete, $column->onUpdate);
+                $result[] = self::later(Constraint::foreignKey([$name], [$column->references], $column->onDelete, $column->onUpdate), $column->deferrable);
             }
         }
 
-        return array_merge($primary === [] ? [] : [Constraint::primaryKey($primary)], $result, $table->getConstraints());
+        return array_merge($primary === [] ? [] : [self::later(Constraint::primaryKey($primary), $later)], $result, $table->getConstraints());
+    }
+
+    private static function later(Constraint $constraint, ?Deferrable $deferrable): Constraint
+    {
+        return $deferrable === null ? $constraint : $constraint->deferrable($deferrable === Deferrable::Immediate);
+    }
+
+    /** SET CONSTRAINTS … */
+    public function set(SetConstraints $statement): string
+    {
+        return $this->text->need(DdlFeature::Deferrable) . 'SET CONSTRAINTS '
+            . ($statement->names === [] ? 'ALL' : implode(', ', array_map(fn (string $n): string => $this->text->qualified($statement->schema, $n), $statement->names)))
+            . ($statement->deferred ? ' DEFERRED' : ' IMMEDIATE');
     }
 
     public function write(Table $table, Constraint $constraint): string
@@ -69,7 +86,7 @@ abstract class ConstraintsDdl
             ConstraintKind::ForeignKey => $this->foreignKey($constraint),
             ConstraintKind::Check => $this->text->need(DdlFeature::CheckConstraints)
                 . 'CHECK (' . $this->text->expression($constraint->check ?? throw new LogicException('No condition.'), $table) . ')',
-        };
+        } . ($constraint->deferrable === null ? '' : $this->text->need(DdlFeature::Deferrable) . ' ' . $constraint->deferrable->value);
     }
 
     private function foreignKey(Constraint $constraint): string

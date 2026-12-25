@@ -390,16 +390,19 @@ final readonly class SchemaSteps
     {
         $names = self::list($row['columns']);
         $name = is_string($row['name']) ? $row['name'] : null;
-        $single = count($names) === 1 ? $names[0] : null;
+        // one that may wait is of the table: its column may have other keys
+        $waits = (bool) ($row['deferrable'] ?? false);
+        $later = static fn (Constraint $c): Constraint => $waits ? $c->deferrable(immediate: !(bool) $row['deferred']) : $c;
+        $single = count($names) === 1 && !$waits ? $names[0] : null;
 
         switch ($row['kind']) {
             case 'p':
-                if ($name === null || $name === Constraint::primaryKey($names)->nameIn($tableName)) {
+                if (!$waits && ($name === null || $name === Constraint::primaryKey($names)->nameIn($tableName))) {
                     foreach ($names as $column) {
                         $columns[$column] = $columns[$column]->primaryKey();
                     }
                 } else {
-                    $table[] = Constraint::primaryKey($names, $name);
+                    $table[] = $later(Constraint::primaryKey($names, $name === Constraint::primaryKey($names)->nameIn($tableName) ? null : $name));
                 }
 
                 return;
@@ -409,7 +412,7 @@ final readonly class SchemaSteps
                 if ($single !== null && $name === Constraint::unique($names)->nameIn($tableName)) {
                     $columns[$single] = $columns[$single]->unique($nullsEqual);
                 } else {
-                    $table[] = Constraint::unique($names, $name === Constraint::unique($names)->nameIn($tableName) ? null : $name, $nullsEqual);
+                    $table[] = $later(Constraint::unique($names, $name === Constraint::unique($names)->nameIn($tableName) ? null : $name, $nullsEqual));
                 }
 
                 return;
@@ -427,7 +430,7 @@ final readonly class SchemaSteps
                 if ($single !== null && $name === $conventional->nameIn($tableName)) {
                     $columns[$single] = $columns[$single]->references($references[0], $onDelete, $onUpdate);
                 } else {
-                    $table[] = Constraint::foreignKey($names, $references, $onDelete, $onUpdate, $name === $conventional->nameIn($tableName) ? null : $name);
+                    $table[] = $later(Constraint::foreignKey($names, $references, $onDelete, $onUpdate, $name === $conventional->nameIn($tableName) ? null : $name));
                 }
 
                 return;

@@ -19,6 +19,7 @@ use EugeneErg\Preparer\Ddl\CreateSequence;
 use EugeneErg\Preparer\Ddl\DropSequence;
 use EugeneErg\Preparer\Ddl\RestartSequence;
 use EugeneErg\Preparer\Schema\Sequence;
+use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateView;
@@ -112,6 +113,31 @@ final class DdlSyntaxTest extends TestCase
         $this->expectException(SyntaxException::class);
         $this->expectExceptionMessage('USING gin is not unique');
         Sql::statement("CREATE UNIQUE INDEX i ON {$posts} USING gin (tags)");
+    }
+
+    #[TestDox('DEFERRABLE of a column and of the table; SET CONSTRAINTS')]
+    public function testDeferrable(): void
+    {
+        $postgres = new PostgresCompiler();
+        $users = new Table('users');
+        $orders = new Table('orders', columns: [
+            'user_id' => Column::integer()->references($users->getInteger('id'))->deferrable(),
+            'place' => Column::integer()->unique()->deferrable(immediate: true),
+        ]);
+        $orders->unique(['user_id', 'place'], deferrable: true);
+
+        foreach ([
+            [new CreateTable($orders), 'CREATE TABLE orders (user_id integer NOT NULL REFERENCES users (id) DEFERRABLE INITIALLY DEFERRED, place integer NOT NULL UNIQUE DEFERRABLE,
+                UNIQUE (user_id, place) DEFERRABLE INITIALLY DEFERRED)'],
+            [new SetConstraints(deferred: true), 'SET CONSTRAINTS ALL DEFERRED'],
+            [new SetConstraints(deferred: false, names: ['a', 'b'], schema: 's'), 'SET CONSTRAINTS s.a, s.b IMMEDIATE'],
+        ] as [$object, $string]) {
+            self::assertSame($postgres->compile($object)->sql, $postgres->compile(Sql::statement($string))->sql);
+        }
+
+        $this->expectException(SyntaxException::class);
+        $this->expectExceptionMessage('The column has several keys');
+        Sql::statement('CREATE TABLE t (id integer NOT NULL UNIQUE REFERENCES users (id) DEFERRABLE)');
     }
 
     #[TestDox('COMMENT ON TABLE and COLUMN; COMMENT inside a definition is told the one spelling')]

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Schema;
 
+use EugeneErg\Preparer\Enum\Deferrable;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 
@@ -28,6 +29,7 @@ final readonly class Constraint
         public ReferenceAction $onUpdate = ReferenceAction::NoAction,
         public ?Expression $check = null,
         public bool $nullsEqual = false,
+        public ?Deferrable $deferrable = null,
     ) {
     }
 
@@ -81,6 +83,32 @@ final readonly class Constraint
     public static function check(Expression|\EugeneErg\Preparer\Type\BooleanType $condition, ?string $name = null): self
     {
         return new self(ConstraintKind::Check, $name, check: $condition instanceof Expression ? $condition : $condition->expression);
+    }
+
+    /**
+     * The key is checked at COMMIT, not at each statement: rows may refer to those not there yet, and unique values change
+     * places. PostgreSQL's (docs/ddl.md).
+     *
+     * @param bool $immediate after each statement, until SET CONSTRAINTS says otherwise for the transaction
+     */
+    public function deferrable(bool $immediate = false): self
+    {
+        if ($this->kind === ConstraintKind::Check) {
+            throw new \InvalidArgumentException('A CHECK is always checked at once: deferrable() is of a key.');
+        }
+
+        return new self(
+            $this->kind,
+            $this->name,
+            $this->columns,
+            $this->referencedTable,
+            $this->referencedSchema,
+            $this->references,
+            $this->onDelete,
+            $this->onUpdate,
+            nullsEqual: $this->nullsEqual,
+            deferrable: $immediate ? Deferrable::Immediate : Deferrable::Deferred,
+        );
     }
 
     /** The name it gets in the table $table. */

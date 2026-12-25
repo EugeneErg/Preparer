@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
@@ -95,10 +96,10 @@ final class MySqlPlanner extends StandardPlanner
         }
     }
 
-    /** Made and dropped without a commit of the transaction open; ROLLBACK does not undo it (docs/ddl.md). */
+    /** Refused by itself, or made and dropped without a commit of the transaction open; ROLLBACK does not undo it (docs/ddl.md). */
     private static function temporary(Statement|CompiledQuery $statement): bool
     {
-        return ($statement instanceof CreateTable || $statement instanceof CreateTableAs || $statement instanceof CreateTableLike || $statement instanceof DropTable) && $statement->temporary;
+        return $statement instanceof SetConstraints || ($statement instanceof CreateTable || $statement instanceof CreateTableAs || $statement instanceof CreateTableLike || $statement instanceof DropTable) && $statement->temporary;
     }
 
     public function steps(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, array $bind, bool $inTransaction): Generator

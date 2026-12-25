@@ -34,6 +34,7 @@ final class PostgresDdl
             new PostgresProceduresDdl($text, $columns),
             new PostgresTriggersDdl($text, $columns),
             new PostgresSequencesDdl($text),
+            $constraints,
         );
     }
 }

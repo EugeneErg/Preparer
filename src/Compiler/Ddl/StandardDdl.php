@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Ddl\DropProcedure;
 use EugeneErg\Preparer\Ddl\CreateProcedure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
@@ -61,6 +62,7 @@ final readonly class StandardDdl
         private ProceduresDdl $procedures,
         private TriggersDdl $triggers,
         private SequencesDdl $sequences,
+        private ConstraintsDdl $constraints,
     ) {
         $this->views = new ViewsDdl($text);
         $this->schemas = new SchemasDdl($text);
@@ -95,6 +97,7 @@ final readonly class StandardDdl
             $statement instanceof CreateSequence => $this->sequences->create($statement),
             $statement instanceof RestartSequence => $this->sequences->restart($statement),
             $statement instanceof DropSequence => $this->sequences->drop($statement),
+            $statement instanceof SetConstraints => $this->constraints->set($statement),
             $statement instanceof CreateView => $this->views->create($statement),
             $statement instanceof DropView => $this->views->drop($statement),
             $statement instanceof RefreshMaterializedView => $this->views->refresh($statement),

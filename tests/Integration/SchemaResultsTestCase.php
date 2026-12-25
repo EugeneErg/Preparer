@@ -10,7 +10,10 @@ use Tests\Connection;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\Deferrable;
 use EugeneErg\Preparer\Enum\OnCommit;
+use EugeneErg\Preparer\Ddl\SetConstraints;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
@@ -119,6 +122,80 @@ abstract class SchemaResultsTestCase extends TestCase
         $db->transaction(static fn () => $db->execute((new Rows())->insert($t, ['id' => 1, 'mark' => 'low'])));
         self::assertSame([], $db->fetchAll(Sql::select("SELECT t.id FROM {$t} t")));
         $db->execute(new DropTable([$t], temporary: true));
+    }
+
+    #[TestDox('keys checked at COMMIT: PostgreSQL; read back as they were made; MySQL refuses')]
+    public function testDeferrable(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $users = new Table('s_users', columns: ['id' => Column::integer()->primaryKey(), 'place' => Column::integer()->unique()->deferrable()]);
+        $orders = new Table('s_orders', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'user_id' => Column::integer()->references($users->id)->deferrable(),
+            'other_id' => Column::integer()->nullable()->references($users->id)->deferrable(immediate: true),
+        ]);
+
+        if ($db->family() === 'mysql') {
+            $this->expectException(PlacementException::class);
+            $this->expectExceptionMessage('checked at COMMIT');
+        }
+
+        $db->execute(new CreateTable($users));
+        $db->execute(new CreateTable($orders));
+
+        // an order of a user not there yet
+        $db->transaction(static function () use ($db, $users, $orders): void {
+            $db->execute((new Rows())->insert($orders, ['id' => 1, 'user_id' => 5]));
+            $db->execute((new Rows())->insert($users, ['id' => 5, 'place' => 1]));
+            $db->execute((new Rows())->insert($users, ['id' => 6, 'place' => 2]));
+        });
+        // places changed by one UPDATE
+        $db->execute(Sql::statement("UPDATE {$users} u SET place = 3 - u.place"));
+        self::assertSame([['id' => 5, 'place' => 2], ['id' => 6, 'place' => 1]], $db->fetchAll(Sql::select("SELECT u.id, u.place FROM {$users} u ORDER BY u.id")));
+
+        // the other one waits only when told
+        $db->transaction(static function () use ($db, $users, $orders): void {
+            $db->execute(new SetConstraints(deferred: true, names: ['s_orders_other_id_fkey']));
+            $db->execute((new Rows())->insert($orders, ['id' => 2, 'user_id' => 5, 'other_id' => 7]));
+            $db->execute((new Rows())->insert($users, ['id' => 7, 'place' => 3]));
+            $db->execute(Sql::statement('SET CONSTRAINTS ALL IMMEDIATE'));
+        });
+
+        $read = $db->schema()->table('s_orders');
+        self::assertNotNull($read);
+        $of = [];
+
+        foreach ($read->getConstraints() as $constraint) {
+            $of[$constraint->nameIn('s_orders')] = $constraint->deferrable;
+        }
+
+        self::assertSame(['s_orders_other_id_fkey' => Deferrable::Immediate, 's_orders_user_id_fkey' => Deferrable::Deferred], $of);
+        self::assertSame([['id']], ($db->schema()->table('s_users') ?? $users)->getKeys()); // place may be of two rows for a while
+        $db->execute(new DropTable([$orders]));
+        $db->execute(new CreateTable($read));
+
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('s_orders_other_id_fkey');
+        $db->execute((new Rows())->insert($read, ['id' => 3, 'user_id' => 5, 'other_id' => 99]));
+    }
+
+    #[TestDox('deferrable() is of one key: of none or of several is told at once')]
+    public function testDeferrableOfWhat(): void
+    {
+        $users = new Table('s_users', columns: ['id' => Column::integer()->primaryKey()]);
+
+        foreach ([
+            'is of a key' => static fn (): Table => new Table('t', columns: ['a' => Column::integer()->deferrable()]),
+            'several keys' => static fn (): Table => new Table('t', columns: ['a' => Column::integer()->unique()->references($users->id)->deferrable()]),
+            'CHECK is always' => static fn (): Constraint => Constraint::check($users->id->greater(0))->deferrable(),
+        ] as $message => $made) {
+            try {
+                $made();
+                self::fail($message);
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('comments of a table and its columns: made, read back, kept by other changes, changed and taken away')]

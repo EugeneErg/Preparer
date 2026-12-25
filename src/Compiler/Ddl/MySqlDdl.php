@@ -19,7 +19,7 @@ final class MySqlDdl
     {
         $text = new DdlText($spelling, $queries, lacks: [
             DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists, DdlFeature::PartialIndexes, DdlFeature::IndexNullsOrder, DdlFeature::NullsEqual,
-            DdlFeature::ReplaceMaterializedView, DdlFeature::SetDefaultAction, DdlFeature::Collations, DdlFeature::DropSchemaRestrict, DdlFeature::OnCommit,
+            DdlFeature::ReplaceMaterializedView, DdlFeature::SetDefaultAction, DdlFeature::Collations, DdlFeature::DropSchemaRestrict, DdlFeature::OnCommit, DdlFeature::Deferrable,
             ...($spelling->atLeast('8.0.16') ? [] : [DdlFeature::CheckConstraints]),
             ...($spelling->atLeast('8.0.19') ? [] : [DdlFeature::DropConstraintByName]),
         ]);
@@ -36,6 +36,7 @@ final class MySqlDdl
             new MySqlProceduresDdl($text, $columns),
             new MySqlTriggersDdl($text, $columns),
             new MySqlSequencesDdl($text),
+            $constraints,
         );
     }
 }

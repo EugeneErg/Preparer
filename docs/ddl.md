@@ -148,6 +148,23 @@ new Table('users', columns: ['email' => $c->string(255)->unique()]);
 
 Имена ограничений, если не заданы, — по соглашению PostgreSQL, одинаково в обеих базах, чтобы `dropConstraint(Constraint::unique(['email']))` нашёл то же имя: `users_pkey`, `users_email_key`, `orders_user_id_fkey`, `users_<md5>_check`.
 
+## Проверка ключа в конце транзакции
+
+```php
+'user_id' => Column::bigInt()->references($users->id)->deferrable(),   // REFERENCES users (id) DEFERRABLE INITIALLY DEFERRED
+'place'   => Column::integer()->unique()->deferrable(),
+$orders->unique(['user_id', 'place'], deferrable: true);
+$orders->addConstraint(Constraint::primaryKey(['id'])->deferrable());
+```
+
+Ключ проверяется при `COMMIT`: можно вставить заказ раньше его пользователя, поменять местами два уникальных значения одним `UPDATE`. Не сошлось — ошибка на `COMMIT`.
+
+- `->deferrable(immediate: true)` — сразу, пока транзакция не скажет иначе: `new SetConstraints(deferred: true)`, `SET CONSTRAINTS ALL DEFERRED`
+  (или по именам, `names: ['orders_user_id_fkey']`).
+- У колонки несколько ключей — ошибка: какой из них, говорят у таблицы.
+- Отложенный ключ не годится для `ON CONFLICT` и для ссылки на него из другой таблицы: так устроен PostgreSQL.
+- **MySQL — отказ.** Он проверяет каждую строку сразу; если проверку выключить (`foreign_key_checks = 0`), он к этим строкам уже не вернётся, и битая ссылка останется.
+
 ## Временные таблицы
 
 Видны только своему соединению и исчезают вместе с ним:

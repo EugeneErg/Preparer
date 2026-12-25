@@ -31,6 +31,8 @@
 - **An index of what is inside**: `Index::on('tags')->gin()`, `USING gin (tags)`, of arrays and JSON; in MySQL a multi-valued index of an array of whole numbers or strings (docs/ddl.md).
 - Changed: in `WHERE` and `ON` the conditions `has()`, `contains()`, `overlaps()` of an array column are written by the database's own operators, so that an index is of use to them; no index was before.
 
+- **Keys checked at COMMIT**: `->references($users->id)->deferrable()`, the same of `unique()` and `primaryKey()`, `$t->unique([…], deferrable: true)`, `new SetConstraints(deferred: true)`; in strings `DEFERRABLE INITIALLY DEFERRED`, `SET CONSTRAINTS ALL DEFERRED`. PostgreSQL's; MySQL has no such thing and refuses.
+
 - **More functions of dates**: a text read by a format, `->toDateTime('d.m.Y')`, `CAST(s AS date FORMAT 'DD.MM.YYYY')`, one that is not written so fails; `Sql::makeDate(2026, 2, 28)`, `Sql::makeTimestamp(…)`, `$t->seconds->toTimestamp()`, `->lastDay()`, `->dateBin(new DateInterval('PT15M'))`, `Sql::localTimestamp()`; in strings `MAKE_DATE`, `MAKE_TIMESTAMP`, `TO_TIMESTAMP`, `LAST_DAY`, `DATE_BIN`, `LOCALTIMESTAMP`.
 
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.

@@ -144,7 +144,8 @@ final class PostgresReading implements SchemaReading
             . $columns('con.confkey', 'con.confrelid') . ' AS ref_columns, '
             . "(SELECT COALESCE(CAST(to_jsonb(ix) ->> 'indnullsnotdistinct' AS boolean), FALSE) FROM pg_index ix WHERE ix.indexrelid = con.conindid AND con.contype = 'u') AS nulls_equal, "
             . $action('con.confdeltype') . ' AS on_delete, ' . $action('con.confupdtype') . " AS on_update,
-                CASE WHEN con.contype = 'c' THEN pg_get_expr(con.conbin, con.conrelid) END AS \"check\"
+                CASE WHEN con.contype = 'c' THEN pg_get_expr(con.conbin, con.conrelid) END AS \"check\",
+                con.condeferrable AS deferrable, con.condeferred AS deferred
             FROM pg_constraint con
             JOIN pg_class c ON c.oid = con.conrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Compiler\Ddl\ProceduresDdl;
 use EugeneErg\Preparer\Routine\ProcedureBody;
@@ -85,6 +86,7 @@ final class DdlBuilder
             'createTable' => $this->createTable($node),
             'alterTable' => $this->alterTable($node),
             'commentOn' => $this->commentOn($node),
+            'setConstraints' => $this->setConstraints($node),
             'createSequence' => $this->createSequence($node),
             'restartSequence' => new RestartSequence($this->tree->sequence($this->tree->first($node, 'ddlTarget')), $this->whole($node)),
             'dropSequence' => new DropSequence($this->tree->sequence($this->tree->first($node, 'ddlTarget')), $node->get('ifExists') !== null, $node->get('cascade') !== null),
@@ -258,6 +260,25 @@ final class DdlBuilder
         return $alter;
     }
 
+    private function isImmediate(Node $deferrable): bool
+    {
+        $said = $deferrable->get('initially');
+
+        return !$said instanceof Token || strtolower($said->value) === 'immediate';
+    }
+
+    private function setConstraints(Node $node): SetConstraints
+    {
+        $names = array_map($this->tableName(...), $this->tree->all($node, 'ddlTarget'));
+        $schemas = array_values(array_unique(array_column($names, 1)));
+
+        return new SetConstraints(
+            strtolower($this->tree->token($node, 'mode')->value) === 'deferred',
+            array_column($names, 0),
+            count($schemas) > 1 ? throw $this->tree->error($node, 'The constraints are of one schema here.') : $schemas[0] ?? null,
+        );
+    }
+
     private function createSequence(Node $node): CreateSequence
     {
         $target = $this->tree->first($node, 'ddlTarget');
@@ -398,12 +419,17 @@ final class DdlBuilder
                 'references' => $this->references($column, $option),
                 'generated' => $this->generated($column, $option),
                 'uniqueNulls' => $column->unique(nullsEqual: true),
+                'deferrable' => $column->deferrable($this->isImmediate($option)),
                 default => $column,
             };
 
             if ($option->name === 'check') {
                 $check = $this->tree->nodes($option)[0];
             }
+        }
+
+        if (($later = $this->tree->first($node, 'deferrable', false)) !== null && ($wrong = $column->notDeferrable()) !== null) {
+            throw $this->tree->error($later, $wrong);
         }
 
         return [$column, $check];
@@ -426,11 +452,17 @@ final class DdlBuilder
     private function constraint(Node $node, Table $table): Constraint
     {
         $name = ($named = $this->tree->first($node, 'constraintName', false)) === null ? null : $this->name($named);
-        $body = $this->tree->nodes($node)[count($this->tree->nodes($node)) - 1];
+        $later = $this->tree->first($node, 'deferrable', false);
+        $parts = array_values(array_filter($this->tree->nodes($node), static fn (Node $n): bool => $n->name !== 'deferrable'));
+        $body = $parts[count($parts) - 1];
         $columns = fn (Node $n): array => array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($n, 'name'));
         $lists = $this->tree->all($body, 'nameList');
 
-        return match ($body->name) {
+        if ($later !== null && $body->name === 'check') {
+            throw $this->tree->error($later, 'A CHECK is always checked at once: DEFERRABLE is of a key.');
+        }
+
+        $constraint = match ($body->name) {
             'primaryKey' => Constraint::primaryKey($columns($lists[0]), $name),
             'unique' => Constraint::unique($columns($lists[0]), $name, $body->get('nullsEqual') !== null),
             'foreignKey' => (function () use ($body, $lists, $columns, $name): Constraint {
@@ -447,6 +479,8 @@ final class DdlBuilder
             })(),
             default => Constraint::check($this->condition($this->tree->nodes($body)[0], $table), $name),
         };
+
+        return $later === null ? $constraint : $constraint->deferrable($this->isImmediate($later));
     }
 
     private function addTo(Table $table, Constraint $constraint): void
