@@ -20,5 +20,6 @@ enum DdlFeature: string
     case IndexNullsOrder = 'NULLS FIRST / LAST in an index';
     case NullsEqual = 'NULLs that are equal in a unique key, NULLS NOT DISTINCT (of PostgreSQL from version 15)';
     case IndexesOfTable = 'indexes in CREATE and ALTER TABLE';
+    case CommentsInside = 'COMMENT in the definition of a table and a column';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }

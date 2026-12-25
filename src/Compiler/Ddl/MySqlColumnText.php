@@ -80,9 +80,17 @@ final readonly class MySqlColumnText
     /**
      * @param string|null $type a new one, with its collation
      * @param string|null $default "DEFAULT …"
+     * @param string|null $comment a new one, quoted
      */
-    public function write(string $quotedName, ?string $type, ?bool $nullable, ?string $default, bool $dropsDefault): string
+    public function write(string $quotedName, ?string $type, ?bool $nullable, ?string $default, bool $dropsDefault, ?string $comment = null): string
     {
+        $rest = $this->rest;
+
+        if ($comment !== null) {
+            $at = array_search('COMMENT', $rest, true);
+            array_splice($rest, $at === false ? count($rest) : (int) $at, $at === false ? 0 : 2, ['COMMENT', $comment]);
+        }
+
         $kept = $this->default === null || $dropsDefault ? null : 'DEFAULT ' . $this->default;
 
         return implode(' ', array_filter([
@@ -91,7 +99,7 @@ final readonly class MySqlColumnText
             ...$this->generated,
             $nullable ?? $this->nullable ? 'NULL' : 'NOT NULL',
             $default ?? $kept,
-            ...$this->rest,
+            ...$rest,
         ], static fn (?string $s): bool => $s !== null));
     }
 }

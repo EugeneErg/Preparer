@@ -60,6 +60,8 @@ final class Table implements Source
 
     private ?Sample $tableSample = null;
 
+    private ?string $tableComment = null;
+
     /**
      * @param TColumns $columns
      * @param array<string, Index> $indexes by their names; made with the table
@@ -151,6 +153,24 @@ final class Table implements Source
     public function getIndexes(): array
     {
         return $this->tableIndexes;
+    }
+
+    /**
+     * What the table is, kept in the database beside it; an empty text is none. Of a table that is there already it is
+     * changed by new AlterTable($table, comment: '…').
+     *
+     * @return $this
+     */
+    public function comment(string $text): self
+    {
+        $this->tableComment = $text === '' ? null : $text;
+
+        return $this;
+    }
+
+    public function getComment(): ?string
+    {
+        return $this->tableComment;
     }
 
     /** @return list<Constraint> table constraints added with primaryKey(), unique(), foreignKey(), check() */
@@ -293,6 +313,7 @@ final class Table implements Source
         $copy = new self($this->tableName, $this->tableSchema, $this->tableColumns, $this->tableIndexes);
         $copy->tableConstraints = $this->tableConstraints;
         $copy->tableSample = $this->tableSample;
+        $copy->tableComment = $this->tableComment;
 
         return $copy;
     }

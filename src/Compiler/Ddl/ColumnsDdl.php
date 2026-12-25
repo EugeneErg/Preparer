@@ -97,6 +97,10 @@ abstract class ColumnsDdl
             $parts[] = $this->identity();
         }
 
+        if ($column->comment !== null && $this->text->supports(DdlFeature::CommentsInside)) {
+            $parts[] = 'COMMENT ' . $this->text->spelling->literal($column->comment);
+        }
+
         $range = $this->check($column->type, $this->text->quote($name));
 
         if ($range !== null) {
@@ -104,6 +108,19 @@ abstract class ColumnsDdl
         }
 
         return implode(' ', $parts);
+    }
+
+    /**
+     * COMMENT ON COLUMN …, where it is a statement of its own.
+     *
+     * @param string|null $comment '' — taken away, null — nothing to say
+     * @return list<string>
+     */
+    public function commented(Table $table, string $column, ?string $comment): array
+    {
+        return $comment === null || $this->text->supports(DdlFeature::CommentsInside)
+            ? []
+            : ['COMMENT ON COLUMN ' . $this->text->name($table) . '.' . $this->text->quote($column) . ' IS ' . ($comment === '' ? 'NULL' : $this->text->spelling->literal($comment))];
     }
 
     /** GENERATED ALWAYS AS (…) of a column, its expression over the table; null for a plain one. */

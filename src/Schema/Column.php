@@ -55,6 +55,8 @@ final readonly class Column
         public bool $first = false,
         /** Of a unique one: NULLs are equal. */
         public bool $nullsEqual = false,
+        /** What is written about it in the database. */
+        public ?string $comment = null,
     ) {
         if ($generated !== null && ($default !== null || $identity)) {
             throw new InvalidArgumentException('A generated column is always computed: it has no DEFAULT and no identity.');
@@ -648,6 +650,16 @@ final readonly class Column
     public function unique(bool $nullsEqual = false): self
     {
         return $this->with(unique: true, nullsEqual: $nullsEqual);
+    }
+
+    /**
+     * What the column is, kept in the database beside it.
+     *
+     * @return self<T>
+     */
+    public function comment(string $text): self
+    {
+        return $this->with(comment: $text === '' ? null : $text);
     }
 
     /**

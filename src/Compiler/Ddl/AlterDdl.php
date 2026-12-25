@@ -53,6 +53,13 @@ class AlterDdl
         $changes = $this->columnChanges($statement);
         // the columns changed besides their names
         $changed = [];
+        // what is said about the columns, by the names they get
+        $comments = [];
+        $names = [];
+
+        foreach ($changes as $change) {
+            $names += $change[0] === 'renameColumn' ? [(string) $change[1] => (string) $change[2]] : [];
+        }
 
         foreach ($changes as $change) {
             $changed += in_array($change[0], ['addColumn', 'alterColumn', 'changeColumn', 'written'], true) ? [(string) $change[1] => true] : [];
@@ -81,6 +88,9 @@ class AlterDdl
                 // renamed by the same clause (MySQL's CHANGE), or as it is
                 $to = (string) ($change[4] ?? $name);
                 $definition = $this->columns->definition($table, $to, $column);
+                // the column becomes exactly this: with no comment, unless it is known to have none
+                $none = $kind === 'addColumn' || ($old !== null && $old->comment === null) ? null : '';
+                $comments = [...$comments, ...$this->columns->commented($table, $names[$to] ?? $to, $column->comment ?? $none)];
 
                 if ($kind === 'addColumn') {
                     $clauses[] = 'ADD COLUMN ' . $definition . $place;
@@ -125,6 +135,7 @@ class AlterDdl
                 }
             } elseif ($kind === 'changeColumn') {
                 assert($change[2] instanceof ColumnChange);
+                $comments = [...$comments, ...$this->columns->commented($table, $names[(string) $change[1]] ?? (string) $change[1], $change[2]->comment)];
                 $clauses = [...$clauses, ...$this->changeColumn($table, (string) $change[1], $change[2], $before, $after)];
             } elseif ($kind === 'written') {
                 // a column written anew by the database's dialect
@@ -155,6 +166,14 @@ class AlterDdl
             }
         }
 
+        if ($statement->comment !== null) {
+            if ($this->text->supports(DdlFeature::CommentsInside)) {
+                $clauses[] = 'COMMENT = ' . $this->text->spelling->literal($statement->comment);
+            } else {
+                array_unshift($comments, 'COMMENT ON TABLE ' . $this->text->name($table) . ' IS ' . ($statement->comment === '' ? 'NULL' : $this->text->spelling->literal($statement->comment)));
+            }
+        }
+
         [$dropped, $renamed, $made] = $this->indexChanges($statement);
         $added = [];
 
@@ -177,7 +196,7 @@ class AlterDdl
         }
 
         // an index goes before its column would take it along, and is made of the columns as they have become
-        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after];
+        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments];
 
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
     }

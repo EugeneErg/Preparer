@@ -85,6 +85,23 @@ final class DdlTest extends TestCase
         );
     }
 
+    #[TestDox('Comments: a statement of their own in PostgreSQL, a part of the definition in MySQL')]
+    public function testComments(): void
+    {
+        $goods = (new Table('goods', columns: ['price' => Column::integer()->comment("It's")]))->comment('Goods');
+
+        $this->assertBoth(
+            'CREATE TABLE "goods" ("price" integer NOT NULL);' . "\n" . 'COMMENT ON TABLE "goods" IS \'Goods\';' . "\n" . 'COMMENT ON COLUMN "goods"."price" IS \'It\'\'s\'',
+            "CREATE TABLE `goods` (`price` INT NOT NULL COMMENT 'It''s') COMMENT = 'Goods'",
+            new CreateTable($goods),
+        );
+        $this->assertBoth(
+            'ALTER TABLE "goods" RENAME COLUMN "price" TO "cost";' . "\n" . 'COMMENT ON TABLE "goods" IS NULL;' . "\n" . 'COMMENT ON COLUMN "goods"."cost" IS \'x\'',
+            "ALTER TABLE `goods` CHANGE COLUMN `price` `cost` INT NOT NULL COMMENT 'x', COMMENT = ''",
+            new AlterTable($goods, ['price' => Column::keep()->comment('x')->rename('cost')], comment: ''),
+        );
+    }
+
     #[TestDox('Foreign keys from references(); every type in both dialects; quoting of literals')]
     public function testForeignKeyTypesLiterals(): void
     {

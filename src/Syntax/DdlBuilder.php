@@ -80,6 +80,7 @@ final class DdlBuilder
         return match ($node->name) {
             'createTable' => $this->createTable($node),
             'alterTable' => $this->alterTable($node),
+            'commentOn' => $this->commentOn($node),
             'dropTable' => new DropTable(
                 $this->nonEmpty(array_map(fn (Node $t): Table => $this->table($t), $this->tree->all($node, 'ddlTarget')), $node),
                 $node->get('ifExists') !== null,
@@ -231,6 +232,29 @@ final class DdlBuilder
         return $alter;
     }
 
+    /** COMMENT ON TABLE t IS 'x', COMMENT ON COLUMN t.a IS NULL */
+    private function commentOn(Node $node): AlterTable
+    {
+        $text = $node->get('text');
+        $comment = $text instanceof Token ? str_replace("''", "'", $text->groups['value'] ?? '') : '';
+        $of = $this->tree->first($node, 'commentColumn', false);
+
+        if ($of === null) {
+            return new AlterTable($this->table($this->tree->first($node, 'ddlTarget')), comment: $comment);
+        }
+
+        $first = $of->children[0];
+        $names = array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($of, 'name'));
+        $object = $first instanceof Token && $first->name === 'object' ? $this->tree->object($first) : null;
+        $table = match (true) {
+            $object === null => new Table($names[count($names) - 2], count($names) === 3 ? $names[0] : null),
+            $object instanceof Table && count($names) === 1 => $object,
+            default => throw $this->tree->error($of, 'A column of a table is expected here: COMMENT ON COLUMN {$table}.name.'),
+        };
+
+        return new AlterTable($table, [$names[count($names) - 1] => Column::keep()->comment($comment)]);
+    }
+
     private function addColumn(AlterTable $alter, Node $change, Table $table): void
     {
         $definition = $this->tree->first($change, 'columnDef');
@@ -301,6 +325,7 @@ final class DdlBuilder
                     'identity' => $this->identity($option, $column),
                     'primaryKey' => $column->primaryKey(),
                     'unique' => $column->unique(),
+                    'commented' => throw $this->tree->error($option, sprintf("Write it after the table is made: COMMENT ON COLUMN t.%s IS '…' (one spelling per operation: docs/syntax.md, C5).", $this->name($node))),
                     'always' => throw $this->tree->error($option, 'GENERATED ALWAYS forbids giving the value: ours is BY DEFAULT (AUTO_INCREMENT in MySQL).'),
                     default => $column,
                 };

@@ -38,6 +38,23 @@ use PHPUnit\Framework\TestCase;
 /** DDL in the string syntax: each case written as a string and with objects, the same SQL in both dialects (docs/ddl.md). */
 final class DdlSyntaxTest extends TestCase
 {
+    #[TestDox('COMMENT ON TABLE and COLUMN; COMMENT inside a definition is told the one spelling')]
+    public function testComments(): void
+    {
+        $this->assertSame2(
+            static fn (): Statement => new AlterTable(new Table('goods', 'shop'), comment: "It's"),
+            static fn (): Statement => Sql::statement("COMMENT ON TABLE shop.goods IS 'It''s'"),
+        );
+        $goods = new Table('goods', columns: ['price' => Column::integer()]);
+        $this->assertSame2(
+            static fn (): Statement => new AlterTable($goods, ['price' => Column::keep()->comment('x')]),
+            static fn (): Statement => Sql::statement("COMMENT ON COLUMN {$goods}.price IS 'x'"),
+        );
+
+        $this->expectExceptionMessage("COMMENT ON COLUMN t.price IS '…'");
+        Sql::statement("CREATE TABLE goods (price integer NOT NULL COMMENT 'x')");
+    }
+
     #[TestDox('CREATE TABLE: types by their common names, identity, defaults, keys, references, checks')]
     public function testCreateTable(): void
     {
