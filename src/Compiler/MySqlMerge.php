@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Enum\LockMode;
@@ -48,6 +49,7 @@ final class MySqlMerge
      */
     public function merge(MergeQuery $merge, Table $known): Generator
     {
+        $this->checkSame($merge);
         // read by itself, one portion would see what another has changed
         $size = $this->ofItself($merge) ? 60000 : MySqlReturning::PORTION;
         $changed = array_merge([], ...array_map(static fn (MergeClause $c): array => $c->matched ? array_map('strval', array_keys($c->set ?? [])) : [], $merge->getClauses()));
@@ -193,6 +195,36 @@ final class MySqlMerge
         $answer = yield $this->compile($rows->insert($merge->into->copy(), $set))->bind($this->bind);
 
         return $answer->count();
+    }
+
+    /**
+     * The rows of USING and the conditions are read by several statements, and each has to see the same: three rows by
+     * chance would be other three for the INSERT than for the UPDATE.
+     */
+    private function checkSame(MergeQuery $merge): void
+    {
+        $readings = $this->clauses($merge, false) === [] ? 0 : 1;
+
+        foreach ($this->clauses($merge, true) as [$clause]) {
+            $readings += $clause->set === null ? 1 : 2; // which rows, and what of them
+        }
+
+        if ($readings < 2) {
+            return;
+        }
+
+        $conditions = [$merge->on, ...array_filter(array_map(static fn (MergeClause $c): ?BooleanType => $c->when, $merge->getClauses()))];
+        $rows = (new Rows())->from($merge->using);
+
+        foreach ($conditions as $condition) {
+            if (Repeat::volatile($condition->expression)) {
+                throw self::refused('MERGE by a condition that is another each time: it is asked by several statements here.');
+            }
+        }
+
+        if (Repeat::differs($rows)) {
+            throw self::refused('MERGE from rows that are others each time, random() or a limit without a full order: they are read by several statements here. Order them by a unique key of a described table, or put them into a table first.');
+        }
     }
 
     /** Merged into itself: a statement would see what the ones before it have done. */
