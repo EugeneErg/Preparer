@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: `timestamp(0) with time zone` and `time(3) with time zone` in strings; the size was taken only after the words, `timestamp with time zone(0)`, which is not SQL and is refused now.
+
 - **The key of an upsert** may be of expressions, `->onConflictUpdate([$users->email->lower()], […])`, `ON CONFLICT (LOWER(email))`, and of an index of some rows, `among: $users->deleted_at->isNull()`, `ON CONFLICT (email) WHERE deleted_at IS NULL`.
 - In MySQL a key is taken for any table, described or not: MySQL finds the row by any unique key, so the row found is compared by the one asked for, and when it is another one the statement fails. It was refused when the table was not described or had more keys, and **was silent** about a unique key described in `indexes:` — the row of another person could be changed.
 - Changed: `->onConflictDoNothing(['email'])` takes a list, as `onConflictUpdate()` does; it was `onConflictDoNothing('email')`.

@@ -88,11 +88,29 @@ final class DdlSyntaxTest extends TestCase
                 'h' => Column::json(verbatim: true)->nullable(),
                 'i' => Column::bytes(16, true)->nullable(),
                 'j' => Column::dateTime(false, 0)->nullable(),
+                'k' => Column::dateTime(true, 0)->nullable(),
             ])),
             static fn (): Statement => Sql::statement("CREATE TABLE t (a TINYINT UNSIGNED NOT NULL, b ENUM('x', 'y''s') NOT NULL,
                 c VARCHAR(10) COLLATE utf8mb4_0900_as_ci NULL, d BIT(5) NULL, e TIMESTAMP(3) NULL, f MEDIUMTEXT NULL, g YEAR NULL,
-                h JSON NULL, i BINARY(16) NULL, j TIMESTAMP(0) NULL)"),
+                h JSON NULL, i BINARY(16) NULL, j TIMESTAMP(0) NULL, k TIMESTAMP(0) WITH TIME ZONE NULL)"),
         );
+        self::assertSame(
+            'CREATE TABLE "t" ("a" time(3) with time zone NOT NULL)',
+            (new PostgresCompiler())->compile(Sql::statement('CREATE TABLE t (a time(3) with time zone NOT NULL)'))->sql,
+        );
+
+        foreach ([
+            'Unexpected "("' => 'CREATE TABLE t (a timestamp with time zone(0))',
+            'Write timestamp(0) with time zone' => 'CREATE TABLE t (a timestamptz(0))',
+            'Write time(3)' => 'CREATE TABLE t (a time(3) without time zone)',
+        ] as $message => $sql) {
+            try {
+                Sql::statement($sql);
+                self::fail('Parsed: ' . $sql);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('CREATE INDEX with descending parts; a partial index (WHERE) is PostgreSQL\'s, E15 in MySQL')]
