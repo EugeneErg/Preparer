@@ -798,6 +798,7 @@ final class MySqlWriter extends Writer
             // MySQL's LIKE follows the column's collation; lower case on both sides is case-insensitive in any
             Func::Round, Func::Floor, Func::Ceil, Func::Sqrt, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => MySqlNumbers::call($fn, $option, $args, $types[0] ?? null),
             Func::Mod => MySqlNumbers::remainder($a, $b, $this->inTable),
+            Func::Pi, Func::Gcd, Func::Lcm, Func::Factorial, Func::ToHex, Func::WidthBucket, Func::BitCount => MySqlNumbers::counted($fn, $args),
             Func::BitAnd, Func::BitOr, Func::BitXor, Func::BitNot, Func::ShiftLeft, Func::ShiftRight => MySqlBits::call($fn, $a, $b, $option === Bits::KNOWN || $this->inTable),
             Func::IsNotTrue => "($a) IS NOT TRUE",
             Func::Same => '(' . $this->nullSafeEquals($a, $b) . ')',
@@ -882,7 +883,7 @@ final class MySqlWriter extends Writer
                 default => 'TIMESTAMPDIFF(' . strtoupper((string) $option) . ", $b, $a)", // whole units elapsed; MICROSECOND: exact
             },
             Func::DayOfWeek => "(WEEKDAY($a) + 1)",
-            Func::Repeat, Func::SplitPart, Func::SplitToArray, Func::JoinArray, Func::ConcatWs, Func::Overlay, Func::Translate, Func::Initcap, Func::Encode, Func::Decode, Func::OctetLength => $this->ofString($fn, $option, $args),
+            Func::Repeat, Func::SplitPart, Func::SplitToArray, Func::JoinArray, Func::ConcatWs, Func::Overlay, Func::Translate, Func::Initcap, Func::Encode, Func::Decode, Func::OctetLength, Func::Ascii, Func::Chr => $this->ofString($fn, $option, $args),
             // of a text its bytes in UTF-8, whatever the column keeps
             Func::Md5, Func::Sha1, Func::Sha2 => strtoupper($fn->value) . '('
                 . (str_ends_with((string) $option, 'b') ? $a : "CONVERT($a USING utf8mb4)")

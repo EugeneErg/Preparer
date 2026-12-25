@@ -35,7 +35,16 @@ enum Func: string
     case Atan2 = 'atan2';
     case Degrees = 'degrees';
     case Radians = 'radians';
+    case Pi = 'pi';
+    // of whole numbers
+    case Gcd = 'gcd';
+    case Lcm = 'lcm';
+    case Factorial = 'factorial';
+    case ToHex = 'to_hex';
+    /** into which of so many equal parts from one number to another it falls: the number, the ends, how many */
+    case WidthBucket = 'width_bucket';
     // bits of whole numbers
+    case BitCount = 'bit_count';
     case BitAnd = 'bit_and';
     case BitOr = 'bit_or';
     case BitXor = 'bit_xor';
@@ -54,6 +63,9 @@ enum Func: string
     case Lpad = 'lpad';
     case Rpad = 'rpad';
     case Reverse = 'reverse';
+    /** the code of the first character in Unicode, and the character of a code */
+    case Ascii = 'ascii';
+    case Chr = 'chr';
     case Repeat = 'repeat';
     /** the option: the number of the part, when it is known, and whether the separator is known not to be empty (SplitPart) */
     case SplitPart = 'split_part';

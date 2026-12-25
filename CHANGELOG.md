@@ -18,6 +18,8 @@
 - Changed: each `when…()` of `MergeQuery` returns another query, as everything else does; what it was called on stays as it was.
 - Fixed in MySQL: a condition or a value of `MERGE` that reads the same table by a subquery saw it half changed; with several clauses it is refused now.
 
+- **More functions of numbers**: `->widthBucket(0, 100, 5)`, `->gcd($b)`, `->lcm($b)`, `->factorial()`, `->bitCount()`, `->toHex()`, `Sql::pi()`, and of characters `->ascii()`, `Sql::chr(1046)`; in strings `WIDTH_BUCKET`, `GCD`, `LCM`, `FACTORIAL`, `BIT_COUNT`, `TO_HEX`, `PI`, `ASCII`, `CHR`. MySQL, which has few of them, answers as PostgreSQL.
+
 - **More functions of dates**: a text read by a format, `->toDateTime('d.m.Y')`, `CAST(s AS date FORMAT 'DD.MM.YYYY')`, one that is not written so fails; `Sql::makeDate(2026, 2, 28)`, `Sql::makeTimestamp(…)`, `$t->seconds->toTimestamp()`, `->lastDay()`, `->dateBin(new DateInterval('PT15M'))`, `Sql::localTimestamp()`; in strings `MAKE_DATE`, `MAKE_TIMESTAMP`, `TO_TIMESTAMP`, `LAST_DAY`, `DATE_BIN`, `LOCALTIMESTAMP`.
 
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.

@@ -274,6 +274,12 @@ final readonly class StringType extends AbstractType
         return new self(new Call(Func::Decode, SqlType::String, $from->value, $this->expression));
     }
 
+    /** The code of its first character in Unicode: 'Жук' is 1046; of an empty text 0. Sql::chr() the other way. */
+    public function ascii(): NumericType
+    {
+        return new NumericType(new Call(Func::Ascii, SqlType::Integer, null, $this->expression));
+    }
+
     /** How many bytes it takes: of a text in UTF-8, whatever the column keeps. */
     public function octetLength(): NumericType
     {

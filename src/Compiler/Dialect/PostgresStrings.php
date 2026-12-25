@@ -33,6 +33,8 @@ final class PostgresStrings
             Func::ConcatWs => 'CONCAT_WS(' . implode(', ', array_map(static fn (string $v): string => "CAST($v AS text)", $args)) . ')',
             Func::Overlay => "OVERLAY($a PLACING $b FROM {$integer($c)}" . (isset($args[3]) ? " FOR {$integer($args[3])}" : '') . ')',
             Func::Encode => 'ENCODE(' . $bytes((string) $option, $a) . ", '" . explode('|', (string) $option)[0] . "')",
+            Func::Ascii => "ASCII($a)",
+            Func::Chr => "CHR({$integer($a)})",
             Func::Decode => "DECODE($a, '$option')",
             Func::OctetLength => 'OCTET_LENGTH(' . ($option === '|b' ? $a : "CAST($a AS text)") . ')',
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',

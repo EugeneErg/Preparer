@@ -15,6 +15,20 @@ use LogicException;
 final class PostgresNumbers
 {
     /** @param list<string> $args */
+    public static function counted(Func $fn, array $args): string
+    {
+        $whole = array_map(static fn (string $n): string => "CAST($n AS bigint)", $args);
+
+        return match ($fn) {
+            Func::Pi => 'PI()',
+            Func::BitCount => "BIT_COUNT(CAST($whole[0] AS bit(64)))",
+            // two of them, of double and of numeric: a parameter says neither
+            Func::WidthBucket => 'WIDTH_BUCKET(' . implode(', ', array_map(static fn (string $n): string => "CAST($n AS numeric)", array_slice($args, 0, 3))) . ", CAST($args[3] AS integer))",
+            default => strtoupper($fn->value) . '(' . implode(', ', $whole) . ')',
+        };
+    }
+
+    /** @param list<string> $args */
     public static function call(Func $fn, ?string $option, array $args): string
     {
         $a = $args[0];
