@@ -6,7 +6,6 @@ namespace Tests\Integration;
 
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
-use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Source\Rows;
@@ -128,16 +127,44 @@ abstract class JsonPartsResultsTestCase extends TestCase
         Unnest::of($t->prices->keys())->key();
     }
 
-    #[TestDox('NULLs taken away at any depth: PostgreSQL; refused in MySQL')]
-    public function testStripNulls(): void
+    #[DataProvider('nulls')]
+    #[TestDox('Members that are null taken away at any depth: $json')]
+    public function testStripNulls(string $json, string $expected): void
     {
         $t = self::table();
+        $this->db()->execute((new Rows())->from($t)->update($t, ['prices' => $json]));
+        self::assertEquals(json_decode($expected), json_decode((string) $this->text($this->db()->fetchValue((new Rows())->from($t)->where($t->id->equals(1))->select(['v' => $t->prices->stripNulls()])))));
+    }
+
+    /** @return iterable<array{string, string}> */
+    public static function nulls(): iterable
+    {
+        yield ['{"a": 1, "b": null, "c": {"d": null}}', '{"a": 1, "c": {}}'];
+        yield ['{"a": [null, {"b": null, "c": 1}, {"d": null}], "e": null}', '{"a": [null, {"c": 1}, {}]}'];
+        yield ['[{"a\\": null, \\"": null, "b": "x\\": null, "}]', '[{"b": "x\\": null, "}]'];
+        yield ['{"b": ": null", "c": [{"a": ", }", "z": null}]}', '{"b": ": null", "c": [{"a": ", }"}]}'];
+        yield ['null', 'null'];
+        yield ['"a: null"', '"a: null"'];
+    }
+
+    #[TestDox('A number MySQL would read back otherwise is kept or fails, never changed')]
+    public function testDigits(): void
+    {
+        $t = self::table();
+        $this->db()->execute((new Rows())->from($t)->update($t, ['prices' => Sql::expr("CAST('{\"a\": 1.50, \"b\": null}' AS jsonb)"), 'data' => Sql::expr("CAST('{\"x\": [{\"a\": 1.50, \"b\": null}]}' AS jsonb)")]));
+        self::assertSame('{"a": 1.50}', $this->db()->fetchValue((new Rows())->from($t)->where($t->id->equals(1))->select(['v' => $t->prices->stripNulls()])));
 
         if ($this->db()->family() === 'mysql') {
-            $this->expectException(PlacementException::class);
+            $this->expectException(QueryException::class);
+            $this->expectExceptionMessage('would lose its digits');
         }
 
-        self::assertSame('{"a": [null], "b": {}}', $this->db()->fetchValue((new Rows())->from($t)->where($t->id->equals(1))->select(['v' => Sql::json(['a' => [null], 'b' => ['c' => null], 'd' => null])->stripNulls()])));
+        self::assertSame('{"x": [{"a": 1.50}]}', $this->db()->fetchValue((new Rows())->from($t)->where($t->id->equals(1))->select(['v' => $t->data->stripNulls()])));
+    }
+
+    private function text(mixed $value): ?string
+    {
+        return $value === null || is_string($value) ? $value : self::fail('Not a text.');
     }
 
     #[DataProvider('wrong')]

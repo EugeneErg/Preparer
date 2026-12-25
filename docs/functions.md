@@ -86,8 +86,8 @@ They are doubles, so `sin(radians(30))` is 0.49999999999999994: round what is sh
 | `$array->toString(', ')`, `->toString(', ', '-')` | `ARRAY_TO_STRING(a, ', ')`, `…, '-')` | NULLs are left out, or written so |
 | `Sql::concatWs(' ', $a, $b)` | `CONCAT_WS(' ', a, b)` | NULLs are left out; `->concat()` is NULL for one of them |
 | `->overlay('***', 5, 3)` | `OVERLAY(s PLACING '***' FROM 5 FOR 3)` | without the last one, over as many as are written |
-| `->translate('ab', 'xy')` | `TRANSLATE(s, 'ab', 'xy')` | letters one for one, all at once; one with no pair is left out. In MySQL both lists are known beforehand |
-| `->initcap()` | `INITCAP(s)` | PostgreSQL only: E15 |
+| `->translate('ab', 'xy')` | `TRANSLATE(s, 'ab', 'xy')` | letters one for one, all at once; one with no pair is left out |
+| `->initcap()` | `INITCAP(s)` | each word with a capital, the rest of it small |
 | `->encode(Encoding::Hex)`, `->decode(Encoding::Base64)` | `ENCODE(b, 'hex')`, `DECODE(s, 'base64')` | bytes, or a text in UTF-8, as a text and back; base64 in lines of 76. A text that is not of it fails |
 | `->octetLength()` | `OCTET_LENGTH(s)` | bytes; a text in UTF-8 |
 | `->toInteger()`, `->toNumeric()`, `->toDateTime()` | `CAST(s AS …)` | a text that is not one fails: see Conversions |
@@ -494,7 +494,7 @@ Two families of reading, each meaning what it means at its source:
 | `->remove('to', 'zip')`, `->remove('tags', 0)` | `JSON_REMOVE(doc, '$.to.zip')`, `'$.tags[0]'` | without that member or element; what is not there changes nothing. The way is that of `->get()`, it may be counted |
 | `->length()` | `JSON_ARRAY_LENGTH(doc -> 'tags')` | how many elements the list has |
 | `->keys()` | `JSON_KEYS(doc)` | the names of the members, an array: the shorter first, then by the codes of the letters |
-| `->stripNulls()` | `JSON_STRIP_NULLS(doc)` | without members that are null, at any depth. PostgreSQL only: E15 |
+| `->stripNulls()` | `JSON_STRIP_NULLS(doc)` | without members that are null, at any depth; a null of a list stays. In MySQL, of objects in lists: more than some 200 KB fails, and so does a number with zeros at its end, `1.50`, that would be `1.5` |
 | `->contains(['vip' => true])` | `doc @> CAST('{"vip": true}' AS json)`, `doc @> JSON_OBJECT('city' VALUE u.city)` | all of this is in it, whatever else is: below |
 | `Sql::json($phpValue)` | `CAST('…' AS jsonb)` | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
 

@@ -225,7 +225,7 @@ final readonly class JsonType extends AbstractType
         return new static(new Call(Func::JsonRemove, SqlType::Json, null, ...($way instanceof Call ? $way->arguments->toArray() : throw new \LogicException('No way.'))));
     }
 
-    /** Without the members that are JSON null, at any depth; those of lists stay. PostgreSQL's: MySQL has none (E15). */
+    /** Without the members that are JSON null, at any depth; those of lists stay. */
     public function stripNulls(): static
     {
         return new static(new Call(Func::JsonStripNulls, SqlType::Json, null, $this->expression));

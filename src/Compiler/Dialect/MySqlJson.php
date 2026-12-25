@@ -26,6 +26,24 @@ final class MySqlJson
             . " WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER(JSON_TYPE($json)) END";
     }
 
+    /**
+     * Members that are null taken away at any depth. JSON_MERGE_PATCH() with nothing does it in objects, but not in objects of a
+     * list: those are cut out of the text, string by string, that nothing is found inside of one. A number MySQL would not read
+     * back from the text as it was, 1.50, fails.
+     */
+    public static function stripNulls(string $json): string
+    {
+        $text = "CAST($json AS CHAR)";
+        $left = "JSON_MERGE_PATCH(JSON_OBJECT(), $json)";
+        $string = '"[^"\\\\\\\\]*+(?:\\\\\\\\.[^"\\\\\\\\]*+)*+"';
+        $cut = "REGEXP_REPLACE(REGEXP_REPLACE($text, '$string: null(?:, )?|($string)', '\$1', 1, 0, 'c'), '($string)|, (?=\\\\})', '\$1', 1, 0, 'c')";
+
+        return "CASE WHEN $json IS NULL THEN NULL WHEN LOCATE(': null', $text) = 0 THEN $json"
+            . " WHEN JSON_TYPE($json) = 'OBJECT' AND LOCATE(': null', CAST($left AS CHAR)) = 0 THEN $left"
+            . " WHEN BINARY CAST(CAST($text AS JSON) AS CHAR) = BINARY $text THEN CAST($cut AS JSON)"
+            . ' ELSE ' . MySqlRefusal::when("CONCAT('a number would lose its digits: ', LEFT($text, 50))", 'JSON') . ' END';
+    }
+
     /** What is asked of JSON of one kind: of another PostgreSQL fails, MySQL answers something. */
     public static function ofKind(string $json, string $kind, string $answer, string $type, string $what): string
     {
