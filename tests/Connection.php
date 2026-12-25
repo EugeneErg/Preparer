@@ -25,6 +25,8 @@ final class Connection
 {
     private readonly Compiler $compiler;
 
+    private readonly string $version;
+
     private int $savepoints = 0;
 
     public function __construct(private readonly PDO $pdo, ?Compiler $compiler = null)
@@ -32,6 +34,7 @@ final class Connection
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $version = $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
         $version = is_string($version) && preg_match('/^\d+(\.\d+)+/', $version, $m) === 1 ? $m[0] : throw new \LogicException('No version.');
+        $this->version = $version;
         $this->compiler = $compiler ?? ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? new MySqlCompiler($version) : new PostgresCompiler(true, $version));
     }
 
@@ -43,6 +46,12 @@ final class Connection
     public function family(): string
     {
         return $this->compiler->schema()->family();
+    }
+
+    /** The server is PostgreSQL older than this version. */
+    public function isPostgresBefore(string $version): bool
+    {
+        return $this->family() !== 'mysql' && version_compare($this->version, $version, '<');
     }
 
     public function compile(Statement $statement): CompiledQuery

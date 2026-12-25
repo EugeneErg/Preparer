@@ -277,7 +277,7 @@ abstract class MergeResultsTestCase extends TestCase
 
     private function isOld(): bool
     {
-        return $this->db()->family() !== 'mysql' && version_compare((string) ($this->pdo?->getAttribute(PDO::ATTR_SERVER_VERSION) ?? ''), '17', '<');
+        return $this->db()->isPostgresBefore('17');
     }
 
     #[TestDox('A key of several columns')]

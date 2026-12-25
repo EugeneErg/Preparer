@@ -156,7 +156,7 @@ abstract class GeneratedResultsTestCase extends TestCase
             'b' => Column::integer()->generated(static fn (Table $t) => $t->getNumeric('a')->plus(1), stored: false),
         ]);
 
-        if (!$this->mysql) {
+        if ($this->db()->isPostgresBefore('18')) {
             $this->expectException(PlacementException::class);
             $this->expectExceptionMessage('from version 18 on');
         }
