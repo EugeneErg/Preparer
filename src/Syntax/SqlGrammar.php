@@ -472,9 +472,10 @@ final class SqlGrammar
                 Peg::many(self::kw('or'), Peg::ref('triggerChange')),
                 self::kw('on'),
                 Peg::ref('ddlTarget'),
+                Peg::optional(self::kw('referencing'), Peg::ref('changedRows'), Peg::optional(Peg::ref('changedRows'))),
                 self::kw('for'),
                 self::kw('each'),
-                self::kw('row'),
+                Peg::choice(self::kw('row'), Peg::token('statement', self::kw('statement'))),
                 Peg::optional(Peg::node('when', self::kw('when'), self::sym('('), Peg::ref('expr'), self::sym(')'))),
                 Peg::choice(
                     Peg::node('begin', self::kw('begin'), Peg::many(Peg::ref('routineStep')), self::kw('end')),
@@ -486,6 +487,7 @@ final class SqlGrammar
                     )),
                 ),
             ),
+            'changedRows' => Peg::node('changedRows', self::ws(Peg::token('word', Peg::pattern('(?:new|old)\b', 'i'))), self::kw('table'), Peg::optional(self::kw('as')), Peg::ref('name')),
             'ofRow' => Peg::node('ofRow', self::sym('.'), Peg::ref('member name')),
             'triggerChange' => Peg::node('change', self::ws(Peg::token('word', Peg::pattern('(?:insert|update|delete)\b', 'i'))), Peg::optional(self::kw('of'), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')))),
             'dropTrigger' => Peg::node(

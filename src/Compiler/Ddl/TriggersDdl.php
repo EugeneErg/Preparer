@@ -40,7 +40,7 @@ abstract class TriggersDdl
     }
 
     /** Runs the PHP that writes it. */
-    protected function written(CreateTrigger $trigger, Row $new, Row $old, Expression $event): TriggerBody
+    protected function written(CreateTrigger $trigger, Row|Table $new, Row|Table $old, Expression $event): TriggerBody
     {
         $body = new TriggerBody($trigger->table, $trigger->before !== [], $event);
         ($trigger->body)($new, $old, $body);

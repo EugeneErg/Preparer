@@ -212,7 +212,7 @@ abstract class TriggersResultsTestCase extends TestCase
         );
     }
 
-    private function change(): void
+    protected function change(): void
     {
         foreach (['INSERT INTO t_orders (id, total) VALUES (1, 5), (2, 6)', 'UPDATE t_orders SET total = total + id - 1', 'DELETE FROM t_orders WHERE id = 1', 'DELETE FROM t_orders'] as $sql) {
             $this->pdo()->exec($sql);
@@ -220,7 +220,7 @@ abstract class TriggersResultsTestCase extends TestCase
     }
 
     /** @return list<array<string, mixed>> what has been logged; the log is empty then */
-    private function logged(): array
+    protected function logged(): array
     {
         $rows = $this->db()->fetchAll(Sql::select('SELECT id, what, was, became, user_id FROM t_log ORDER BY n'));
         $this->pdo()->exec('DELETE FROM t_log');
@@ -229,7 +229,7 @@ abstract class TriggersResultsTestCase extends TestCase
     }
 
     /** @return Table<array{id: Column<\EugeneErg\Preparer\Type\NumericType>, total: Column<\EugeneErg\Preparer\Type\NumericType>, note: Column<\EugeneErg\Preparer\Type\StringType>}> */
-    private static function orders(): Table
+    protected static function orders(): Table
     {
         return new Table('t_orders', columns: ['id' => Column::integer()->primaryKey(), 'total' => Column::integer()->nullable(), 'note' => Column::varchar(50)->nullable()]);
     }
@@ -239,7 +239,7 @@ abstract class TriggersResultsTestCase extends TestCase
         return new Table('t_items', columns: ['id' => Column::integer()->primaryKey(), 'order_id' => Column::integer()->references(self::orders()->id, ReferenceAction::Cascade)]);
     }
 
-    private static function log(): Table
+    protected static function log(): Table
     {
         return new Table('t_log', columns: [
             'n' => Column::integer()->primaryKey()->identity(), 'id' => Column::integer(), 'what' => Column::varchar(10)->nullable(),
@@ -253,7 +253,7 @@ abstract class TriggersResultsTestCase extends TestCase
     }
 
     /** @param \Closure(): mixed $work */
-    private function assertFails(\Closure $work, string $class, string $message): void
+    protected function assertFails(\Closure $work, string $class, string $message): void
     {
         try {
             $work();
@@ -267,12 +267,12 @@ abstract class TriggersResultsTestCase extends TestCase
         self::fail('It has not failed.');
     }
 
-    private function db(): Connection
+    protected function db(): Connection
     {
         return $this->db ?? throw new \LogicException('No connection.');
     }
 
-    private function pdo(): PDO
+    protected function pdo(): PDO
     {
         return $this->pdo ?? throw new \LogicException('No connection.');
     }

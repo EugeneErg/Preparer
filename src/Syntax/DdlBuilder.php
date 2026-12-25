@@ -957,29 +957,50 @@ final class DdlBuilder
         $before = strtolower(trim($this->tree->token($node, 'time')->value)) === 'before';
         $when = $this->tree->first($node, 'when', false);
         $begin = $this->tree->first($node, 'begin');
+        $statement = $node->get('statement') !== null;
+        $named = [];
+
+        foreach ($this->tree->all($node, 'changedRows') as $rows) {
+            $word = strtolower(trim($this->tree->token($rows, 'word')->value));
+
+            if (!$statement || isset($named[$word])) {
+                throw $this->tree->error($rows, $statement ? sprintf('%s TABLE twice.', strtoupper($word)) : 'REFERENCING is of FOR EACH STATEMENT; of a row they are NEW and OLD.');
+            }
+
+            $named[$word] = $this->tree->unquote($this->tree->token($rows, 'name')->value);
+        }
 
         try {
             $trigger = new CreateTrigger(
                 $this->name($node),
                 $this->table($this->tree->first($node, 'ddlTarget')),
-                function (Row $new, Row $old, TriggerBody $b) use ($begin): void {
-                    $this->withRows($new, $old, $b, function () use ($b, $begin): void {
+                function (Row|Table $new, Row|Table $old, TriggerBody $b) use ($begin, $named): void {
+                    $this->withRows($new, $old, $named, $b, function () use ($b, $begin): void {
                         $this->routine()->steps($b, $this->tree->nodes($begin));
                     });
                 },
                 before: $before ? $changes : [],
                 after: $before ? [] : $changes,
-                when: $when === null ? null : fn (Row $new, Row $old): BooleanType => $this->withRows($new, $old, null, fn (): BooleanType => new BooleanType($this->builder->expressions->expr($this->tree->nodes($when)[0], new Scope()))),
+                when: $when === null ? null : fn (Row|Table $new, Row|Table $old): BooleanType => $this->withRows($new, $old, $named, null, fn (): BooleanType => new BooleanType($this->builder->expressions->expr($this->tree->nodes($when)[0], new Scope()))),
                 of: $of,
                 orReplace: $node->get('orReplace') !== null,
+                forStatement: $statement,
             );
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
 
+        foreach (array_keys($named) as $word) {
+            if (($why = $trigger->noRows($word === 'new')) !== null) {
+                throw $this->tree->error($node, $why);
+            }
+        }
+
         // read now, that a mistake is told here
         $row = static fn (string $word, Change $without): Row => Row::ofTrigger($trigger->table, $word, $trigger->changes() === [$without] ? null : true);
-        [$new, $old] = [$row('new', Change::Delete), $row('old', Change::Insert)];
+        [$new, $old] = $statement
+            ? [$trigger->rows(true, $trigger->changes()), $trigger->rows(false, $trigger->changes())]
+            : [$row('new', Change::Delete), $row('old', Change::Insert)];
         ($trigger->body)($new, $old, new TriggerBody($trigger->table, $before, new Literal('INSERT')));
 
         if ($trigger->when !== null) {
@@ -993,19 +1014,27 @@ final class DdlBuilder
      * NEW.total, OLD.total and TG_OP
      *
      * @template T
+     * @param array<string, string> $named what the rows of a statement are called, by new and old
      * @param \Closure(): T $read
      * @return T
      */
-    private function withRows(Row $new, Row $old, ?TriggerBody $body, \Closure $read): mixed
+    private function withRows(Row|Table $new, Row|Table $old, array $named, ?TriggerBody $body, \Closure $read): mixed
     {
         $names = $this->builder->names;
-        $names->rows = ['new' => $new, 'old' => $old];
+        $names->rows = $new instanceof Row && $old instanceof Row ? ['new' => $new, 'old' => $old] : [];
+
+        foreach (['new' => $new, 'old' => $old] as $word => $rows) {
+            if ($rows instanceof Table && isset($named[$word])) {
+                $names->changed[$named[$word]] = $rows;
+            }
+        }
+
         $names->arguments = $body === null ? [] : ['tg_op' => $body->event()->expression];
 
         try {
             return $read();
         } finally {
-            $names->rows = $names->arguments = [];
+            $names->rows = $names->arguments = $names->changed = [];
         }
     }
 

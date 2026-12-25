@@ -57,6 +57,7 @@ use EugeneErg\Preparer\Source\Sample;
 use EugeneErg\Preparer\Source\TreeOrder;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
+use InvalidArgumentException;
 use LogicException;
 
 /**
@@ -410,6 +411,16 @@ abstract class Writer
     /** A table read under $alias, in FROM. */
     protected function read(Table|View $table, string $alias): string
     {
+        $changed = $table instanceof Table ? $table->getChanged() : null;
+
+        if ($changed !== null && $changed['never'] !== null) {
+            throw new InvalidArgumentException($changed['never']);
+        }
+
+        if ($changed !== null && !$changed['there']) {
+            return '(SELECT * FROM ' . $this->table($changed['of']) . ' WHERE FALSE)';
+        }
+
         return $this->table($table);
     }
 

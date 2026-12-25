@@ -24,6 +24,10 @@ final class MySqlTriggersDdl extends TriggersDdl
 {
     public function create(CreateTrigger $trigger): array
     {
+        if ($trigger->forStatement) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'forStatement: MySQL has triggers of a row only, and none of them knows that it is the last. A sum is kept row by row: add $new->total, take away $old->total (docs/triggers.md).');
+        }
+
         if ($trigger->of !== []) {
             throw new PlacementException(PlacementError::FeatureNotSupported, 'UPDATE OF: MySQL does not tell which columns are set. Ask whether the value is another: when: fn ($new, $old) => $new->total->same($old->total)->not() (docs/triggers.md).');
         }

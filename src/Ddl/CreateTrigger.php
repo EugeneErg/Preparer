@@ -19,6 +19,10 @@ use InvalidArgumentException;
  *
  *     new CreateTrigger('log', $orders, after: [Change::Update], when: fn ($new, $old) => $new->total->same($old->total)->not(), body: …)
  *
+ * or with all the rows of a statement at once, read as tables (PostgreSQL):
+ *
+ *     new CreateTrigger('sum', $orders, after: [Change::Insert], forStatement: true, body: fn (Table $new, Table $old, TriggerBody $body) => …)
+ *
  * @template TColumns of array<string, Column<AbstractType>> = array<string, Column<AbstractType>>
  */
 final readonly class CreateTrigger implements DdlStatement
@@ -26,11 +30,12 @@ final readonly class CreateTrigger implements DdlStatement
     /**
      * @param string $name of this table: <table>_<name> in the database
      * @param Table<TColumns> $table
-     * @param Closure(Row<TColumns>, Row<TColumns>, TriggerBody): mixed $body given the new row, the old one, and who writes
+     * @param Closure(Row<TColumns>, Row<TColumns>, TriggerBody): mixed|Closure(Table<TColumns>, Table<TColumns>, TriggerBody): mixed $body given the new row, the old one, and who writes; forStatement: the new rows and the old ones
      * @param list<Change> $before the row may still be changed
      * @param list<Change> $after
-     * @param (Closure(Row<TColumns>, Row<TColumns>): BooleanType)|null $when
+     * @param (Closure(Row<TColumns>, Row<TColumns>): BooleanType)|(Closure(Table<TColumns>, Table<TColumns>): BooleanType)|null $when
      * @param list<string> $of of an UPDATE: only when it sets one of these columns, to the same value too. PostgreSQL's
+     * @param bool $forStatement once for a statement, though it has changed no row. PostgreSQL's
      */
     public function __construct(
         public string $name,
@@ -41,6 +46,7 @@ final readonly class CreateTrigger implements DdlStatement
         public ?Closure $when = null,
         public array $of = [],
         public bool $orReplace = false,
+        public bool $forStatement = false,
     ) {
         if (($before === []) === ($after === [])) {
             throw new InvalidArgumentException('A trigger is run either before or after the change: after: [Change::Insert, Change::Update].');
@@ -53,6 +59,29 @@ final readonly class CreateTrigger implements DdlStatement
         foreach ($table->getColumns() === [] ? [] : $of as $column) {
             $table->__get($column); // told here when there is none
         }
+    }
+
+    /**
+     * @internal the new rows of a statement, or the old ones
+     * @param non-empty-list<Change> $at what has happened
+     * @return Table<TColumns>
+     */
+    public function rows(bool $new, array $at): Table
+    {
+        $without = $new ? Change::Delete : Change::Insert;
+
+        return $this->table->changed($new ? 'new rows' : 'old rows', $at !== [$without], $this->noRows($new));
+    }
+
+    /** @internal why there are none to read, whatever is changed */
+    public function noRows(bool $new): ?string
+    {
+        return match (true) {
+            $this->before !== [] => 'Before a statement it is not known which rows it changes: after: […].',
+            $this->of !== [] => 'of: and the rows of the statement do not go together: ask which are changed in the query, $new joined with $old.',
+            $this->changes() === [$new ? Change::Delete : Change::Insert] => $new ? 'There are no new rows where they are deleted.' : 'There are no old rows where they are inserted.',
+            default => null,
+        };
     }
 
     /** @return non-empty-list<Change> */
@@ -70,6 +99,6 @@ final readonly class CreateTrigger implements DdlStatement
      */
     public function on(Table $table): self
     {
-        return new self($this->name, $table, $this->body, $this->before, $this->after, $this->when, $this->of);
+        return new self($this->name, $table, $this->body, $this->before, $this->after, $this->when, $this->of, forStatement: $this->forStatement);
     }
 }

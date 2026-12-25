@@ -68,6 +68,9 @@ final class Table implements Source
 
     private ?Partitioning $tablePartitioning = null;
 
+    /** @var array{of: Table, there: bool, never: ?string}|null of the rows a statement has changed */
+    private ?array $tableChanged = null;
+
     /**
      * @param TColumns $columns
      * @param array<string, Index> $indexes by their names; made with the table
@@ -215,6 +218,29 @@ final class Table implements Source
         $this->tablePartitioning = new Partitioning(PartitionKind::Hash, $column, [], $partitions);
 
         return $this;
+    }
+
+    /**
+     * @internal the rows a statement has changed, that its trigger reads as a table (docs/triggers.md)
+     * @param bool $there false — no rows at this change
+     * @param string|null $never why they may not be read at all
+     * @return self<TColumns>
+     */
+    public function changed(string $name, bool $there, ?string $never): self
+    {
+        $rows = new self($name, columns: $this->tableColumns);
+        $rows->tableChanged = ['of' => $this, 'there' => $there, 'never' => $never];
+
+        return $rows;
+    }
+
+    /**
+     * @internal
+     * @return array{of: Table, there: bool, never: ?string}|null
+     */
+    public function getChanged(): ?array
+    {
+        return $this->tableChanged;
     }
 
     /** @internal as the database has it */
@@ -382,6 +408,7 @@ final class Table implements Source
         $copy->tableSample = $this->tableSample;
         $copy->tableComment = $this->tableComment;
         $copy->tablePartitioning = $this->tablePartitioning;
+        $copy->tableChanged = $this->tableChanged;
 
         return $copy;
     }
