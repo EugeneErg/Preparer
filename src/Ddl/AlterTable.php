@@ -149,16 +149,6 @@ final class AlterTable implements DdlStatement
         return new Table($this->table->getName(), $this->table->getSchema(), $columns);
     }
 
-    /** @internal the same changes of a table as the database has it */
-    public function of(Table $table): self
-    {
-        $alter = new self($table, comment: $this->comment);
-        $alter->changes = $this->changes;
-        $alter->indexes = $this->indexes;
-
-        return $alter;
-    }
-
     /** @internal */
     public function written(string $createTable): self
     {
@@ -202,6 +192,22 @@ final class AlterTable implements DdlStatement
     public function getWritten(): ?string
     {
         return $this->written;
+    }
+
+    /**
+     * @internal
+     * @return list<string> columns whose old values are turned into new ones by an expression
+     */
+    public function getConverted(): array
+    {
+        $names = [];
+
+        foreach ($this->changes as $change) {
+            $said = $change[0] === 'alterColumn' ? $change[3] ?? null : $change[2] ?? null;
+            $names = $said instanceof ColumnChange && $said->using !== null && is_string($change[1] ?? null) ? [...$names, $change[1]] : $names;
+        }
+
+        return $names;
     }
 
     /** @internal */

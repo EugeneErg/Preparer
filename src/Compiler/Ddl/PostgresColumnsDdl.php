@@ -155,8 +155,9 @@ final class PostgresColumnsDdl extends ColumnsDdl
      *
      * @return list<string> statements around ALTER TABLE: before it, its clause, after it
      */
-    public function retypeEnum(string $table, string $column, ColumnType $type): array
+    public function retypeEnum(string $table, string $column, ColumnType $type, ?string $using = null): array
     {
+        $value = $using ?? $column;
         // a set, an array of enums: arrays of them
         $array = $type->kind === TypeKind::Set || $type->kind === TypeKind::Array ? '[]' : '';
         $type = $type->kind === TypeKind::Array ? ($type->element ?? throw new \LogicException('An array without elements.')) : $type;
@@ -165,7 +166,7 @@ final class PostgresColumnsDdl extends ColumnsDdl
 
         return [
             ...$this->own($new)['create'],
-            "ALTER TABLE $table ALTER COLUMN $column TYPE " . PostgresColumns::enumType($new) . "$array USING CAST(CAST($column AS text$array) AS " . PostgresColumns::enumType($new) . "$array)",
+            "ALTER TABLE $table ALTER COLUMN $column TYPE " . PostgresColumns::enumType($new) . "$array USING CAST(CAST($value AS text$array) AS " . PostgresColumns::enumType($new) . "$array)",
             'DROP TYPE IF EXISTS ' . PostgresColumns::enumType($type),
             'ALTER TYPE ' . PostgresColumns::enumType($new) . ' RENAME TO ' . $this->text->quote($name),
         ];

@@ -271,7 +271,7 @@ final class SqlGrammar
                 Peg::node('renameColumn', self::kw('rename'), Peg::optional(self::kw('column')), Peg::ref('name'), self::kw('to'), Peg::ref('name')),
                 Peg::node('modifyColumn', self::kw('modify'), Peg::optional(self::kw('column')), Peg::ref('columnDef'), Peg::optional(Peg::ref('place'))),
                 Peg::node('alterColumn', self::kw('alter'), Peg::optional(self::kw('column')), Peg::ref('name'), Peg::choice(
-                    Peg::node('setType', Peg::optional(self::kw('set'), self::kw('data')), self::kw('type'), Peg::ref('type')),
+                    Peg::node('setType', Peg::optional(self::kw('set'), self::kw('data')), self::kw('type'), Peg::ref('type'), Peg::optional(Peg::node('using', self::kw('using'), Peg::ref('expr')))),
                     Peg::token('setNotNull', Peg::seq(self::kw('set'), self::kw('not'), self::kw('null'))),
                     Peg::token('dropNotNull', Peg::seq(self::kw('drop'), self::kw('not'), self::kw('null'))),
                     Peg::node('setDefault', self::kw('set'), self::kw('default'), Peg::ref('sum')),

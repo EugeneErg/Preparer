@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Planning;
 
+use EugeneErg\Preparer\Compiler\Ddl\MySqlAlterDdl;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\Constraint;
@@ -124,6 +125,7 @@ final class MySqlPlanner extends StandardPlanner
                 $statement instanceof CreateProcedure && $statement->orReplace => yield from $this->replacedProcedure($statement),
                 $statement instanceof CreateTrigger => yield from ($statement->orReplace ? (new MySqlTriggers($this->mysql))->replaced($statement) : (new MySqlTriggers($this->mysql))->created($statement)),
                 $statement instanceof DropTrigger => yield from (new MySqlTriggers($this->mysql))->dropped($statement),
+                $statement instanceof AlterTable && $statement->getConverted() !== [] => yield from $this->converting($statement, $compiled),
                 $statement instanceof AlterTable && self::excludes($statement) => yield from $this->excluding($statement, $compiled),
                 default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
             };
@@ -142,14 +144,14 @@ final class MySqlPlanner extends StandardPlanner
     public function text(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, bool $inTransaction): Generator
     {
         // a column of MySQL is changed by writing it anew: as SHOW CREATE TABLE has it, that nothing is lost
-        if ($statement instanceof AlterTable && ($statement->getColumnChanges() !== [] || $statement->hasColumnChecks())) {
+        if ($statement instanceof AlterTable && ($statement->getColumnChanges() !== [] || $statement->hasColumnChecks() || $statement->getConverted() !== [])) {
             $answer = yield new CompiledQuery('SHOW CREATE TABLE ' . $this->mysql->schema()->name($statement->table->getName(), $statement->table->getSchema()));
             $written = array_values($answer->rows()[0] ?? [])[1] ?? null;
             $statement = is_string($written) ? $statement->written($written) : $statement;
         }
 
         // ranges that may not overlap are kept by triggers: made of the types of columns, dropped and renamed with the constraint
-        if ($statement instanceof AlterTable && ($statement->table->getColumns() === [] && self::excludes($statement) || self::dropsByName($statement) || self::gone($statement) !== [])) {
+        if ($statement instanceof AlterTable && ($statement->table->getColumns() === [] && ($statement->getConverted() !== [] || self::excludes($statement)) || self::dropsByName($statement) || self::gone($statement) !== [])) {
             $known = yield from (new SchemaSteps($this->mysql->schema()))->table($statement->table->getName(), $statement->table->getSchema());
             $statement = $known === null ? $statement : $statement->known($known)->resolved(self::exclusions($known));
 
@@ -254,6 +256,36 @@ final class MySqlPlanner extends StandardPlanner
                 }
 
                 throw $e;
+            }
+        }
+
+        return new Result([], 0);
+    }
+
+    /**
+     * The new values are counted in columns beside: made, and not taken by the last statement, they are dropped again.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function converting(AlterTable $statement, ?CompiledQuery $compiled): Generator
+    {
+        $made = [];
+        $columns = array_map(fn (string $c): string => $this->mysql->schema()->name($c . MySqlAlterDdl::USING, null), $statement->getConverted());
+        $query = yield from $this->text($statement, $compiled, false);
+
+        foreach ($query->statements() as $sql) {
+            try {
+                yield $query->part($sql);
+            } catch (Throwable $e) {
+                foreach ($made as $column) {
+                    yield from self::quietly(new CompiledQuery('ALTER TABLE ' . $this->mysql->schema()->name($statement->table->getName(), $statement->table->getSchema()) . " DROP COLUMN $column"));
+                }
+
+                throw $e;
+            }
+
+            foreach ($columns as $column) {
+                $made = str_contains($sql, " ADD COLUMN $column ") ? [...$made, $column] : $made;
             }
         }
 
