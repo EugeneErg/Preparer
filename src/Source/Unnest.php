@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Function\ArrayCall;
 use EugeneErg\Preparer\Expression\RangeOf;
+use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\ArrayType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\MultiRangeType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\RangeType;
+use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
 
 /**
@@ -65,6 +70,30 @@ final class Unnest implements Source, ReadsBeside
     {
         /** @var self<RangeType<E>> */
         return new self([$multirange]);
+    }
+
+    /**
+     * The members of a JSON object, a row for each: its name and its value, in the order of ->keys(). JSON of another kind fails.
+     *
+     *     $m = Unnest::members($o->prices);
+     *     (new Rows())->from($o)->from($m)->select(['name' => $m->key(), 'price' => $m->value()->number()]);
+     *
+     * @return self<JsonType>
+     */
+    public static function members(JsonType $object): self
+    {
+        $values = new ArrayType(new ArrayCall(Func::JsonValues, new ArrayOf(ColumnType::json()), null, $object->expression));
+
+        /** @var self<JsonType> */
+        return new self([$values, $object->keys()], ['value', 'key', 'ordinality']);
+    }
+
+    /** The name of the member: of members() only. */
+    public function key(): StringType
+    {
+        return count($this->arrays) === 2 && $this->arrays[1] instanceof ArrayCall && $this->arrays[1]->fn === Func::JsonKeys
+            ? new StringType(new Field($this, $this->names[1], SqlType::String))
+            : throw new InvalidArgumentException('Elements of an array have a number, ->ordinality(); a key is of Unnest::members($json).');
     }
 
     /**

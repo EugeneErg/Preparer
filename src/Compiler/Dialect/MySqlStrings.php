@@ -60,7 +60,7 @@ final class MySqlStrings
         $part = match (true) {
             $number === '1' => $first,
             $number === '' => "CASE WHEN $n = 1 THEN $first WHEN $n > 1 THEN {$at("$n - 1")} WHEN $n < 0 THEN $last WHEN $n = 0 THEN "
-                . MySqlRefusal::fail("CONCAT('there is no part ', $n, LEFT($s, 0))", 'CHAR') . ' END',
+                . MySqlRefusal::when("CONCAT('there is no part ', $n, LEFT($s, 0))", 'CHAR') . ' END',
             $number[0] === '-' => $last,
             default => $at("$n - 1"),
         };
@@ -92,7 +92,7 @@ final class MySqlStrings
     {
         $laid = "CONCAT(LEFT($s, $from - 1), $with, SUBSTRING($s, GREATEST($from + $length, 1)))";
 
-        return $known ? $laid : "CASE WHEN $from < 1 THEN " . MySqlRefusal::fail("CONCAT('there is no character ', $from, LEFT($s, 0))", 'CHAR') . " ELSE $laid END";
+        return $known ? $laid : "CASE WHEN $from < 1 THEN " . MySqlRefusal::when("CONCAT('there is no character ', $from, LEFT($s, 0))", 'CHAR') . " ELSE $laid END";
     }
 
     /**
@@ -174,12 +174,12 @@ final class MySqlStrings
         $bytes = ($hex ? 'UNHEX(' : 'FROM_BASE64(') . $digits . ')';
 
         return "CASE WHEN $s IS NULL THEN NULL WHEN $bytes IS NULL" . ($hex ? " OR CHAR_LENGTH($digits) % 2 = 1" : '') . ' THEN '
-            . MySqlRefusal::fail("CONCAT('not " . ($hex ? 'hex' : 'base64') . ": ', LEFT($s, 50))", 'BINARY') . " ELSE $bytes END";
+            . MySqlRefusal::when("CONCAT('not " . ($hex ? 'hex' : 'base64') . ": ', LEFT($s, 50))", 'BINARY') . " ELSE $bytes END";
     }
 
     private static function marked(string $s, string $type): string
     {
-        return MySqlRefusal::fail("CONCAT('a text with U+10FFFD in it: ', LEFT($s, 50))", $type);
+        return MySqlRefusal::when("CONCAT('a text with U+10FFFD in it: ', LEFT($s, 50))", $type);
     }
 
     private static function refused(string $why): PlacementException

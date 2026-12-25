@@ -30,6 +30,16 @@ final readonly class JsonPath
         }
     }
 
+    /** @internal the JSON without what stands at this path: names and numbers only */
+    public function removed(): JsonType
+    {
+        $steps = array_values(array_filter($this->steps, static fn (string|int|JsonStep $s): bool => !$s instanceof JsonStep));
+
+        return $steps === [] || count($steps) !== count($this->steps) || $this->strict
+            ? throw new InvalidArgumentException("JSON_REMOVE takes one member or element: '\$.to.zip', '\$.tags[0]'.")
+            : (new JsonType($this->json))->remove($steps[0], ...array_slice($steps, 1));
+    }
+
     public function strict(): self
     {
         return new self($this->json, $this->steps, true);

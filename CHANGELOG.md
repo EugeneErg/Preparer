@@ -5,6 +5,8 @@
 - **What a row was before its change**: `$raise->select(['was' => $orders->old()->total, 'now' => $orders->total])`, in strings `RETURNING old.total AS was, total`. PostgreSQL says it itself from version 18; before it, and in MySQL, the rows of an UPDATE are locked and read first. Of an upsert it is PostgreSQL 18 only.
 - Changed: the row not inserted is asked of the table, `$products->excluded()->stock`, so an upsert is one chain; `$insert->excluded($products->stock)` is gone.
 
+- **More of JSON**: `->remove('to', 'zip')`, `->length()` of a list, `->keys()`, `->stripNulls()`, and the members as rows, `Unnest::members($o->prices)` with `->key()` and `->value()`; in strings `JSON_REMOVE(data, '$.to.zip')`, `JSON_ARRAY_LENGTH`, `JSON_KEYS`, `JSON_STRIP_NULLS`, `FROM JSON_EACH(o.prices) AS m`. JSON of another kind fails in both databases.
+
 - **More functions of strings**: `->repeat(3)`, `->splitPart('@', 2)`, `->split(',')` into an array and `$array->toString(', ')` back, `Sql::concatWs(' ', $a, $b)`, `->overlay('***', 5, 3)`, `->translate('ab', 'xy')`, `->initcap()`, `->encode(Encoding::Hex)`, `->decode(Encoding::Base64)`, `->octetLength()`; in strings `REPEAT`, `SPLIT_PART`, `STRING_TO_ARRAY`, `ARRAY_TO_STRING`, `CONCAT_WS`, `OVERLAY`, `TRANSLATE`, `INITCAP`, `ENCODE`, `DECODE`, `OCTET_LENGTH`. The answers are PostgreSQL's in both databases; MySQL has no `INITCAP`.
 
 - **`MERGE` at the end of a chain**: `(new Rows())->from($delivery)->merge($stock, $delivery->id->equals($stock->id))->whenMatchedUpdate([…])->whenNotMatchedInsert([…])`; `new MergeQuery(…)` is the same.

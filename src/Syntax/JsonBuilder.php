@@ -186,6 +186,16 @@ final class JsonBuilder
         )->expression;
     }
 
+    /** JSON_REMOVE(json, '$.to.zip') of MySQL */
+    public function jsonRemove(Node $node, Scope $scope): Expression
+    {
+        try {
+            return $this->pathOf($node, $scope)->removed()->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
     /** JSON_EXISTS, FALSE ON ERROR — the standard's default, the only one supported. */
     public function jsonExists(Node $node, Scope $scope): Expression
     {

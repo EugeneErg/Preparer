@@ -70,7 +70,7 @@ final class JsonMembers
             $json instanceof ValueQuery => self::type($json->value),
             $json instanceof Aggregate\AnyValue => self::type($json->of),
             $json instanceof Excluded => ($json->table->getColumns()[$json->column] ?? null)?->type,
-            $json instanceof Coalesce, $json instanceof Call && in_array($json->fn, [Func::JsonSet, Func::JsonMerge], true) => self::type($json->arguments->toArray()[0]),
+            $json instanceof Coalesce, $json instanceof Call && in_array($json->fn, [Func::JsonSet, Func::JsonMerge, Func::JsonRemove, Func::JsonStripNulls], true) => self::type($json->arguments->toArray()[0]),
             $json instanceof Call && in_array($json->fn, [Func::ArrayAt, Func::JsonArrayAt], true) => ArrayOf::of($json->arguments->toArray()[0])?->element,
             default => null,
         };

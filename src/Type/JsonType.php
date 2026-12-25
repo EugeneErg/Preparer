@@ -19,6 +19,9 @@ use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Sql;
+use EugeneErg\Preparer\Expression\ArrayOf;
+use EugeneErg\Preparer\Expression\Function\ArrayCall;
+use EugeneErg\Preparer\Schema\ColumnType;
 use InvalidArgumentException;
 use LogicException;
 
@@ -209,6 +212,40 @@ final readonly class JsonType extends AbstractType
         }
 
         return new static(new Call(Func::JsonMerge, SqlType::Json, null, $this->expression, $this->operand($value)));
+    }
+
+    /**
+     * The same JSON without a member or an element, by the way of ->get(): ->remove('to', 'zip'), ->remove('tags', 0). What is
+     * not there changes nothing; of a single value, a string or a number, nothing is taken: it fails.
+     */
+    public function remove(string|int|StringType|NumericType $step, string|int|StringType|NumericType ...$path): static
+    {
+        $way = $this->get($step, ...array_values($path))->expression;
+
+        return new static(new Call(Func::JsonRemove, SqlType::Json, null, ...($way instanceof Call ? $way->arguments->toArray() : throw new \LogicException('No way.'))));
+    }
+
+    /** Without the members that are JSON null, at any depth; those of lists stay. PostgreSQL's: MySQL has none (E15). */
+    public function stripNulls(): static
+    {
+        return new static(new Call(Func::JsonStripNulls, SqlType::Json, null, $this->expression));
+    }
+
+    /** How many elements the list has; JSON of another kind fails. */
+    public function length(): NumericType
+    {
+        return new NumericType(new Call(Func::JsonLength, SqlType::Integer, null, $this->expression));
+    }
+
+    /**
+     * The names of the object's members, the shorter first, then by the alphabet; JSON of another kind fails.
+     *
+     * @return ArrayType<StringType>
+     */
+    public function keys(): ArrayType
+    {
+        /** @var ArrayType<StringType> of its own column type */
+        return new ArrayType(new ArrayCall(Func::JsonKeys, new ArrayOf(ColumnType::text()), null, $this->expression));
     }
 
     /** 'object', 'array', 'string', 'number', 'boolean' or 'null' (JSON null); NULL when there is no value. */

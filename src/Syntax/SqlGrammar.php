@@ -739,6 +739,18 @@ final class SqlGrammar
                         Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
                     ),
                     Peg::ref('jsonTable'),
+                    // JSON_EACH(json) [WITH ORDINALITY] AS m (key, value[, n]): the members of an object
+                    Peg::node(
+                        'jsonEach',
+                        self::ws(Peg::token('function', Peg::pattern('json_each(?=\\s*\\()', 'i'))),
+                        self::sym('('),
+                        Peg::ref('expr'),
+                        self::sym(')'),
+                        Peg::optional(Peg::token('ordinality', Peg::seq(self::kw('with'), self::kw('ordinality')))),
+                        Peg::optional(self::kw('as')),
+                        Peg::node('unnestAlias', Peg::ref('name')),
+                        Peg::optional(self::sym('('), Peg::node('columns', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))), self::sym(')')),
+                    ),
                     Peg::ref('object'),
                     // GENERATE_SERIES(1, 10[, 2]) AS n [(i)], GENERATE_SERIES(a, b, INTERVAL '1' DAY) AS d [(day)]
                     Peg::node(
@@ -1119,6 +1131,16 @@ final class SqlGrammar
                     Peg::optional(self::ws(Peg::token('onError', Peg::pattern('(?:null|error|empty\\s+(?:array|object)|default\\b.*?)\\s+on\\s+error\\b', 'i')))),
                     self::sym(')'),
                 ),
+                // JSON_REMOVE(json, '$.to.zip')
+                Peg::node(
+                    'jsonRemove',
+                    self::ws(Peg::token('function', Peg::pattern('json_remove(?=\\s*\\()', 'i'))),
+                    self::sym('('),
+                    Peg::ref('expr'),
+                    self::sym(','),
+                    self::jsonPath(),
+                    self::sym(')'),
+                ),
                 Peg::node(
                     'jsonExists',
                     self::ws(Peg::token('function', Peg::pattern('json_exists(?=\\s*\\()', 'i'))),
@@ -1245,7 +1267,7 @@ final class SqlGrammar
                     'function',
                     self::ws(Peg::token('function', Peg::pattern('(?:to_char|date_format|convert_tz|coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign|truncate|trunc|exp|ln|log10|log2|log|root|cbrt|sin|cos|tan|asin|acos|atan2|atan|degrees|radians'
                         . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|repeat|split_part|string_to_array|array_to_string|concat_ws|translate|initcap|encode|decode|octet_length|hex|unhex|to_base64|from_base64|substring_index|bit_length|md5|sha1|sha2|sha|sha224|sha256|sha384|sha512|gen_random_uuid|uuidv7|uuid|nullif|greatest|least|grouping'
-                        . '|date_trunc|datediff|current_date|localtimestamp|make_date|make_timestamp|to_timestamp|to_date|str_to_date|from_unixtime|unix_timestamp|last_day|date_bin|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
+                        . '|date_trunc|datediff|current_date|localtimestamp|make_date|make_timestamp|to_timestamp|to_date|str_to_date|from_unixtime|unix_timestamp|last_day|date_bin|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|json_array_length|json_keys|json_strip_nulls|jsonb_array_length|json_length|jsonb_object_keys|json_object_keys|jsonb_strip_nulls|json_set|jsonb_set|json_merge_patch|json_serialize|json_scalar|date_diff|date_interval'
                         . '|cardinality|array_max_cardinality|trim_array|array_length|array_upper|array_lower|array_ndims|array_append|array_prepend|array_cat|array_position'
                         . '|int4multirange|int8multirange|nummultirange|datemultirange|tsmultirange|tstzmultirange|multirange|range_merge|host|masklen|family|network|broadcast|netmask|hostmask|set_masklen'
                         . '|int4range|int8range|numrange|daterange|tsrange|tstzrange|isempty|lower_inc|upper_inc|lower_inf|upper_inf|to_tsvector|websearch_to_tsquery|ts_rank|occurrences|st_geomfromtext|st_distance|st_distancesphere|st_area|st_length|st_contains|st_within|st_intersects|st_dwithin|st_x|st_y|st_srid|st_z|st_m|st_3ddistance|center|radius)(?=\s*\()', 'i'))),
