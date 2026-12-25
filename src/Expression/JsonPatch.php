@@ -43,6 +43,16 @@ final class JsonPatch
         $this->type = JsonMembers::type($json);
     }
 
+    /**
+     * Some members of the JSON, as they would be written into it: what is looked for in it.
+     *
+     * @param array<mixed> $values
+     */
+    public function some(array $values): Expression
+    {
+        return $this->whole($this->type, $values, []);
+    }
+
     /** @param array<mixed> $values the members of the JSON, one inside another */
     public function merge(array $values): self
     {

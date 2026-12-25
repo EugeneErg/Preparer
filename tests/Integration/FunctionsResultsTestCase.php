@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Source\Series;
 use DateInterval;
@@ -25,8 +26,12 @@ use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Enum\JsonShape;
 use EugeneErg\Preparer\Enum\JsonWrapper;
 use EugeneErg\Preparer\Enum\Nulls;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\TimeUnit;
+use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
@@ -1317,6 +1322,92 @@ abstract class FunctionsResultsTestCase extends TestCase
             "->> gives the text" => fn () => Sql::select("SELECT doc ->> 'a' AS x FROM {$t}"),
             'a path in MySQL' => fn () => Sql::select("SELECT doc -> '\$.a' AS x FROM {$t}"),
             'counts from 0' => fn () => Sql::select("SELECT doc -> -1 AS x FROM {$t}"),
+        ] as $message => $do) {
+            try {
+                $do();
+                self::fail($message);
+            } catch (\InvalidArgumentException|SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
+
+    #[TestDox('Whether JSON has all of another in it, as @> of PostgreSQL answers')]
+    public function testJsonContains(): void
+    {
+        $db = $this->db ?? self::fail();
+        $t = new Table('j_has', columns: [
+            'id' => Column::integer(), 'raw' => Column::json()->nullable(), 'name' => Column::varchar(20)->nullable(),
+            'data' => Column::json(['vip' => Column::boolean(), 'day' => Column::date(), 'p' => Column::decimal(10, 2), 'to' => Column::json(['city' => Column::text()]), 'tags' => Column::array(Column::text()), 'days' => Column::array(Column::date()), 'items' => Column::array(Column::json(['price' => Column::integer(), 'name' => Column::text()]))])->nullable(),
+        ]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $values = ['1', '1.0', '2', '"a"', '"1"', 'true', 'null', '[]', '{}', '[1]', '[1,2]', '[2,1]', '[1,1]', '[[1]]', '[[1,2]]', '[[1],[2]]', '[1,[2]]', '["a"]', '["A"]', '{"a":1}', '{"a":1,"b":2}', '{"A":1}',
+            '{"a":{}}', '{"a":[]}', '{"a":[1]}', '{"a":[1,2]}', '{"a":null}', '{"a":{"b":1,"c":2}}', '{"a":{"b":1}}', '[{"a":1}]', '[{"a":1,"b":2}]', '[{"a":1},{"b":2}]', '{"a":[{"x":1,"y":2}]}', '{"a":[{"x":1}]}',
+            '[null]', '[[]]', '[{}]', '[[[1]],{"a":[[2]]}]', '[{"a":[[2]]}]', '{"q\"\\\\.$ ы":[1]}', '{"q\"\\\\.$ ы":[1,"\'"]}'];
+        $db->execute(new InsertQuery($t, new Values(...array_map(static fn (int $i, string $v): array => ['id' => $i, 'raw' => $v], array_keys($values), $values))));
+
+        // the answers are counted here, by the rules of PostgreSQL: that they are its own, PostgreSQL itself says in this test
+        $has = static function (mixed $a, mixed $b, bool $top = true) use (&$has): bool {
+            if ($b instanceof \stdClass) {
+                return $a instanceof \stdClass && array_filter(get_object_vars($b), static fn (mixed $v, string $k): bool => !property_exists($a, $k) || !$has($a->$k, $v, false), ARRAY_FILTER_USE_BOTH) === [];
+            }
+
+            if (is_array($b)) {
+                return is_array($a) && array_filter($b, static fn (mixed $v): bool => array_filter($a, static fn (mixed $x): bool => $has($x, $v, false)) === []) === [];
+            }
+
+            return is_array($a) ? $top && array_filter($a, static fn (mixed $x): bool => $has($x, $b, false)) !== []
+                : !$a instanceof \stdClass && (is_numeric($a) && !is_string($a) && is_numeric($b) && !is_string($b) ? (float) $a === (float) $b : $a === $b);
+        };
+
+        foreach ($values as $what) {
+            $expected = array_keys(array_filter($values, static fn (string $v): bool => $has(json_decode($v), json_decode($what))));
+            $found = (new Rows())->from($t)->where($t->raw->contains(new JsonType(new Call(Func::Cast, SqlType::Json, SqlType::Json->value, new Literal($what, SqlType::String)))))->orderBy($t->id)->select(['id' => $t->id]);
+            self::assertSame($expected, array_column($db->fetchAll($found), 'id'), $what);
+        }
+
+        // NULL in, NULL out; not found is false, not NULL
+        $db->execute((new Rows())->insert($t, ['id' => 100]));
+        self::assertSame(['a' => null], $db->fetchOne(Sql::select("SELECT raw @> CAST('1' AS json) AS a FROM {$t} WHERE id = 100")));
+        self::assertSame(['a' => true], $db->fetchOne(Sql::select("SELECT NOT (raw @> CAST('{\"a\": {\"b\": 5}}' AS json)) AS a FROM {$t} WHERE id = 0")));
+
+        $db->execute((new Rows())->from($t)->delete($t));
+        $db->execute((new Rows())->insert($t, ['id' => 1, 'name' => 'Haifa', 'data' => $doc = Sql::json(['vip' => true, 'day' => '2026-01-02', 'p' => 1.5, 'to' => ['city' => 'Haifa', 'zip' => 1], 'tags' => ['new', 'big'], 'days' => ['2026-01-02', '2026-01-03'], 'items' => [['price' => 5, 'name' => 'Tea'], ['price' => 7]]])]));
+        $d = $t->data;
+        $rows = (new Rows())->from($t);
+
+        foreach ([
+            [true, $d->contains(['vip' => true, 'to' => ['city' => 'Haifa']])], [false, $d->contains(['vip' => false])],
+            [true, $d->contains(['day' => new DateTimeImmutable('2026-01-02 10:00'), 'p' => '1.50'])], [false, $d->contains(['day' => new DateTimeImmutable('2026-01-03')])],
+            [true, $d->contains(['tags' => ['big'], 'days' => [new DateTimeImmutable('2026-01-03')]])], [false, $d->contains(['tags' => ['big', 'old']])],
+            [true, $d->contains(['items' => [['price' => 7], ['name' => 'Tea']]])], [false, $d->contains(['items' => [['price' => 7, 'name' => 'Tea']]])],
+            [true, $d->contains(['to' => ['city' => $t->name]])], [false, $d->contains(['to' => ['city' => $t->name->lower()]])],
+            [true, $d->contains([])], [true, $d->to->contains(['city' => 'Haifa'])], [true, $d->get('tags')->contains('new')], [false, $d->get('tags')->contains('ne')],
+            [true, Sql::jsonObject(['n' => $rows->count(), 'x' => 1])->contains(['n' => 1])], [true, $doc->contains(['p' => 1.5])],
+        ] as $i => [$is, $asked]) {
+            self::assertSame(['x' => $is], $db->fetchOne($rows->select(['x' => $asked])), (string) $i);
+        }
+
+        self::assertSame([['id' => 1]], $db->fetchAll(Sql::select("SELECT id FROM {$t} WHERE data @> JSON_OBJECT('to' VALUE JSON_OBJECT('city' VALUE name)) AND data @> CAST('{\"tags\": [\"new\"]}' AS json) AND NOT data @> CAST('{\"tags\": [\"old\"]}' AS json)")));
+
+        // JSON of a column has no members known before
+        $whole = $rows->select(['x' => $t->data->contains($t->data)]);
+
+        try {
+            self::assertSame(['x' => true], $db->fetchOne($whole));
+            self::assertTrue($this instanceof PostgresFunctionsTest);
+        } catch (PlacementException $e) {
+            self::assertStringContainsString('looked for by its members', $e->getMessage());
+        }
+
+        $db->execute(new DropTable([$t]));
+
+        foreach ([
+            'has no member "vpi" described' => fn () => $d->contains(['vpi' => true]),
+            '"vip" is boolean, string is given' => fn () => $d->contains(['vip' => 'yes']),
+            '"tags" is a list, string is given' => fn () => $d->contains(['tags' => 'new']),
+            'What JSON contains is JSON' => fn () => Sql::select("SELECT id FROM {$t} WHERE data @> 'a'"),
         ] as $message => $do) {
             try {
                 $do();

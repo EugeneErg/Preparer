@@ -420,6 +420,7 @@ final class PostgresWriter extends Writer
             Func::JsonQuery => PostgresJson::jsonQuery($a, JsonSteps::of($args, $types, PostgresJson::jsonOption($option)), PostgresJson::jsonOption($option)),
             Func::IsJson => "$a IS JSON " . strtoupper((string) $option),
             Func::JsonKind => "jsonb_typeof($a)",
+            Func::JsonContains => "($a @> $args[1])",
             Func::JsonMerge => "($a || $args[1])",
             Func::Round, Func::Floor, Func::Ceil, Func::Truncate, Func::Exp, Func::Ln, Func::Log, Func::Root, Func::Sin, Func::Cos, Func::Tan, Func::Asin, Func::Acos, Func::Atan, Func::Atan2, Func::Degrees, Func::Radians => PostgresNumbers::call($fn, $option, $args),
             Func::BitAnd, Func::BitOr, Func::BitXor, Func::BitNot, Func::ShiftLeft, Func::ShiftRight => PostgresBits::call($fn, $a, $b, $option === Bits::KNOWN || $this->inTable),

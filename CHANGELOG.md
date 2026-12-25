@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Whether JSON has another in it**: `$o->data->contains(['vip' => true, 'to' => ['city' => 'Haifa']])`, in a string `data @> CAST('{"vip": true}' AS json)`. The answers are PostgreSQL's in both databases: MySQL's `JSON_CONTAINS` finds `1` in `[[1]]` and `{"a": 1}` in `{"a": [1]}`.
+
 - **A key and an index of JSON may be counted**: `$o->data->get($user->lang)`, `->get('items', $o->n->minus(1))`, `->column($user->lang, Column::text())`; in strings `data -> u.lang`, `data -> ('price_' || u.lang)`.
 - Changed: `->` in strings binds tighter than operators, `doc -> 'a' || doc -> 'b'` joins two members; it took `'a' || doc` for the key, as PostgreSQL does, and refused it.
 - Fixed in PostgreSQL: an index of a number or a text, `'4' -> 0`, gave the value itself; it is NULL, as in MySQL.

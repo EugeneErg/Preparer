@@ -97,6 +97,8 @@ enum Func: string
     case JsonBool = 'json_bool';
     case JsonKind = 'json_kind';
     case JsonMerge = 'json_merge';
+    // json @> json; the option is the shape of the second one (JsonShape), null — not known
+    case JsonContains = 'json_contains';
     // members and elements set (JsonPatch): the JSON, then the keys and the values; the option says which of them is where
     case JsonSet = 'json_set';
     // SQL/JSON of the standard; the option is JSON: {"strict": bool, "type": SqlType, "null": bool}

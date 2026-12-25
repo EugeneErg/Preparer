@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\JsonShape;
 use EugeneErg\Preparer\Expression\Literal;
 
 /**
@@ -39,6 +40,44 @@ final class MySqlJson
             . "(SELECT JSON_OBJECTAGG(JSON_UNQUOTE(k.name), CASE WHEN JSON_CONTAINS_PATH(m.b, 'one', $path) THEN JSON_EXTRACT(m.b, $path) ELSE JSON_EXTRACT(m.a, $path) END)"
             . " FROM JSON_TABLE(JSON_MERGE_PRESERVE(JSON_KEYS(m.a), JSON_KEYS(m.b)), '\$[*]' COLUMNS (name JSON PATH '\$')) AS k), JSON_OBJECT())"
             . ' ELSE JSON_MERGE_PRESERVE(' . $list('m.a') . ', ' . $list('m.b') . ") END FROM (SELECT $first AS a, $second AS b) AS m)";
+    }
+
+    /**
+     * json @> json of PostgreSQL. JSON_CONTAINS finds more: 1 in [[1]], {"a": 1} in {"a": [1]} and in [{"a": 1}] — so the
+     * kinds are looked at on every step, and a single value is looked for by MEMBER OF, which takes a list for its elements only.
+     *
+     * @param string $json where it is looked for, read many times
+     * @param string $what what is, all of it
+     * @param array{string, array<mixed>} $shape of the part at $path
+     * @param \Closure(string): string $literal
+     */
+    public static function contains(string $json, string $what, array $shape, \Closure $literal, string $path = '$', int $depth = 0, bool $element = false): string
+    {
+        [$kind, $parts] = $shape;
+        $all = [];
+
+        if ($kind === JsonShape::VALUE) {
+            $part = $path === '$' ? $what : "JSON_EXTRACT($what, " . $literal($path) . ')';
+
+            // only the JSON itself, a list, is asked for its element so: [1, 2] @> 1
+            return ($path === '$' || $element ? '' : "JSON_TYPE($json) <> 'ARRAY' AND ") . "$part MEMBER OF ($json)";
+        }
+
+        foreach ($parts as $name => $part) {
+            /** @var array{string, array<mixed>} $part */
+            if ($kind === JsonShape::OBJECT) {
+                $step = '.' . json_encode((string) $name, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $all[] = self::contains("JSON_EXTRACT($json, " . $literal('$' . $step) . ')', $what, $part, $literal, $path . $step, $depth);
+            } elseif ($part[0] === JsonShape::VALUE) {
+                $all[] = self::contains($json, $what, $part, $literal, $path . "[$name]", $depth, element: true);
+            } else {
+                // counted, not EXISTS: MySQL makes joins of those inside one another, and loses that one reads the other
+                $all[] = "0 < (SELECT COUNT(*) FROM JSON_TABLE($json, '$[*]' COLUMNS (v JSON PATH '$')) AS e$depth WHERE "
+                    . self::contains("e$depth.v", $what, $part, $literal, $path . "[$name]", $depth + 1) . ')';
+            }
+        }
+
+        return implode(' AND ', ["JSON_TYPE($json) = '" . ($kind === JsonShape::OBJECT ? 'OBJECT' : 'ARRAY') . "'", ...$all]);
     }
 
     /**
