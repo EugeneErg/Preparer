@@ -23,6 +23,8 @@
 - **Comments of tables and columns**: `$goods->comment('Goods')`, `Column::integer()->comment('With VAT')`, changed by `Column::keep()->comment('…')` and `new AlterTable($goods, comment: '…')`; in strings `COMMENT ON TABLE goods IS '…'`, `COMMENT ON COLUMN goods.price IS '…'`. Reading the schema gives them back.
 - Changed: in PostgreSQL `->change()` of a column without `->comment()` takes its comment away, as MySQL does.
 
+- **Temporary tables**: `new CreateTable($t, temporary: true)`, the same of `CreateTableAs` and `CreateTableLike`, `new DropTable([$t], temporary: true)`; in strings `CREATE TEMPORARY TABLE`, `DROP TEMPORARY TABLE`. Made and dropped inside a transaction in both databases. `onCommit: OnCommit::Drop` and `DeleteRows` are PostgreSQL's.
+
 - **More functions of dates**: a text read by a format, `->toDateTime('d.m.Y')`, `CAST(s AS date FORMAT 'DD.MM.YYYY')`, one that is not written so fails; `Sql::makeDate(2026, 2, 28)`, `Sql::makeTimestamp(…)`, `$t->seconds->toTimestamp()`, `->lastDay()`, `->dateBin(new DateInterval('PT15M'))`, `Sql::localTimestamp()`; in strings `MAKE_DATE`, `MAKE_TIMESTAMP`, `TO_TIMESTAMP`, `LAST_DAY`, `DATE_BIN`, `LOCALTIMESTAMP`.
 
 - **NULLs that are equal in a unique key**: `Index::on('email')->unique(nullsEqual: true)`, the same of a column and of `$t->unique([…])`; in strings `NULLS NOT DISTINCT`. The second NULL is a duplicate then. PostgreSQL has it from version 15, MySQL has not.

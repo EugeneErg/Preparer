@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
@@ -66,7 +67,7 @@ abstract class TablesDdl
         $items = [];
 
         foreach ($table->getColumns() as $name => $column) {
-            $items[] = $this->columns->definition($table, $name, $column);
+            $items[] = $this->columns->definition($table, $name, $statement->temporary ? $this->columns->temporary($column) : $column);
         }
 
         foreach ($this->constraints->all($table) as $constraint) {
@@ -87,9 +88,9 @@ abstract class TablesDdl
         }
 
         return [
-            ...$this->columns->types($table, 'create'),
+            ...($statement->temporary ? $this->columns->temporaryTypes($table, 'create', $statement->ifNotExists) : $this->columns->types($table, 'create')),
             ...$indexes->before,
-            'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $name . ' (' . implode(', ', $items) . ')' . ($comment !== null && $within ? ' COMMENT = ' . $this->text->spelling->literal($comment) : ''),
+            $this->start($statement) . $name . ' (' . implode(', ', $items) . ')' . $this->onCommit($statement->onCommit) . ($comment !== null && $within ? ' COMMENT = ' . $this->text->spelling->literal($comment) : ''),
             ...($inside ? [] : array_map(fn (IndexText $i): string => $this->indexes->statement($i, $name, $statement->ifNotExists, false), $indexes->made)),
             ...$indexes->after,
             ...$comments,
@@ -100,12 +101,12 @@ abstract class TablesDdl
     {
         $query = $this->text->select($statement->query);
 
-        return 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $this->text->name($statement->table) . ' AS ' . ($statement->withData ? $query : $this->withoutData($query));
+        return $this->start($statement) . $this->text->name($statement->table) . $this->onCommit($statement->onCommit) . ' AS ' . ($statement->withData ? $query : $this->withoutData($query));
     }
 
     public function createLike(CreateTableLike $statement): string
     {
-        return 'CREATE TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '') . $this->text->name($statement->table) . ' ' . $this->like($this->text->name($statement->like));
+        return $this->start($statement) . $this->text->name($statement->table) . ' ' . $this->like($this->text->name($statement->like)) . $this->onCommit($statement->onCommit);
     }
 
     /**
@@ -120,8 +121,8 @@ abstract class TablesDdl
         }
 
         return [
-            'DROP TABLE ' . ($statement->ifExists ? 'IF EXISTS ' : '') . implode(', ', array_map($this->text->name(...), $statement->tables)) . ($statement->cascade ? ' CASCADE' : ''),
-            ...array_merge(...array_map(fn (Table $t): array => $this->columns->types($t, 'drop'), $statement->tables)),
+            ($statement->temporary ? $this->dropTemporary($statement->ifExists, $statement->tables) : 'DROP TABLE ' . ($statement->ifExists ? 'IF EXISTS ' : '') . implode(', ', array_map($this->text->name(...), $statement->tables))) . ($statement->cascade ? ' CASCADE' : ''),
+            ...array_merge(...array_map(fn (Table $t): array => $statement->temporary ? $this->columns->temporaryTypes($t, 'drop') : $this->columns->types($t, 'drop'), $statement->tables)),
         ];
     }
 
@@ -133,6 +134,23 @@ abstract class TablesDdl
     {
         return ['TRUNCATE TABLE ' . implode(', ', $tables) . ($restartIdentity ? ' RESTART IDENTITY' : ' CONTINUE IDENTITY') . ($cascade ? ' CASCADE' : '')];
     }
+
+    private function start(CreateTable|CreateTableAs|CreateTableLike $statement): string
+    {
+        return 'CREATE ' . ($statement->temporary ? 'TEMPORARY ' : '') . 'TABLE ' . ($statement->ifNotExists ? 'IF NOT EXISTS ' : '');
+    }
+
+    private function onCommit(?OnCommit $what): string
+    {
+        return $what === null ? '' : $this->text->need(DdlFeature::OnCommit) . ' ON COMMIT ' . $what->value;
+    }
+
+    /**
+     * DROP TABLE of temporary ones alone.
+     *
+     * @param non-empty-list<Table> $tables
+     */
+    abstract protected function dropTemporary(bool $ifExists, array $tables): string;
 
     /** The query of CREATE TABLE … AS that gives its columns alone. */
     protected function withoutData(string $query): string

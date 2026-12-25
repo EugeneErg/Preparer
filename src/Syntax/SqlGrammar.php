@@ -86,22 +86,29 @@ final class SqlGrammar
             'createTable' => Peg::node(
                 'createTable',
                 self::kw('create'),
+                Peg::optional(Peg::token('temporary', self::kw('temporary'))),
                 self::kw('table'),
                 Peg::optional(Peg::token('ifNotExists', Peg::seq(self::kw('if'), self::kw('not'), self::kw('exists')))),
                 Peg::ref('ddlTarget'),
                 Peg::optional(Peg::choice(
-                    Peg::node('like', self::sym('('), self::kw('like'), Peg::ref('ddlTarget'), Peg::optional(Peg::token('all', Peg::seq(self::kw('including'), self::kw('all')))), self::sym(')')),
+                    Peg::seq(
+                        Peg::node('like', self::sym('('), self::kw('like'), Peg::ref('ddlTarget'), Peg::optional(Peg::token('all', Peg::seq(self::kw('including'), self::kw('all')))), self::sym(')')),
+                        Peg::optional(Peg::ref('onCommit')),
+                    ),
                     // CREATE TABLE t (a, b) AS …: the columns named here
                     Peg::node(
                         'as',
                         Peg::optional(Peg::ref('nameList')),
+                        Peg::optional(Peg::ref('onCommit')),
                         self::kw('as'),
                         Peg::ref('query'),
                         Peg::optional(self::ws(Peg::token('data', Peg::pattern('with\s+(?:no\s+)?data\b', 'i')))),
                     ),
-                    Peg::node('definition', self::sym('('), Peg::ref('tableElement'), Peg::many(self::sym(','), Peg::ref('tableElement')), self::sym(')')),
+                    Peg::seq(Peg::node('definition', self::sym('('), Peg::ref('tableElement'), Peg::many(self::sym(','), Peg::ref('tableElement')), self::sym(')')), Peg::optional(Peg::ref('onCommit'))),
+                    Peg::ref('onCommit'),
                 )),
             ),
+            'onCommit' => Peg::node('onCommit', self::kw('on'), self::kw('commit'), self::ws(Peg::token('what', Peg::pattern('(?:drop|(?:delete|preserve)\s+rows)\b', 'i')))),
             'ddlTarget' => Peg::node('ddlTarget', Peg::choice(
                 Peg::ref('object'),
                 Peg::seq(Peg::ref('name'), Peg::optional(self::sym('.'), Peg::ref('member name'))),
@@ -245,6 +252,7 @@ final class SqlGrammar
             'dropTable' => Peg::node(
                 'dropTable',
                 self::kw('drop'),
+                Peg::optional(Peg::token('temporary', self::kw('temporary'))),
                 self::kw('table'),
                 Peg::optional(Peg::token('ifExists', Peg::seq(self::kw('if'), self::kw('exists')))),
                 Peg::ref('ddlTarget'),

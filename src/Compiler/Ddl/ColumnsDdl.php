@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\RawSql;
@@ -39,6 +40,34 @@ abstract class ColumnsDdl
         }
 
         return $statements;
+    }
+
+    /**
+     * The same of a temporary table: the types are of the connection too.
+     *
+     * @param 'create'|'drop' $which
+     * @return list<string>
+     */
+    public function temporaryTypes(Table $table, string $which, bool $ifNotExists = false): array
+    {
+        $columns = array_map($this->temporary(...), $table->getColumns());
+
+        return array_merge([], ...array_map(fn (Column $c): array => [
+            // left by a table that has gone with its transaction
+            ...($which === 'create' && !$ifNotExists ? $this->own($c->type)['drop'] : []),
+            ...$this->own($c->type)[$which],
+        ], array_values($columns)));
+    }
+
+    /**
+     * A column of a temporary table.
+     *
+     * @param Column<AbstractType> $column
+     * @return Column<AbstractType>
+     */
+    public function temporary(Column $column): Column
+    {
+        return $column;
     }
 
     /**

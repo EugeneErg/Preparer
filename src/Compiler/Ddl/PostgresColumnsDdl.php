@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresArrays;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresColumns;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSearch;
@@ -16,6 +17,20 @@ use EugeneErg\Preparer\Schema\TypeKind;
 /** @internal */
 final class PostgresColumnsDdl extends ColumnsDdl
 {
+    /** The schema of what lives as long as the connection. */
+    public const TEMPORARY = 'pg_temp';
+
+    public function temporary(Column $column): Column
+    {
+        $type = $column->type;
+
+        return match (true) {
+            $this->own($type)['create'] === [] => $column,
+            $type->element !== null => $column->withType(ColumnType::array($type->element->named((string) $type->element->raw, self::TEMPORARY), $type->length)),
+            default => $column->withType($type->named((string) $type->raw, self::TEMPORARY)),
+        };
+    }
+
     public function type(ColumnType $type): string
     {
         return PostgresColumns::columnType($type);

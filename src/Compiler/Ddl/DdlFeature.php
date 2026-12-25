@@ -21,5 +21,6 @@ enum DdlFeature: string
     case NullsEqual = 'NULLs that are equal in a unique key, NULLS NOT DISTINCT (of PostgreSQL from version 15)';
     case IndexesOfTable = 'indexes in CREATE and ALTER TABLE';
     case CommentsInside = 'COMMENT in the definition of a table and a column';
+    case OnCommit = 'ON COMMIT of a temporary table (it lives as long as the connection: drop it, new DropTable([$t], temporary: true))';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }

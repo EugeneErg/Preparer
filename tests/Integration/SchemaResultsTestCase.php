@@ -10,6 +10,7 @@ use Tests\Connection;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Compiler\PostgresCompiler;
@@ -56,6 +57,68 @@ abstract class SchemaResultsTestCase extends TestCase
         foreach (['s_lines', 's_orders', 's_users', 's_hand'] as $name) {
             $this->db->execute(new DropTable([new Table($name)], ifExists: true));
         }
+    }
+
+    #[TestDox('a temporary table: with an enum, keys, indexes; beside a table of its name; made and dropped in a transaction')]
+    public function testTemporary(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $columns = ['id' => Column::integer()->primaryKey(), 'mark' => Column::enum(['low', 'high'])->comment('m'), 'name' => Column::varchar(20)->nullable()];
+        $all = new Table('s_hand', columns: ['id' => Column::integer()]);
+        $db->execute(new CreateTable($all));
+        $db->execute((new Rows())->insert($all, ['id' => 7]));
+
+        $mine = new Table('s_hand', columns: $columns, indexes: ['name' => Index::on('name')]);
+        $db->begin();
+        self::assertTrue($db->isTransactional(new CreateTable($mine, temporary: true)));
+        $db->execute(new CreateTable($mine, temporary: true));
+        $db->execute((new Rows())->insert($mine, ['id' => 1, 'mark' => 'high', 'name' => 'a']));
+        self::assertTrue($db->inTransaction());
+        self::assertSame([['id' => 1, 'mark' => 'high']], $db->fetchAll(Sql::select("SELECT m.id, m.mark FROM {$mine} m WHERE m.mark = 'high'")));
+        $db->execute(Sql::statement("CREATE TEMPORARY TABLE IF NOT EXISTS s_copy AS SELECT m.id AS id FROM {$mine} m"));
+        self::assertSame(1, $db->fetchValue(Sql::select('SELECT c.id FROM s_copy c')));
+        $db->execute(new DropTable([$mine, new Table('s_copy')], temporary: true));
+        self::assertTrue($db->inTransaction());
+        $db->commit();
+
+        // the one all see is as it was
+        self::assertSame(7, $db->fetchValue(Sql::select("SELECT h.id FROM {$all} h")));
+        $db->execute(Sql::statement('DROP TEMPORARY TABLE IF EXISTS s_hand'));
+        self::assertSame([['id' => 7]], $db->fetchAll(Sql::select("SELECT h.id FROM {$all} h")));
+        // a type of an enum left nothing behind
+        $db->execute(new DropTable([$all]));
+        $db->execute(new CreateTable($mine));
+
+        $db->execute(Sql::statement('CREATE TEMPORARY TABLE s_copy (LIKE s_hand INCLUDING ALL)'));
+        self::assertSame([], $db->fetchAll(Sql::select('SELECT c.id FROM s_copy c')));
+        $db->execute(Sql::statement('DROP TEMPORARY TABLE s_copy'));
+    }
+
+    #[TestDox('ON COMMIT of a temporary table: PostgreSQL; MySQL refuses')]
+    public function testOnCommit(): void
+    {
+        $db = $this->db ?? throw new \LogicException('No connection.');
+        $t = new Table('s_hand', columns: ['id' => Column::integer(), 'mark' => Column::enum(['low', 'high'])]);
+
+        if ($db->family() === 'mysql') {
+            $this->expectException(PlacementException::class);
+            $this->expectExceptionMessage('ON COMMIT');
+        }
+
+        // again in the next transaction: its type is made anew
+        foreach ([1, 2] as $id) {
+            $db->transaction(static function () use ($db, $t, $id): void {
+                $db->execute(new CreateTable($t, temporary: true, onCommit: OnCommit::Drop));
+                $db->execute((new Rows())->insert($t, ['id' => $id, 'mark' => 'low']));
+                self::assertSame($id, $db->fetchValue(Sql::select("SELECT t.id FROM {$t} t")));
+            });
+            self::assertNull($db->schema()->table('s_hand'));
+        }
+
+        $db->execute(Sql::statement("CREATE TEMPORARY TABLE {$t} ON COMMIT DELETE ROWS"));
+        $db->transaction(static fn () => $db->execute((new Rows())->insert($t, ['id' => 1, 'mark' => 'low'])));
+        self::assertSame([], $db->fetchAll(Sql::select("SELECT t.id FROM {$t} t")));
+        $db->execute(new DropTable([$t], temporary: true));
     }
 
     #[TestDox('comments of a table and its columns: made, read back, kept by other changes, changed and taken away')]
