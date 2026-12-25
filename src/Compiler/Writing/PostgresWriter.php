@@ -39,6 +39,7 @@ use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Old;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\TypeKind;
@@ -925,6 +926,55 @@ final class PostgresWriter extends Writer
 
         return ' WHERE (' . $key . ') IN (WITH r AS' . $this->withMaterialized(true) . ' (SELECT ' . $key . ' FROM ' . $from . ($where === '' ? '' : ' WHERE ' . $where)
             . $this->orderBy($order) . $this->limitOffset($limit, 0) . ' FOR UPDATE) SELECT ' . $key . ' FROM r)';
+    }
+
+    /** OLD of RETURNING is from version 18. */
+    protected function oldSaid(): ?\Closure
+    {
+        return $this->spelling->atLeast('18') ? fn (string $column): string => 'old.' . $this->spelling->quote($column) : null;
+    }
+
+    protected function noOld(Old $old): \Throwable
+    {
+        return new PlacementException(PlacementError::FeatureNotSupported, sprintf('What "%s" of "%s" was before an upsert: PostgreSQL says it from version 18.', $old->column, $old->table->getName()));
+    }
+
+    /**
+     * Before version 18 the rows are found and locked first, with what they are, and the update takes them by a key. By
+     * their places, ctid, it would pass over a row that another has changed meanwhile.
+     */
+    protected function modify(Plain\Modify $modify): string
+    {
+        $columns = array_values(array_unique(array_map(static fn (Old $o): string => $o->column, array_merge([], ...array_map(Plain\Reading::old(...), array_values($modify->returning))))));
+
+        if ($columns === [] || $this->oldSaid() !== null) {
+            return parent::modify($modify);
+        }
+
+        $key = $this->rowKey($modify->target) ?? throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
+            'What rows of "%s" were before the change: PostgreSQL says it from version 18, and before it they are found by a key. Describe the table with its primary key.',
+            $modify->target->getName(),
+        ));
+        $of = $this->place($modify->place);
+        $was = $this->spelling->quote($this->alias());
+        $names = [];
+
+        foreach ($columns as $i => $column) {
+            $names[$column] = $this->spelling->quote('o' . ($i + 1));
+        }
+
+        $list = [
+            ...array_map(fn (string $k, int $i): string => "$of.$k AS " . $this->spelling->quote('k' . ($i + 1)), $key, array_keys($key)),
+            ...array_map(fn (string $column, string $name): string => "$of." . $this->spelling->quote($column) . " AS $name", array_keys($names), $names),
+        ];
+        $where = $this->allOf($modify->where);
+
+        return $this->updateSet($modify)
+            . ' FROM (WITH r AS' . $this->withMaterialized(true) . ' (SELECT ' . implode(', ', $list) . ' FROM ' . $this->table($modify->target) . " AS $of"
+            . ($where === '' ? '' : ' WHERE ' . $where) . $this->orderBy(array_map(fn (Plain\Order $o): SortKey => $this->key($o), $modify->orderBy))
+            . ($modify->limit === null ? '' : $this->limitOffset($modify->limit, 0)) . " FOR UPDATE) SELECT * FROM r) AS $was"
+            . ' WHERE ' . implode(' AND ', array_map(fn (string $k, int $i): string => "$of.$k = $was." . $this->spelling->quote('k' . ($i + 1)), $key, array_keys($key)))
+            . $this->returnedRows($modify->returning, static fn (string $column): string => $was . '.' . $names[$column]);
     }
 
     protected function excludedRow(bool $values): string

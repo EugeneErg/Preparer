@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Plain;
 
+use EugeneErg\Preparer\Expression\Old;
 use EugeneErg\Preparer\Source\Table;
 
 /**
@@ -45,6 +46,14 @@ final class Reading
             ],
             default => [],
         };
+    }
+
+    /** @return list<Old> what of the row before the change is in it, its subqueries too */
+    public static function old(Value|Order|Select|Join|Union|null $in): array
+    {
+        return $in instanceof Constant && $in->of instanceof Old
+            ? [$in->of]
+            : array_merge([], ...array_map(self::old(...), self::parts($in)));
     }
 
     /** @return list<Table> the tables read in it, in its subqueries too */

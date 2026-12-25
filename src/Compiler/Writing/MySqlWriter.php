@@ -1611,6 +1611,11 @@ final class MySqlWriter extends Writer
         throw new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING in one statement: run the query itself by fetchAll() of Connection.');
     }
 
+    protected function noOld(\EugeneErg\Preparer\Expression\Old $old): \Throwable
+    {
+        return new PlacementException(PlacementError::ReturningNotSupported, 'RETURNING in one statement: run the query itself by fetchAll() of Connection.');
+    }
+
     /** The row alias; VALUES(col) before 8.0.19, which has none. */
     protected function excludedRow(bool $values): string
     {

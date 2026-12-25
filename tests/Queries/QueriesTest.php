@@ -135,6 +135,27 @@ final class QueriesTest extends TestCase
         $this->assertBoth('WITH "w1" AS MATERIALIZED (SELECT "t5"."id" AS "c1" FROM "prizes" AS "t5" ORDER BY random() LIMIT 1) SELECT "t1"."c1" AS "a", "t3"."c1" AS "b" FROM "w1" AS "t1" CROSS JOIN "w1" AS "t3"', 'WITH `w1` AS (SELECT `t5`.`id` AS `c1` FROM `prizes` AS `t5` ORDER BY RAND() LIMIT 1) SELECT `t1`.`c1` AS `a`, `t3`.`c1` AS `b` FROM `w1` AS `t1` CROSS JOIN `w1` AS `t3`', [], static fn (): Statement => Cases::draw(true));
     }
 
+    #[TestDox('OLD of RETURNING: PostgreSQL from version 18; before it the rows are locked and read first, by a key')]
+    public function testOld(): void
+    {
+        $t = Cases::users();
+        $update = (new Rows())->from($t)->where($t->id->equals(1))->update($t, ['visits' => 5])->select(['was' => $t->old()->visits]);
+        self::assertSame('UPDATE "users" AS "t1" SET "visits" = $1 WHERE "t1"."id" = $2 RETURNING old."visits" AS "was"', (new PostgresCompiler(version: '18.0'))->compile($update)->sql);
+        self::assertSame(
+            'UPDATE "users" AS "t1" SET "visits" = $1 FROM (WITH r AS MATERIALIZED (SELECT "t1"."email" AS "k1", "t1"."visits" AS "o1" FROM "users" AS "t1" WHERE "t1"."id" = $2 FOR UPDATE) SELECT * FROM r) AS "t2" WHERE "t1"."email" = "t2"."k1" RETURNING "t2"."o1" AS "was"',
+            (new PostgresCompiler(version: '17.0'))->compile($update)->sql,
+        );
+        $upsert = (new Rows())->insert($t, ['email' => 'a'])->onConflictUpdate(['email'], ['visits' => 5])->select(['new' => $t->old()->id->isNull()]);
+        self::assertStringEndsWith('RETURNING old."id" IS NULL AS "new"', (new PostgresCompiler(version: '18.0'))->compile($upsert)->sql);
+        self::assertRefused(PlacementError::FeatureNotSupported, new PostgresCompiler(version: '17.0'), $upsert);
+
+        $bare = new Table('users');
+        self::assertRefused(PlacementError::FeatureNotSupported, new PostgresCompiler(version: '17.0'), (new Rows())->from($bare)->update($bare, ['visits' => 5])->select(['was' => $bare->old()->getInteger('visits')]));
+        // of rows that are not changed, and not inserted
+        self::assertRefused(PlacementError::SourceNotInQuery, new PostgresCompiler(), (new Rows())->from($t)->select(['was' => $t->old()->visits]));
+        self::assertRefused(PlacementError::SourceNotInQuery, new PostgresCompiler(), (new Rows())->from($t)->update($t, ['visits' => $t->excluded()->visits]));
+    }
+
     #[TestDox('MySQL before 8.0.31: EXCEPT by NOT EXISTS; before 8.0.19: VALUES(col) for the new row')]
     public function testOlderMySql(): void
     {

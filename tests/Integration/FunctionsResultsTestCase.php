@@ -1507,7 +1507,7 @@ abstract class FunctionsResultsTestCase extends TestCase
 
         foreach ([1, 2, 3] as $n) {
             $insert = (new Rows())->insert($k, ['id' => 1, 'data' => Sql::json(['a' => $n])]);
-            $db->execute($insert->onConflictUpdate(['id'], ['data' => $k->data->merge(['b' => $k->data->a->plus($insert->excluded($k->data)->a)])]));
+            $db->execute($insert->onConflictUpdate(['id'], ['data' => $k->data->merge(['b' => $k->data->a->plus($k->excluded()->data->a)])]));
         }
 
         $db->execute(Sql::statement("MERGE INTO {$k} k USING (VALUES (1, 9)) AS d (id, n) ON d.id = k.id WHEN MATCHED THEN UPDATE SET data.a = d.n"));

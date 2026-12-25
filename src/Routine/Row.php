@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Routine;
 
+use Closure;
 use EugeneErg\Preparer\Expression\Argument;
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\ColumnType;
@@ -17,7 +19,8 @@ use EugeneErg\Preparer\Type\StringType;
 use InvalidArgumentException;
 
 /**
- * The row a trigger is run for (docs/triggers.md): $new->total, $old->total, as $table->total is.
+ * A row of a table that is not read from it: the one a trigger is run for (docs/triggers.md), $new->total, $old->total;
+ * $orders->old() and $orders->excluded(). Its columns are read as those of the table are.
  * $new->getNumeric('total') is the same with its type written out.
  *
  * It has no other properties: a column may be named as it likes.
@@ -29,11 +32,27 @@ final readonly class Row
     /**
      * @internal
      * @param Table<TColumns> $table
+     * @param Closure(string, ColumnType): Expression $value of its column
+     */
+    public function __construct(private Table $table, private Closure $value)
+    {
+    }
+
+    /**
+     * @internal of a trigger
+     * @param Table<TColumns> $table
      * @param string $word NEW or OLD, as the database has it
      * @param bool|null $there whether it is in what has happened; null — in none of what the trigger is for
+     *
+     * @return self<TColumns>
      */
-    public function __construct(private Table $table, private string $word, private ?bool $there)
+    public static function ofTrigger(Table $table, string $word, ?bool $there): self
     {
+        return new self($table, static fn (string $name, ColumnType $of): Expression => match ($there) {
+            null => throw new InvalidArgumentException(strtoupper($word) === 'OLD' ? 'There is no old row where one is inserted.' : 'There is no new row where one is deleted.'),
+            true => new Argument([$word, $name], $of),
+            false => new Literal(null, $of->sqlType()),
+        });
     }
 
     public function __get(string $name): AbstractType
@@ -76,17 +95,13 @@ final readonly class Row
     {
         $columns = $this->table->getColumns();
 
-        if ($this->there === null) {
-            throw new InvalidArgumentException(strtoupper($this->word) === 'OLD' ? 'There is no old row where one is inserted.' : 'There is no new row where one is deleted.');
-        }
-
         if ($columns !== [] && !isset($columns[$name])) {
             throw new InvalidArgumentException(sprintf('"%s" has no column "%s": it has %s.', $this->table->getName(), $name, implode(', ', array_keys($columns))));
         }
 
         $of = ($columns[$name] ?? null)->type ?? $type ?? ColumnType::raw('unknown');
 
-        return AbstractType::of($this->there ? new Argument([$this->word, $name], $of) : new Literal(null, $of->sqlType()));
+        return AbstractType::of(($this->value)($name, $of));
     }
 
     /**

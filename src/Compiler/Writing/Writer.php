@@ -41,6 +41,7 @@ use EugeneErg\Preparer\Expression\Bytes;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Scale;
 use EugeneErg\Preparer\Expression\Moment;
+use EugeneErg\Preparer\Expression\Old;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Expression\RangeOf;
 use EugeneErg\Preparer\Expression\RawSql;
@@ -79,6 +80,9 @@ abstract class Writer
     protected bool $longConcat = false;
 
     protected bool $inTable = false;
+
+    /** @var (\Closure(string): string)|null in what a change returns: how a column of the row before it is written */
+    protected ?\Closure $old = null;
 
     /** The place read as the row that was not inserted. */
     protected ?Plain\Place $given = null;
@@ -240,7 +244,7 @@ abstract class Writer
         [$names, $rows] = $insert->columns === [] ? ['', $this->defaultValues()] : [' (' . $this->names($insert->columns) . ')' . ($insert->overriding === null ? '' : $this->overriding($insert->overriding)), $rows];
 
         return $this->inserted('INSERT INTO ' . $this->table($insert->into) . $names, $this->with($statement), $rows)
-            . $end . $this->returning($insert->returning);
+            . $end . $this->returnedRows($insert->returning, $this->oldSaid());
     }
 
     /** MERGE of the standard. */
@@ -281,9 +285,7 @@ abstract class Writer
         if ($modify->set === null) {
             $head = $this->deleteFrom($table, $alias, $modify->limit !== null);
         } else {
-            $set = $this->assigned($this->assignments($modify->set, $modify->place));
-            $head = 'UPDATE ' . $table . ' AS ' . $alias . ' SET '
-                . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set));
+            $head = $this->updateSet($modify);
         }
 
         $where = $this->allOf($modify->where);
@@ -291,7 +293,16 @@ abstract class Writer
             ? ($where === '' ? '' : ' WHERE ' . $where)
             : $this->firstRows($modify->target, $table . ' AS ' . $alias, $where, array_map(fn (Plain\Order $o): SortKey => $this->key($o), $modify->orderBy), $modify->limit);
 
-        return $head . $rows . $this->returning($modify->returning);
+        return $head . $rows . $this->returnedRows($modify->returning, $this->oldSaid());
+    }
+
+    /** UPDATE t SET …, up to where its rows are said. */
+    protected function updateSet(Plain\Modify $modify): string
+    {
+        $set = $this->assigned($this->assignments($modify->set ?? [], $modify->place));
+
+        return 'UPDATE ' . $this->table($modify->target) . ' AS ' . $this->place($modify->place) . ' SET '
+            . implode(', ', array_map(static fn (string $column, string $value): string => $column . ' = ' . $value, array_keys($set), $set));
     }
 
     /**
@@ -333,6 +344,34 @@ abstract class Writer
         }
 
         return $assigned;
+    }
+
+    /** @return (\Closure(string): string)|null how the database itself says what a column was before the change; null — it does not */
+    protected function oldSaid(): ?\Closure
+    {
+        return null;
+    }
+
+    /**
+     * @param array<string, Plain\Value> $values
+     * @param (\Closure(string): string)|null $old
+     */
+    protected function returnedRows(array $values, ?\Closure $old): string
+    {
+        $around = $this->old;
+        $this->old = $old;
+
+        try {
+            return $this->returning($values);
+        } finally {
+            $this->old = $around;
+        }
+    }
+
+    /** The database does not say what a row was before its change. */
+    protected function noOld(Old $old): \Throwable
+    {
+        return new PlacementException(PlacementError::FeatureNotSupported, sprintf('What "%s" of "%s" was before the change.', $old->column, $old->table->getName()));
     }
 
     /** @param array<string, Plain\Value> $values */
@@ -841,6 +880,7 @@ abstract class Writer
             $e instanceof Excluded => $this->excluded === null
                 ? throw new LogicException('excluded() is a value of onConflictUpdate() only.')
                 : sprintf($this->excluded, $this->spelling->quote($e->column)),
+            $e instanceof Old => $this->readColumn($e->type, ($this->old ?? throw $this->noOld($e))($e->column)),
             $e instanceof DefaultValue => 'DEFAULT',
             default => throw new LogicException('Not a constant: ' . $e::class),
         };

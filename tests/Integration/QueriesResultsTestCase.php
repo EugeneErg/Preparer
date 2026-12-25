@@ -1068,11 +1068,11 @@ abstract class QueriesResultsTestCase extends TestCase
         $raise = $hire('Dev', 35);
         $this->db()->execute($raise->onConflictUpdate(
             ['name'],
-            ['salary' => $raise->excluded($staff->salary), 'team' => $staff->team->concat('+')],
-            $staff->salary->less($raise->excluded($staff->salary)),
+            ['salary' => $staff->excluded()->salary, 'team' => $staff->team->concat('+')],
+            $staff->salary->less($staff->excluded()->salary),
         ));
         $lower = $hire('Ops', 1);
-        $this->db()->execute($lower->onConflictUpdate(['name'], ['salary' => $lower->excluded($staff->salary)], $staff->salary->less($lower->excluded($staff->salary))));
+        $this->db()->execute($lower->onConflictUpdate(['name'], ['salary' => $staff->excluded()->salary], $staff->salary->less($staff->excluded()->salary)));
         $this->db()->execute($hire('New', 5)->onConflictUpdate(['name'], ['salary' => 0]));
         $this->db()->execute($hire('QA', 99)->onConflictDoNothing(['name']));
         $this->db()->execute($hire('Jr', 99)->onConflictDoNothing());
@@ -1180,7 +1180,7 @@ abstract class QueriesResultsTestCase extends TestCase
             ['name' => 'B', 'team' => 'c', 'salary' => 2],
         );
         $insert = new InsertQuery($staff, $rows);
-        $insert = $insert->onConflictUpdate(['name'], ['salary' => $insert->excluded($staff->salary)]);
+        $insert = $insert->onConflictUpdate(['name'], ['salary' => $staff->excluded()->salary]);
         self::assertStringContainsString('VALUES (', $this->db()->compile($insert)->sql);
         $this->db()->execute($insert);
 

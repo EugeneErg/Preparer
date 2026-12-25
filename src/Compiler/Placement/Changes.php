@@ -88,7 +88,7 @@ final class Changes
             $scope = $this->unwinding->tree->tree(self::withSubqueries((new Rows())->from($into), self::expressions($insert->getReturning())));
             // a subquery may have a column of the same name
             $scope->children[0]->place = $scope->source instanceof Rows && $scope->source->getSelect() !== [] ? new Plain\Place(null, $into) : new Plain\Place();
-            $returning = array_map(fn (AbstractType $v): Plain\Value => $this->unwinding->values->at($scope, $v->expression), $insert->getReturning());
+            $returning = $this->returning($scope, $insert->getReturning(), [$into, $insert->getOnConflict()?->set === null ? OldRow::None : OldRow::Said]);
         }
 
         return new Plain\Insert($into, $names, $body, $insert->getOnConflict() === null ? null : $this->conflict($into, $insert->getOnConflict()), $returning, $insert->getOverriding());
@@ -137,9 +137,26 @@ final class Changes
         return new Plain\Merge($merge->into, $select->from[0]->place, $select->from[1], $clauses);
     }
 
+    /**
+     * @param array<string, AbstractType> $values
+     * @param array{Table, OldRow} $old what the rows were, unless it is said for the whole statement
+     *
+     * @return array<string, Plain\Value>
+     */
+    private function returning(Node $scope, array $values, array $old): array
+    {
+        $around = $this->unwinding->old;
+        $this->unwinding->old ??= $old;
+        $returning = array_map(fn (AbstractType $v): Plain\Value => $this->unwinding->values->at($scope, $v->expression), $values);
+        $this->unwinding->old = $around;
+
+        return $returning;
+    }
+
     private function conflict(Table $into, OnConflict $conflict): Plain\Conflict
     {
         $child = $this->unwinding->apart();
+        $child->upserted = $into;
         $scope = $child->tree->tree(self::withSubqueries((new Rows())->from($into), self::expressions($conflict->set ?? [])));
         $place = $scope->children[0]->place = new Plain\Place(null, $into);
 
@@ -288,7 +305,7 @@ final class Changes
         }
 
         $set = $set === null ? null : $this->assignments($scope, $statement->target, $set);
-        $returning = array_map(fn (AbstractType $v): Plain\Value => $this->unwinding->values->at($scope, $v->expression), $statement->getReturning());
+        $returning = $this->returning($scope, $statement->getReturning(), [$statement->target, $set === null ? OldRow::Read : OldRow::Said]);
 
         $orderBy = $this->unwinding->values->orders($scope, $statement->getOrderBy());
 

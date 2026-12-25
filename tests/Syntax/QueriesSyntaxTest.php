@@ -238,7 +238,7 @@ final class QueriesSyntaxTest extends TestCase
 
                 return $insert->onConflictUpdate(
                     ['email'],
-                    ['visits' => $users->visits->plus($insert->excluded($users->visits))],
+                    ['visits' => $users->visits->plus($users->excluded()->visits)],
                     $users->visits->less(100),
                 );
             },

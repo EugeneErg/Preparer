@@ -35,6 +35,7 @@ use EugeneErg\Preparer\Expression\Function\TextVector;
 use EugeneErg\Preparer\Expression\Function\TypedValue;
 use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Old;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Expression\RawSql;
 use EugeneErg\Preparer\Expression\WindowFunction;
@@ -60,7 +61,11 @@ final class Placing
     public function at(Node $q, Expression $e): Plain\Value
     {
         return match (true) {
-            $e instanceof Literal, $e instanceof Param, $e instanceof Argument, $e instanceof SessionValue, $e instanceof Returned, $e instanceof RawSql, $e instanceof DefaultValue, $e instanceof Excluded => new Plain\Constant($e),
+            $e instanceof Literal, $e instanceof Param, $e instanceof Argument, $e instanceof SessionValue, $e instanceof Returned, $e instanceof RawSql, $e instanceof DefaultValue => new Plain\Constant($e),
+            $e instanceof Excluded => $e->table === $this->unwinding->upserted
+                ? new Plain\Constant($e)
+                : throw new PlacementException(PlacementError::SourceNotInQuery, sprintf('excluded() of "%s" is the row that was not inserted there: it is for onConflictUpdate() of that insert.', $e->table->getName())),
+            $e instanceof Old => $this->old($q, $e),
             $e instanceof Field => $this->field($q, $e),
             $e instanceof Aggregate => $this->aggregate($q, $e),
             $e instanceof InQuery => $this->in($q, $e),
@@ -191,6 +196,27 @@ final class Placing
         return false;
     }
 
+    /** A column of a changed row as it was. */
+    private function old(Node $q, Old $old): Plain\Value
+    {
+        [$table, $row] = $this->unwinding->old ?? [null, OldRow::None];
+
+        if ($table === $old->table) {
+            return match ($row) {
+                OldRow::None => new Plain\Typed(new Plain\Constant(new Literal(null, $old->sqlType()))),
+                OldRow::Read => $this->at($q, new Field($table, $old->column, $old->sqlType())),
+                OldRow::Said => new Plain\Constant($old),
+            };
+        }
+
+        // taken of the rows of a change in from()
+        $changed = $this->unwinding->tree->find($q, $old->table)?->source;
+
+        return $changed instanceof Changed
+            ? $this->field($q, new Field($changed, $changed->change->take($old), $old->sqlType(), named: $old->type))
+            : throw new PlacementException(PlacementError::SourceNotInQuery, sprintf('old() of "%s" is a row before its change: it is for what an INSERT, UPDATE or DELETE of that table returns.', $old->table->getName()));
+    }
+
     private function field(Node $q, Field $field): Plain\Value
     {
         $node = $this->unwinding->tree->find($q, $field->source)
@@ -217,7 +243,7 @@ final class Placing
             // the one row of a Correlate query: joined for what is asked of it, not for its list
             $selected !== null && $node->joinType === JoinType::Correlate => $this->unwinding->lifting->ask($node, $selected->expression),
             $node->isUnion() => $this->unwinding->lifting->ofUnion($node, $field),
-            $node->source instanceof Changed && !$node->source->named => new Plain\Column($field, $node->place, $node->source->change->take($field), $field->columnType()),
+            $node->source instanceof Changed && !$node->source->named && $field->source !== $node->source => new Plain\Column($field, $node->place, $node->source->change->take($field), $field->columnType()),
             default => new Plain\Column($field, $node->place, $field->name, $field->columnType()),
         };
     }

@@ -133,7 +133,7 @@ final class Cases
 
         return $insert->onConflictUpdate(
             ['email'],
-            ['visits' => $users->visits->plus($insert->excluded($users->visits)), 'seen' => $users->visits],
+            ['visits' => $users->visits->plus($users->excluded()->visits), 'seen' => $users->visits],
             $users->visits->less(100),
         );
     }

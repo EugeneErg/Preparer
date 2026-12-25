@@ -252,7 +252,7 @@ $top3 = new SelectQuery(['id' => $orders->id, 'prev' => $w->lag($orders->total, 
 $insert = (new Rows())->insert($users, ['email' => $email, 'visits' => 1]);
 $upsert = $insert->onConflictUpdate(                              // новый запрос, $insert не меняется
     ['email'],                                                    // ключ
-    ['visits' => $users->visits->plus($insert->excluded($users->visits)), 'seen' => $users->visits],
+    ['visits' => $users->visits->plus($users->excluded()->visits), 'seen' => $users->visits],
     $users->visits->less(100),                                    // необязательное условие
 );
 $skip = $insert->onConflictDoNothing(['email']);
@@ -263,7 +263,7 @@ $rows = new Values(['email' => 'a@x', 'visits' => 1], ['email' => 'b@x', 'visits
 // или с отображением: (new Rows())->from($rows)->insert($users, ['email' => $rows->getString('mail')…]); выражение над строкой — INSERT … SELECT                            // или без колонок — при любом ключе
 ```
 
-- `$users->visits` — значение существующей строки, `excluded($users->visits)` — той, что не вставилась (того же типа).
+- `$users->visits` — значение существующей строки, `$users->excluded()->visits` — той, что не вставилась (того же типа).
 - Все значения читаются из строки до изменения — в обеих базах. MySQL присваивает по очереди, и следующее значение видит уже изменённое; поэтому присваивания переставляются так, чтобы каждое прочитало старое (так же и в обычном UPDATE). Колонки, читающие друг друга (`a = b, b = a`), так не упорядочить — в MySQL это E15, в PostgreSQL работает.
 
 | | PostgreSQL | MySQL |
