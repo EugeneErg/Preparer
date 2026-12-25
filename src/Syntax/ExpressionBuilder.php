@@ -70,6 +70,7 @@ final class ExpressionBuilder
             'trimFrom' => $this->builder->functions->trimFrom($node, $scope),
             'regexFunction' => $this->builder->functions->regexFunction($node, $scope),
             'jsonExists' => $this->builder->json->jsonExists($node, $scope),
+            'jsonRemove' => $this->builder->json->jsonRemove($node, $scope),
             'jsonRefused' => throw $this->tree->error($node, match (strtolower($this->tree->token($node, 'function')->value)) {
                 'json_contains' => "JSON_CONTAINS is MySQL's: compare as JSON, x -> 'tags' = CAST('[1, 2]' AS jsonb).",
                 default => "JSON_VALUE(json, '\$.a.b' RETURNING type ERROR ON ERROR) reads a scalar, json -> 'a' -> 'b' a part of JSON.",

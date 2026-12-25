@@ -37,7 +37,7 @@ final class MySqlDates
             Func::MakeDate => self::make($args),
             Func::MakeTimestamp => self::make($args),
             Func::ToTimestamp => "CASE WHEN $a IS NOT NULL AND FROM_UNIXTIME(CAST($a AS DECIMAL(20, 6))) IS NULL THEN "
-                . MySqlRefusal::fail("CONCAT('MySQL knows moments from 1970 on only: ', $a)", 'DATETIME(6)') . " ELSE FROM_UNIXTIME(CAST($a AS DECIMAL(20, 6))) END",
+                . MySqlRefusal::when("CONCAT('MySQL knows moments from 1970 on only: ', $a)", 'DATETIME(6)') . " ELSE FROM_UNIXTIME(CAST($a AS DECIMAL(20, 6))) END",
             Func::LastDay => "CAST(LAST_DAY($a) AS DATETIME)",
             Func::DateBin => self::bin($a, $args[1] ?? '', $args[2] ?? '', $option),
             default => 'LOCALTIMESTAMP(6)',
@@ -60,7 +60,7 @@ final class MySqlDates
         }
 
         return 'CASE WHEN ' . implode(' OR ', array_map(static fn (string $n): string => "$n IS NULL", $args)) . " THEN NULL WHEN $right THEN $made ELSE "
-            . MySqlRefusal::fail("CONCAT_WS(' ', 'no such date:', " . implode(', ', $args) . ')', 'DATETIME(6)') . ' END';
+            . MySqlRefusal::when("CONCAT_WS(' ', 'no such date:', " . implode(', ', $args) . ')', 'DATETIME(6)') . ' END';
     }
 
     /** The time since the beginning of its period taken away; of a moment by its seconds, the clocks may have been turned within the period. */
@@ -72,7 +72,7 @@ final class MySqlDates
             ? "FROM_UNIXTIME({$seconds($date)} - {$since("CAST(({$seconds($date)} - {$seconds($from)}) * 1000000 AS SIGNED)")} / 1000000)"
             : "($date - INTERVAL {$since("TIMESTAMPDIFF(MICROSECOND, $from, $date)")} MICROSECOND)";
 
-        return "CASE WHEN $length <= 0 THEN " . MySqlRefusal::fail("CONCAT('a period is longer than nothing: ', $length)", 'DATETIME(6)') . " ELSE $bin END";
+        return "CASE WHEN $length <= 0 THEN " . MySqlRefusal::when("CONCAT('a period is longer than nothing: ', $length)", 'DATETIME(6)') . " ELSE $bin END";
     }
 
     /** The months of a mixed interval's number. */

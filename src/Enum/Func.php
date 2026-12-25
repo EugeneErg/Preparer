@@ -129,6 +129,15 @@ enum Func: string
     case JsonContains = 'json_contains';
     // members and elements set (JsonPatch): the JSON, then the keys and the values; the option says which of them is where
     case JsonSet = 'json_set';
+    /** a member or an element taken away: the JSON, then the way to it, as of JsonGet; what is not there changes nothing */
+    case JsonRemove = 'json_remove';
+    /** members that are JSON null taken away, at any depth */
+    case JsonStripNulls = 'json_strip_nulls';
+    /** the elements of a list are counted; of anything else — a failure */
+    case JsonLength = 'json_array_length';
+    /** names and values of the members of an object, two arrays in one order; of anything else — a failure */
+    case JsonKeys = 'json_keys';
+    case JsonValues = 'json_values';
     // SQL/JSON of the standard; the option is JSON: {"strict": bool, "type": SqlType, "null": bool}
     case JsonValue = 'json_value';
     case JsonExists = 'json_exists';

@@ -26,6 +26,35 @@ final class MySqlJson
             . " WHEN 'DOUBLE' THEN 'number' WHEN 'DECIMAL' THEN 'number' ELSE LOWER(JSON_TYPE($json)) END";
     }
 
+    /** What is asked of JSON of one kind: of another PostgreSQL fails, MySQL answers something. */
+    public static function ofKind(string $json, string $kind, string $answer, string $type, string $what): string
+    {
+        return "CASE WHEN $json IS NULL THEN NULL WHEN JSON_TYPE($json) = '$kind' THEN $answer ELSE "
+            . MySqlRefusal::when("CONCAT('$what of JSON that is ', LOWER(JSON_TYPE($json)))", $type) . ' END';
+    }
+
+    /**
+     * @param string $around the JSON the last step is in
+     * @param list<string> $steps
+     * @param list<SqlType> $types a number is an index
+     */
+    public static function remove(string $json, string $around, array $steps, array $types): string
+    {
+        $path = [];
+
+        foreach ($steps as $i => $step) {
+            array_push($path, ...($types[$i] === SqlType::Integer ? ["'['", $step, "']'"] : ["'.'", "JSON_QUOTE($step)"]));
+        }
+
+        $last = count($steps) - 1;
+        $index = $types[$last] === SqlType::Integer;
+        $there = "JSON_TYPE($around) = '" . ($index ? 'ARRAY' : 'OBJECT') . "' AND $steps[$last] " . ($index ? '>= 0' : 'IS NOT NULL');
+
+        return "CASE WHEN JSON_TYPE($json) <> '" . ($types[0] === SqlType::Integer ? 'ARRAY' : 'OBJECT') . "' THEN "
+            . MySqlRefusal::when("CONCAT('nothing is removed so from JSON that is ', LOWER(JSON_TYPE($json)))", 'JSON')
+            . " WHEN $there THEN JSON_REMOVE($json, CONCAT('$', " . implode(', ', $path) . ")) ELSE $json END";
+    }
+
     /**
      * jsonb || jsonb of PostgreSQL: the members of two objects, the second's instead of the first's; else two arrays one
      * after another, what is not an array as an array of it. Of MySQL's own, JSON_MERGE_PATCH goes into the members and

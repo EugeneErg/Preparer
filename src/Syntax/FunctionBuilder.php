@@ -66,6 +66,9 @@ final class FunctionBuilder
         $other = [
             'sha' => 'SHA1(x)', 'sha224' => 'SHA2(x, 224)', 'sha256' => 'SHA2(x, 256)', 'sha384' => 'SHA2(x, 384)', 'sha512' => 'SHA2(x, 512)',
             'uuid' => 'GEN_RANDOM_UUID() or UUIDV7()',
+            'jsonb_array_length' => 'JSON_ARRAY_LENGTH(json)', 'json_length' => 'JSON_ARRAY_LENGTH(json)', 'jsonb_object_keys' => 'JSON_KEYS(json)', 'json_object_keys' => 'JSON_KEYS(json)',
+            'jsonb_strip_nulls' => 'JSON_STRIP_NULLS(json)', 'json_set' => 'SET data.to.zip = x in an UPDATE', 'jsonb_set' => 'SET data.to.zip = x in an UPDATE',
+            'json_merge_patch' => 'a || b', 'json_serialize' => 'CAST(json AS text)', 'json_scalar' => "CAST('5' AS jsonb)",
             'to_date' => "CAST(x AS date FORMAT 'DD.MM.YYYY')", 'str_to_date' => "CAST(x AS timestamp FORMAT 'DD.MM.YYYY HH24:MI')",
             'from_unixtime' => 'TO_TIMESTAMP(n)', 'unix_timestamp' => 'EXTRACT(EPOCH FROM at)',
             'to_timestamp' => count($this->tree->nodes($node)) === 2 ? "CAST(x AS timestamp FORMAT 'DD.MM.YYYY HH24:MI')" : null,
@@ -113,7 +116,7 @@ final class FunctionBuilder
             'initcap' => [1, 1], 'encode' => [2, 2], 'decode' => [2, 2], 'octet_length' => [1, 1],
             'md5' => [1, 1], 'sha1' => [1, 1], 'sha2' => [2, 2], 'gen_random_uuid' => [0, 0], 'uuidv7' => [0, 0],
             'nullif' => [2, 2], 'grouping' => [1, 1], 'date_trunc' => [2, 2], 'datediff' => [2, 2],
-            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
+            'regexp_like' => [2, 3], 'regexp_substr' => [2, 3], 'regexp_replace' => [3, 4], 'jsonb_typeof' => [1, 1], 'json_array_length' => [1, 1], 'json_keys' => [1, 1], 'json_strip_nulls' => [1, 1], 'json_typeof' => [1, 1], 'date_diff' => [3, 3], 'date_interval' => [2, 2],
             'cardinality' => [1, 1], 'array_max_cardinality' => [1, 1], 'trim_array' => [2, 2],
             'int4range' => [2, 3], 'int8range' => [2, 3], 'numrange' => [2, 3], 'daterange' => [2, 3], 'tsrange' => [2, 3], 'tstzrange' => [2, 3],
             'int4multirange' => [0, null], 'int8multirange' => [0, null], 'nummultirange' => [0, null], 'datemultirange' => [0, null], 'tsmultirange' => [0, null],
@@ -282,6 +285,9 @@ final class FunctionBuilder
             'date_diff' => $this->diff($node, $this->tree->unit($node, $first)->value, $arguments[2], $arguments[1]),
             // ours: to − from as months and time (docs/intervals.md); not PostgreSQL's age(), which counts otherwise
             'date_interval' => new Call(Func::Diff, SqlType::Interval, 'interval', $arguments[1], $arguments[0]),
+            'json_array_length' => (new JsonType($this->builder->json->json($node, $first)))->length()->expression,
+            'json_keys' => (new JsonType($this->builder->json->json($node, $first)))->keys()->expression,
+            'json_strip_nulls' => (new JsonType($this->builder->json->json($node, $first)))->stripNulls()->expression,
             'jsonb_typeof', 'json_typeof' => (new JsonType($this->builder->json->json($node, $first)))->kind()->expression,
             'cardinality' => $this->builder->arrays->array($node, $first)->count()->expression,
             'array_max_cardinality' => $this->builder->arrays->array($node, $first)->maxCount()->expression,

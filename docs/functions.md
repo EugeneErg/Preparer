@@ -491,6 +491,10 @@ Two families of reading, each meaning what it means at its source:
 | `->bool()` | `CAST(doc -> 'ok' AS boolean)` | `true` / `false`; another kind fails |
 | `->kind()` | `jsonb_typeof(doc)` | `'object'`, `'array'`, `'string'`, `'number'`, `'boolean'`, `'null'` |
 | `->equals($json)`, `->in(…)`, `->same(…)` | `doc -> 'tags' = CAST('["a"]' AS jsonb)` | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
+| `->remove('to', 'zip')`, `->remove('tags', 0)` | `JSON_REMOVE(doc, '$.to.zip')`, `'$.tags[0]'` | without that member or element; what is not there changes nothing. The way is that of `->get()`, it may be counted |
+| `->length()` | `JSON_ARRAY_LENGTH(doc -> 'tags')` | how many elements the list has |
+| `->keys()` | `JSON_KEYS(doc)` | the names of the members, an array: the shorter first, then by the codes of the letters |
+| `->stripNulls()` | `JSON_STRIP_NULLS(doc)` | without members that are null, at any depth. PostgreSQL only: E15 |
 | `->contains(['vip' => true])` | `doc @> CAST('{"vip": true}' AS json)`, `doc @> JSON_OBJECT('city' VALUE u.city)` | all of this is in it, whatever else is: below |
 | `Sql::json($phpValue)` | `CAST('…' AS jsonb)` | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
 
@@ -538,6 +542,21 @@ WHERE i.price > 5
 - Any type an array can hold: numbers, texts, booleans, dates `"2026-01-02"`, times, moments with their offset, uuids, intervals, enums, arrays, JSON.
 - It says how JSON is read. What is written is not checked, and the database knows nothing of it: the column is created as any JSON one.
 - An array of JSON is read, by `at()`, `count()`, `trim()` and `Unnest`; a column of such arrays is `Column::json()` itself.
+
+**The members as rows**, when the names are not known beforehand, prices by goods:
+
+```php
+$m = Unnest::members($o->prices);       // {"tea": 5, "milk": 2.5}
+(new Rows())->from($o)->from($m)->select(['good' => $m->key(), 'price' => $m->value()->number()]);
+```
+```sql
+SELECT m.key AS good, CAST(m.value AS numeric) AS price FROM orders o, JSON_EACH(o.prices) AS m
+```
+
+The columns are `key`, `value` and `ordinality`, or as named: `JSON_EACH(…) WITH ORDINALITY AS m (good, price, n)`. The value of a member that
+is JSON null is NULL, as an element of an array of JSON is.
+
+`length()` of what is no list, `keys()` and `members()` of what is no object, `remove()` from a number or a text fail in both databases.
 
 **Set**: `->merge([…])` is the same JSON with what the array names changed, and all the rest as it was; in a string each is set by its path.
 

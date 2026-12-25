@@ -16,6 +16,23 @@ use EugeneErg\Preparer\Expression\Literal;
 final class PostgresJson
 {
     /**
+     * #- of PostgreSQL by the way of ->: a number is an index only, a text a name only, and below 0 is nothing.
+     *
+     * @param string $around the JSON the last step is in
+     * @param list<string> $steps
+     * @param list<SqlType> $types a number is an index
+     */
+    public static function remove(string $json, string $around, array $steps, array $types): string
+    {
+        $last = count($steps) - 1;
+        $index = $types[$last] === SqlType::Integer;
+        $there = "jsonb_typeof($around) = '" . ($index ? 'array' : 'object') . "' AND " . ($index ? "CAST($steps[$last] AS bigint) >= 0" : "CAST($steps[$last] AS text) IS NOT NULL");
+
+        return "CASE WHEN jsonb_typeof($json) <> '" . ($types[0] === SqlType::Integer ? 'array' : 'object') . "' THEN CAST('nothing is removed so from JSON that is ' || jsonb_typeof($json) AS jsonb)"
+            . " WHEN $there THEN $json #- ARRAY[" . implode(', ', array_map(static fn (string $s): string => "CAST($s AS text)", $steps)) . "] ELSE $json END";
+    }
+
+    /**
      * JSON with some of it set (JsonPatch): || and jsonb_set, which alone would pass over what is not there or is of another
      * kind, and make NULL of all by a key that is NULL.
      *

@@ -79,7 +79,7 @@ final class MySqlZones
 
         // February 30 fits the pattern
         return "CASE WHEN $text IS NULL THEN NULL WHEN REGEXP_LIKE($text, $pattern, 'c') AND $read IS NOT NULL THEN $read$hours ELSE "
-            . MySqlRefusal::fail("CONCAT('not a date by the format: ', LEFT($text, 50))", 'DATETIME(6)') . ' END';
+            . MySqlRefusal::when("CONCAT('not a date by the format: ', LEFT($text, 50))", 'DATETIME(6)') . ' END';
     }
 
     private static function formatted(string $value, string $format): string

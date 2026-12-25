@@ -25,6 +25,7 @@ use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\ArrayType;
 use EugeneErg\Preparer\Type\BooleanType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\MultiRangeType;
 
 /**
@@ -168,6 +169,9 @@ final class SourceBuilder
 
         if ($first instanceof Node && $first->name === 'unnest') {
             $source = $this->unnest($first, $scope);
+            $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'unnestAlias'), 'name')->value);
+        } elseif ($first instanceof Node && $first->name === 'jsonEach') {
+            $source = $this->members($first, $scope);
             $alias = $this->tree->unquote($this->tree->token($this->tree->first($first, 'unnestAlias'), 'name')->value);
         } elseif ($first instanceof Node && $first->name === 'jsonTable') {
             $source = $this->builder->jsonTables->table($first, $scope);
@@ -329,6 +333,25 @@ final class SourceBuilder
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
+    }
+
+    /**
+     * JSON_EACH(json) [WITH ORDINALITY] AS m (key, value[, n]): without names, the columns are key, value and ordinality.
+     *
+     * @return Unnest<JsonType>
+     */
+    private function members(Node $node, Scope $scope): Unnest
+    {
+        $members = Unnest::members(new JsonType($this->builder->json->json($node, $this->builder->expressions->expr($this->tree->nodes($node)[0], $scope))));
+        $columns = $this->tree->first($node, 'columns', false);
+        $names = $columns === null ? ['key', 'value', 'ordinality'] : $this->tree->differentNames($this->tree->tokens($columns, 'name'));
+        $count = $node->get('ordinality') === null ? 2 : 3;
+
+        if ($columns !== null && count($names) !== $count) {
+            throw $this->tree->error($columns, sprintf('JSON_EACH%s names %d columns: the name of a member, its value%s.', $count === 3 ? ' WITH ORDINALITY' : '', $count, $count === 3 ? ', its number' : ''));
+        }
+
+        return $members->named([$names[1], $names[0], $names[2] ?? 'ordinality']);
     }
 
     /**
