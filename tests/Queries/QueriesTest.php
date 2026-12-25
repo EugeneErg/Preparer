@@ -183,6 +183,19 @@ final class QueriesTest extends TestCase
         );
         self::assertRefused(PlacementError::SourceNotInQuery, $postgres, new SelectQuery(['id' => $tree->getInteger('id')], (new Rows())->from($users)->from($tree)));
 
+        // the order of a tree is for ORDER BY; the step knows neither it nor what is met again
+        $x = static fn (Table|Recursive $t): array => ['id' => $t->getInteger('id')];
+        $any = static fn (Rows $r): Rows => $r;
+        $tree = static fn (\Closure $more): Recursive => Recursive::of(
+            (new Rows())->from($staff)->select($x($staff)),
+            static fn (Recursive $t): SelectQuery => $more((new Rows())->from($t), $t)->select($x($t)),
+            cycle: ['id'],
+        );
+        $t = $tree($any);
+        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, (new Rows())->from($t)->select(['o' => $t->depthFirst('id')]));
+        $t = $tree(static fn (Rows $r, Recursive $t): Rows => $r->where($t->looped()));
+        self::assertRefused(PlacementError::FeatureNotSupported, $postgres, (new Rows())->from($t)->select(['id' => $t->getInteger('id')]));
+
         // two copies and not the query itself: whose orders?
         $orders = new Table('orders');
         $paid = (new Rows())->from($orders);
@@ -224,6 +237,10 @@ final class QueriesTest extends TestCase
             static fn () => $intersect->part(1),
             static fn () => $intersect->getString('nope'),
             static fn () => (new Rows())->window()->ntile(0),
+            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): SelectQuery => (new Rows())->from($c)->select(['x' => $c->getInteger('x')]), cycle: ['y']),
+            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): SelectQuery => (new Rows())->from($c)->select(['x' => $c->getInteger('x')]))->looped(),
+            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): SelectQuery => (new Rows())->from($c)->select(['x' => $c->getInteger('x')]))->depthFirst(),
+            static fn () => Recursive::of($x(new Table('d')), static fn (Recursive $c): SelectQuery => (new Rows())->from($c)->select(['x' => $c->getInteger('x')]), true)->breadthFirst('x'),
             static fn () => (new Rows())->window()->rows(1, -1),
         ] as $i => $build) {
             try {

@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Type\AbstractType;
+use InvalidArgumentException;
 
 /**
  * WITH: queries named beforehand.
@@ -133,7 +134,8 @@ final class WithBuilder
             $names = array_map('strval', array_keys($anchor->getSelect()));
             $step = $parts[1];
 
-            return Recursive::of(
+            $cycle = $this->tree->first($cte, 'cycle', false);
+            $tree = Recursive::of(
                 SelectQuery::of($anchor),
                 function (Recursive $self) use ($entry, $step, $names): SelectQuery {
                     $entry->self = $self;
@@ -145,10 +147,62 @@ final class WithBuilder
                     }
                 },
                 $union->get('all') === null,
+                cycle: $cycle === null ? [] : $this->columnsOf($cycle, $names),
             );
+
+            if ($cycle !== null) {
+                $tree->getDefinition()->looped = $this->newName($cycle, $names);
+                $names[] = $tree->getDefinition()->looped;
+            }
+
+            if (($search = $this->tree->first($cte, 'search', false)) !== null) {
+                try {
+                    $tree->getDefinition()->ordered($search->get('depth') !== null, $this->columnsOf($search, $names), $this->newName($search, $names));
+                } catch (InvalidArgumentException $e) {
+                    throw $this->tree->error($search, $e->getMessage());
+                }
+            }
+
+            return $tree;
+        }
+
+        foreach (['search', 'cycle'] as $of) {
+            if (($node = $this->tree->first($cte, $of, false)) !== null) {
+                throw $this->tree->error($node, sprintf('%s is of a recursive query: WITH RECURSIVE t AS (anchor UNION ALL step that reads t).', strtoupper($of)));
+            }
         }
 
         return $this->columnsNamed($body, $columns, null);
+    }
+
+    /**
+     * CYCLE a, b …, SEARCH … BY a, b …: columns of the tree.
+     *
+     * @param list<string> $names
+     *
+     * @return list<string>
+     */
+    private function columnsOf(Node $node, array $names): array
+    {
+        $columns = $this->tree->differentNames($this->tree->tokens($by = $this->tree->first($node, 'by'), 'name'));
+
+        foreach (array_diff($columns, $names) as $column) {
+            throw $this->tree->error($by, sprintf('The recursive query has no column "%s".', $column));
+        }
+
+        return $columns;
+    }
+
+    /**
+     * … SET x: a column more.
+     *
+     * @param list<string> $names
+     */
+    private function newName(Node $node, array $names): string
+    {
+        $name = $this->tree->unquote($this->tree->token($node, 'name')->value);
+
+        return in_array($name, $names, true) ? throw $this->tree->error($node, sprintf('The recursive query has a column "%s" already.', $name)) : $name;
     }
 
     /** @param list<string>|null $columns */

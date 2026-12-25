@@ -33,6 +33,7 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlRanges;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlText;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSpelling;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlTree;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlUuid;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Dialect\Texts;
@@ -41,6 +42,7 @@ use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Compiler\Plain\Place;
 use EugeneErg\Preparer\Compiler\Plain\Reading;
 use EugeneErg\Preparer\Compiler\Plain\Value;
+use EugeneErg\Preparer\Expression\Bytes;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\Language;
 use EugeneErg\Preparer\Compiler\Dialect\Collations;
@@ -73,6 +75,9 @@ use EugeneErg\Preparer\Source\View;
  */
 final class MySqlWriter extends Writer
 {
+    /** Rows are ordered by the keys of a tree. */
+    private bool $longKeys = false;
+
     private const COPY = '__before';
 
     /**
@@ -926,6 +931,43 @@ final class MySqlWriter extends Writer
     protected function covariance(\EugeneErg\Preparer\Expression\Aggregate\Covariance $of, string $value, string $other, ?string $filter): string
     {
         return MySqlCovariance::of($of, $value, $other, $filter);
+    }
+
+    protected function treeRow(array $values): string
+    {
+        return MySqlTree::row(array_map(fn (Plain\Value $v): string => Bytes::of($v->of) ? 'HEX(' . $this->value($v) . ')' : $this->jsonValue($v), $values));
+    }
+
+    protected function treePath(string $row, ?string $before): string
+    {
+        return MySqlTree::path($row, $before);
+    }
+
+    protected function treePassed(string $row, string $path): string
+    {
+        return MySqlTree::passed($row, $path);
+    }
+
+    protected function treeKey(array $values, ?string $level, ?string $before): string
+    {
+        $keys = array_map(fn (Plain\Value $v): string => MySqlTree::key($this->sorted($v), $v->of->sqlType()), $values);
+
+        return $level === null ? MySqlTree::depth($keys, $before) : MySqlTree::level($level, $keys);
+    }
+
+    protected function treeSort(string $order): string
+    {
+        $this->longKeys = true;
+
+        return MySqlTree::sort($order);
+    }
+
+    /** The keys of a deep tree are long, and a sort of rows longer than a part of the buffer fails: it takes as much of it as it needs. */
+    protected function hint(): string
+    {
+        return $this->longKeys
+            ? str_replace('/*+ ', '/*+ SET_VAR(sort_buffer_size = 67108864) ', parent::hint() ?: '/*+ */')
+            : parent::hint();
     }
 
     /** GROUP_CONCAT stops at group_concat_max_len (1024 by default): lifted for this statement only. */

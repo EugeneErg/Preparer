@@ -611,6 +611,26 @@ final class SqlGrammar
                 // d AS (DELETE … RETURNING …): the rows changed
                 Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('query')),
                 self::sym(')'),
+                // of a recursive one, as the standard has them
+                Peg::optional(Peg::node(
+                    'search',
+                    self::kw('search'),
+                    Peg::choice(Peg::token('depth', self::kw('depth')), self::kw('breadth')),
+                    self::kw('first'),
+                    self::kw('by'),
+                    Peg::node('by', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))),
+                    self::kw('set'),
+                    Peg::ref('name'),
+                )),
+                Peg::optional(Peg::node(
+                    'cycle',
+                    self::kw('cycle'),
+                    Peg::node('by', Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name'))),
+                    self::kw('set'),
+                    Peg::ref('name'),
+                    self::kw('using'),
+                    Peg::ref('name'),
+                )),
             ),
             'select' => Peg::node(
                 'select',

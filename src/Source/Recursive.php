@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\BooleanType;
 use InvalidArgumentException;
 
 /**
@@ -40,10 +41,13 @@ final class Recursive implements Source
      * @param Closure(self): SelectQuery $step reads the rows found so far through the object it is given
      * @param bool $distinct UNION instead of UNION ALL: a row found again is dropped (stops cycles)
      * @param string|null $name the name in WITH; w1, w2… otherwise
+     * @param list<string> $cycle what a row is known by, ['id']: one that has been on the way to itself is taken once
+     *     more, marked looped(), and nothing is looked for after it
      */
-    public static function of(SelectQuery $anchor, Closure $step, bool $distinct = false, ?string $name = null): self
+    public static function of(SelectQuery $anchor, Closure $step, bool $distinct = false, ?string $name = null, array $cycle = []): self
     {
-        $definition = new RecursiveDefinition($anchor->query, $distinct, $name);
+        $definition = new RecursiveDefinition($anchor->query, $distinct, $name, $cycle);
+        $definition->check($cycle);
         $self = new self($definition);
         $definition->step = $step($self)->query;
         $columns = array_keys($anchor->getSelect());
@@ -75,6 +79,67 @@ final class Recursive implements Source
     public function reuse(): self
     {
         return new self($this->definition);
+    }
+
+    /**
+     * TRUE in a row that has been on the way to itself: the tree goes in a circle there. It is of cycle: […].
+     *
+     *     $rows->from($tree)->where($tree->looped()->not());   // each row of a way once
+     */
+    public function looped(): BooleanType
+    {
+        return new BooleanType(new Field($this, $this->definition->looped ?? throw new InvalidArgumentException(
+            "Cycles are not looked for: say what a row is known by, Recursive::of(…, cycle: ['id']).",
+        ), SqlType::Boolean));
+    }
+
+    /**
+     * To order by: branch after branch, a row and then all that is under it, neighbours by these columns. Rows equal by
+     * them have what is under them mixed: name one more column, depthFirst('name', 'id').
+     */
+    public function depthFirst(string ...$by): AbstractType
+    {
+        return $this->ordered(true, array_values($by));
+    }
+
+    /** To order by: level after level, neighbours by these columns. */
+    public function breadthFirst(string ...$by): AbstractType
+    {
+        return $this->ordered(false, array_values($by));
+    }
+
+    /** @param list<string> $by */
+    private function ordered(bool $depthFirst, array $by): AbstractType
+    {
+        return AbstractType::of(new Field($this, $this->definition->ordered($depthFirst, $by), SqlType::Unknown));
+    }
+
+    /**
+     * A column by its name in a string: those of CYCLE and SEARCH too.
+     *
+     * @internal
+     */
+    public function named(string $column): AbstractType
+    {
+        return match (true) {
+            $column === $this->definition->looped => $this->looped(),
+            isset($this->definition->orders[$column]) => AbstractType::of(new Field($this, $column, SqlType::Unknown)),
+            default => $this->__get($column),
+        };
+    }
+
+    /**
+     * @internal
+     *
+     * @return list<string> what named() takes
+     */
+    public function names(): array
+    {
+        return array_map('strval', [
+            ...array_keys($this->definition->query->getSelect()),
+            ...$this->definition->looped === null ? [] : [$this->definition->looped],
+            ...array_keys($this->definition->orders),
+        ]);
     }
 
     /** @internal */

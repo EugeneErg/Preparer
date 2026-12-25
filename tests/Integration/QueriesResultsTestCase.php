@@ -669,6 +669,93 @@ abstract class QueriesResultsTestCase extends TestCase
         self::assertSame([['id' => 3, 'depth' => 0], ['id' => 2, 'depth' => 1], ['id' => 1, 'depth' => 2]], $this->db()->fetchAll($query));
     }
 
+    #[TestDox('CYCLE and SEARCH: a row met again is marked and is the last there; branch after branch, level after level')]
+    public function testTrees(): void
+    {
+        $s = self::staff();
+        $this->db()->execute(Sql::insert("INSERT INTO {$s} (name, boss_id, team, salary) VALUES ('q1', 1, 'c', -7), ('q2', 6, 'c', 5), ('q10', 7, 'c', 100)"));
+        $this->db()->execute(Sql::update("UPDATE {$s} SET boss_id = 8 WHERE id = 6")); // 6 → 7 → 8 → 6
+
+        $tree = static function (string $key, bool $distinct = false): Recursive {
+            $top = self::staff();
+            $of = static fn (Table $t): array => ['id' => $t->getInteger('id'), 'name' => $t->getString('name'), 'salary' => $t->getInteger('salary'), 'boss_id' => $t->getInteger('boss_id')];
+
+            return Recursive::of(
+                (new Rows())->from($top)->where($top->id->in(1, 6))->select($of($top)),
+                static function (Recursive $tree) use ($of): SelectQuery {
+                    $under = self::staff();
+
+                    return (new Rows())->from($under)->from($tree, $under->boss_id->equals($tree->getInteger('id')))->select($of($under));
+                },
+                $distinct,
+                cycle: explode(' ', $key),
+            );
+        };
+        $string = static function (string $end) use ($s): SelectQuery {
+            $sql = "WITH RECURSIVE tree AS (SELECT t.id, t.name, t.salary FROM {$s} t WHERE t.id IN (1, 6)
+                UNION ALL SELECT c.id, c.name, c.salary FROM {$s} c JOIN tree ON c.boss_id = tree.id) ";
+
+            return Sql::select($sql . $end); // @phpstan-ignore preparer.sqlNotLiteral (made above)
+        };
+
+        foreach ([null, $this->older()] as $compiler) {
+            $db = new Connection($this->pdo ?? self::fail(), $compiler);
+            $ids = static fn (SelectQuery $q): array => array_column($db->fetchAll($q), 'id');
+
+            $t = $tree('id');
+            $read = (new Rows())->from($t)->orderBy($t->getInteger('id'))->orderBy($t->looped())->select(['id' => $t->id, 'again' => $t->looped()]);
+            self::assertSame(
+                [[1, false], [2, false], [3, false], [4, false], [5, false], [6, false], [6, true], [7, false], [8, false]],
+                array_map(array_values(...), $db->fetchAll($read)),
+            );
+
+            // NULL is a value here as any other: the boss of 1; UNION tells the ways apart too
+            $t = $tree('boss_id name', true);
+            self::assertSame([1, 2, 3, 4, 5, 6, 7, 8], $ids((new Rows())->from($t)->where($t->looped()->not())->orderBy($t->getInteger('id'))->select(['id' => $t->id])));
+
+            $t = $tree('id');
+            $rows = static fn (): Rows => (new Rows())->from($t)->where($t->looped()->not());
+            self::assertSame([1, 2, 3, 4, 5, 6, 7, 8], $ids($rows()->orderBy($t->depthFirst('name'))->select(['id' => $t->id])));
+            self::assertSame([6, 1, 7, 2, 4, 3, 5, 8], $ids($rows()->orderBy($t->breadthFirst('salary', 'id'))->select(['id' => $t->id])));
+            self::assertSame([8, 7, 6, 5, 4, 3, 2, 1], $ids($rows()->orderBy($t->depthFirst('id'), desc: true)->select(['id' => $t->id])));
+
+            // two orders of one tree
+            $rows = $rows();
+            $w = $rows->window()->orderBy($t->breadthFirst('id'));
+            self::assertSame(
+                [[1, 1], [2, 3], [3, 6], [4, 4], [5, 7], [6, 2], [7, 5], [8, 8]],
+                array_map(array_values(...), $db->fetchAll((new Rows())->from($rows)->orderBy($t->depthFirst('id'))->select(['id' => $t->id, 'n' => $w->rowNumber()]))),
+            );
+
+            self::assertSame([6, 1, 7, 2, 4, 3, 5, 8], $ids($string('SEARCH BREADTH FIRST BY salary, id SET ord CYCLE id SET met USING way
+                SELECT tree.id FROM tree WHERE NOT met ORDER BY ord')));
+        }
+    }
+
+    #[TestDox('A deep tree: keys of thousands of characters, different at the end only')]
+    public function testDeepTree(): void
+    {
+        $t = new Table('q_deep', columns: ['id' => Column::integer()->primaryKey(), 'up' => Column::integer()->nullable(), 'name' => Column::varchar(50)->notNull()]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $rows = array_map(static fn (int $i): array => ['id' => $i, 'up' => $i === 1 ? null : $i - 1, 'name' => str_repeat('q', 40)], range(1, 100));
+
+        foreach ([201 => 'c', 202 => 'a', 203 => 'd', 204 => 'b'] as $id => $name) {
+            $rows[] = ['id' => $id, 'up' => 100, 'name' => $name];
+        }
+
+        $this->db()->execute(new InsertQuery($t, new Values(...$rows)));
+
+        foreach ([null, $this->older()] as $compiler) {
+            $query = Sql::select("
+                WITH RECURSIVE tree AS (SELECT t.id, t.name FROM {$t} t WHERE t.up IS NULL UNION ALL SELECT c.id, c.name FROM {$t} c JOIN tree ON c.up = tree.id)
+                SEARCH DEPTH FIRST BY name SET ord
+                SELECT tree.id FROM tree WHERE tree.id > 98 ORDER BY ord
+            ");
+            self::assertSame([99, 100, 202, 204, 201, 203], array_column((new Connection($this->pdo ?? self::fail(), $compiler))->fetchAll($query), 'id'));
+        }
+    }
+
     #[TestDox('A random draw: copy() draws again, reuse() reads the same draw')]
     public function testCopyAndReuse(): void
     {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A tree that goes in a circle, and the order of a tree**: `Recursive::of($roots, $step, cycle: ['id'])` stops at a row that has been on the way to itself and marks it, `$tree->looped()`; `->orderBy($tree->depthFirst('name'))` is branch after branch, `breadthFirst('name')` level after level. In strings `CYCLE id SET looped USING path`, `SEARCH DEPTH FIRST BY name SET ord`. PostgreSQL has them from version 14; for older ones and for MySQL, which has none, they are made there.
+
 - **More aggregates**: different pairs, `->count([$o->city, $o->street], distinct: true)`, `COUNT(DISTINCT a, b)`; `->anyValue($x)`, `ANY_VALUE(x)`; `STDDEV_POP`, `VAR_POP`, `COVAR_POP` by `population: true`; the line through points, `->regression($y, $x)->slope()`, `REGR_SLOPE(y, x)` and the rest of them. The answers are the same in both databases.
 
 - **A sample of a table**, `TABLESAMPLE` of the standard: `$some = $orders->sample(10)` is about 10 percent of its rows by chance, `seed: 5` the same ones again, `pages: true` by whole pages; in strings `FROM orders o TABLESAMPLE BERNOULLI (10) REPEATABLE (5)`, `SYSTEM`. MySQL has none, it is made there. **Changed**: `tablesample` is a word of the language now, a column named so is written in quotes.

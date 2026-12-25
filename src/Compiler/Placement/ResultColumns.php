@@ -10,7 +10,10 @@ use EugeneErg\Preparer\Expression\Function\Divide;
 use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Exception\PlacementError;
+use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
@@ -34,6 +37,12 @@ final class ResultColumns
             $statement instanceof CallProcedure => $statement->returned(),
             default => [],
         };
+
+        foreach ($values as $name => $value) {
+            if (Field::ofOrder($value->expression)) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('"%s" is the order of a tree: each database writes it in its own way, it is for ORDER BY only.', $name));
+            }
+        }
 
         return array_map(
             static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|ColumnType => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression)

@@ -128,6 +128,57 @@ final class QueriesSyntaxTest extends TestCase
         $this->assertSame2($objects, $string);
     }
 
+    #[TestDox('SEARCH … SET, CYCLE … SET … USING: the names are columns of the tree')]
+    public function testTree(): void
+    {
+        $table = static fn (): Table => new Table('staff', columns: ['id' => Column::integer(), 'name' => Column::text(), 'boss_id' => Column::integer()->nullable()]);
+        $this->assertSame2(
+            static function () use ($table): Statement {
+                $staff = $table();
+                $tree = Recursive::of(
+                    (new Rows())->from($staff)->where($staff->getInteger('boss_id')->isNull())->select(['id' => $staff->getInteger('id'), 'name' => $staff->getString('name')]),
+                    static function (Recursive $tree) use ($table): SelectQuery {
+                        $staff = $table();
+
+                        return (new Rows())->from($staff)->from($tree, $staff->getInteger('boss_id')->equals($tree->getInteger('id')))
+                            ->select(['id' => $staff->getInteger('id'), 'name' => $staff->getString('name')]);
+                    },
+                    cycle: ['id'],
+                );
+
+                return (new Rows())->from($tree)->where($tree->looped()->not())->orderBy($tree->depthFirst('name', 'id'))->select(['id' => $tree->getInteger('id')]);
+            },
+            static fn (): Statement => Sql::statement("
+                WITH RECURSIVE tree AS (
+                    SELECT s.id, s.name FROM {$table()} s WHERE s.boss_id IS NULL
+                    UNION ALL
+                    SELECT c.id, c.name FROM {$table()} c JOIN tree t ON c.boss_id = t.id
+                )
+                SEARCH DEPTH FIRST BY name, id SET ord1
+                CYCLE id SET looped USING path
+                SELECT tree.id FROM tree WHERE NOT tree.looped ORDER BY ord1
+            "),
+        );
+
+        $tree = 'WITH RECURSIVE t AS (SELECT a.id, a.n FROM a UNION ALL SELECT b.id, b.n FROM b JOIN t ON b.up = t.id) ';
+
+        foreach ([
+            'has no column "x"' => $tree . 'CYCLE x SET l USING p SELECT t.id FROM t',
+            'has no column "p"' => $tree . 'CYCLE id SET l USING p SELECT t.p FROM t',
+            'has a column "id" already' => $tree . 'SEARCH BREADTH FIRST BY n SET id SELECT t.id FROM t',
+            'has a column "l" already' => $tree . 'SEARCH DEPTH FIRST BY n SET l CYCLE id SET l USING p SELECT t.id FROM t',
+            'UNION drops no row found again' => str_replace('UNION ALL', 'UNION', $tree) . 'SEARCH DEPTH FIRST BY n SET o SELECT t.id FROM t ORDER BY o',
+            'CYCLE is of a recursive query' => 'WITH t AS (FROM a) CYCLE id SET l USING p SELECT t.id FROM t',
+        ] as $message => $sql) {
+            try {
+                Sql::statement($sql); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+                self::fail('Parsed: ' . $sql);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
+    }
+
     #[TestDox('Windows: OVER with PARTITION BY, ORDER BY, frames; a filter on a window outside its query')]
     public function testWindows(): void
     {
