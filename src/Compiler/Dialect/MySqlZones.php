@@ -67,6 +67,21 @@ final class MySqlZones
         return count($texts) === 1 ? $texts[0] : 'CONCAT(' . implode(', ', $texts) . ')';
     }
 
+    /** @param \Closure(string): string $quote */
+    public static function read(string $text, string $option, \Closure $quote): string
+    {
+        $by = DateReading::by($option, '\\z', '$');
+        $pattern = $quote($by->pattern);
+        $of = static fn (string $what): string => "REGEXP_REPLACE($text, $pattern, " . $quote($what) . ", 1, 0, 'c')";
+        $iso = $by->group('YY') === null ? $of($by->text()) : 'CONCAT(IF(' . $of($by->group('YY')) . " >= '70', '19', '20'), {$of($by->text())})";
+        $read = "CAST($iso AS DATETIME(6))";
+        $hours = $by->group('HH12') === null || $by->group('AM') === null ? '' : ' + INTERVAL (' . $of($by->group('HH12')) . ' % 12 + IF(UPPER(' . $of($by->group('AM')) . ") = 'PM', 12, 0)) HOUR";
+
+        // February 30 fits the pattern
+        return "CASE WHEN $text IS NULL THEN NULL WHEN REGEXP_LIKE($text, $pattern, 'c') AND $read IS NOT NULL THEN $read$hours ELSE "
+            . MySqlRefusal::fail("CONCAT('not a date by the format: ', LEFT($text, 50))", 'DATETIME(6)') . ' END';
+    }
+
     private static function formatted(string $value, string $format): string
     {
         return "DATE_FORMAT($value, '" . str_replace(['\\', "'"], ['\\\\', "''"], $format) . "')";

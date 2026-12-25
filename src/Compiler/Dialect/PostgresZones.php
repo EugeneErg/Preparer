@@ -47,6 +47,19 @@ final class PostgresZones
         return "TO_CHAR($value, " . (str_contains($format, '\\') ? 'E' . str_replace('\\', '\\\\', self::quoted($format)) : self::quoted($format)) . ')';
     }
 
+    /** @param \Closure(string): string $quote */
+    public static function read(string $text, string $option, \Closure $quote): string
+    {
+        $text = "CAST($text AS text)";
+        $by = DateReading::by($option, '$', '\\');
+        $pattern = $quote($by->pattern);
+        $of = static fn (string $what): string => "REGEXP_REPLACE($text, $pattern, " . $quote($what) . ')';
+        $century = $by->group('YY') === null ? '' : 'CASE WHEN ' . $of($by->group('YY')) . " >= '70' THEN '19' ELSE '20' END || ";
+        $hours = $by->group('HH12') === null || $by->group('AM') === null ? '' : ' + (CAST(' . $of($by->group('HH12')) . ' AS integer) % 12 + CASE WHEN UPPER(' . $of($by->group('AM')) . ") = 'PM' THEN 12 ELSE 0 END) * INTERVAL '1 hour'";
+
+        return "CASE WHEN $text ~ $pattern THEN CAST($century{$of($by->text())} AS timestamp)$hours WHEN $text IS NOT NULL THEN CAST('not a date by the format: ' || $text AS timestamp) END";
+    }
+
     private static function quoted(string $text): string
     {
         return "'" . str_replace("'", "''", $text) . "'";

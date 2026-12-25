@@ -31,6 +31,7 @@ use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Expression\Function\Call;
+use EugeneErg\Preparer\Expression\Function\MomentCall;
 use EugeneErg\Preparer\Expression\Function\NewUuid;
 use EugeneErg\Preparer\Expression\Function\Random;
 use EugeneErg\Preparer\Type\CaseBuilder;
@@ -164,6 +165,29 @@ final class Sql
     public static function secret(Secret|string $value): StringType
     {
         return new StringType(new Literal($value instanceof Secret ? $value : Secret::of($value), SqlType::String));
+    }
+
+    /** The time on the clocks of the session, LOCALTIMESTAMP: with no zone, where now() is a moment. */
+    public static function localTimestamp(): DateTimeType
+    {
+        return new DateTimeType(new MomentCall(Func::LocalTimestamp, false, null));
+    }
+
+    /** The day of these numbers, at 00:00; a day the month lacks fails. */
+    public static function makeDate(NumericType|int $year, NumericType|int $month, NumericType|int $day): DateTimeType
+    {
+        return self::made(Func::MakeDate, $year, $month, $day);
+    }
+
+    /** The time of these numbers, on no particular clocks; seconds may have a part: 1.5. */
+    public static function makeTimestamp(NumericType|int $year, NumericType|int $month, NumericType|int $day, NumericType|int $hour, NumericType|int $minute, NumericType|int|float $second): DateTimeType
+    {
+        return self::made(Func::MakeTimestamp, $year, $month, $day, $hour, $minute, $second);
+    }
+
+    private static function made(Func $fn, NumericType|int|float ...$numbers): DateTimeType
+    {
+        return new DateTimeType(new MomentCall($fn, false, null, ...array_map(static fn (NumericType|int|float $n): Expression => $n instanceof NumericType ? $n->expression : new Literal($n), array_values($numbers))));
     }
 
     /** CONCAT_WS: the parts in one string, $separator between them; NULLs are left out, where ->concat() is NULL for one of them. */

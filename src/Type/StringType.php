@@ -323,9 +323,18 @@ final readonly class StringType extends AbstractType
         return new NumericType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::numeric()));
     }
 
-    /** 'Y-m-d H:i:s[.u]' (or 'Y-m-d') as a date and time; another text fails. */
-    public function toDateTime(): DateTimeType
+    /**
+     * 'Y-m-d H:i:s[.u]' (or 'Y-m-d') as a date and time, or by the letters of ->format(): ->toDateTime('d.m.Y') of
+     * '25.12.2026'. Another text fails.
+     */
+    public function toDateTime(?string $format = null): DateTimeType
     {
+        if ($format !== null) {
+            $by = \EugeneErg\Preparer\Expression\DateFormat::toRead(\EugeneErg\Preparer\Expression\DateFormat::ofPhp($format));
+
+            return new DateTimeType(new \EugeneErg\Preparer\Expression\Function\MomentCall(Func::ParseDate, false, $by, $this->expression));
+        }
+
         return new DateTimeType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::dateTime()));
     }
 

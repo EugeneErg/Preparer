@@ -228,6 +228,12 @@ final readonly class NumericType extends AbstractType
         return new self(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::integer()));
     }
 
+    /** So many seconds after 1970-01-01 00:00 UTC as a moment; ->extract(DatePart::Epoch) the other way. */
+    public function toTimestamp(): DateTimeType
+    {
+        return new DateTimeType(new \EugeneErg\Preparer\Expression\Function\MomentCall(Func::ToTimestamp, true, null, $this->expression));
+    }
+
     public function toString(): StringType
     {
         return new StringType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::text()));

@@ -90,6 +90,18 @@ enum Func: string
     case Same = 'same';
     // dates
     case CurrentDate = 'current_date';
+    /** the time on the session's clocks */
+    case LocalTimestamp = 'localtimestamp';
+    /** of a year, a month and a day; then of an hour, a minute and seconds */
+    case MakeDate = 'make_date';
+    case MakeTimestamp = 'make_timestamp';
+    /** the moment so many seconds after 1970 */
+    case ToTimestamp = 'to_timestamp';
+    /** a text as a date, its option by DateFormat; what is not written so fails */
+    case ParseDate = 'parse_date';
+    case LastDay = 'last_day';
+    /** the beginning of the period, so long, it is in: the length in microseconds, the date, where they are counted from; the option: moment, clock or nothing — not known */
+    case DateBin = 'date_bin';
     case DateTrunc = 'date_trunc';
     /** a date as text, its option by DateFormat */
     case Format = 'format';

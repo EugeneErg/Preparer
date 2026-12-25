@@ -68,7 +68,7 @@ final class CastBuilder
         $format = $this->tree->first($node, 'format', false);
 
         if ($format !== null) {
-            return $this->format($format, $value, $type);
+            return $this->format($node, $format, $value, $type);
         }
 
         if ($node->get('arrayOf') !== null) {
@@ -106,11 +106,32 @@ final class CastBuilder
         }
     }
 
-    /** CAST(at AS text FORMAT 'DD.MM.YYYY'), the standard's */
-    private function format(Node $node, Expression $value, SqlType $type): Expression
+    /** CAST(x AS date FORMAT 'DD.MM.YYYY'), CAST(x AS timestamp FORMAT 'DD.MM.YYYY HH24:MI'), the standard's */
+    private function read(Node $cast, Node $node, Expression $value): Expression
     {
+        try {
+            $by = DateFormat::toRead(DateFormat::ofSql(str_replace("''", "'", $this->tree->token($node, 'string')->groups['value'] ?? '')));
+            $to = $this->castTarget($cast);
+
+            if ($to->kind === \EugeneErg\Preparer\Schema\TypeKind::Date && DateFormat::hasTime($by)) {
+                throw new \InvalidArgumentException('A date has no hours: CAST(x AS timestamp FORMAT …).');
+            }
+
+            return \EugeneErg\Preparer\Expression\Cast::of(new \EugeneErg\Preparer\Expression\Function\MomentCall(Func::ParseDate, false, $by, $value), $to);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
+    /** CAST(at AS text FORMAT 'DD.MM.YYYY'), the standard's */
+    private function format(Node $cast, Node $node, Expression $value, SqlType $type): Expression
+    {
+        if ($type === SqlType::DateTime && in_array($value->sqlType(), [SqlType::String, SqlType::Unknown], true)) {
+            return $this->read($cast, $node, $value);
+        }
+
         if ($type !== SqlType::String || !in_array($value->sqlType(), [SqlType::DateTime, SqlType::Unknown], true)) {
-            throw $this->tree->error($node, "FORMAT is of a date made a text: CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI').");
+            throw $this->tree->error($node, "FORMAT is of a date made a text, CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI'), or of a text read as a date, CAST(x AS date FORMAT 'DD.MM.YYYY').");
         }
 
         try {

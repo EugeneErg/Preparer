@@ -454,6 +454,8 @@ final class PostgresWriter extends Writer
             Func::Cast => $this->cast($a, $types[0] ?? null, (string) $option),
             Func::Format => PostgresZones::format($a, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
+            Func::MakeDate, Func::MakeTimestamp, Func::ToTimestamp, Func::LastDay, Func::DateBin, Func::LocalTimestamp => PostgresDates::made($fn, $option, $args),
+            Func::ParseDate => PostgresZones::read($a, (string) $option, $this->spelling->literal(...)),
             Func::Position => "POSITION($a IN $b)",
             // SUBSTRING(text, ?, ?) with untyped parameters is the regular-expression form: FROM … FOR … is not
             Func::Substring => "SUBSTRING($a FROM CAST($b AS integer)" . (isset($args[2]) ? ' FOR CAST(' . $args[2] . ' AS integer)' : '') . ')',

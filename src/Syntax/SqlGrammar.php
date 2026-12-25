@@ -1245,7 +1245,7 @@ final class SqlGrammar
                     'function',
                     self::ws(Peg::token('function', Peg::pattern('(?:to_char|date_format|convert_tz|coalesce|lower|upper|length|char_length|concat|now|random|rand|round|abs|floor|ceil|ceiling|mod|power|pow|sqrt|sign|truncate|trunc|exp|ln|log10|log2|log|root|cbrt|sin|cos|tan|asin|acos|atan2|atan|degrees|radians'
                         . '|substring|substr|trim|ltrim|rtrim|replace|left|right|lpad|rpad|reverse|repeat|split_part|string_to_array|array_to_string|concat_ws|translate|initcap|encode|decode|octet_length|hex|unhex|to_base64|from_base64|substring_index|bit_length|md5|sha1|sha2|sha|sha224|sha256|sha384|sha512|gen_random_uuid|uuidv7|uuid|nullif|greatest|least|grouping'
-                        . '|date_trunc|datediff|current_date|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
+                        . '|date_trunc|datediff|current_date|localtimestamp|make_date|make_timestamp|to_timestamp|to_date|str_to_date|from_unixtime|unix_timestamp|last_day|date_bin|regexp_like|regexp_replace|regexp_substr|jsonb_typeof|json_typeof|date_diff|date_interval'
                         . '|cardinality|array_max_cardinality|trim_array|array_length|array_upper|array_lower|array_ndims|array_append|array_prepend|array_cat|array_position'
                         . '|int4multirange|int8multirange|nummultirange|datemultirange|tsmultirange|tstzmultirange|multirange|range_merge|host|masklen|family|network|broadcast|netmask|hostmask|set_masklen'
                         . '|int4range|int8range|numrange|daterange|tsrange|tstzrange|isempty|lower_inc|upper_inc|lower_inf|upper_inf|to_tsvector|websearch_to_tsquery|ts_rank|occurrences|st_geomfromtext|st_distance|st_distancesphere|st_area|st_length|st_contains|st_within|st_intersects|st_dwithin|st_x|st_y|st_srid|st_z|st_m|st_3ddistance|center|radius)(?=\s*\()', 'i'))),
@@ -1253,7 +1253,7 @@ final class SqlGrammar
                     Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))),
                     self::sym(')'),
                 ),
-                Peg::node('function', self::ws(Peg::token('function', Peg::pattern('(?:current_timestamp|current_date)\b', 'i')))),
+                Peg::node('function', self::ws(Peg::token('function', Peg::pattern('(?:current_timestamp|current_date|localtimestamp)\b', 'i')))),
                 // {$discount}(o.total, 10): a function of the database, described (docs/routines.md)
                 Peg::node('userCall', Peg::ref('object'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::node('reference', Peg::ref('object'), Peg::many(Peg::ref('member'))),

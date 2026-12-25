@@ -257,6 +257,11 @@ The object form of it is `$rows->some($o->col->equals($x))`, and `->not()` of th
 | `->calendarDiff($other, TimeUnit::Day)` | `date_diff('day', date_trunc('day', other), date_trunc('day', d))` | unit boundaries crossed: for reports by period |
 | `->dayOfWeek()` | `extract(isodow from d)` | 1 Monday … 7 Sunday |
 | `->toString()` | `CAST(d AS text)` | `Y-m-d H:i:s` |
+| `->lastDay()` | `LAST_DAY(d)` | the last day of its month, 00:00 |
+| `->dateBin(new DateInterval('PT15M'), $from)` | `DATE_BIN(INTERVAL '15' MINUTE, d, TIMESTAMP '2001-01-01 00:00:00')` | the beginning of its period: 10:38 is 10:30. Counted from Monday, January 1, 2001, unless said; a day is 24 hours, months are `truncate()` |
+| `Sql::makeDate(2026, 2, 28)`, `Sql::makeTimestamp(2026, 2, 28, 9, 30, 1.5)` | `MAKE_DATE(2026, 2, 28)`, `MAKE_TIMESTAMP(…)` | a day the month lacks fails |
+| `$t->seconds->toTimestamp()` | `TO_TIMESTAMP(seconds)` | the moment so many seconds after 1970, UTC; the other way it is `EXTRACT(EPOCH FROM d)`. MySQL: from 1970 on |
+| `Sql::localTimestamp()` | `LOCALTIMESTAMP` | the clocks of the session, no zone; `Sql::now()` is a moment |
 
 `diff()` counts whole months as they are added: a month counts when the date it lands on exists and is not past
 d. January 31 → March 30 is 0 months (February 31 and March 31 do not exist or are past), → March 31 is 2;
@@ -301,6 +306,11 @@ date_trunc('day', created_at AT TIME ZONE 'Europe/Moscow')
 | Object | String | |
 |---|---|---|
 | `->format('d.m.Y H:i')` | `CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI')` | `01.07.2026 12:05` |
+| `->toDateTime('d.m.Y')` | `CAST(s AS date FORMAT 'DD.MM.YYYY')`, `CAST(s AS timestamp FORMAT '…')` | the other way: `25.12.2026` is a date |
+
+A text is read exactly by its format: `25/12-2026`, `5.1.2026` by `d.m.Y`, February 30 fail in both databases, where `TO_DATE` of PostgreSQL
+would read the first and `STR_TO_DATE` of MySQL give NULL. A year is needed; without a month or a day it is the first. Of `y`, 70–99 are
+of the last century. Weeks are not read.
 
 An object takes the letters of PHP's `DateTime::format()`: `d j m n Y y H G h g i s v u A W o`, a letter after `\` is itself. A string takes the
 standard's: `YYYY YY MM DD HH24 HH12 MI SS FF3 FF6 AM`, and `FMDD` without a zero, `IYYY`, `IW` of PostgreSQL; a text stands in

@@ -11,6 +11,26 @@ namespace EugeneErg\Preparer\Compiler\Dialect;
  */
 final class PostgresDates
 {
+    /**
+     * Dates made and cut (docs/functions.md): a time of its own clock everywhere, a date is its midnight.
+     *
+     * @param list<string> $args
+     */
+    public static function made(\EugeneErg\Preparer\Enum\Func $fn, ?string $option, array $args): string
+    {
+        $integers = array_map(static fn (string $n): string => "CAST($n AS integer)", array_slice($args, 0, 5));
+        $a = $args[0] ?? '';
+
+        return match ($fn) {
+            \EugeneErg\Preparer\Enum\Func::MakeDate => 'CAST(MAKE_DATE(' . implode(', ', $integers) . ') AS timestamp)',
+            \EugeneErg\Preparer\Enum\Func::MakeTimestamp => 'MAKE_TIMESTAMP(' . implode(', ', $integers) . ", CAST($args[5] AS double precision))",
+            \EugeneErg\Preparer\Enum\Func::ToTimestamp => "TO_TIMESTAMP(CAST($a AS double precision))",
+            \EugeneErg\Preparer\Enum\Func::LastDay => "CAST(DATE_TRUNC('month', $a) + INTERVAL '1 month' - INTERVAL '1 day' AS timestamp)",
+            \EugeneErg\Preparer\Enum\Func::DateBin => "DATE_BIN($a * INTERVAL '1 microsecond', " . ($option === 'clock' ? "CAST($args[1] AS timestamp), CAST($args[2] AS timestamp)" : "$args[1], $args[2]") . ')',
+            default => 'LOCALTIMESTAMP',
+        };
+    }
+
     /** An interval of both: months · 10²⁰ + microseconds. */
     public const SHIFT = '100000000000000000000';
 

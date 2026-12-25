@@ -24,6 +24,8 @@ use EugeneErg\Preparer\Expression\Number;
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\DateTimeType;
+use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\InetType;
 use EugeneErg\Preparer\Type\JsonType;
@@ -64,6 +66,9 @@ final class FunctionBuilder
         $other = [
             'sha' => 'SHA1(x)', 'sha224' => 'SHA2(x, 224)', 'sha256' => 'SHA2(x, 256)', 'sha384' => 'SHA2(x, 384)', 'sha512' => 'SHA2(x, 512)',
             'uuid' => 'GEN_RANDOM_UUID() or UUIDV7()',
+            'to_date' => "CAST(x AS date FORMAT 'DD.MM.YYYY')", 'str_to_date' => "CAST(x AS timestamp FORMAT 'DD.MM.YYYY HH24:MI')",
+            'from_unixtime' => 'TO_TIMESTAMP(n)', 'unix_timestamp' => 'EXTRACT(EPOCH FROM at)',
+            'to_timestamp' => count($this->tree->nodes($node)) === 2 ? "CAST(x AS timestamp FORMAT 'DD.MM.YYYY HH24:MI')" : null,
             'hex' => "ENCODE(x, 'hex')", 'unhex' => "DECODE(x, 'hex')", 'to_base64' => "ENCODE(x, 'base64')", 'from_base64' => "DECODE(x, 'base64')",
             'substring_index' => "SPLIT_PART(x, ',', 1)", 'bit_length' => 'OCTET_LENGTH(x) * 8',
         ][$name] ?? null;
@@ -80,7 +85,7 @@ final class FunctionBuilder
             $this->tree->canonical($token, $standard);
         }
 
-        if (in_array($name, ['current_date', 'current_timestamp'], true) && str_contains($node->text, '(')) {
+        if (in_array($name, ['current_date', 'current_timestamp', 'localtimestamp'], true) && str_contains($node->text, '(')) {
             $this->tree->canonical($token, strtoupper($name));
         }
 
@@ -99,7 +104,7 @@ final class FunctionBuilder
         $arity = [
             'coalesce' => [1, null], 'concat' => [1, null], 'greatest' => [1, null], 'least' => [1, null],
             'lower' => [1, 1], 'upper' => [1, 1], 'length' => [1, 1], 'char_length' => [1, 1], 'now' => [0, 0], 'current_timestamp' => [0, 0],
-            'current_date' => [0, 0], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 2], 'ceil' => [1, 2], 'trunc' => [1, 2],
+            'current_date' => [0, 0], 'localtimestamp' => [0, 0], 'make_date' => [3, 3], 'make_timestamp' => [6, 6], 'to_timestamp' => [1, 1], 'last_day' => [1, 1], 'date_bin' => [3, 3], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 2], 'ceil' => [1, 2], 'trunc' => [1, 2],
             'exp' => [1, 1], 'ln' => [1, 1], 'log' => [2, 2], 'root' => [2, 2], 'sin' => [1, 1], 'cos' => [1, 1], 'tan' => [1, 1], 'asin' => [1, 1], 'acos' => [1, 1], 'atan' => [1, 1],
             'atan2' => [2, 2], 'degrees' => [1, 1], 'radians' => [1, 1],
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
@@ -263,6 +268,7 @@ final class FunctionBuilder
             'repeat', 'split_part', 'string_to_array', 'array_to_string', 'concat_ws', 'translate', 'initcap', 'encode', 'decode', 'octet_length' => $this->text($node, $name, $arguments),
             'now', 'current_timestamp' => new Now(),
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
+            'localtimestamp', 'make_date', 'make_timestamp', 'to_timestamp', 'last_day', 'date_bin' => $this->date($node, $name, $arguments),
             'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
             'greatest', 'least' => $call(Func::from($name), \EugeneErg\Preparer\Expression\Function\Widest::of(...Number::among(...$arguments)), ...Number::among(...$arguments)),
             'abs' => $call(Func::Abs, $first->sqlType(), ...$arguments),
@@ -299,6 +305,26 @@ final class FunctionBuilder
             ), // calendar days, as MySQL's DATEDIFF
             default => $call(Func::from($name), SqlType::String, ...$arguments),
         };
+    }
+
+    /** @param list<Expression> $arguments */
+    private function date(Node $node, string $name, array $arguments): Expression
+    {
+        $of = fn (Expression $e, SqlType ...$types): Expression => in_array($e->sqlType(), [...$types, SqlType::Unknown], true)
+            ? $e
+            : throw $this->tree->error($node, sprintf('%s takes %s.', strtoupper($name), in_array(SqlType::DateTime, $types, true) ? 'a date' : (in_array(SqlType::Duration, $types, true) ? "an interval of days, hours, minutes and seconds first: INTERVAL '15' MINUTE" : 'numbers')));
+        $numbers = in_array($name, ['make_date', 'make_timestamp', 'to_timestamp'], true)
+            ? array_map(static fn (Expression $e): NumericType => new NumericType($of($e, SqlType::Integer, SqlType::Numeric, SqlType::Float)), $arguments)
+            : [];
+
+        return $this->said($node, fn (): Expression => (match ($name) {
+            'localtimestamp' => \EugeneErg\Preparer\Sql::localTimestamp(),
+            'make_date' => \EugeneErg\Preparer\Sql::makeDate(...$numbers),
+            'make_timestamp' => \EugeneErg\Preparer\Sql::makeTimestamp(...$numbers),
+            'to_timestamp' => $numbers[0]->toTimestamp(),
+            'last_day' => (new DateTimeType($of($arguments[0], SqlType::DateTime)))->lastDay(),
+            default => (new DateTimeType($of($arguments[1], SqlType::DateTime)))->dateBin(new DurationType($of($arguments[0], SqlType::Duration)), new DateTimeType($of($arguments[2], SqlType::DateTime))),
+        })->expression);
     }
 
     /** @param list<Expression> $arguments */

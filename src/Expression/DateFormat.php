@@ -67,6 +67,29 @@ final class DateFormat
         return self::option($parts);
     }
 
+    /** The option of a format to read by: a year in it, a month if there is a day, each part once; not weeks. */
+    public static function toRead(string $option): string
+    {
+        $parts = array_values(array_filter(array_map(static fn (array $p): ?string => $p[0] === null ? null : preg_replace('/^FM/', '', $p[0]), self::parts($option))));
+        $of = static fn (string ...$one): array => array_values(array_intersect($parts, $one));
+        $why = match (true) {
+            $of('IW', 'IYYY') !== [] => 'a date is not read by the number of its week',
+            array_filter([$of('YYYY', 'YY'), $of('MM'), $of('DD'), $of('HH24', 'HH12'), $of('MI'), $of('SS'), $of('FF3', 'FF6'), $of('AM')], static fn (array $same): bool => count($same) > 1) !== [] => 'each part stands in it once',
+            $of('YYYY', 'YY') === [] => 'it has no year',
+            $of('DD') !== [] && $of('MM') === [] => 'a day goes with its month',
+            ($of('HH12') === []) !== ($of('AM') === []) => 'an hour up to 12 goes with AM or PM, and they with it',
+            default => null,
+        };
+
+        return $why === null ? $option : throw new InvalidArgumentException("A date is not read by this format: $why.");
+    }
+
+    /** Its hours, minutes or seconds. */
+    public static function hasTime(string $option): bool
+    {
+        return array_filter(self::parts($option), static fn (array $p): bool => $p[0] !== null && preg_match('/^(?:FM)?(?:HH|MI|SS|FF|AM)/', $p[0]) === 1) !== [];
+    }
+
     /**
      * @return list<array{string}|array{null, string}> a part of the date, or a text
      */

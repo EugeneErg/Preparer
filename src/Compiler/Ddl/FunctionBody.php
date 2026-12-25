@@ -6,11 +6,13 @@ namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\SessionValue;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
+use EugeneErg\Preparer\Expression\Function\MomentCall;
 use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Function\UserCall;
 
@@ -48,7 +50,7 @@ final readonly class FunctionBody
         return new self(
             $reads || array_filter($values, self::readsTables(...)) !== [],
             $some(Repeat::random(...)),
-            $some(static fn (Expression $e): bool => $e instanceof Now),
+            $some(static fn (Expression $e): bool => $e instanceof Now || $e instanceof MomentCall && $e->fn === Func::LocalTimestamp),
             $some(static fn (Expression $e): bool => $e->sqlType() === SqlType::DateTime),
             $some(static fn (Expression $e): bool => $e instanceof UserCall),
             $some(static fn (Expression $e): bool => $e instanceof SessionValue),
