@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Ddl\DropProcedure;
 use EugeneErg\Preparer\Ddl\CreateProcedure;
 use EugeneErg\Preparer\Query\CallProcedure;
+use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Access\AccessStatement;
 use EugeneErg\Preparer\Compiler\Access\MySqlAccess;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
@@ -110,6 +111,7 @@ final class MySqlPlanner extends StandardPlanner
         return match (true) {
             self::returns($statement) => yield from $this->returned($statement, $bind),
             $statement instanceof CallProcedure => yield from $this->called($statement, $bind),
+            $statement instanceof MergeQuery && $statement->getReturning() !== [] => $this->result($statement, yield from (new MySqlMerge($this->database, $bind))->returned($statement, yield from $this->known($statement))),
             $statement instanceof MergeQuery => new Result([], yield from (new MySqlMerge($this->database, $bind))->merge($statement, yield from $this->known($statement))),
             $statement instanceof Statement && $compiled === null => yield from $this->changing($statement, $bind),
             default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
@@ -249,17 +251,24 @@ final class MySqlPlanner extends StandardPlanner
         }
 
         $returning = yield from $this->begun($statement, $bind);
+        $result = $this->result($statement, yield from $returning->rows($statement, $known));
+        yield from $returning->finish();
+
+        return $result;
+    }
+
+    /** @param list<array{Answer, list<array<string, mixed>>, CompiledQuery}> $read what was read of the rows changed */
+    private function result(Change $statement, array $read): Result
+    {
         $result = [];
 
-        foreach (yield from $returning->rows($statement, $known) as [$answer, $rows, $query]) {
+        foreach ($read as [$answer, $rows, $query]) {
             $types = Result::types($answer->columns(), $query->columns, $this->mysql->schema());
 
             foreach ($rows as $row) {
                 $result[] = Types::row(array_intersect_key($row, $statement->getReturning()), $types);
             }
         }
-
-        yield from $returning->finish();
 
         return new Result($result, count($result));
     }

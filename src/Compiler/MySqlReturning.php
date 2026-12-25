@@ -29,6 +29,7 @@ use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Query\InsertQuery;
+use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\Statement;
@@ -81,7 +82,12 @@ final class MySqlReturning
         $this->checkApart($plain, $changes);
 
         foreach ($changes as $entry) {
-            $change = $entry->written ?? throw new \LogicException('A change not known.');
+            $change = $entry->written;
+
+            if ($change === null || $change instanceof MergeQuery) {
+                throw new \LogicException('A change not known.');
+            }
+
             $table = yield from $known($change);
             $this->made[$change] = yield from ($change instanceof InsertQuery ? $this->insertedRows($change, $table) : $this->modifiedRows($change, $table));
         }
@@ -111,8 +117,14 @@ final class MySqlReturning
     /** @param list<Plain\With> $changes */
     private function checkApart(Plain\Statement $statement, array $changes): void
     {
+        foreach ($changes as $entry) {
+            if ($entry->change instanceof Plain\Merge) {
+                throw self::refused('MERGE in WITH: it is several statements here. Run it by itself and take its rows, then the other query, in one transaction.');
+            }
+        }
+
         $name = static fn (Table $t): string => $t->getSchema() . '.' . $t->getName();
-        $target = static fn (Plain\Insert|Plain\Modify $c): Table => $c instanceof Plain\Insert ? $c->into : $c->target;
+        $target = static fn (Plain\Insert|Plain\Modify|Plain\Merge $c): Table => $c instanceof Plain\Modify ? $c->target : $c->into;
         $body = $statement->body;
         $own = match (true) {
             $body instanceof Plain\Several => $body->changes,

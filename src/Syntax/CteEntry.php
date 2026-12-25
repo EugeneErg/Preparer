@@ -35,7 +35,7 @@ final class CteEntry
     public function change(): ?Node
     {
         foreach ($this->node->children as $child) {
-            if ($child instanceof Node && in_array($child->name, ['insert', 'update', 'delete'], true)) {
+            if ($child instanceof Node && in_array($child->name, ['insert', 'update', 'delete', 'merge'], true)) {
                 return $child;
             }
         }

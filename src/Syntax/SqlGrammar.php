@@ -620,7 +620,7 @@ final class SqlGrammar
                 self::kw('as'),
                 self::sym('('),
                 // d AS (DELETE … RETURNING …): the rows changed
-                Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('query')),
+                Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'), Peg::ref('query')),
                 self::sym(')'),
                 // of a recursive one, as the standard has them
                 Peg::optional(Peg::node(
