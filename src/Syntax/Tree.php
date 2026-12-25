@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\PegParser\Nodes\Node;
@@ -346,8 +347,28 @@ final class Tree
         return new Table($this->unquote($name->value), $this->unquote($schema->value));
     }
 
+    /** Of a statement about it, or of NEXT VALUE FOR. */
+    public function sequence(Node $target, ?int $start = null, int $step = 1): Sequence
+    {
+        $first = $target->children[0];
+
+        if ($first instanceof Token && $first->name === 'object') {
+            $object = $this->object($first);
+
+            return $object instanceof Sequence ? $object : throw $this->error($target, 'A sequence is expected here: new Sequence(…) (docs/sequences.md).');
+        }
+
+        $names = array_map(fn (Token $t): string => $this->unquote($t->value), $this->tokens($target, 'name'));
+
+        return new Sequence($names[count($names) - 1], $start, $step, count($names) === 2 ? $names[0] : null);
+    }
+
     public function unknownCall(Node $node): SyntaxException
     {
+        if (strtolower($this->unquote($this->token($node, 'name')->value)) === 'nextval') {
+            return $this->error($node, 'Write NEXT VALUE FOR doc_numbers (one spelling per operation: docs/syntax.md, C5).');
+        }
+
         return $this->error($node, sprintf(
             'There is no %s(…) of %d values here. A function of your database is described, new DbFunction(\'%1$s\', …), and called by the object, {$f}(…) (docs/routines.md).',
             $this->unquote($this->token($node, 'name')->value),

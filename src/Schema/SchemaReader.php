@@ -90,6 +90,12 @@ final readonly class SchemaReader
         return Plan::through($this->steps->function($name, $schema), $this->send);
     }
 
+    /** @return list<Sequence> the sequences of the schema, the current one by default; those of identity() and serial belong to their columns */
+    public function sequences(?string $schema = null): array
+    {
+        return Plan::through($this->steps->sequences($schema), $this->send);
+    }
+
     /** @return list<string> the procedures of the schema, the current one by default */
     public function procedures(?string $schema = null): array
     {

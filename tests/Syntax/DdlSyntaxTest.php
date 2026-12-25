@@ -15,6 +15,10 @@ use EugeneErg\Preparer\Ddl\CreateTableLike;
 use EugeneErg\Preparer\Ddl\CreateDatabase;
 use EugeneErg\Preparer\Ddl\CreateIndex;
 use EugeneErg\Preparer\Ddl\CreateSchema;
+use EugeneErg\Preparer\Ddl\CreateSequence;
+use EugeneErg\Preparer\Ddl\DropSequence;
+use EugeneErg\Preparer\Ddl\RestartSequence;
+use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateView;
@@ -61,6 +65,32 @@ final class DdlSyntaxTest extends TestCase
         $this->expectException(SyntaxException::class);
         $this->expectExceptionMessage('ON COMMIT is of a temporary table');
         Sql::statement('CREATE TABLE found (id integer NOT NULL) ON COMMIT DROP');
+    }
+
+    #[TestDox('CREATE, ALTER, DROP SEQUENCE and NEXT VALUE FOR')]
+    public function testSequences(): void
+    {
+        $numbers = new Sequence('numbers', start: 100, step: -5, schema: 'shop');
+        $this->assertSame2(
+            static fn (): Statement => new CreateSequence($numbers, ifNotExists: true),
+            static fn (): Statement => Sql::statement('CREATE SEQUENCE IF NOT EXISTS shop.numbers INCREMENT BY -5 START WITH 100'),
+        );
+        $this->assertSame2(
+            static fn (): Statement => new RestartSequence($numbers, with: -7),
+            static fn (): Statement => Sql::statement("ALTER SEQUENCE {$numbers} RESTART WITH -7"),
+        );
+        $this->assertSame2(
+            static fn (): Statement => new DropSequence($numbers, ifExists: true),
+            static fn (): Statement => Sql::statement('DROP SEQUENCE IF EXISTS shop.numbers'),
+        );
+        $this->assertSame2(
+            static fn (): Statement => new SelectQuery(['n' => $numbers->next()]),
+            static fn (): Statement => Sql::select('SELECT NEXT VALUE FOR shop.numbers AS n'),
+        );
+
+        $this->expectException(SyntaxException::class);
+        $this->expectExceptionMessage('Write NEXT VALUE FOR doc_numbers');
+        Sql::select("SELECT nextval('numbers') AS n");
     }
 
     #[TestDox('COMMENT ON TABLE and COLUMN; COMMENT inside a definition is told the one spelling')]

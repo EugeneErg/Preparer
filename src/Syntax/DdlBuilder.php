@@ -33,6 +33,9 @@ use EugeneErg\Preparer\Compiler\Dialect\Collations;
 use EugeneErg\Preparer\Ddl\CreateCollation;
 use EugeneErg\Preparer\Ddl\CreateSchema;
 use EugeneErg\Preparer\Ddl\DropCollation;
+use EugeneErg\Preparer\Ddl\CreateSequence;
+use EugeneErg\Preparer\Ddl\DropSequence;
+use EugeneErg\Preparer\Ddl\RestartSequence;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateDatabase;
@@ -82,6 +85,9 @@ final class DdlBuilder
             'createTable' => $this->createTable($node),
             'alterTable' => $this->alterTable($node),
             'commentOn' => $this->commentOn($node),
+            'createSequence' => $this->createSequence($node),
+            'restartSequence' => new RestartSequence($this->tree->sequence($this->tree->first($node, 'ddlTarget')), $this->whole($node)),
+            'dropSequence' => new DropSequence($this->tree->sequence($this->tree->first($node, 'ddlTarget')), $node->get('ifExists') !== null, $node->get('cascade') !== null),
             'dropTable' => new DropTable(
                 $this->nonEmpty(array_map(fn (Node $t): Table => $this->table($t), $this->tree->all($node, 'ddlTarget')), $node),
                 $node->get('ifExists') !== null,
@@ -250,6 +256,41 @@ final class DdlBuilder
         }
 
         return $alter;
+    }
+
+    private function createSequence(Node $node): CreateSequence
+    {
+        $target = $this->tree->first($node, 'ddlTarget');
+        $said = [];
+
+        foreach ($this->tree->nodes($node) as $option) {
+            if ($option->name !== 'ddlTarget') {
+                $said[$option->name] = isset($said[$option->name]) ? throw $this->tree->error($option, 'Said twice.') : $this->whole($option);
+            }
+        }
+
+        if ($said !== [] && $this->isObject($target)) {
+            throw $this->tree->error($node, 'The sequence says it itself: new Sequence(name, start: 100, step: 5).');
+        }
+
+        try {
+            return new CreateSequence($this->tree->sequence($target, $said['start'] ?? null, $said['step'] ?? 1), $node->get('ifNotExists') !== null);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
+    private function whole(Node $node): ?int
+    {
+        $token = $node->get('whole');
+
+        if (!$token instanceof Token) {
+            return null;
+        }
+
+        $number = filter_var($token->value, FILTER_VALIDATE_INT);
+
+        return is_int($number) ? $number : throw $this->tree->error($node, 'A number of 8 bytes is expected here.');
     }
 
     /** COMMENT ON TABLE t IS 'x', COMMENT ON COLUMN t.a IS NULL */

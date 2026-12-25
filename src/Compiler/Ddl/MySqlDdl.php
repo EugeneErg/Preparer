@@ -35,6 +35,7 @@ final class MySqlDdl
             new MySqlFunctionsDdl($text, $columns),
             new MySqlProceduresDdl($text, $columns),
             new MySqlTriggersDdl($text, $columns),
+            new MySqlSequencesDdl($text),
         );
     }
 }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Schema\Sequence;
+use EugeneErg\Preparer\Compiler\Dialect\MySqlSequences;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlBits;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlStrings;
 use EugeneErg\Preparer\Expression\Bits;
@@ -683,6 +685,13 @@ final class MySqlWriter extends Writer
     protected function withMaterialized(bool $once): string
     {
         return '';
+    }
+
+    protected function nextValue(Sequence $sequence): string
+    {
+        return $this->inTable
+            ? throw new PlacementException(PlacementError::FeatureNotSupported, 'MySQL takes no function of the database in a DEFAULT, a CHECK or an index: write $sequence->next() in the insert (docs/sequences.md).')
+            : MySqlSequences::function($this->spelling, $sequence) . '()';
     }
 
     protected function randomUuid(): string

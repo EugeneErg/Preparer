@@ -112,6 +112,9 @@ interface SchemaReading
     /** Rows {name}: the schemas (MySQL: databases) one may read, without the system ones. */
     public function schemasSql(): string;
 
+    /** {name, start, step} of the sequences of a schema (schema), besides those of columns. */
+    public function sequencesSql(): string;
+
     /** @param array<string, mixed> $column a row of columnsSql() */
     public function readType(array $column): ColumnType;
 

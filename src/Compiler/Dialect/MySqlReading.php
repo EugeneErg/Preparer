@@ -45,7 +45,15 @@ final class MySqlReading implements SchemaReading
     public function tablesSql(): string
     {
         return "SELECT TABLE_NAME AS name FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME";
+            WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COMMENT <> '" . MySqlSequences::MARK . "' ORDER BY TABLE_NAME";
+    }
+
+    public function sequencesSql(): string
+    {
+        return "SELECT LEFT(t.TABLE_NAME, CHAR_LENGTH(t.TABLE_NAME) - " . strlen(MySqlSequences::TABLE) . ") AS name,
+                MAX(CASE WHEN c.COLUMN_NAME = 'start' THEN c.COLUMN_DEFAULT END) AS start, MAX(CASE WHEN c.COLUMN_NAME = 'step' THEN c.COLUMN_DEFAULT END) AS step
+            FROM information_schema.TABLES t JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME
+            WHERE t.TABLE_SCHEMA = COALESCE(?, DATABASE()) AND t.TABLE_COMMENT = '" . MySqlSequences::MARK . "' GROUP BY t.TABLE_NAME ORDER BY t.TABLE_NAME";
     }
 
     public function schemasSql(): string
@@ -57,7 +65,7 @@ final class MySqlReading implements SchemaReading
     public function functionsSql(): string
     {
         return "SELECT ROUTINE_NAME AS name FROM information_schema.ROUTINES
-            WHERE ROUTINE_SCHEMA = COALESCE(?, DATABASE()) AND ROUTINE_TYPE = 'FUNCTION' ORDER BY ROUTINE_NAME";
+            WHERE ROUTINE_SCHEMA = COALESCE(?, DATABASE()) AND ROUTINE_TYPE = 'FUNCTION' AND ROUTINE_COMMENT <> '" . MySqlSequences::MARK . "' ORDER BY ROUTINE_NAME";
     }
 
     public function functionSql(): string
