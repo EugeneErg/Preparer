@@ -32,6 +32,7 @@ use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\InetType;
 use EugeneErg\Preparer\Type\IntervalType;
+use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Type\MultiRangeType;
 use EugeneErg\Preparer\Type\RangeType;
 
@@ -298,11 +299,17 @@ final class ComparisonBuilder
         }
 
         if ($op === '<@') {
-            throw $this->tree->error($node, '<@ is of ranges: a <@ b of arrays is b @> a.');
+            throw $this->tree->error($node, '<@ is of ranges: a <@ b of arrays and of JSON is b @> a.');
         }
 
         if (in_array($op, ['<<', '>>', '-|-', '&<', '&>'], true)) {
             throw $this->tree->error($node, $op . ' is of ranges (docs/ranges.md).');
+        }
+
+        if ($op === '@>' && $left->sqlType() === SqlType::Json) {
+            return $right->sqlType() === SqlType::Json
+                ? (new JsonType($left))->contains(new JsonType($right))->expression
+                : throw $this->tree->error($node, "What JSON contains is JSON: data @> CAST('{\"a\": 1}' AS json), data @> JSON_OBJECT('a' VALUE t.b).");
         }
 
         if (in_array($op, ['@>', '&&'], true)) {

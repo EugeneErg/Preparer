@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Expression\Function\Equals;
 use EugeneErg\Preparer\Expression\Function\NotEquals;
 use EugeneErg\Preparer\Expression\JsonMembers;
 use EugeneErg\Preparer\Expression\JsonPatch;
+use EugeneErg\Preparer\Expression\JsonShape;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Schema\Column;
@@ -157,6 +158,31 @@ final readonly class JsonType extends AbstractType
     public function path(string|int|\EugeneErg\Preparer\Enum\JsonStep ...$steps): JsonPath
     {
         return new JsonPath($this->expression, array_values($steps));
+    }
+
+    /**
+     * Whether all of this is in the JSON, and whatever else — @> of PostgreSQL:
+     *
+     *     $o->data->contains(['vip' => true, 'to' => ['city' => 'Haifa'], 'tags' => ['new']])
+     *
+     * An object has these members, a list these elements, in any order. A list is not its element: ['tags' => 'new'] is not
+     * in {"tags": ["new"]}; only of the JSON itself, ["new", "old"], it is asked so, ->contains('new'). In MySQL what is
+     * looked for is written in the query: values of columns in it, not whole JSON of a column.
+     *
+     * @template TOther of array<string, Column<AbstractType>>
+     *
+     * @param self<TOther>|array<mixed>|int|float|string|bool|null $value
+     */
+    public function contains(self|array|int|float|string|bool|null $value): BooleanType
+    {
+        $value = match (true) {
+            $value instanceof self => $value->expression,
+            is_array($value) => (new JsonPatch($this->expression))->some($value),
+            default => Sql::json($value)->expression,
+        };
+        $shape = JsonShape::of($value);
+
+        return new BooleanType(new Call(Func::JsonContains, SqlType::Boolean, $shape === null ? null : json_encode($shape, JSON_THROW_ON_ERROR), $this->expression, $value));
     }
 
     /**

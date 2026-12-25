@@ -1245,6 +1245,33 @@ final class MySqlWriter extends Writer
         return $type === SqlType::Numeric ? "($sql + 0)" : parent::jsonParam($sql, $type); // a float of PHP: 1.5, not 1.500000…
     }
 
+    protected function jsonContains(array $arguments, ?string $shape): string
+    {
+        [$json, $what] = $arguments;
+
+        if ($shape === null) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'In MySQL what JSON contains is looked for by its members, and here they are not known: an array of them, ->contains([\'a\' => $t->b]), not JSON of a column.');
+        }
+
+        /** @var array{string, array<mixed>} $shape */
+        $shape = json_decode($shape, true, flags: JSON_THROW_ON_ERROR);
+        $of = [$this->value($json), $this->value($what)];
+        $ofRows = static fn (Plain\Value $v): bool => $v instanceof Plain\Aggregated || $v instanceof Plain\Windowed;
+        $columns = [];
+
+        // each is read many times: what is neither a column nor written in the query is counted once
+        foreach ([$json->of instanceof Field, !self::has($what, static fn (Plain\Value $v): bool => !$v instanceof Plain\Constant && !$v instanceof Plain\Applied)] as $i => $simple) {
+            if (!$simple && !self::has($json, $ofRows) && !self::has($what, $ofRows)) {
+                $columns[] = "$of[$i] AS c$i";
+                $of[$i] = "p.c$i";
+            }
+        }
+
+        $sql = 'CASE WHEN ' . $of[0] . ' IS NOT NULL THEN COALESCE(' . MySqlJson::contains($of[0], $of[1], $shape, $this->spelling->literal(...)) . ', FALSE) END';
+
+        return $columns === [] ? "($sql)" : "(SELECT $sql FROM (SELECT " . implode(', ', $columns) . ') AS p)';
+    }
+
     protected function jsonSet(string $json, array $tree): string
     {
         return MySqlJson::set($json, '\'$\'', $tree);

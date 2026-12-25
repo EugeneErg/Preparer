@@ -783,6 +783,16 @@ abstract class Writer
     }
 
     /**
+     * json @> json, where the database has no such operator; null — it has.
+     *
+     * @param list<Plain\Value> $arguments
+     */
+    protected function jsonContains(array $arguments, ?string $shape): ?string
+    {
+        return null;
+    }
+
+    /**
      * JSON with some of it set (JsonPatch). It is read many times, for each member on the way: what is not a column is
      * computed once, in a subquery — unless an aggregate or a window is there, which would be of the subquery's one row.
      *
@@ -1039,6 +1049,10 @@ abstract class Writer
 
         if ($c instanceof F\Call && $c->fn === Func::JsonSet) {
             return $this->jsonPatched($v->arguments, (string) $c->option);
+        }
+
+        if ($c instanceof F\Call && $c->fn === Func::JsonContains && ($contains = $this->jsonContains($v->arguments, $c->option)) !== null) {
+            return $contains;
         }
 
         if ($c instanceof F\Call && in_array($c->fn, [Func::JsonObject, Func::JsonArray], true)) {

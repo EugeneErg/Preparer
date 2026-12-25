@@ -467,6 +467,7 @@ Two families of reading, each meaning what it means at its source:
 | `->bool()` | `CAST(doc -> 'ok' AS boolean)` | `true` / `false`; another kind fails |
 | `->kind()` | `jsonb_typeof(doc)` | `'object'`, `'array'`, `'string'`, `'number'`, `'boolean'`, `'null'` |
 | `->equals($json)`, `->in(…)`, `->same(…)` | `doc -> 'tags' = CAST('["a"]' AS jsonb)` | as JSON: `1` = `1.0`, the order of keys does not matter, `"1"` is not `1` |
+| `->contains(['vip' => true])` | `doc @> CAST('{"vip": true}' AS json)`, `doc @> JSON_OBJECT('city' VALUE u.city)` | all of this is in it, whatever else is: below |
 | `Sql::json($phpValue)` | `CAST('…' AS jsonb)` | `'a'` is the string `"a"`, `['a' => 1]` an object, `null` JSON null |
 
 `->` binds tighter than any operator: `doc -> 'a' + 1` is `(doc -> 'a') + 1`, a key that is counted stands in brackets,
@@ -533,6 +534,14 @@ UPDATE orders SET data.client = 'x', data.to.zip = '5', data.items[1].price = 10
 - What is described is checked: a name that is not described and a value of another kind are refused. `null` writes JSON null, it does not take the member away.
 - Values read the row as it was. Two expressions may point at one element: the later is written after the earlier.
 - JSON that is not described takes any names in `merge([…])`; in a string it is `data || CAST('{"a": 1}' AS json)`.
+
+**Contains**: `->contains(['to' => ['city' => 'Haifa'], 'tags' => ['new']])`, `doc @> …`.
+
+- An object has these members, a list these elements, in any order; what else is there does not matter.
+- A list is not its element: `['tags' => 'new']` is not in `{"tags": ["new"]}`, `['tags' => ['new']]` is. Only of the JSON itself, a list, one element is asked, `$o->data->get('tags')->contains('new')`.
+- What is described is checked, and dates and decimals are looked for as they are written.
+- NULL gives NULL; a member that is not there — FALSE.
+- MySQL's `JSON_CONTAINS` answers otherwise where there are lists, so it is not used: the kinds are looked at step by step. For that what is looked for is said in the query, with values of columns in it; whole JSON of another column is refused there (E15).
 
 **Joined**: `->merge(Sql::json(['a' => 1]))`, `->merge($json)`, `doc || CAST('{"a": 1}' AS json)`. Of two objects — one with the members of both, the
 second's instead of the first's (a member that is an object is taken whole); else one array of the elements of both,
