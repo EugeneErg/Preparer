@@ -143,15 +143,14 @@ final class MySqlStrings
 
             // a circle: one of it waits as the mark until the one it turns into has been found
             $marked = true;
-            $key = array_key_first($left);
+            [$letter, $into] = array_values($left)[0];
 
             // from any letter the way leads into a circle, and then never out of it
             for ($i = count($left); $i > 0; $i--) {
-                $key = '=' . $left[$key][1];
+                [$letter, $into] = $left["=$into"] ?? [$letter, $into];
             }
 
-            [$letter, $into] = $left[$key];
-            unset($left[$key]);
+            unset($left["=$letter"]);
             $put($letter, self::MARK);
 
             while (isset($left["=$into"])) {
