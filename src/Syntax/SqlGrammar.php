@@ -69,6 +69,7 @@ final class SqlGrammar
                     Peg::ref('dropView'),
                     Peg::ref('dropSchema'),
                     Peg::ref('truncate'),
+                    Peg::ref('analyzeTable'),
                     Peg::ref('refresh'),
                     Peg::ref('createUser'),
                     Peg::ref('alterUser'),
@@ -335,6 +336,15 @@ final class SqlGrammar
                 Peg::ref('ddlTarget'),
                 Peg::many(self::sym(','), Peg::ref('ddlTarget')),
                 Peg::optional(Peg::token('cascade', self::kw('cascade'))),
+            ),
+            // docs/explain.md
+            'analyzeTable' => Peg::node(
+                'analyzeTable',
+                self::kw('analyze'),
+                Peg::optional(Peg::token('word', self::kw('table'))),
+                Peg::ref('ddlTarget'),
+                Peg::optional(self::sym('('), Peg::ref('name'), Peg::many(self::sym(','), Peg::ref('name')), self::sym(')')),
+                Peg::many(self::sym(','), Peg::ref('ddlTarget')),
             ),
             'truncate' => Peg::node(
                 'truncate',

@@ -147,6 +147,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `CREATE TABLE t (LIKE users INCLUDING ALL)` — пустая таблица, как `users`: колонки, ключи, проверки, индексы; без внешних ключей | `new CreateTableLike($t, $users)` |
 | `LOCK TABLE orders IN EXCLUSIVE MODE [NOWAIT]` (docs/locks.md) | `new LockTable($orders, TableLock::Exclusive)` |
 | `GET_LOCK('report', 5)`, `RELEASE_LOCK('report')` (docs/locks.md) | `$report->take(wait: 5)`, `->release()` у `new NamedLock('report')` |
+| `ANALYZE orders, customers` (docs/explain.md) | `new AnalyzeTable([$orders, $customers])` |
 | `EXPLAIN [ANALYZE] SELECT …`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` (docs/explain.md) | `new Explain($query, analyze: true)` |
 | `CREATE [OR REPLACE] TRIGGER log AFTER INSERT OR UPDATE ON orders FOR EACH ROW [WHEN (…)] INSERT …` или `BEGIN … END`, `DROP TRIGGER [IF EXISTS] log ON orders` (docs/triggers.md) | `new CreateTrigger('log', $orders, …)`, `DropTrigger` |
 | `CREATE TRIGGER … AFTER UPDATE ON orders REFERENCING NEW TABLE AS n OLD TABLE AS o FOR EACH STATEMENT …` (PostgreSQL, docs/triggers.md) | `new CreateTrigger(…, forStatement: true, body: fn (Table $new, Table $old, TriggerBody $body) => …)` |

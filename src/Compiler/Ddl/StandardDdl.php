@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Ddl\AnalyzeTable;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Ddl\DropPolicy;
 use EugeneErg\Preparer\Ddl\DropProcedure;
@@ -88,6 +89,7 @@ final readonly class StandardDdl
             $statement instanceof CreateTableAs => $this->tables->createAs($statement),
             $statement instanceof CreateTableLike => $this->tables->createLike($statement),
             $statement instanceof RenameTable => $this->tables->rename($statement),
+            $statement instanceof AnalyzeTable => $this->tables->analyze($statement),
             $statement instanceof TruncateTable => $this->tables->truncate(array_map($this->text->name(...), $statement->tables), $statement->restartIdentity, $statement->cascade),
             $statement instanceof DropTable => $this->tables->drop($statement),
             $statement instanceof AlterTable => $this->alter->write($statement),

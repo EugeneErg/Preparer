@@ -13,6 +13,7 @@ use EugeneErg\Preparer\Compiler\Ddl\MySqlAlterDdl;
 use EugeneErg\Preparer\Compiler\Placement\Walk;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\Constraint;
+use EugeneErg\Preparer\Ddl\AnalyzeTable;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Ddl\DropTable;
@@ -44,6 +45,7 @@ use EugeneErg\Preparer\Ddl\DropTrigger;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Plan\Plan;
 use EugeneErg\Preparer\Plan\Result;
@@ -133,6 +135,7 @@ final class MySqlPlanner extends StandardPlanner
                 $statement instanceof DropTrigger => yield from (new MySqlTriggers($this->mysql))->dropped($statement),
                 $statement instanceof AlterTable && $statement->getConverted() !== [] => yield from $this->converting($statement, $compiled),
                 $statement instanceof AlterTable && self::excludes($statement) => yield from $this->excluding($statement, $compiled),
+                $statement instanceof AnalyzeTable => yield from $this->analyzing($statement),
                 default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
             };
         }
@@ -440,6 +443,26 @@ final class MySqlPlanner extends StandardPlanner
         $query = $this->mysql->compile(new SelectQuery($returned));
 
         return new Result(Result::of(yield $query, $query, $this->mysql->schema())->rows(), 0);
+    }
+
+    /**
+     * What went wrong comes there as a row of the answer, not as an error.
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function analyzing(AnalyzeTable $statement): Generator
+    {
+        $query = $this->mysql->compile($statement);
+
+        foreach ((yield $query)->rows() as $row) {
+            $row = array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : '', array_change_key_case($row));
+
+            if (strcasecmp($row['msg_type'] ?? '', 'error') === 0) {
+                throw new QueryException($query, $row['msg_text'] ?? '', str_contains($row['msg_text'] ?? '', "doesn't exist") ? '42S02' : 'HY000');
+            }
+        }
+
+        return new Result([], 0);
     }
 
     /**

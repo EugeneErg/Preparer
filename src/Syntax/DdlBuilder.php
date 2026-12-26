@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Schema\Partitioning;
 use EugeneErg\Preparer\Schema\Partition;
 use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Access\Privilege;
+use EugeneErg\Preparer\Ddl\AnalyzeTable;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Compiler\Ddl\ProceduresDdl;
@@ -105,6 +106,7 @@ final class DdlBuilder
                 $node->get('temporary') !== null,
             ),
             'truncate' => $this->truncate($node),
+            'analyzeTable' => $this->analyzeTable($node),
             'createIndex' => $this->createIndex($node),
             'dropIndex' => new DropIndex(
                 $this->name($node),
@@ -1123,6 +1125,22 @@ final class DdlBuilder
         [$name, $schema] = $this->tableName($target);
 
         return new DropFunction($name, $schema, $node->get('ifExists') !== null);
+    }
+
+    private function analyzeTable(Node $node): AnalyzeTable
+    {
+        if ($node->get('word') !== null) {
+            $this->tree->canonical($node, 'ANALYZE …');
+        }
+
+        try {
+            return new AnalyzeTable(
+                array_map($this->table(...), $this->tree->all($node, 'ddlTarget')),
+                array_map(fn (Token $t): string => $this->tree->unquote($t->value), $this->tree->tokens($node, 'name')),
+            );
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 
     private function truncate(Node $node): TruncateTable
