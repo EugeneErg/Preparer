@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\Preparer\Schema\DbProcedure;
+use EugeneErg\Preparer\Query\Explain;
 use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Query\InsertQuery;
@@ -84,6 +85,7 @@ final class Builder
     public function statement(Node $root): Statement
     {
         $nodes = $this->tree->nodes($root);
+        $explain = ($nodes[0] ?? null)?->name === 'explain' ? array_shift($nodes) : null;
         $with = ($nodes[0] ?? null)?->name === 'with' ? array_shift($nodes) : null;
         $node = $nodes[0] ?? throw $this->tree->error($root, 'Empty statement.');
         $pushed = $this->with->pushWith($with);
@@ -103,7 +105,11 @@ final class Builder
         $this->with->popWith($pushed);
         $this->tree->checkBindings($root);
 
-        return $result;
+        try {
+            return $explain === null ? $result : new Explain($result, $explain->get('analyze') !== null);
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($root, $e->getMessage());
+        }
     }
 
     /** FROM … WHERE …: rows, a source */

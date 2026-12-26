@@ -101,6 +101,32 @@ final readonly class CompiledQuery
         return $this->statements === [] ? [$this->sql] : $this->statements;
     }
 
+    /** Its text after these words, its own answer not coming: EXPLAIN. */
+    public function after(string $words): self
+    {
+        return new self($words . $this->sql, $this->params, [], [], $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted);
+    }
+
+    /** A text of the database with the secret values of this query in it hidden. */
+    public function hidden(string $text): string
+    {
+        foreach ($this->secretParams as $i) {
+            $value = $this->params[$i] ?? null;
+
+            if (is_scalar($value) && (string) $value !== '') {
+                $value = (string) $value;
+                // as the databases write it in a text of SQL, and that once more in JSON
+                $written = [$value, str_replace("'", "''", $value), addslashes($value), strtr($value, ['\\' => '\\\\', "'" => "\\'", "\n" => '\n', "\r" => '\r', "\0" => '\0', "\x1a" => '\Z'])];
+                $json = array_map(static fn (string $w): string => substr((string) json_encode($w, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 1, -1), $written);
+                $forms = array_values(array_unique([...$json, ...$written]));
+                usort($forms, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+                $text = str_replace($forms, '***', $text);
+            }
+        }
+
+        return $text;
+    }
+
     /** One of its statements by itself. */
     public function part(string $sql): self
     {

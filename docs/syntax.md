@@ -145,6 +145,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `CREATE TABLE [IF NOT EXISTS] t (col тип NOT NULL / NULL (обязательно; не нужно у PRIMARY KEY и identity) [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
 | `CREATE TABLE t [(a, b)] AS SELECT … [WITH NO DATA]` — `(a, b)`: имена колонок; `WITH NO DATA`: только колонки, без строк | `new CreateTableAs($t, $query, withData: false)` |
 | `CREATE TABLE t (LIKE users INCLUDING ALL)` — пустая таблица, как `users`: колонки, ключи, проверки, индексы; без внешних ключей | `new CreateTableLike($t, $users)` |
+| `EXPLAIN [ANALYZE] SELECT …`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` (docs/explain.md) | `new Explain($query, analyze: true)` |
 | `CREATE [OR REPLACE] TRIGGER log AFTER INSERT OR UPDATE ON orders FOR EACH ROW [WHEN (…)] INSERT …` или `BEGIN … END`, `DROP TRIGGER [IF EXISTS] log ON orders` (docs/triggers.md) | `new CreateTrigger('log', $orders, …)`, `DropTrigger` |
 | `CREATE TRIGGER … AFTER UPDATE ON orders REFERENCING NEW TABLE AS n OLD TABLE AS o FOR EACH STATEMENT …` (PostgreSQL, docs/triggers.md) | `new CreateTrigger(…, forStatement: true, body: fn (Table $new, Table $old, TriggerBody $body) => …)` |
 | `SET {$user} = 5` — переменная соединения; читается `{$user}` (docs/routines.md) | `$user->set(5)`; `$user()` |
