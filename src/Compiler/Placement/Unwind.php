@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Query\Notify;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\Preparer\Compiler\Plain;
@@ -46,6 +47,18 @@ final class Unwind
                 $value->with,
                 $value->recursive,
                 $value->aliases,
+                [],
+            );
+        }
+
+        if ($statement instanceof Notify) {
+            $message = $this->expression($statement->message);
+
+            return new Plain\Statement(
+                new Plain\Notify($statement->channel, $message->body instanceof Plain\Value ? $message->body : throw new LogicException('Not a value.')),
+                $message->with,
+                $message->recursive,
+                $message->aliases,
                 [],
             );
         }

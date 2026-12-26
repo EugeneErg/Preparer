@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Compiler\Dialect\MySqlMessages;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Routine\RowsLoop;
 
@@ -48,6 +49,11 @@ final class MySqlRoutine extends RoutineWriter
     protected function leave(string $label, bool $next): string
     {
         return ($next ? 'ITERATE ' : 'LEAVE ') . $label . ';';
+    }
+
+    protected function notify(string $channel, string $message): never
+    {
+        throw MySqlMessages::none();
     }
 
     /** SIGNAL takes a variable, not an expression, and 128 characters. */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use EugeneErg\Preparer\Compiler\Dialect\MySqlMessages;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\LockTaken;
 use EugeneErg\Preparer\Expression\Function\ArrayValue;
@@ -498,6 +499,11 @@ final class MySqlWriter extends Writer
             TypeKind::String => "CAST($value AS CHAR)",
             default => 'CAST(CAST(' . $value . ' AS ' . self::sessionType($type) . ') AS CHAR)',
         };
+    }
+
+    protected function notify(string $channel, string $message): never
+    {
+        throw MySqlMessages::none();
     }
 
     private static function sessionType(ColumnType $type): string

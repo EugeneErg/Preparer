@@ -149,7 +149,7 @@ final class MySqlReturning
                 continue;
             }
 
-            $read = [...($body instanceof Plain\Merge || $body instanceof Plain\SetVariable || $body instanceof Plain\Call || $body instanceof Plain\Inputs ? [] : Plain\Reading::ofBody($body)), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
+            $read = [...($body instanceof Plain\Merge || $body instanceof Plain\SetVariable || $body instanceof Plain\Notify || $body instanceof Plain\Call || $body instanceof Plain\Inputs ? [] : Plain\Reading::ofBody($body)), ...array_merge([], ...array_map(static fn (Plain\With $w): array => $w->change === null
                 ? [...Plain\Reading::tables($w->body), ...Plain\Reading::tables($w->step)]
                 : [], $statement->with))];
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Compiler\Plain\Notify;
 use EugeneErg\Preparer\Compiler\Plain\Inputs;
 use EugeneErg\Preparer\Compiler\Plain\Call;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
@@ -87,7 +88,7 @@ final readonly class DdlText
         $body = $statement->body;
 
         return [
-            ...($body instanceof Merge || $body instanceof SetVariable || $body instanceof Call || $body instanceof Inputs ? [] : Reading::ofBody($body)),
+            ...($body instanceof Merge || $body instanceof SetVariable || $body instanceof Notify || $body instanceof Call || $body instanceof Inputs ? [] : Reading::ofBody($body)),
             ...array_merge([], ...array_map(static fn (With $w): array => [...Reading::tables($w->body), ...Reading::tables($w->step)], $statement->with)),
         ];
     }

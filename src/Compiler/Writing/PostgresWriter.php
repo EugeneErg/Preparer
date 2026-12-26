@@ -108,6 +108,11 @@ final class PostgresWriter extends Writer
         return "SELECT set_config('$name', CAST(" . ($type->kind === TypeKind::String ? $value : "CAST($value AS " . PostgresColumns::columnType($type) . ')') . ' AS text), FALSE)';
     }
 
+    protected function notify(string $channel, string $message): string
+    {
+        return 'SELECT pg_notify(' . $this->spelling->literal($channel) . ", CAST($message AS text))";
+    }
+
     protected function castType(SqlType $type): string
     {
         if ($type === SqlType::Unknown) {
