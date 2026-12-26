@@ -74,6 +74,8 @@ $db->execute(new RevokeRole([$app], [$bob]));
 
 `withAdminOption` (выдавать роль дальше) — в обеих. `RevokeRole(adminOptionOnly: true)` — только PostgreSQL.
 
+Права на отдельные строки — docs/policies.md.
+
 ## 5. Владельцы
 
 `new ChangeOwner($users, $deploy)`, `new ChangeOwner('shop', $deploy)` для схемы — PostgreSQL; в MySQL владельцев нет — E15.

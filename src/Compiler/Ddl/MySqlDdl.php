@@ -20,7 +20,7 @@ final class MySqlDdl
         $text = new DdlText($spelling, $queries, lacks: [
             DdlFeature::MaterializedViews, DdlFeature::Cascade, DdlFeature::IndexIfExists, DdlFeature::PartialIndexes, DdlFeature::IndexNullsOrder, DdlFeature::NullsEqual,
             DdlFeature::ReplaceMaterializedView, DdlFeature::SetDefaultAction, DdlFeature::Collations, DdlFeature::DropSchemaRestrict, DdlFeature::OnCommit, DdlFeature::Deferrable, DdlFeature::TemporaryWithoutOverlaps,
-            DdlFeature::TemporaryPartitions, DdlFeature::ForeignKeysOfPartitions, DdlFeature::DefaultPartition,
+            DdlFeature::RowSecurity, DdlFeature::TemporaryPartitions, DdlFeature::ForeignKeysOfPartitions, DdlFeature::DefaultPartition,
             ...($spelling->atLeast('8.0.16') ? [] : [DdlFeature::CheckConstraints]),
             ...($spelling->atLeast('8.0.19') ? [] : [DdlFeature::DropConstraintByName]),
         ]);

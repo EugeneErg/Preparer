@@ -19,6 +19,7 @@ use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\View;
 
@@ -91,10 +92,11 @@ final readonly class DdlText
         ];
     }
 
-    public function expression(Expression $expression, ?Table $table = null): string
+    /** @param Rows|null $rows of $table, where the expression has other queries beside it: columns say their table then, orders.id */
+    public function expression(Expression $expression, ?Table $table = null, ?Rows $rows = null): string
     {
         $writer = ($this->queries)();
 
-        return ($table === null ? $writer : $writer->inTable())->write((new Unwind())->expression($expression, $table))->sql;
+        return ($table === null ? $writer : $writer->inTable())->write((new Unwind())->expression($expression, $table, $rows))->sql;
     }
 }

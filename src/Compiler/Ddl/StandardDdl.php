@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Ddl\SetConstraints;
+use EugeneErg\Preparer\Ddl\DropPolicy;
 use EugeneErg\Preparer\Ddl\DropProcedure;
+use EugeneErg\Preparer\Ddl\CreatePolicy;
 use EugeneErg\Preparer\Ddl\CreateProcedure;
 use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Ddl\AlterTable;
@@ -53,6 +55,8 @@ final readonly class StandardDdl
 
     private SchemasDdl $schemas;
 
+    private PoliciesDdl $policies;
+
     public function __construct(
         private DdlText $text,
         private TablesDdl $tables,
@@ -66,6 +70,7 @@ final readonly class StandardDdl
     ) {
         $this->views = new ViewsDdl($text);
         $this->schemas = new SchemasDdl($text);
+        $this->policies = new PoliciesDdl($text);
     }
 
     public function write(DdlStatement $statement): CompiledQuery
@@ -94,6 +99,8 @@ final readonly class StandardDdl
             $statement instanceof DropProcedure => $this->procedures->drop($statement),
             $statement instanceof CreateTrigger => $this->triggers->create($statement),
             $statement instanceof DropTrigger => $this->triggers->drop($statement),
+            $statement instanceof CreatePolicy => $this->policies->create($statement),
+            $statement instanceof DropPolicy => $this->policies->drop($statement),
             $statement instanceof CreateSequence => $this->sequences->create($statement),
             $statement instanceof RestartSequence => $this->sequences->restart($statement),
             $statement instanceof DropSequence => $this->sequences->drop($statement),

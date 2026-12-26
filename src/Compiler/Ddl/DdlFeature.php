@@ -27,5 +27,6 @@ enum DdlFeature: string
     case TemporaryPartitions = 'partitions of a temporary table';
     case ForeignKeysOfPartitions = 'a foreign key of a table in partitions';
     case DefaultPartition = 'a partition for the rest: let the last range be without an upper end, Range::of(from, null); a list has none';
+    case RowSecurity = 'policies, rights on rows: MySQL has none; a view of the rows of a user is instead, with the rights on it and none on the table (docs/policies.md)';
     case RenameWithOtherChanges = 'RENAME COLUMN together with other changes in one ALTER TABLE';
 }

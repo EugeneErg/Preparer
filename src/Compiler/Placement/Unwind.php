@@ -68,13 +68,18 @@ final class Unwind
     }
 
     /** An expression over one table, its columns bare: for CHECK, DEFAULT and indexes; over none: the body of a function. */
-    public function expression(Expression $expression, ?Table $table = null): Plain\Statement
+    public function expression(Expression $expression, ?Table $table = null, ?Rows $rows = null): Plain\Statement
     {
         $unwinding = $this->begin();
-        $scope = $unwinding->tree->tree($table === null ? (new Rows())->listed(['value' => \EugeneErg\Preparer\Type\AbstractType::of($expression)]) : (new Rows())->from($table));
+
+        if ($table !== null && $rows !== null) {
+            $unwinding->aliases->pass($table->getName());
+        }
+
+        $scope = $unwinding->tree->tree($table === null ? (new Rows())->listed(['value' => \EugeneErg\Preparer\Type\AbstractType::of($expression)]) : $rows?->listed(['value' => \EugeneErg\Preparer\Type\AbstractType::of($expression)]) ?? (new Rows())->from($table));
 
         foreach ($scope->children as $child) {
-            $child->place = new Plain\Place();
+            $child->place = $rows === null ? new Plain\Place() : ($child->source === $table ? new Plain\Place($table->getName()) : $child->place);
         }
 
         return new Plain\Statement($unwinding->values->at($scope, $expression), $unwinding->entries->entries(), $unwinding->entries->isRecursive(), $unwinding->aliases->taken(), []);

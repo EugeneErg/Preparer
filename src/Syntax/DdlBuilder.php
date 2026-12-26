@@ -8,12 +8,15 @@ use EugeneErg\Preparer\Schema\PartitionKind;
 use EugeneErg\Preparer\Schema\Partitioning;
 use EugeneErg\Preparer\Schema\Partition;
 use EugeneErg\Preparer\Range;
+use EugeneErg\Preparer\Access\Privilege;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Enum\OnCommit;
 use EugeneErg\Preparer\Compiler\Ddl\ProceduresDdl;
 use EugeneErg\Preparer\Routine\ProcedureBody;
 use EugeneErg\Preparer\Schema\DbProcedure;
+use EugeneErg\Preparer\Ddl\DropPolicy;
 use EugeneErg\Preparer\Ddl\DropProcedure;
+use EugeneErg\Preparer\Ddl\CreatePolicy;
 use EugeneErg\Preparer\Ddl\CreateProcedure;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Routine\Arguments;
@@ -60,6 +63,7 @@ use EugeneErg\Preparer\Ddl\RefreshMaterializedView;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Ddl\TruncateTable;
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Enum\RowSecurity;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Schema\Column;
@@ -116,6 +120,8 @@ final class DdlBuilder
             'dropProcedure' => $this->dropProcedure($node),
             'createTrigger' => $this->createTrigger($node),
             'dropTrigger' => new DropTrigger($this->name($node), $this->table($this->tree->first($node, 'ddlTarget')), $node->get('ifExists') !== null),
+            'createPolicy' => $this->createPolicy($node),
+            'dropPolicy' => new DropPolicy($this->name($node), $this->table($this->tree->first($node, 'ddlTarget')), $node->get('ifExists') !== null),
             'createDatabase' => new CreateDatabase($this->name($node)),
             'dropDatabase' => new DropDatabase($this->name($node), $node->get('ifExists') !== null),
             'createSchema' => new CreateSchema($this->name($node), $node->get('ifNotExists') !== null),
@@ -307,7 +313,17 @@ final class DdlBuilder
             return new RenameTable($table, $this->name($rename));
         }
 
-        $alter = new AlterTable($table, partitions: $this->partitions($node));
+        $security = $this->tree->all($node, 'rowSecurity');
+
+        if (count($security) > 1) {
+            throw $this->tree->error($security[1], 'One ROW LEVEL SECURITY in a statement: FORCE enables it too.');
+        }
+
+        $alter = new AlterTable(
+            $table,
+            partitions: $this->partitions($node),
+            rowSecurity: $security === [] ? null : RowSecurity::from(strtoupper((string) preg_replace('/\s+/', ' ', trim($this->tree->token($security[0], 'word')->value)))),
+        );
 
         foreach ($this->tree->nodes($node) as $change) {
             match ($change->name) {
@@ -945,6 +961,41 @@ final class DdlBuilder
         return new DropProcedure($name, $schema, $node->get('ifExists') !== null);
     }
 
+    private function createPolicy(Node $node): CreatePolicy
+    {
+        $table = $this->table($this->tree->first($node, 'ddlTarget'));
+        $rule = function (string $name) use ($node, $table): ?\Closure {
+            $rule = $this->tree->first($node, $name, false);
+
+            if ($rule === null) {
+                return null;
+            }
+
+            $read = fn (Table $of, Rows $rows): BooleanType => $this->condition($this->tree->nodes($rule)[0], $of, $rows);
+            $read($table, (new Rows())->from($table)); // now, that a mistake is told here
+
+            return $read;
+        };
+        $to = $this->tree->first($node, 'grantees', false);
+        $for = $node->get('for') === null ? null : Privilege::from(strtoupper(trim($this->tree->token($node, 'for')->value)));
+        [$using, $check] = [$rule('using'), $rule('withCheck')];
+
+        try {
+            return new CreatePolicy(
+                $this->name($node),
+                $table,
+                $using,
+                $check,
+                $for,
+                $to === null ? [] : (new AccessBuilder($this->tree))->grantees($to),
+                $node->get('restrictive') !== null,
+                $node->get('orReplace') !== null,
+            );
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
+    }
+
     private function createTrigger(Node $node): CreateTrigger
     {
         $changes = $of = [];
@@ -1176,9 +1227,9 @@ final class DdlBuilder
     }
 
     /** A condition over the table's columns, bare or by the table's name. */
-    private function condition(Node $expression, Table $table): BooleanType
+    private function condition(Node $expression, Table $table, ?Rows $rows = null): BooleanType
     {
-        $scope = new Scope(new Rows());
+        $scope = new Scope($rows ?? new Rows());
         $scope->add($table, $table->getName());
 
         return new BooleanType($this->builder->expressions->expr($expression, $scope));

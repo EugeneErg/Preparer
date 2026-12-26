@@ -18,6 +18,14 @@ final class Aliases
         return 't' . ++$this->taken;
     }
 
+    /** A name that is there already: t3 is not given, nor those before it. */
+    public function pass(string $name): void
+    {
+        if (preg_match('/^t(\d{1,9})$/', $name, $m) === 1) {
+            $this->taken = max($this->taken, (int) $m[1]);
+        }
+    }
+
     public function taken(): int
     {
         return $this->taken;

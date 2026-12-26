@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Ddl;
 
 use EugeneErg\Preparer\Schema\Partitioning;
 use EugeneErg\Preparer\Schema\Partition;
+use EugeneErg\Preparer\Enum\RowSecurity;
 use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\IndexDrop;
 use EugeneErg\Preparer\Schema\IndexChange;
@@ -54,8 +55,9 @@ final class AlterTable implements DdlStatement
      * @param array<string, Index|IndexChange|IndexDrop> $indexes
      * @param array<string, Range|Partition|list<int|string|bool|\DateTimeInterface|null>> $partitions new ones, Partition::drop(), Partition::detach()
      * @param string|null $comment another comment of the table, '' — none; null — as it is
+     * @param RowSecurity|null $rowSecurity whether its policies are asked (docs/policies.md)
      */
-    public function __construct(public readonly Table $table, array $columns = [], array $indexes = [], public readonly ?string $comment = null, public readonly array $partitions = [])
+    public function __construct(public readonly Table $table, array $columns = [], array $indexes = [], public readonly ?string $comment = null, public readonly array $partitions = [], public readonly ?RowSecurity $rowSecurity = null)
     {
         foreach ($partitions as $name => $partition) {
             Partitioning::check(null, (string) $name, $partition);
