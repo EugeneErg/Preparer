@@ -41,6 +41,7 @@
 - **How old values become new ones** when a column changes its type: `Column::integer()->change(using: fn ($old) => $old->replace(' y', '')->toInteger())`, in strings `SET DATA TYPE integer USING …`; in MySQL too, by a column beside.
 - Fixed: `ALTER TABLE` of a table not described with another type and a `CHECK` in one statement failed in PostgreSQL.
 
+- **Triggers of a statement** (PostgreSQL): `new CreateTrigger('totals', $orders, after: [Change::Insert], forStatement: true, body: fn (Table $new, Table $old, TriggerBody $body) => …)`; in strings `REFERENCING NEW TABLE AS n FOR EACH STATEMENT` (docs/triggers.md).
 - **Partitions**: `$events->partitionByRange('at', ['y2026' => Range::of('2026-01-01', '2027-01-01')])`, `partitionByList()`, `partitionByHash()`; `new AlterTable($events, partitions: ['y2027' => Range::of(…), 'y2025' => Partition::drop(), 'y2024' => Partition::detach()])`; in strings `PARTITION BY RANGE (at) (PARTITION y2026 FOR VALUES FROM (…) TO (…))` (docs/partitions.md).
 - Changed: `$db->schema()->tables()` in PostgreSQL gives no partitions, only the tables they are of.
 

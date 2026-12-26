@@ -54,6 +54,9 @@ final class NameBuilder
     /** @var array<string, Row> NEW and OLD of a trigger, in lower case */
     public array $rows = [];
 
+    /** @var array<string, Table> the rows of a statement, in its trigger */
+    public array $changed = [];
+
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
         $this->asked = new \WeakMap();

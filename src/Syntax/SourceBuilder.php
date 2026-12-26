@@ -211,7 +211,8 @@ final class SourceBuilder
             $source = $source instanceof Table ? $this->builder->names->occurrence($source) : $source;
         } else {
             $name = $this->tree->unquote($first->value);
-            $source = $this->builder->with->cte($name, $node) ?? new Table($name);
+            $source = $this->builder->with->cte($name, $node)
+                ?? (isset($this->builder->names->changed[$name]) ? $this->builder->names->occurrence($this->builder->names->changed[$name]) : new Table($name));
             $alias ??= $name;
         }
 

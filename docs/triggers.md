@@ -32,6 +32,38 @@ DROP TRIGGER [IF EXISTS] log ON orders
 - **Запретить** — `$body->fail('…')`: изменение не состоится, в PHP придёт `QueryException`.
 - Имя — своё у каждой таблицы, в базе оно `<таблица>_<имя>`. Таблицу переименовали — имя в базе прежнее: удалите триггер до этого и создайте после.
 
+## Один раз на запрос
+
+Только PostgreSQL. Триггер запускается один раз, а новые и старые строки — таблицы: их читают запросом. Запрос на тысячу строк даёт одно изменение суммы, а не тысячу.
+
+```php
+new CreateTrigger('totals', $orders, after: [Change::Insert, Change::Delete], forStatement: true,
+    body: function (Table $new, Table $old, TriggerBody $body) use ($customers) {
+        foreach ([[$new, 1], [$old, -1]] as [$rows, $sign]) {
+            $q = (new Rows())->from($customers);
+            $own = $q->correlate($rows, $rows->customer_id->equals($customers->id));
+            $body->execute($q->where($own->exists())->update($customers, [
+                'total' => $customers->total->plus($own->sum($rows->total)->times($sign)),
+            ]));
+        }
+    },
+);
+```
+```sql
+CREATE TRIGGER added AFTER INSERT ON orders
+REFERENCING NEW TABLE AS n FOR EACH STATEMENT                    -- и OLD TABLE AS o
+UPDATE customers SET total = customers.total + n.SUM(n.total) FROM n WHERE n.customer_id = customers.id
+```
+
+- Изменений несколько — где новых или старых строк нет, таблица пустая. Изменение одно, а строк при нём не бывает — ошибка.
+- Запускается и тогда, когда не изменилось ни одной строки. Поэтому триггер на `UPDATE`, который сам меняет свою таблицу, запустит себя без конца: нужен
+  `when: fn (Table $new) => …`.
+- `before` и `of:` можно, но строк там нет: до изменения они неизвестны, а с `of:` их не даёт база.
+- В базе на каждое изменение — свой триггер с функцией; `DropTrigger` удаляет все.
+
+В MySQL — E15: триггер там только на строку, и ни один не знает, что он последний. Сумму ведут построчно: при вставке `plus($new->total)`, при удалении
+`minus($old->total)`.
+
 ## Как это в базах
 
 | | PostgreSQL | MySQL |
@@ -63,4 +95,4 @@ DROP TRIGGER [IF EXISTS] log ON orders
 
 ## Ещё не сделано
 
-Триггер на весь оператор (`FOR EACH STATEMENT`), `INSTEAD OF` у представлений — они есть только в PostgreSQL.
+`INSTEAD OF` у представлений — есть только в PostgreSQL.
