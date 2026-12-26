@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\Preparer\Schema\DbProcedure;
+use EugeneErg\Preparer\Enum\TableLock;
 use EugeneErg\Preparer\Query\Explain;
+use EugeneErg\Preparer\Query\LockTable;
 use EugeneErg\Preparer\Query\CallProcedure;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\Preparer\Query\InsertQuery;
@@ -97,6 +99,7 @@ final class Builder
             'createTable', 'alterTable', 'commentOn', 'setConstraints', 'createSequence', 'restartSequence', 'dropSequence', 'dropTable', 'truncate', 'createIndex', 'dropIndex',
             'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createCollation', 'dropCollation', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction', 'createProcedure', 'dropProcedure', 'createTrigger', 'dropTrigger', 'createPolicy', 'dropPolicy' => (new DdlBuilder($this, $this->tree))->statement($node),
             'setVariable' => $this->setVariable($node),
+            'lockTable' => $this->lockTable($node),
             'call' => $this->call($node),
             'createUser', 'alterUser', 'dropUser', 'renameUser', 'grant', 'revoke', 'changeOwner' => (new AccessBuilder($this->tree))->statement($node),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
@@ -148,6 +151,19 @@ final class Builder
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
+    }
+
+    private function lockTable(Node $node): LockTable
+    {
+        if ($node->get('mode') === null) {
+            throw $this->tree->error($node, 'Say what is left to others: LOCK TABLE orders IN EXCLUSIVE MODE — to read, IN ACCESS EXCLUSIVE MODE — nothing (docs/locks.md).');
+        }
+
+        return new LockTable(
+            array_map((new DdlBuilder($this, $this->tree))->table(...), $this->tree->all($node, 'ddlTarget')),
+            TableLock::from(strtoupper((string) preg_replace('/\s+/', ' ', trim($this->tree->token($node, 'mode')->value)))),
+            $node->get('noWait') !== null,
+        );
     }
 
     private function setVariable(Node $node): SetVariable

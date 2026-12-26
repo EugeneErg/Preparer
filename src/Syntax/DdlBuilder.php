@@ -1139,7 +1139,7 @@ final class DdlBuilder
         );
     }
 
-    private function table(Node $target): Table
+    public function table(Node $target): Table
     {
         $first = $target->children[0];
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Enum\TableLock;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Query\CallProcedure;
@@ -15,7 +16,9 @@ use EugeneErg\Preparer\Plan\Plan;
 use EugeneErg\Preparer\Query\Explain;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\LockTable;
 use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Source\Table;
 
 /**
  * MySQL 8.0. The version decides what is available: LATERAL from 8.0.14 (E7 below),
@@ -46,6 +49,10 @@ final class MySqlCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
+        if ($statement instanceof LockTable) {
+            return $this->locked($statement);
+        }
+
         if ($statement instanceof Explain) {
             return $this->explained($statement);
         }
@@ -58,6 +65,26 @@ final class MySqlCompiler implements Compiler
         }
 
         return Compilation::compile($statement, new MySqlDatabase($this->version, $this->searchWords, $this->inTransaction));
+    }
+
+    /**
+     * LOCK TABLES there commits the transaction, and is not held by it. A locking read of the whole table is instead: all
+     * its rows, and the places between them where new ones would come (REPEATABLE READ and above, MySqlPlanner).
+     */
+    private function locked(LockTable $statement): CompiledQuery
+    {
+        $lock = match ($statement->mode) {
+            TableLock::Exclusive => 'UPDATE',
+            TableLock::Share => 'SHARE',
+            default => throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('LOCK TABLE … IN %s MODE: MySQL holds a table in a transaction by its rows only, EXCLUSIVE or SHARE (docs/locks.md).', $statement->mode->value)),
+        };
+
+        return CompiledQuery::ofStatements(array_map(
+            // SUM, not COUNT(*): that one with NOWAIT says nothing of a table another has, and holds nothing
+            // USE INDEX (): the rows themselves; FOR SHARE by an index with all it needs would leave them free
+            static fn (string $table): string => "SELECT SUM(1) FROM $table USE INDEX () FOR $lock" . ($statement->noWait ? ' NOWAIT' : ''),
+            array_map(fn (Table $t): string => $this->schema()->name($t->getName(), $t->getSchema()), $statement->tables),
+        ));
     }
 
     private function explained(Explain $explain): CompiledQuery

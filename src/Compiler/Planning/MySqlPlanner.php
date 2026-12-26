@@ -51,6 +51,7 @@ use EugeneErg\Preparer\Plan\Transaction;
 use EugeneErg\Preparer\Query\InsertQuery;
 use EugeneErg\Preparer\Query\MergeQuery;
 use EugeneErg\Preparer\Query\ModifyingQuery;
+use EugeneErg\Preparer\Query\LockTable;
 use EugeneErg\Preparer\Query\Statement;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Source\Table;
@@ -141,6 +142,7 @@ final class MySqlPlanner extends StandardPlanner
             $statement instanceof CallProcedure => yield from $this->called($statement, $bind),
             $statement instanceof MergeQuery && $statement->getReturning() !== [] => $this->result($statement, yield from (new MySqlMerge($this->database, $bind))->returned($statement, yield from $this->known($statement))),
             $statement instanceof MergeQuery => new Result([], yield from (new MySqlMerge($this->database, $bind))->merge($statement, yield from $this->known($statement))),
+            $statement instanceof LockTable => yield from $this->locking($statement, $compiled, $bind, $inTransaction),
             $statement instanceof Statement && $compiled === null => yield from $this->changing($statement, $bind),
             default => yield from parent::steps($statement, $compiled, $bind, $inTransaction),
         };
@@ -438,6 +440,24 @@ final class MySqlPlanner extends StandardPlanner
         $query = $this->mysql->compile(new SelectQuery($returned));
 
         return new Result(Result::of(yield $query, $query, $this->mysql->schema())->rows(), 0);
+    }
+
+    /**
+     * Rows that are not there yet are kept out by locks of the places between rows, and below REPEATABLE READ there are none.
+     *
+     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     *
+     * @return Generator<int, CompiledQuery, Answer, Result>
+     */
+    private function locking(LockTable $statement, ?CompiledQuery $compiled, array $bind, bool $inTransaction): Generator
+    {
+        $level = $inTransaction ? (yield new CompiledQuery('SELECT @@transaction_isolation AS level'))->rows()[0]['level'] ?? null : null;
+
+        if ($level === 'READ-COMMITTED' || $level === 'READ-UNCOMMITTED') {
+            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('LOCK TABLE at %s: MySQL would let others insert into the table. Begin the transaction at REPEATABLE READ (docs/locks.md).', str_replace('-', ' ', $level)));
+        }
+
+        return yield from parent::steps($statement, $compiled, $bind, $inTransaction);
     }
 
     /** @phpstan-assert-if-true InsertQuery|ModifyingQuery $statement */
