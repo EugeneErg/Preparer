@@ -6,6 +6,7 @@ namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Schema\ConstraintKind;
+use EugeneErg\Preparer\Ddl\AnalyzeTable;
 use EugeneErg\Preparer\Ddl\RenameTable;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
@@ -42,6 +43,13 @@ final class MySqlTablesDdl extends TablesDdl
 
         // one table each: MySQL's takes no list
         return array_map(static fn (string $t): string => 'TRUNCATE TABLE ' . $t, $tables);
+    }
+
+    public function analyze(AnalyzeTable $statement): array
+    {
+        return $statement->columns === []
+            ? ['ANALYZE TABLE ' . implode(', ', array_map($this->text->name(...), $statement->tables))]
+            : throw new PlacementException(PlacementError::FeatureNotSupported, 'ANALYZE of some columns: MySQL looks at the whole table (docs/explain.md).');
     }
 
     protected function dropTemporary(bool $ifExists, array $tables): string

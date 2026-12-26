@@ -27,6 +27,7 @@ use EugeneErg\Preparer\Access\Role;
 use EugeneErg\Preparer\Ddl\CreatePolicy;
 use EugeneErg\Preparer\Ddl\DropPolicy;
 use EugeneErg\Preparer\Enum\RowSecurity;
+use EugeneErg\Preparer\Ddl\AnalyzeTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateView;
@@ -189,6 +190,23 @@ final class DdlSyntaxTest extends TestCase
             'ADD CONSTRAINT "goods_price_check" CHECK ("price" > 0)',
             $postgres->compile(Sql::statement('ALTER TABLE goods MODIFY COLUMN price bigint NOT NULL CHECK (price > 0)'))->sql,
         );
+    }
+
+    #[TestDox('ANALYZE of tables, of columns of one')]
+    public function testAnalyze(): void
+    {
+        [$a, $b] = [new Table('a'), new Table('b', 's')];
+        $this->assertSame2(static fn (): Statement => new AnalyzeTable([$a, $b]), static fn (): Statement => Sql::statement('ANALYZE a, s.b'));
+        self::assertSame('ANALYZE "a" ("x", "y")', (new PostgresCompiler())->compile(Sql::statement('ANALYZE a (x, y)'))->sql);
+
+        foreach (['ANALYZE TABLE a' => 'ANALYZE …', 'ANALYZE a (x), b' => 'of one table'] as $sql => $message) {
+            try {
+                Sql::statement($sql);
+                self::fail('Read: ' . $sql);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('CREATE POLICY, DROP POLICY, … ROW LEVEL SECURITY')]

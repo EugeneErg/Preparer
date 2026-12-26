@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Enum\OnCommit;
+use EugeneErg\Preparer\Ddl\AnalyzeTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateTableLike;
@@ -154,6 +155,13 @@ abstract class TablesDdl
     public function truncate(array $tables, bool $restartIdentity, bool $cascade): array
     {
         return ['TRUNCATE TABLE ' . implode(', ', $tables) . ($restartIdentity ? ' RESTART IDENTITY' : ' CONTINUE IDENTITY') . ($cascade ? ' CASCADE' : '')];
+    }
+
+    /** @return non-empty-list<string> */
+    public function analyze(AnalyzeTable $statement): array
+    {
+        return ['ANALYZE ' . implode(', ', array_map($this->text->name(...), $statement->tables))
+            . ($statement->columns === [] ? '' : ' (' . implode(', ', array_map($this->text->quote(...), $statement->columns)) . ')')];
     }
 
     private function start(CreateTable|CreateTableAs|CreateTableLike $statement): string

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Ddl\AnalyzeTable;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\DropTable;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\Explain;
 use EugeneErg\Preparer\Query\SelectQuery;
@@ -97,6 +99,23 @@ abstract class ExplainResultsTestCase extends TestCase
             $plan = $this->plan(Sql::statement('EXPLAIN UPDATE e_orders SET note = :new WHERE note = :old', ['new' => 'x', 'old' => Secret::of($secret)]));
             self::assertStringContainsString("'***'", $plan);
             self::assertStringNotContainsString('hid', $plan);
+        }
+    }
+
+    #[TestDox('ANALYZE: the database knows of the rows that have come; a table that is not there is an error')]
+    public function testAnalyze(): void
+    {
+        $this->db()->execute(new AnalyzeTable(self::orders()));
+        $this->db()->execute(Sql::statement('INSERT INTO e_orders (id, note) SELECT a.id * 1000 + b.id * 100 + c.id * 10 + d.id + 10, a.note FROM e_orders a CROSS JOIN e_orders b CROSS JOIN e_orders c CROSS JOIN e_orders d'));
+        $this->db()->execute(Sql::statement('ANALYZE e_orders'));
+        self::assertMatchesRegularExpression('/rows=84\b/', $this->plan(Sql::statement('EXPLAIN SELECT id, note FROM e_orders')));
+
+        try {
+            $this->db()->execute(new AnalyzeTable([self::orders(), new Table('e_nope')]));
+            self::fail('It has not failed.');
+        } catch (QueryException $e) {
+            self::assertStringContainsString('e_nope', $e->getMessage());
+            self::assertContains($e->sqlState(), ['42P01', '42S02']);
         }
     }
 
