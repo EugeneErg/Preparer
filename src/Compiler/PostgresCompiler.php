@@ -9,7 +9,9 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
 use EugeneErg\Preparer\Compiler\Planning\PostgresPlanner;
 use EugeneErg\Preparer\Plan\Plan;
 use EugeneErg\Preparer\Query\Explain;
+use EugeneErg\Preparer\Query\LockTable;
 use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Source\Table;
 
 /** PostgreSQL. The rules it follows are in docs/placement.md; tests/Placement is its specification. */
 final class PostgresCompiler implements Compiler
@@ -27,6 +29,11 @@ final class PostgresCompiler implements Compiler
         if ($statement instanceof Explain) {
             // BUFFERS: what has been read, from memory and from disk; with ANALYZE it is there by itself from version 18
             return $this->compile($statement->query)->after($statement->analyze ? 'EXPLAIN (ANALYZE, BUFFERS) ' : 'EXPLAIN ');
+        }
+
+        if ($statement instanceof LockTable) {
+            return new CompiledQuery('LOCK TABLE ' . implode(', ', array_map(fn (Table $t): string => $this->schema()->name($t->getName(), $t->getSchema()), $statement->tables))
+                . ' IN ' . $statement->mode->value . ' MODE' . ($statement->noWait ? ' NOWAIT' : ''));
         }
 
         return Compilation::compile($statement, new PostgresDatabase($this->questionMarks, $this->version));

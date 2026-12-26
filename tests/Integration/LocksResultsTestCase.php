@@ -4,8 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Ddl\CreateTable;
+use EugeneErg\Preparer\Ddl\DropTable;
+use EugeneErg\Preparer\Enum\TableLock;
+use EugeneErg\Preparer\Exception\QueryException;
+use EugeneErg\Preparer\Query\LockTable;
 use EugeneErg\Preparer\Query\SelectQuery;
+use EugeneErg\Preparer\Query\Statement;
+use EugeneErg\Preparer\Schema\Column;
 use EugeneErg\Preparer\Schema\NamedLock;
+use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Type\BooleanType;
@@ -22,6 +30,8 @@ abstract class LocksResultsTestCase extends TestCase
 
     private ?Connection $two = null;
 
+    private ?PDO $pdo = null;
+
     abstract protected static function dsn(): string;
 
     protected function setUp(): void
@@ -32,7 +42,14 @@ abstract class LocksResultsTestCase extends TestCase
             self::markTestSkipped('No database configured for ' . static::class . '.');
         }
 
-        [$this->one, $this->two] = [new Connection(new PDO($dsn)), new Connection(new PDO($dsn))];
+        $this->pdo = new PDO($dsn);
+        [$this->one, $this->two] = [new Connection(new PDO($dsn)), new Connection($this->pdo)];
+    }
+
+    protected function tearDown(): void
+    {
+        $this->two = $this->pdo = null; // what it held is free
+        $this->one?->execute(new DropTable([new Table('l_rows')], ifExists: true));
     }
 
     #[TestDox('Taken by one connection it is not given to another, waited for or not; as many times as taken, so many released')]
@@ -84,13 +101,56 @@ abstract class LocksResultsTestCase extends TestCase
         self::assertSame([['t' => true]], $this->two()->fetchAll(Sql::select("SELECT GET_LOCK('report', -1) AS t")));
     }
 
+    #[TestDox('EXCLUSIVE: others read and do not write; SHARE: they lock it so too; free after the transaction')]
+    public function testTable(): void
+    {
+        $table = $this->table();
+        $this->impatient($this->pdo ?? throw new \LogicException('No connection.'));
+
+        foreach ([[new LockTable($table), false], [Sql::statement("LOCK TABLE {$table} IN SHARE MODE"), true]] as [$lock, $shared]) {
+            $this->one()->begin();
+            $this->one()->fetchAll(Sql::select('SELECT id FROM l_rows'));
+            $this->one()->execute($lock);
+            self::assertCount(2, $this->two()->fetchAll(Sql::select('SELECT id FROM l_rows')));
+
+            foreach (['UPDATE l_rows SET note = note WHERE id = 1', "INSERT INTO l_rows (id, n, note) VALUES (9, 9, 'x')", 'DELETE FROM l_rows WHERE id = 2'] as $change) {
+                self::assertFalse($this->passes(Sql::statement($change)), $change);
+            }
+
+            self::assertSame($shared, $this->passes(new LockTable([$table], TableLock::Share, noWait: true)));
+            self::assertFalse($this->passes(new LockTable($table, noWait: true)));
+            $this->one()->rollBack();
+            self::assertTrue($this->passes(new LockTable($table, noWait: true)));
+        }
+    }
+
+    #[TestDox('An empty table is held too')]
+    public function testEmptyTable(): void
+    {
+        $this->table();
+        $this->one()->execute(Sql::statement('DELETE FROM l_rows'));
+        $this->impatient($this->pdo ?? throw new \LogicException('No connection.'));
+        $this->one()->begin();
+        $this->one()->execute(Sql::statement('LOCK TABLE l_rows IN EXCLUSIVE MODE NOWAIT'));
+        self::assertFalse($this->passes(Sql::statement("INSERT INTO l_rows (id, n, note) VALUES (9, 9, 'x')")));
+        $this->one()->rollBack();
+    }
+
+    #[TestDox('Without a transaction it would hold nothing: refused')]
+    public function testTableOutside(): void
+    {
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('none is open');
+        $this->one()->execute(new LockTable($this->table()));
+    }
+
     #[DataProvider('refused')]
     #[TestDox('What is not said is not guessed')]
     public function testRefused(string $sql, string $message): void
     {
         $this->expectException(SyntaxException::class);
         $this->expectExceptionMessage($message);
-        Sql::select($sql); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+        Sql::statement($sql); // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
     }
 
     /** @return iterable<string, array{string, string}> */
@@ -100,7 +160,39 @@ abstract class LocksResultsTestCase extends TestCase
         yield 'no name' => ["SELECT GET_LOCK('', 1) AS t", 'without a name'];
         yield 'a name to come' => ['SELECT GET_LOCK(:name, 1) AS t', 'given with the text'];
         yield 'less than nothing' => ["SELECT GET_LOCK('a', -5) AS t", 'To wait -5'];
+        yield 'what is left to others' => ['LOCK TABLE l_rows', 'IN EXCLUSIVE MODE'];
         yield 'release and wait' => ["SELECT RELEASE_LOCK('a', 1) AS t", 'the name alone'];
+    }
+
+    /** @return Table<array{id: Column<\EugeneErg\Preparer\Type\NumericType>, n: Column<\EugeneErg\Preparer\Type\NumericType>, note: Column<\EugeneErg\Preparer\Type\StringType>}> */
+    private function table(): Table
+    {
+        // an index has all that counting needs: the rows themselves are to be locked all the same
+        $table = new Table('l_rows', columns: ['id' => Column::integer()->primaryKey(), 'n' => Column::integer(), 'note' => Column::varchar(200)]);
+        $this->one()->execute(new DropTable([$table], ifExists: true));
+        $this->one()->execute(new CreateTable($table));
+        $this->one()->execute(Sql::statement('CREATE INDEX l_rows_n ON l_rows (n)'));
+        $this->one()->execute(Sql::statement("INSERT INTO l_rows (id, n, note) VALUES (1, 1, 'a'), (2, 2, 'b')"));
+
+        return $table;
+    }
+
+    /** To wait for a lock a second and no more. */
+    abstract protected function impatient(PDO $db): void;
+
+    private function passes(Statement $statement): bool
+    {
+        $this->two()->begin();
+
+        try {
+            $this->two()->execute($statement);
+
+            return true;
+        } catch (QueryException) {
+            return false;
+        } finally {
+            $this->two()->rollBack();
+        }
     }
 
     private function done(Connection $db, BooleanType $what): mixed

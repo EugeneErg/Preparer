@@ -78,6 +78,7 @@ final class SqlGrammar
                     Peg::ref('revoke'),
                     Peg::ref('changeOwner'),
                     Peg::ref('setVariable'),
+                    Peg::ref('lockTable'),
                     Peg::seq(Peg::optional(Peg::ref('explain')), Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'))),
                     Peg::seq(Peg::optional(Peg::ref('explain')), Peg::ref('query')),
                 ),
@@ -310,6 +311,20 @@ final class SqlGrammar
                     Peg::node('setDefault', self::kw('set'), self::kw('default'), Peg::ref('sum')),
                     Peg::token('dropDefault', Peg::seq(self::kw('drop'), self::kw('default'))),
                 )),
+            ),
+            // docs/locks.md
+            'lockTable' => Peg::node(
+                'lockTable',
+                self::kw('lock'),
+                Peg::optional(self::kw('table')),
+                Peg::ref('ddlTarget'),
+                Peg::many(self::sym(','), Peg::ref('ddlTarget')),
+                Peg::optional(
+                    self::kw('in'),
+                    self::ws(Peg::token('mode', Peg::pattern('(?:access\s+(?:share|exclusive)|row\s+(?:share|exclusive)|share\s+(?:update|row)\s+exclusive|share|exclusive)\b', 'i'))),
+                    self::kw('mode'),
+                ),
+                Peg::optional(Peg::token('noWait', self::kw('nowait'))),
             ),
             'dropTable' => Peg::node(
                 'dropTable',
