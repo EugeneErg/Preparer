@@ -1384,6 +1384,7 @@ abstract class Writer
             $c instanceof F\Now => 'NOW()',
             $c instanceof F\Random => $this->random(),
             $c instanceof F\NextValue => $this->nextValue($c->sequence),
+            $c instanceof F\LockTaken => $this->namedLock($c),
             $c instanceof F\NewUuid => $c->byTime ? $this->uuidByTime() : $this->randomUuid(),
             $c instanceof F\JsonMember => $this->jsonMember($raw[0], $c->as),
             $c instanceof F\Extract => $c->part === DatePart::Epoch ? $this->epoch($raw[0], Moment::known($of[0])) : $this->extract($c->part, $raw[0]),
@@ -1932,6 +1933,9 @@ abstract class Writer
     abstract protected function foundInside(Func $fn, ArrayOf $of, Plain\Applied $v): ?string;
 
     abstract protected function nextValue(Sequence $sequence): string;
+
+    /** Takes a lock of a name or releases it, and says whether it is done. */
+    abstract protected function namedLock(F\LockTaken $lock): string;
 
     /** The same of version 7: the time in milliseconds first. */
     abstract protected function uuidByTime(): string;

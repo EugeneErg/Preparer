@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Writing;
 
 use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Expression\Function\LockTaken;
 use EugeneErg\Preparer\Expression\Function\ArrayValue;
 use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Compiler\Dialect\MySqlSequences;
@@ -702,6 +703,14 @@ final class MySqlWriter extends Writer
         return $fn === Func::ArrayHas || $other instanceof ArrayValue && !$other->arguments->any(static fn (Expression $e): bool => !$e instanceof Literal || $e->value === null)
             ? $found
             : '(' . $found . ' AND ' . $this->written($v) . ')';
+    }
+
+    /** Its names are of the whole server, in any case, and of 64 characters: a hash of the database and the name is. */
+    protected function namedLock(LockTaken $lock): string
+    {
+        $name = 'SHA2(CONCAT_WS(CHAR(0), DATABASE(), ' . $this->spelling->literal($lock->lock->name) . '), 256)';
+
+        return '(COALESCE(' . ($lock->take ? "GET_LOCK($name, " . ($lock->wait ?? -1) . ')' : "RELEASE_LOCK($name)") . ', 0) = 1)';
     }
 
     protected function nextValue(Sequence $sequence): string
