@@ -283,7 +283,7 @@ final class MySqlPlanner extends StandardPlanner
     private function converting(AlterTable $statement, ?CompiledQuery $compiled): Generator
     {
         $made = [];
-        $columns = array_map(fn (string $c): string => $this->mysql->schema()->name($c . MySqlAlterDdl::USING, null), $statement->getConverted());
+        $columns = $this->beside($statement);
         $query = yield from $this->text($statement, $compiled, false);
 
         foreach ($query->statements() as $sql) {
@@ -297,12 +297,25 @@ final class MySqlPlanner extends StandardPlanner
                 throw $e;
             }
 
-            foreach ($columns as $column) {
-                $made = str_contains($sql, " ADD COLUMN $column ") ? [...$made, $column] : $made;
-            }
+            array_push($made, ...self::made($sql, $columns));
         }
 
         return new Result([], 0);
+    }
+
+    /** @return list<string> the columns new values are counted in */
+    private function beside(AlterTable $statement): array
+    {
+        return array_map(fn (string $c): string => $this->mysql->schema()->name($c . MySqlAlterDdl::USING, null), $statement->getConverted());
+    }
+
+    /**
+     * @param list<string> $columns
+     * @return list<string> those of them the statement makes
+     */
+    private static function made(string $sql, array $columns): array
+    {
+        return array_values(array_filter($columns, static fn (string $column): bool => str_contains($sql, " ADD COLUMN $column ")));
     }
 
     /**
@@ -353,7 +366,10 @@ final class MySqlPlanner extends StandardPlanner
 
         $query = yield from $this->text($statement, $compiled, false);
 
-        return count(array_filter($query->statements(), static fn (string $sql): bool => !str_starts_with($sql, 'SET '))) === 1;
+        // a column that values are counted in is dropped again after a failure (converting())
+        $beside = $statement instanceof AlterTable ? $this->beside($statement) : [];
+
+        return count(array_filter($query->statements(), static fn (string $sql): bool => !str_starts_with($sql, 'SET ') && self::made($sql, $beside) === [])) === 1;
     }
 
     protected function putsBack(string $sql): bool
