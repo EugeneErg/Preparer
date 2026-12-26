@@ -34,7 +34,7 @@ Values come back by their column type, the same on every database: integer → `
 - How a statement is carried out, by any driver: [docs/plan.md](docs/plan.md)
 - Bytes: [docs/bytes.md](docs/bytes.md)
 - Functions and procedures of the database: [docs/routines.md](docs/routines.md); triggers: [docs/triggers.md](docs/triggers.md)
-- Users, roles, rights; secrets in printed queries: [docs/access.md](docs/access.md)
+- Users, roles, rights; secrets in printed queries: [docs/access.md](docs/access.md); rights on rows: [docs/policies.md](docs/policies.md)
 - Plan: [docs/roadmap.md](docs/roadmap.md)
 - Executable specification: `tests/Placement`
 

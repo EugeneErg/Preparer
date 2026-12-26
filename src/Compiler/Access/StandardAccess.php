@@ -212,7 +212,7 @@ abstract class StandardAccess
     // ---------------------------------------------------------------- names
 
     /** @param list<Grantee> $grantees */
-    protected function grantees(array $grantees): string
+    public function grantees(array $grantees): string
     {
         if ($grantees === []) {
             throw new InvalidArgumentException('No one to give to or take from.');

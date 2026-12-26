@@ -22,6 +22,11 @@ use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Ddl\SetConstraints;
 use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\Partition;
+use EugeneErg\Preparer\Access\Privilege;
+use EugeneErg\Preparer\Access\Role;
+use EugeneErg\Preparer\Ddl\CreatePolicy;
+use EugeneErg\Preparer\Ddl\DropPolicy;
+use EugeneErg\Preparer\Enum\RowSecurity;
 use EugeneErg\Preparer\Ddl\CreateTable;
 use EugeneErg\Preparer\Ddl\CreateTableAs;
 use EugeneErg\Preparer\Ddl\CreateView;
@@ -184,6 +189,32 @@ final class DdlSyntaxTest extends TestCase
             'ADD CONSTRAINT "goods_price_check" CHECK ("price" > 0)',
             $postgres->compile(Sql::statement('ALTER TABLE goods MODIFY COLUMN price bigint NOT NULL CHECK (price > 0)'))->sql,
         );
+    }
+
+    #[TestDox('CREATE POLICY, DROP POLICY, … ROW LEVEL SECURITY')]
+    public function testPolicies(): void
+    {
+        $orders = new Table('orders', columns: ['id' => Column::integer(), 'total' => Column::integer()]);
+        // PostgreSQL's alone
+        $same = static fn (\Closure $object, \Closure $string) => self::assertSame((new PostgresCompiler())->compile($object())->sql, (new PostgresCompiler())->compile($string())->sql);
+        $same(
+            static fn (): Statement => new CreatePolicy('a', $orders, static fn (Table $o) => $o->getInteger('id')->greater(1), static fn (Table $o) => $o->getInteger('total')->greater(2), Privilege::Update, [new Role('app')], true, true),
+            static fn (): Statement => Sql::statement("CREATE OR REPLACE POLICY a ON {$orders} AS RESTRICTIVE FOR UPDATE TO app USING (id > 1) WITH CHECK (total > 2)"),
+        );
+        $same(static fn (): Statement => new DropPolicy('a', $orders, true), static fn (): Statement => Sql::statement('DROP POLICY IF EXISTS a ON orders'));
+
+        foreach (RowSecurity::cases() as $case) {
+            $same(static fn (): Statement => new AlterTable($orders, rowSecurity: $case), static fn (): Statement => Sql::statement("ALTER TABLE orders {$case->value} ROW LEVEL SECURITY")); // @phpstan-ignore preparer.rawInterpolation (words of the statement)
+        }
+
+        foreach (['FOR INSERT USING (id > 1)' => 'WITH CHECK', 'FOR DELETE WITH CHECK (id > 1)' => 'using: only', '' => 'without a condition', 'USING (nope > 1)' => 'nope'] as $rest => $message) {
+            try {
+                Sql::statement("CREATE POLICY a ON {$orders} {$rest}"); // @phpstan-ignore preparer.rawInterpolation (words of the statement)
+                self::fail('Read: ' . $rest);
+            } catch (SyntaxException $e) {
+                self::assertStringContainsString($message, $e->getMessage());
+            }
+        }
     }
 
     #[TestDox('PARTITION BY … (PARTITION … FOR VALUES …); ADD, DROP, DETACH PARTITION')]

@@ -232,7 +232,8 @@ class AlterDdl
         }
 
         // an index goes before its column would take it along, and is made of the columns as they have become
-        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments, ...$kept, ...$this->partitions->alter($statement)];
+        $statements = [...$dropped, ...$made->before, ...$before, ...$statements, ...$after, ...$renamed, ...$added, ...$made->after, ...$comments, ...$kept, ...$this->partitions->alter($statement),
+            ...$statement->rowSecurity === null ? [] : (new PoliciesDdl($this->text))->alter($table, $statement->rowSecurity)];
 
         return $statements === [] ? throw new LogicException('ALTER TABLE without changes.') : $statements;
     }
