@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Schema\NamedLock;
 use EugeneErg\Preparer\Expression\Function\NextValue;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\PegParser\Nodes\Node;
@@ -106,6 +107,7 @@ final class ExpressionBuilder
             'extract' => strtolower($this->tree->token($node, 'part')->value) === 'isodow'
                 ? new Call(Func::DayOfWeek, SqlType::Integer, null, $this->expr($parts[0], $scope))
                 : new Extract(DatePart::from(strtoupper($this->tree->token($node, 'part')->value)), $this->expr($parts[0], $scope)),
+            'namedLock' => $this->namedLock($node),
             'nextValue' => new NextValue($this->tree->sequence($this->tree->first($node, 'ddlTarget'))),
             'userCall' => $this->builder->calls->userCall($node, $scope),
             'unknownCall' => throw $this->tree->unknownCall($node),
@@ -405,5 +407,30 @@ final class ExpressionBuilder
         return preg_match('/^([0-9a-f]{2})*$/iD', $hex) === 1
             ? new Literal((string) hex2bin($hex), SqlType::String, bytes: true)
             : throw $this->tree->error($text, "Bytes are written X'00ff': two digits, 0 to f, for each.");
+    }
+
+    /** GET_LOCK('report', 5), RELEASE_LOCK('report'); -1 is to wait as long as it takes, as in MySQL. */
+    private function namedLock(Node $node): Expression
+    {
+        $of = $node->children[1] ?? null;
+        $name = match (true) {
+            $of instanceof Token => $this->tree->object($of),
+            $of instanceof Node && $of->name === 'param' => ($given = $this->tree->param($of)) instanceof Literal ? $given->value : throw $this->tree->error($of, 'The name of a lock is given with the text: Sql::select(…, [\'name\' => …]).'),
+            default => str_replace("''", "'", $this->tree->token($this->tree->first($node, 'string'), 'string')->groups['value'] ?? ''),
+        };
+        $wait = $node->get('wait') === null ? null : (int) $this->tree->token($node, 'wait')->value;
+        $take = strtolower(trim($this->tree->token($node, 'word')->value)) === 'get_lock';
+
+        if ($take !== ($wait !== null)) {
+            throw $this->tree->error($node, $take ? 'Say how long to wait: GET_LOCK(\'report\', 5), 0 — not to wait, -1 — as long as it takes.' : 'RELEASE_LOCK takes the name alone.');
+        }
+
+        try {
+            $lock = $name instanceof NamedLock ? $name : (is_string($name) ? new NamedLock($name) : throw $this->tree->error($node, 'The name of a lock is a text.'));
+
+            return ($take ? $lock->take($wait === -1 ? null : $wait) : $lock->release())->expression;
+        } catch (\InvalidArgumentException $e) {
+            throw $this->tree->error($node, $e->getMessage());
+        }
     }
 }

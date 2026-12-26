@@ -43,6 +43,7 @@
 
 - Fixed in MySQL: a change of type with `using:` that has failed is undone, and `isAtomic()` tells so now; a migration stopped as interrupted.
 - Fixed in PostgreSQL: a range of dates given as texts, `Range::of('2026-05-01', '2026-05-04')`, was refused when written into a column; its ends were taken for numbers. A text with an offset, `'2026-05-01 10:00:00+03:00'`, in a range of moments kept no offset.
+- **Locks of a name**: `$report = new NamedLock('report')`, `$report->take(wait: 5)`, `$report->release()`, in strings `GET_LOCK('report', 5)`, `RELEASE_LOCK('report')` (docs/locks.md).
 - **The plan of a query**: `new Explain($query)`, `new Explain($query, analyze: true)`, in strings `EXPLAIN [ANALYZE] SELECT …`; its answer is one text (docs/explain.md).
 - **Rights on rows** (PostgreSQL): `new CreatePolicy('own', $orders, fn ($orders) => $orders->user_id->equals($user()))`, `DropPolicy`, `new AlterTable($orders, rowSecurity: RowSecurity::Forced)`; in strings `CREATE POLICY own ON orders USING (…)` (docs/policies.md).
 - **Triggers of a statement** (PostgreSQL): `new CreateTrigger('totals', $orders, after: [Change::Insert], forStatement: true, body: fn (Table $new, Table $old, TriggerBody $body) => …)`; in strings `REFERENCING NEW TABLE AS n FOR EACH STATEMENT` (docs/triggers.md).

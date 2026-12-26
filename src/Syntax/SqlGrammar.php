@@ -1414,6 +1414,15 @@ final class SqlGrammar
                     self::sym(')'),
                 ),
                 Peg::node('function', self::ws(Peg::token('function', Peg::pattern('(?:current_timestamp|current_date|localtimestamp)\b', 'i')))),
+                // docs/locks.md
+                Peg::node(
+                    'namedLock',
+                    self::ws(Peg::token('word', Peg::pattern('(?:get_lock|release_lock)(?=\s*\()', 'i'))),
+                    self::sym('('),
+                    Peg::choice(Peg::ref('object'), Peg::ref('string'), Peg::ref('param')),
+                    Peg::optional(self::sym(','), self::ws(Peg::token('wait', Peg::pattern('-?\d+')))),
+                    self::sym(')'),
+                ),
                 Peg::node('nextValue', self::kw('next'), self::kw('value'), self::kw('for'), Peg::ref('ddlTarget')),
                 // {$discount}(o.total, 10): a function of the database, described (docs/routines.md)
                 Peg::node('userCall', Peg::ref('object'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),

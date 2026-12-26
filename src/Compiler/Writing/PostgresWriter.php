@@ -9,6 +9,7 @@ use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresBits;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresStrings;
 use EugeneErg\Preparer\Expression\Bits;
+use EugeneErg\Preparer\Expression\Function\LockTaken;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresZones;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresNumbers;
@@ -302,6 +303,23 @@ final class PostgresWriter extends Writer
     protected function foundInside(Func $fn, ArrayOf $of, Plain\Applied $v): ?string
     {
         return $of->nested() || $of->matrix || $of->elementType() === SqlType::Json ? null : PostgresArrays::found($fn, $of, $this->value($v->arguments[0]), $this->value($v->arguments[1]));
+    }
+
+    /**
+     * Its locks are of numbers, 64 bits of the name. To wait no longer than so many seconds it has a setting, that ends the
+     * whole transaction; so it is tried again and again, twenty times a second.
+     */
+    protected function namedLock(LockTaken $lock): string
+    {
+        $key = 'hashtextextended(' . $this->spelling->literal($lock->lock->name) . ', 0)';
+
+        return match (true) {
+            !$lock->take => "pg_advisory_unlock($key)",
+            $lock->wait === null => "(CAST(pg_advisory_lock($key) AS text) IS NOT NULL)",
+            $lock->wait === 0 => "pg_try_advisory_lock($key)",
+            default => "(WITH RECURSIVE tries(taken) AS (SELECT pg_try_advisory_lock($key) UNION ALL SELECT CASE WHEN CAST(pg_sleep(0.05) AS text) IS NOT NULL THEN pg_try_advisory_lock($key) END"
+                . " FROM tries WHERE NOT taken AND clock_timestamp() < statement_timestamp() + $lock->wait * INTERVAL '1 second') SELECT bool_or(taken) FROM tries)",
+        };
     }
 
     protected function nextValue(Sequence $sequence): string
