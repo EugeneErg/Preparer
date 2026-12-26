@@ -261,6 +261,7 @@ abstract class SchemaResultsTestCase extends TestCase
         };
         // a value that does not go, and two that become one: nothing is changed
         $fails(new AlterTable($t, ['age' => Column::integer()->change(using: static fn (StringType $old) => $old->toInteger())]));
+        self::assertTrue($db->isAtomic(new AlterTable($t, ['age' => Column::integer()->change(using: static fn (StringType $old) => $old->toInteger())])), 'what has failed is undone');
         $fails(new AlterTable($t, ['age' => Column::integer()->change(using: static fn (StringType $old) => $old->replace(' y', '')->toInteger()->times(0))]));
 
         $db->execute(new AlterTable($t, [
