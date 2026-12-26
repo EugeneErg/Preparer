@@ -65,9 +65,14 @@ final readonly class Literal implements Expression
         $this->moment = $moment && $this->instant !== null;
     }
 
-    /** This value as a moment, when it is a date of PHP: written with its offset. Else — itself. */
+    /** This value as a moment, when it is a date of PHP or a text with an offset: written with it. Else — itself. */
     public function asMoment(): self
     {
+        if ($this->instant === null && !$this->secret && $this->type === SqlType::DateTime && is_string($this->value)
+            && preg_match('/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d{1,6})?)?(Z|[+-]\d\d(:?\d\d)?)$/', $this->value) === 1) {
+            return (new self(new \DateTimeImmutable($this->value), SqlType::DateTime))->asMoment();
+        }
+
         return $this->instant === null || $this->moment ? $this : new self($this->instant, SqlType::DateTime, $this->instant, true);
     }
 

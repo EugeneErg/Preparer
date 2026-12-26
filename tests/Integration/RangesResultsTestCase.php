@@ -74,6 +74,31 @@ abstract class RangesResultsTestCase extends TestCase
         };
     }
 
+    #[TestDox('Ends given as texts are of the type of the column: inserted, changed, in a multirange, of moments')]
+    public function testEndsAsTexts(): void
+    {
+        $t = new Table('r_rows', columns: [
+            'id' => Column::integer()->primaryKey(),
+            'd' => Column::range(Column::date()),
+            'ts' => Column::range(Column::timestamp()),
+            'tz' => Column::range(Column::timestampTz()),
+            'm' => Column::multirange(Column::date()),
+        ]);
+        $this->db()->execute(new DropTable([$t], ifExists: true));
+        $this->db()->execute(new CreateTable($t));
+        $this->db()->execute((new Rows())->insert($t, [
+            'id' => 1, 'd' => Range::of('2026-05-01', '2026-05-04'), 'ts' => Range::of('2026-05-01 10:00:00', null), 'tz' => Range::of('2026-05-01 10:00:00+03:00', null),
+            'm' => MultiRange::of(Range::of('2026-05-01', '2026-05-02'), Range::of('2026-05-05', '2026-05-06')),
+        ]));
+        $this->db()->execute((new Rows())->from($t)->where($t->d->overlaps(Range::of('2026-05-03', '2026-05-09')))->update($t, ['d' => Range::of('2026-06-01', '2026-06-02')]));
+        $row = $this->db()->fetchAll(new SelectQuery(['d' => $t->d, 'ts' => $t->ts, 'm' => $t->m, 'tz' => $t->tz->contains(new DateTimeImmutable('2026-05-01 07:00:00+00:00')), 'before' => $t->tz->contains(new DateTimeImmutable('2026-05-01 06:59:59+00:00'))], $t))[0];
+        self::assertSame([
+            'd' => '[2026-06-01 00:00:00,2026-06-02 00:00:00)', 'ts' => '[2026-05-01 10:00:00,)',
+            'm' => '{[2026-05-01 00:00:00,2026-05-02 00:00:00),[2026-05-05 00:00:00,2026-05-06 00:00:00)}', 'tz' => true, 'before' => false,
+        ], self::show($row));
+        $this->db()->execute(new DropTable([$t]));
+    }
+
     #[TestDox('Ranges of integers, decimals, dates, timestamps: written as PostgreSQL writes them — [1, 3] of integers as [1, 4) — read back as Range, compared, sorted')]
     public function testRanges(): void
     {

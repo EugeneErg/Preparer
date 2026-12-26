@@ -174,11 +174,18 @@ final class Into
         return new \EugeneErg\Preparer\Expression\Function\RangeCall($value->fn, $of, $of->option() . ($bounds === null ? '' : '|' . $bounds), ...array_map(
             static fn (Expression $e): Expression => match (true) {
                 $value->fn === Func::MultiMake => self::rangeInto($e, $of->multi(false)),
-                $e instanceof Literal && $of->element->timeZone => $e->asMoment(),
+                // ends given as texts are taken for decimals until the column says that they are dates
+                $e instanceof Literal && is_string($e->value) && $e->sqlType() === SqlType::Numeric && $of->elementType() === SqlType::DateTime => self::endInto(new Literal($e->value, SqlType::DateTime), $of),
+                $e instanceof Literal => self::endInto($e, $of),
                 default => $e,
             },
             $value->arguments->toArray(),
         ));
+    }
+
+    private static function endInto(Literal $end, \EugeneErg\Preparer\Expression\RangeOf $of): Literal
+    {
+        return $of->element->timeZone ? $end->asMoment() : $end;
     }
 
     public static function dateOfUnknown(string $column, string $how, string $say): PlacementException
