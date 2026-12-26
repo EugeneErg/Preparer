@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Plan\Answer;
 use EugeneErg\Preparer\Plan\Plan;
 use EugeneErg\Preparer\Plan\Result;
 use EugeneErg\Preparer\Plan\Transaction;
+use EugeneErg\Preparer\Query\Explain;
 use EugeneErg\Preparer\Query\Statement;
 use Generator;
 use Throwable;
@@ -36,6 +37,13 @@ abstract class StandardPlanner
     public function steps(Statement|CompiledQuery $statement, ?CompiledQuery $compiled, array $bind, bool $inTransaction): Generator
     {
         $query = (yield from $this->text($statement, $compiled, $inTransaction))->ready($bind, $inTransaction);
+
+        if ($statement instanceof Explain) {
+            // a line in a row, or all in one
+            $lines = array_map(static fn (array $row): string => (string) (is_scalar($line = array_values($row)[0] ?? '') ? $line : ''), (yield $query)->rows());
+
+            return new Result([[Explain::PLAN => $query->hidden(rtrim(implode("\n", $lines)))]], 0);
+        }
 
         return count($query->statements()) === 1
             ? Result::of(yield $query, $query, $this->compiler->schema())

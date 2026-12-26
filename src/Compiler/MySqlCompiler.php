@@ -12,6 +12,9 @@ use EugeneErg\Preparer\Compiler\Dialect\MySqlSpelling;
 use EugeneErg\Preparer\Compiler\Dialect\SchemaReading;
 use EugeneErg\Preparer\Compiler\Planning\MySqlPlanner;
 use EugeneErg\Preparer\Plan\Plan;
+use EugeneErg\Preparer\Query\Explain;
+use EugeneErg\Preparer\Query\MergeQuery;
+use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Query\Statement;
 
 /**
@@ -43,6 +46,10 @@ final class MySqlCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
+        if ($statement instanceof Explain) {
+            return $this->explained($statement);
+        }
+
         if ($statement instanceof CallProcedure && $statement->procedure->out !== []) {
             throw new PlacementException(PlacementError::FeatureNotSupported, sprintf(
                 'What "%s" gives back is read by another query in MySQL: plan() has them all, compile() has one (docs/plan.md).',
@@ -51,6 +58,26 @@ final class MySqlCompiler implements Compiler
         }
 
         return Compilation::compile($statement, new MySqlDatabase($this->version, $this->searchWords, $this->inTransaction));
+    }
+
+    private function explained(Explain $explain): CompiledQuery
+    {
+        $query = $explain->query;
+
+        if ($query instanceof SelectQuery) {
+            return $this->compile($query)->after($explain->analyze ? 'EXPLAIN ANALYZE ' : 'EXPLAIN FORMAT=TREE ');
+        }
+
+        if ($explain->analyze) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'EXPLAIN ANALYZE in MySQL is of a SELECT only: of a change ask for the plan without analyze (docs/explain.md).');
+        }
+
+        if ($query instanceof MergeQuery || $query->getReturning() !== []) {
+            throw new PlacementException(PlacementError::FeatureNotSupported, 'In MySQL a MERGE and a change with RETURNING are several queries, each of a plan of its own: explain the change without RETURNING, or its SELECT (docs/explain.md).');
+        }
+
+        // the plan of a change has no other form there with as much in it
+        return $this->compile($query)->after('EXPLAIN FORMAT=JSON ');
     }
 
     /** Tables that are not described are read from the database once, and remembered: one compiler is of one database. */

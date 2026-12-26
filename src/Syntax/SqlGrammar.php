@@ -78,14 +78,16 @@ final class SqlGrammar
                     Peg::ref('revoke'),
                     Peg::ref('changeOwner'),
                     Peg::ref('setVariable'),
-                    Peg::seq(Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'))),
-                    Peg::ref('query'),
+                    Peg::seq(Peg::optional(Peg::ref('explain')), Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'))),
+                    Peg::seq(Peg::optional(Peg::ref('explain')), Peg::ref('query')),
                 ),
                 self::ws(),
                 Peg::optional(self::sym(';')),
                 self::ws(),
                 Peg::end(),
             ),
+            // docs/explain.md
+            'explain' => Peg::node('explain', self::kw('explain'), Peg::optional(Peg::token('analyze', self::kw('analyze')))),
             'fragment' => Peg::seq(Peg::ref('expr'), self::ws(), Peg::end()),
 
             // DDL (docs/ddl.md): the same objects as CreateTable, AlterTable…

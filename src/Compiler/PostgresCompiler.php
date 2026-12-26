@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Compiler\Dialect\PostgresReading;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
 use EugeneErg\Preparer\Compiler\Planning\PostgresPlanner;
 use EugeneErg\Preparer\Plan\Plan;
+use EugeneErg\Preparer\Query\Explain;
 use EugeneErg\Preparer\Query\Statement;
 
 /** PostgreSQL. The rules it follows are in docs/placement.md; tests/Placement is its specification. */
@@ -23,6 +24,11 @@ final class PostgresCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
+        if ($statement instanceof Explain) {
+            // BUFFERS: what has been read, from memory and from disk; with ANALYZE it is there by itself from version 18
+            return $this->compile($statement->query)->after($statement->analyze ? 'EXPLAIN (ANALYZE, BUFFERS) ' : 'EXPLAIN ');
+        }
+
         return Compilation::compile($statement, new PostgresDatabase($this->questionMarks, $this->version));
     }
 
