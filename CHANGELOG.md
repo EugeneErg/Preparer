@@ -43,6 +43,8 @@
 
 - Fixed in MySQL: a change of type with `using:` that has failed is undone, and `isAtomic()` tells so now; a migration stopped as interrupted.
 - Fixed in PostgreSQL: a range of dates given as texts, `Range::of('2026-05-01', '2026-05-04')`, was refused when written into a column; its ends were taken for numbers. A text with an offset, `'2026-05-01 10:00:00+03:00'`, in a range of moments kept no offset.
+- Fixed: in strings `ORDER BY name …`, `DISTINCT ON (name …)` with a selected column lost what stands after its name: `COLLATE`, `->`, `[i]`, `AT TIME ZONE`. The rows came in another order.
+- Fixed: `FROM ONLY orders` was read as a table named ONLY; now it is refused.
 - Fixed: `LOCK TABLE` refused in MySQL at READ COMMITTED says how to set the connection; its former advice did not help.
 - **Messages between connections** (PostgreSQL): `new Notify('orders.paid', '5')`, `new Listen('orders.paid')`, `new Unlisten()`, `$body->notify(…)` in triggers; in strings `NOTIFY "orders.paid", '5'` (docs/notify.md).
 - **ANALYZE**: `new AnalyzeTable($orders)`, in strings `ANALYZE orders`; in MySQL what went wrong is an error and not a row of the answer (docs/explain.md).
