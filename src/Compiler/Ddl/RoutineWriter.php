@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
+use EugeneErg\Preparer\Routine\Notifies;
 use EugeneErg\Preparer\Routine\Call;
 use Closure;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
@@ -62,6 +63,7 @@ abstract class RoutineWriter
             $step instanceof WhileLoop => $this->while($this->spelling->quote($step->label), ($this->expression)($step->condition), $this->some($step->steps)),
             $step instanceof RowsLoop => $this->rows($step, $this->steps($step->steps)),
             $step instanceof Leave => $this->leave($this->spelling->quote($step->label), $step->next),
+            $step instanceof Notifies => $this->notify($step->channel, ($this->expression)($step->message)),
             $step instanceof Fail => $this->fail(($this->expression)($step->message)),
             $step instanceof Execute => ($this->query)($step->statement) . ';',
             $step instanceof Call => $this->call($step),
@@ -109,6 +111,8 @@ abstract class RoutineWriter
     abstract protected function rows(RowsLoop $loop, string $steps): string;
 
     abstract protected function leave(string $label, bool $next): string;
+
+    abstract protected function notify(string $channel, string $message): string;
 
     abstract protected function fail(string $message): string;
 }

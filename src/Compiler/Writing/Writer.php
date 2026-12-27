@@ -165,6 +165,10 @@ abstract class Writer
             return $this->setVariable($body->name, $body->type, $this->value($body->value));
         }
 
+        if ($body instanceof Plain\Notify) {
+            return $this->notify($body->channel, $this->value($body->message));
+        }
+
         if ($body instanceof Plain\Call) {
             $procedure = $body->procedure;
             $values = [];
@@ -1903,6 +1907,8 @@ abstract class Writer
     abstract protected function atTimeZone(F\AtTimeZone $of, string $value, ?string $zone = null): string;
 
     abstract protected function setVariable(string $name, \EugeneErg\Preparer\Schema\ColumnType $type, string $value): string;
+
+    abstract protected function notify(string $channel, string $message): string;
 
     /** Equal, NULL counting as equal to NULL. */
     abstract protected function nullSafeEquals(string $left, string $right): string;

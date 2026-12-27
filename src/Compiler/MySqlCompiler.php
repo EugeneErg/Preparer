@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Compiler\Dialect\MySqlMessages;
+use EugeneErg\Preparer\Query\Unlisten;
+use EugeneErg\Preparer\Query\Listen;
 use EugeneErg\Preparer\Enum\TableLock;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Exception\PlacementError;
@@ -49,6 +52,10 @@ final class MySqlCompiler implements Compiler
 
     public function compile(Statement $statement): CompiledQuery
     {
+        if ($statement instanceof Listen || $statement instanceof Unlisten) {
+            throw MySqlMessages::none();
+        }
+
         if ($statement instanceof LockTable) {
             return $this->locked($statement);
         }

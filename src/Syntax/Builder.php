@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Query\Notify;
+use EugeneErg\Preparer\Query\Unlisten;
+use EugeneErg\Preparer\Query\Listen;
 use EugeneErg\Preparer\Schema\DbProcedure;
 use EugeneErg\Preparer\Enum\TableLock;
 use EugeneErg\Preparer\Query\Explain;
@@ -100,6 +104,11 @@ final class Builder
             'createView', 'dropView', 'refresh', 'createSchema', 'dropSchema', 'createCollation', 'dropCollation', 'createDatabase', 'dropDatabase', 'createFunction', 'dropFunction', 'createProcedure', 'dropProcedure', 'createTrigger', 'dropTrigger', 'createPolicy', 'dropPolicy' => (new DdlBuilder($this, $this->tree))->statement($node),
             'setVariable' => $this->setVariable($node),
             'lockTable' => $this->lockTable($node),
+            'notify' => new Notify(
+                $this->tree->unquote($this->tree->token($node, 'name')->value),
+                ($message = $this->tree->nodes($node)[0] ?? null) === null ? '' : new StringType($this->expressions->expr($message, new Scope())),
+            ),
+            'listen' => $this->listen($node),
             'call' => $this->call($node),
             'createUser', 'alterUser', 'dropUser', 'renameUser', 'grant', 'revoke', 'changeOwner' => (new AccessBuilder($this->tree))->statement($node),
             default => throw $this->tree->error($node, 'Unexpected ' . $node->name . '.'),
@@ -151,6 +160,15 @@ final class Builder
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
+    }
+
+    private function listen(Node $node): Listen|Unlisten
+    {
+        $channel = $node->get('all') === null ? $this->tree->unquote($this->tree->token($node, 'name')->value) : null;
+
+        return $node->get('no') !== null
+            ? new Unlisten($channel)
+            : new Listen($channel ?? throw $this->tree->error($node, 'LISTEN is of one channel: * is of UNLISTEN.'));
     }
 
     private function lockTable(Node $node): LockTable

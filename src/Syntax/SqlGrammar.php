@@ -80,6 +80,8 @@ final class SqlGrammar
                     Peg::ref('changeOwner'),
                     Peg::ref('setVariable'),
                     Peg::ref('lockTable'),
+                    Peg::ref('notify'),
+                    Peg::ref('listen'),
                     Peg::seq(Peg::optional(Peg::ref('explain')), Peg::optional(Peg::ref('with')), Peg::choice(Peg::ref('insert'), Peg::ref('update'), Peg::ref('delete'), Peg::ref('merge'))),
                     Peg::seq(Peg::optional(Peg::ref('explain')), Peg::ref('query')),
                 ),
@@ -314,6 +316,8 @@ final class SqlGrammar
                 )),
             ),
             // docs/locks.md
+            'notify' => Peg::node('notify', self::kw('notify'), Peg::ref('name'), Peg::optional(self::sym(','), Peg::ref('expr'))),
+            'listen' => Peg::node('listen', Peg::choice(self::kw('listen'), Peg::token('no', self::kw('unlisten'))), Peg::choice(Peg::token('all', self::sym('*')), Peg::ref('name'))),
             'lockTable' => Peg::node(
                 'lockTable',
                 self::kw('lock'),
@@ -445,6 +449,7 @@ final class SqlGrammar
                 Peg::node('while', Peg::optional(Peg::ref('label')), self::kw('while'), Peg::ref('expr'), self::kw('do'), Peg::ref('loopSteps'), self::kw('end'), self::kw('while'), Peg::optional(Peg::node('labelAgain', Peg::ref('name')))),
                 Peg::node('forRows', Peg::optional(Peg::ref('label')), self::kw('for'), Peg::ref('name'), self::kw('as'), Peg::ref('query'), self::kw('do'), Peg::ref('loopSteps'), self::kw('end'), self::kw('for'), Peg::optional(Peg::node('labelAgain', Peg::ref('name')))),
                 Peg::node('leave', Peg::choice(self::kw('leave'), Peg::token('next', self::kw('iterate'))), Peg::ref('name')),
+                Peg::ref('notify'),
                 Peg::node('signal', self::kw('signal'), self::kw('sqlstate'), self::ws(Peg::token('state', Peg::pattern("'[^']*'"))), self::kw('set'), self::kw('message_text'), self::sym('='), Peg::ref('expr')),
                 Peg::node('returnValue', self::kw('return'), Peg::ref('value')),
             ), self::sym(';')),

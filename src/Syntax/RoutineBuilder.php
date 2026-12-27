@@ -57,6 +57,10 @@ final class RoutineBuilder
             'forRows' => $this->rows($body, $step),
             'leave' => $this->leave($body, $step),
             'signal' => $this->signal($body, $step),
+            'notify' => $body->notify(
+                $this->tree->unquote($this->tree->token($step, 'name')->value),
+                ($message = $this->tree->nodes($step)[0] ?? null) === null ? '' : new StringType($this->expression($message)),
+            ),
             'returnValue' => ($body instanceof Body ? $body : throw $this->tree->error($step, 'RETURN is of a function: a trigger returns nothing, nor does a procedure.'))->return($this->value($this->tree->first($step, 'value'))),
             default => throw $this->tree->error($step, 'Unexpected ' . $step->name . '.'),
         };

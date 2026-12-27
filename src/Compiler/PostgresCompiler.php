@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Query\Unlisten;
+use EugeneErg\Preparer\Query\Listen;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresReading;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
 use EugeneErg\Preparer\Compiler\Planning\PostgresPlanner;
@@ -34,6 +36,14 @@ final class PostgresCompiler implements Compiler
         if ($statement instanceof LockTable) {
             return new CompiledQuery('LOCK TABLE ' . implode(', ', array_map(fn (Table $t): string => $this->schema()->name($t->getName(), $t->getSchema()), $statement->tables))
                 . ' IN ' . $statement->mode->value . ' MODE' . ($statement->noWait ? ' NOWAIT' : ''));
+        }
+
+        if ($statement instanceof Listen) {
+            return new CompiledQuery('LISTEN ' . $this->schema()->name($statement->channel, null));
+        }
+
+        if ($statement instanceof Unlisten) {
+            return new CompiledQuery('UNLISTEN ' . ($statement->channel === null ? '*' : $this->schema()->name($statement->channel, null)));
         }
 
         return Compilation::compile($statement, new PostgresDatabase($this->questionMarks, $this->version));

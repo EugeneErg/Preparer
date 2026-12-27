@@ -71,6 +71,11 @@ final class PostgresRoutine extends RoutineWriter
         return ($next ? 'CONTINUE ' : 'EXIT ') . $label . ';';
     }
 
+    protected function notify(string $channel, string $message): string
+    {
+        return 'PERFORM pg_notify(' . $this->spelling->literal($channel) . ", CAST($message AS text));";
+    }
+
     protected function fail(string $message): string
     {
         return 'RAISE EXCEPTION USING MESSAGE = ' . $message . ';';

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Routine;
 
+use EugeneErg\Preparer\Query\Notify;
 use EugeneErg\Preparer\Query\CallProcedure;
 use Closure;
 use EugeneErg\Preparer\Compiler\Placement\Into;
@@ -206,6 +207,12 @@ abstract class Steps
     public function continue(int $loops = 1): void
     {
         $this->steps[] = new Leave($this->around($loops), true);
+    }
+
+    /** A message to those who listen, sent at COMMIT (docs/notify.md): $body->notify('orders.paid', $new->note). PostgreSQL's. */
+    public function notify(string $channel, StringType|string $message = ''): void
+    {
+        $this->steps[] = new Notifies($channel, $this->read((new Notify($channel, $message))->message));
     }
 
     /** The function ends with an error of this text: a QueryException in PHP. */

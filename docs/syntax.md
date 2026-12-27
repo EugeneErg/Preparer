@@ -145,6 +145,7 @@ DDL и права пишутся строкой так же, как в SQL, и �
 | `CREATE TABLE [IF NOT EXISTS] t (col тип NOT NULL / NULL (обязательно; не нужно у PRIMARY KEY и identity) [DEFAULT …] [PRIMARY KEY] [UNIQUE] [REFERENCES u (id) [ON DELETE …]] [CHECK (…)], …, [CONSTRAINT n] PRIMARY KEY / UNIQUE / FOREIGN KEY / CHECK …)`; `CREATE TABLE {$t}` | `new CreateTable(new Table('t', columns: …))` |
 | `CREATE TABLE t [(a, b)] AS SELECT … [WITH NO DATA]` — `(a, b)`: имена колонок; `WITH NO DATA`: только колонки, без строк | `new CreateTableAs($t, $query, withData: false)` |
 | `CREATE TABLE t (LIKE users INCLUDING ALL)` — пустая таблица, как `users`: колонки, ключи, проверки, индексы; без внешних ключей | `new CreateTableLike($t, $users)` |
+| `NOTIFY "orders.paid", '5'`, `LISTEN "orders.paid"`, `UNLISTEN "orders.paid"` / `*` (PostgreSQL, docs/notify.md) | `new Notify('orders.paid', '5')`, `new Listen('orders.paid')`, `new Unlisten()`; в триггере `$body->notify('orders.paid', $new->number)` |
 | `LOCK TABLE orders IN EXCLUSIVE MODE [NOWAIT]` (docs/locks.md) | `new LockTable($orders, TableLock::Exclusive)` |
 | `GET_LOCK('report', 5)`, `RELEASE_LOCK('report')` (docs/locks.md) | `$report->take(wait: 5)`, `->release()` у `new NamedLock('report')` |
 | `ANALYZE orders, customers` (docs/explain.md) | `new AnalyzeTable([$orders, $customers])` |
