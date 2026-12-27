@@ -43,6 +43,7 @@
 
 - Fixed in MySQL: a change of type with `using:` that has failed is undone, and `isAtomic()` tells so now; a migration stopped as interrupted.
 - Fixed in PostgreSQL: a range of dates given as texts, `Range::of('2026-05-01', '2026-05-04')`, was refused when written into a column; its ends were taken for numbers. A text with an offset, `'2026-05-01 10:00:00+03:00'`, in a range of moments kept no offset.
+- Fixed: `LOCK TABLE` refused in MySQL at READ COMMITTED says how to set the connection; its former advice did not help.
 - **Messages between connections** (PostgreSQL): `new Notify('orders.paid', '5')`, `new Listen('orders.paid')`, `new Unlisten()`, `$body->notify(…)` in triggers; in strings `NOTIFY "orders.paid", '5'` (docs/notify.md).
 - **ANALYZE**: `new AnalyzeTable($orders)`, in strings `ANALYZE orders`; in MySQL what went wrong is an error and not a row of the answer (docs/explain.md).
 - **LOCK TABLE**: `new LockTable($orders)`, `new LockTable($orders, TableLock::Share, noWait: true)`, in strings `LOCK TABLE orders IN EXCLUSIVE MODE`; in MySQL by a locking read of the whole table (docs/locks.md).
