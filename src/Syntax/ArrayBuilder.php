@@ -91,6 +91,12 @@ final class ArrayBuilder
         $inner = $this->tree->nodes($quantified)[0] ?? null;
         $inner = $inner === null ? null : $this->tree->unwrap($inner);
 
+        // (ARRAY[…])::text[], as PostgreSQL writes the list of IN back: the type is that of the items
+        while ($inner?->name === 'unary' && array_filter(array_slice($this->tree->nodes($inner), 1), static fn (Node $n): bool => $n->name !== 'pgCast') === []
+            && $inner->get('minus') === null) {
+            $inner = $this->tree->unwrap($this->tree->nodes($inner)[0]);
+        }
+
         return $inner !== null && $inner->name === 'array' ? $this->tree->nodes($inner) : null;
     }
 }

@@ -1,0 +1,1176 @@
+# A SELECT
+
+SELECT DISTINCT ON (a) a, b FROM t ORDER BY a, b
+    postgres: SELECT DISTINCT ON ("t1"."a") "t1"."a" AS "a", "t1"."b" AS "b" FROM "t" AS "t1" ORDER BY "t1"."a", "t1"."b"
+    mysql:    SELECT `t2`.`a` AS `a`, `t2`.`b` AS `b` FROM (SELECT `t1`.`a` AS `a`, `t1`.`b` AS `b`, `t1`.`a` AS `__o1`, `t1`.`b` AS `__o2`, ROW_NUMBER() OVER (PARTITION BY `t1`.`a` ORDER BY `t1`.`b` IS NULL, `t1`.`b`) AS `__n` FROM `t` AS `t1`) AS `t2` WHERE `t2`.`__n` = 1 ORDER BY `t2`.`__o1` IS NULL, `t2`.`__o1`, `t2`.`__o2` IS NULL, `t2`.`__o2`
+
+SELECT a FROM t ORDER BY a NULLS FIRST
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" ORDER BY "t1"."a" NULLS FIRST
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY `t1`.`a`
+
+SELECT a FROM t ORDER BY a COLLATE "C"
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" ORDER BY "t1"."a" COLLATE "C"
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY `t1`.`a` COLLATE `C` IS NULL, `t1`.`a` COLLATE `C`
+
+SELECT a FROM t WHERE a COLLATE "C" < 'b'
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" WHERE "t1"."a" COLLATE "C" < $1
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WHERE `t1`.`a` COLLATE `C` < ?
+
+SELECT a FROM t ORDER BY a USING >
+    not read: Unexpected "U" At line 1, column 28: …LECT a FROM t ORDER BY a ▸USING >
+
+SELECT a FROM t FETCH FIRST 5 ROWS WITH TIES
+    not read: WITH TIES takes the rows equal to the last one by ORDER BY: write it. At line 1, column 36: …ROM t FETCH FIRST 5 ROWS ▸WITH TIES
+
+SELECT a FROM t ORDER BY a FETCH FIRST 5 ROWS WITH TIES
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" ORDER BY "t1"."a" FETCH FIRST 5 ROWS WITH TIES
+    mysql:    SELECT `t2`.`a` AS `a` FROM (SELECT `t1`.`a` AS `a`, `t1`.`a` AS `__t1`, RANK() OVER (ORDER BY `t1`.`a` IS NULL, `t1`.`a`) AS `__r` FROM `t` AS `t1`) AS `t2` WHERE `t2`.`__r` <= 5 ORDER BY `t2`.`__t1` IS NULL, `t2`.`__t1`
+
+SELECT a FROM t LIMIT 5 OFFSET 5
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" LIMIT 5 OFFSET 5
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` LIMIT 5 OFFSET 5
+
+SELECT a FROM t LIMIT :n
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" LIMIT $1
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` LIMIT ?
+
+SELECT a FROM t OFFSET :n ROWS
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" OFFSET $1
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` LIMIT 18446744073709551615 OFFSET ?
+
+SELECT a FROM t FETCH FIRST 10 PERCENT ROWS ONLY
+    not read: Unexpected "P" At line 1, column 32: … a FROM t FETCH FIRST 10 ▸PERCENT ROWS ONLY
+
+SELECT a FROM t TABLESAMPLE BERNOULLI (10)
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" TABLESAMPLE BERNOULLI (10)
+    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT * FROM `t` WHERE RAND() * 100 < 10 LIMIT 18446744073709551615) AS `t1`
+
+SELECT a FROM ONLY t
+    not read: ONLY is not read: a table is always with its partitions. A table of that name is written in quotes, "only". At line 1, column 15: SELECT a FROM ▸ONLY t
+
+SELECT a FROM t FOR UPDATE SKIP LOCKED
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" FOR UPDATE SKIP LOCKED
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` FOR UPDATE SKIP LOCKED
+
+SELECT a FROM t FOR UPDATE OF t NOWAIT
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" FOR UPDATE OF "t1" NOWAIT
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` FOR UPDATE OF `t1` NOWAIT
+
+SELECT x.a FROM (VALUES (1), (2)) x (a)
+    postgres: SELECT "t1"."a" AS "a" FROM (VALUES (CAST($1 AS bigint)), ($2)) AS "t1" ("a")
+    mysql:    SELECT `t1`.`a` AS `a` FROM (VALUES ROW(CAST(? AS SIGNED)), ROW(?)) AS `t1` (`a`)
+
+SELECT a FROM t WHERE EXISTS (FROM u WHERE u.a = t.a)
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" WHERE EXISTS (SELECT 1 FROM "u" AS "t3" WHERE "t3"."a" = "t1"."a")
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WHERE EXISTS (SELECT 1 FROM `u` AS `t3` WHERE `t3`.`a` = `t1`.`a`)
+
+SELECT t.a FROM t LEFT JOIN u ON u.a = t.a
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" LEFT JOIN "u" AS "t2" ON "t2"."a" = "t1"."a"
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` LEFT JOIN `u` AS `t2` ON `t2`.`a` = `t1`.`a`
+
+SELECT t.a FROM t RIGHT JOIN u ON u.a = t.a
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" RIGHT JOIN "u" AS "t2" ON "t2"."a" = "t1"."a"
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` RIGHT JOIN `u` AS `t2` ON `t2`.`a` = `t1`.`a`
+
+SELECT t.a FROM t FULL JOIN u USING (a)
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" FULL JOIN "u" AS "t2" ON "t1"."a" = "t2"."a"
+    mysql:    SELECT `t3`.`c1` AS `a` FROM (SELECT `t1`.`a` AS `c1` FROM `t` AS `t1` LEFT JOIN `u` AS `t2` ON `t1`.`a` = `t2`.`a` UNION ALL SELECT NULL AS `c1` FROM `u` AS `t2` WHERE NOT EXISTS (SELECT 1 FROM `t` AS `t1` WHERE `t1`.`a` = `t2`.`a`)) AS `t3`
+
+SELECT t.a FROM t CROSS JOIN u
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" CROSS JOIN "u" AS "t2"
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` CROSS JOIN `u` AS `t2`
+
+SELECT t.a FROM t JOIN LATERAL (FROM u WHERE u.a = t.a LIMIT 1) x ON TRUE
+    not read: LATERAL is not needed: JOIN (FROM … WHERE …) x reads the tables before it as it is. At line 1, column 24: SELECT t.a FROM t JOIN ▸LATERAL (FROM u WHERE u.a…
+
+SELECT t.a AS a FROM t UNION ALL SELECT u.a AS a FROM u
+    postgres: SELECT "t1"."a" AS "a" FROM (SELECT "t3"."a" AS "a" FROM "t" AS "t3" UNION ALL SELECT "t5"."a" AS "a" FROM "u" AS "t5") AS "t1"
+    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT `t3`.`a` AS `a` FROM `t` AS `t3` UNION ALL SELECT `t5`.`a` AS `a` FROM `u` AS `t5`) AS `t1`
+
+SELECT a FROM t INTERSECT SELECT a FROM u
+    postgres: SELECT "t1"."a" AS "a" FROM (SELECT "t3"."a" AS "a" FROM "t" AS "t3" INTERSECT SELECT "t5"."a" AS "a" FROM "u" AS "t5") AS "t1"
+    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT `t3`.`a` AS `a` FROM `t` AS `t3` INTERSECT SELECT `t5`.`a` AS `a` FROM `u` AS `t5`) AS `t1`
+
+SELECT a FROM t EXCEPT ALL SELECT a FROM u
+    postgres: SELECT "t1"."a" AS "a" FROM (SELECT "t3"."a" AS "a" FROM "t" AS "t3" EXCEPT ALL SELECT "t5"."a" AS "a" FROM "u" AS "t5") AS "t1"
+    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT `t3`.`a` AS `a` FROM `t` AS `t3` EXCEPT ALL SELECT `t5`.`a` AS `a` FROM `u` AS `t5`) AS `t1`
+
+WITH x AS (SELECT a FROM t) SELECT x.a FROM x
+    not read: A query inside another needs no SELECT: write (FROM orders o WHERE …) x, and what is taken of it outside: x.total, x.total * 2, x.count(). At line 1, column 12: WITH x AS (▸SELECT a FROM t) SELECT x…
+
+WITH RECURSIVE x AS (SELECT 1 AS a UNION ALL SELECT x.a + 1 AS a FROM x WHERE x.a < 5) SELECT x.a FROM x
+    postgres: WITH RECURSIVE "w1" ("a") AS (SELECT CAST($1 AS integer) AS "a" UNION ALL SELECT "t2"."a" + $2 AS "a" FROM "w1" AS "t2" WHERE "t2"."a" < $3) SELECT "t1"."a" AS "a" FROM "w1" AS "t1"
+    mysql:    WITH RECURSIVE `w1` (`a`) AS (SELECT CAST(? AS SIGNED) AS `a` UNION ALL SELECT `t2`.`a` + ? AS `a` FROM `w1` AS `t2` WHERE `t2`.`a` < ?) SELECT `t1`.`a` AS `a` FROM `w1` AS `t1`
+
+WITH RECURSIVE x AS (SELECT 1 AS a UNION ALL SELECT x.a + 1 AS a FROM x WHERE x.a < 5) SEARCH DEPTH FIRST BY a SET o SELECT x.a FROM x
+    postgres: WITH RECURSIVE "w1" ("a") AS (SELECT CAST($1 AS integer) AS "a" UNION ALL SELECT "t2"."a" + $2 AS "a" FROM "w1" AS "t2" WHERE "t2"."a" < $3) SELECT "t1"."a" AS "a" FROM "w1" AS "t1"
+    mysql:    WITH RECURSIVE `w1` (`a`) AS (SELECT CAST(? AS SIGNED) AS `a` UNION ALL SELECT `t2`.`a` + ? AS `a` FROM `w1` AS `t2` WHERE `t2`.`a` < ?) SELECT `t1`.`a` AS `a` FROM `w1` AS `t1`
+
+WITH RECURSIVE x AS (SELECT 1 AS a UNION ALL SELECT x.a + 1 AS a FROM x WHERE x.a < 5) CYCLE a SET c USING p SELECT x.a FROM x
+    postgres: WITH RECURSIVE "w1" ("a") AS (SELECT CAST($1 AS integer) AS "a" UNION ALL SELECT "t2"."a" + $2 AS "a" FROM "w1" AS "t2" WHERE "t2"."a" < $3) CYCLE "a" SET "c" USING "path" SELECT "t1"."a" AS "a" FROM "w1" AS "t1"
+    mysql:    WITH RECURSIVE `w1` (`a`, `c`, `path`) AS (SELECT `t3`.`a`, FALSE, JSON_ARRAY(JSON_ARRAY(CAST(CAST(`t3`.`a` AS SIGNED) AS SIGNED))) FROM (SELECT CAST(? AS SIGNED) AS `a`) AS `t3` UNION ALL SELECT `t2`.`a` + ? AS `a`, JSON_ARRAY(CAST(`t2`.`a` + ? AS SIGNED)) MEMBER OF (`t2`.`path`) AS `c`, JSON_ARRAY_APPEND(`t2`.`path`, '$', JSON_ARRAY(CAST(`t2`.`a` + ? AS SIGNED))) AS `path` FROM `w1` AS `t2` WHERE `t2`.`a` < ? AND (NOT `t2`.`c`)) SELECT `t1`.`a` AS `a` FROM `w1` AS `t1`
+
+SELECT a FROM t GROUP BY GROUPING SETS ((a), ())
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" GROUP BY GROUPING SETS (("t1"."a"), ())
+    mysql:    SELECT CASE WHEN `gs1`.`k` IN (2) THEN NULL ELSE `t1`.`a` END AS `a` FROM `t` AS `t1` CROSS JOIN (SELECT 1 AS k UNION ALL SELECT 2) AS `gs1` GROUP BY `gs1`.`k`, CASE WHEN `gs1`.`k` IN (2) THEN NULL ELSE `t1`.`a` END
+
+SELECT COUNT(*) AS n FROM t GROUP BY DISTINCT ROLLUP (a)
+    not read: Unexpected "D" At line 1, column 38: …(*) AS n FROM t GROUP BY ▸DISTINCT ROLLUP (a)
+
+SELECT COUNT(DISTINCT a) AS n FROM t
+    postgres: SELECT COUNT(DISTINCT "t1"."a") AS "n" FROM "t" AS "t1"
+    mysql:    SELECT COUNT(DISTINCT `t1`.`a`) AS `n` FROM `t` AS `t1`
+
+SELECT COUNT(DISTINCT a, b) AS n FROM t
+    postgres: SELECT COUNT(DISTINCT ("t1"."a", "t1"."b")) FILTER (WHERE ("t1"."a") IS NOT NULL AND ("t1"."b") IS NOT NULL) AS "n" FROM "t" AS "t1"
+    mysql:    SELECT COUNT(DISTINCT `t1`.`a`, `t1`.`b`) AS `n` FROM `t` AS `t1`
+
+SELECT COUNT(a) FILTER (WHERE a > 1) AS n FROM t
+    postgres: SELECT COUNT("t1"."a") FILTER (WHERE "t1"."a" > $1) AS "n" FROM "t" AS "t1"
+    mysql:    SELECT COUNT(CASE WHEN `t1`.`a` > ? THEN `t1`.`a` END) AS `n` FROM `t` AS `t1`
+
+SELECT a FROM t GROUP BY a HAVING COUNT(*) > 1
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" GROUP BY "t1"."a" HAVING COUNT(*) > $1
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` GROUP BY `t1`.`a` HAVING COUNT(*) > ?
+
+SELECT RANK() OVER w AS r FROM t WINDOW w AS (PARTITION BY a ORDER BY b)
+    postgres: SELECT RANK() OVER (PARTITION BY "t1"."a" ORDER BY "t1"."b") AS "r" FROM "t" AS "t1"
+    mysql:    SELECT RANK() OVER (PARTITION BY `t1`.`a` ORDER BY `t1`.`b` IS NULL, `t1`.`b`) AS `r` FROM `t` AS `t1`
+
+SELECT SUM(a) OVER (ORDER BY b ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE TIES) AS r FROM t
+    postgres: SELECT SUM("t1"."a") OVER (ORDER BY "t1"."b" ROWS BETWEEN 2 PRECEDING AND CURRENT ROW EXCLUDE TIES) AS "r" FROM "t" AS "t1"
+    mysql:    refused: [E15] EXCLUDE TIES from a frame of ROWS; from GROUPS and RANGE it works. The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+SELECT SUM(a) OVER (ORDER BY b GROUPS BETWEEN 2 PRECEDING AND CURRENT ROW) AS r FROM t
+    postgres: SELECT SUM("t1"."a") OVER (ORDER BY "t1"."b" GROUPS BETWEEN 2 PRECEDING AND CURRENT ROW) AS "r" FROM "t" AS "t1"
+    mysql:    SELECT SUM(`t2`.`w2`) OVER (ORDER BY CAST(`t2`.`w1` AS SIGNED) RANGE BETWEEN 2 PRECEDING AND CURRENT ROW) AS `r` FROM (SELECT DENSE_RANK() OVER (ORDER BY `t1`.`b` IS NULL, `t1`.`b`) AS `w1`, `t1`.`a` AS `w2` FROM `t` AS `t1`) AS `t2`
+
+SELECT NTH_VALUE(a, 2) FROM LAST OVER (ORDER BY b) AS r FROM t
+    not read: Unexpected "O" At line 1, column 34: …TH_VALUE(a, 2) FROM LAST ▸OVER (ORDER BY b) AS r FR…
+
+SELECT COUNT(DISTINCT a) OVER (PARTITION BY b) AS r FROM t
+    not read: Unexpected "O" At line 1, column 26: SELECT COUNT(DISTINCT a) ▸OVER (PARTITION BY b) AS …
+
+SELECT 1 AS a WHERE TRUE
+    postgres: SELECT $1 AS "a" WHERE $2
+    mysql:    SELECT ? AS `a` WHERE ?
+
+SELECT i FROM GENERATE_SERIES(1, 5) g (i)
+    postgres: SELECT "t1"."i" AS "i" FROM generate_series(CAST($1 AS bigint), CAST($2 AS bigint)) AS "t1" ("i")
+    mysql:    SELECT `t1`.`i` AS `i` FROM (SELECT c.a + (CAST(k.i AS SIGNED) - 1) * 1 AS `i` FROM (SELECT w.a, w.b, CASE WHEN (w.b - w.a) >= 0 THEN ABS((w.b - w.a)) DIV 1 + 1 END AS n FROM (SELECT CAST(? AS SIGNED) AS a, CAST(? AS SIGNED) AS b) AS w) AS c JOIN JSON_TABLE(CASE WHEN c.n * 2 + 1 < @@max_allowed_packet THEN CONCAT('[0', REPEAT(',0', c.n - 1), ']') WHEN c.n > 0 THEN CONVERT(UUID_TO_BIN(CONCAT('series: ', c.n, ' rows do not fit max_allowed_packet')) USING utf8mb4) END, '$[*]' COLUMNS (i FOR ORDINALITY)) AS k) AS `t1`
+
+SELECT x.a FROM JSON_TABLE('[1,2]', '$[*]' COLUMNS (a integer PATH '$')) x
+    not read: This is not JSON: text is read as JSON by CAST(x AS jsonb). At line 1, column 17: SELECT x.a FROM ▸JSON_TABLE('…', '…' COLUM…
+
+SELECT x.a FROM UNNEST(ARRAY[1,2]) x (a)
+    postgres: SELECT "t1"."a" AS "a" FROM unnest((SELECT v.a FROM (SELECT CASE WHEN array_ndims(w.a) > 1 THEN ARRAY[CAST(CAST(CAST('not a one-dimensional array: ' || CAST(w.a AS text) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS bigint)] ELSE w.a END AS a FROM (SELECT CAST(ARRAY[CAST($1 AS bigint), CAST($2 AS bigint)] AS bigint[]) AS a) AS w) AS v)) WITH ORDINALITY AS "t1"("a", "ordinality")
+    mysql:    SELECT `t1`.`a` AS `a` FROM JSON_TABLE(JSON_ARRAY(CAST(? AS SIGNED), CAST(? AS SIGNED)), '$[*]' COLUMNS (`ordinality` FOR ORDINALITY, `a` BIGINT PATH '$' ERROR ON ERROR)) AS `t1`
+
+SELECT x.a, x.n FROM UNNEST(ARRAY[1,2]) WITH ORDINALITY x (a, n)
+    postgres: SELECT "t1"."a" AS "a", "t1"."n" AS "n" FROM unnest((SELECT v.a FROM (SELECT CASE WHEN array_ndims(w.a) > 1 THEN ARRAY[CAST(CAST(CAST('not a one-dimensional array: ' || CAST(w.a AS text) || CASE WHEN random() >= 0 THEN '' END AS integer) AS text) AS bigint)] ELSE w.a END AS a FROM (SELECT CAST(ARRAY[CAST($1 AS bigint), CAST($2 AS bigint)] AS bigint[]) AS a) AS w) AS v)) WITH ORDINALITY AS "t1"("a", "n")
+    mysql:    SELECT `t1`.`a` AS `a`, `t1`.`n` AS `n` FROM JSON_TABLE(JSON_ARRAY(CAST(? AS SIGNED), CAST(? AS SIGNED)), '$[*]' COLUMNS (`n` FOR ORDINALITY, `a` BIGINT PATH '$' ERROR ON ERROR)) AS `t1`
+
+SELECT * FROM t
+    not read: The table "t" is not described, so its columns are not known: name the columns, or describe it, new Table('t', columns: […]). At line 1, column 8: SELECT ▸* FROM t
+
+SELECT t.*, u.a AS ua FROM t JOIN u ON TRUE
+    not read: The table "t" is not described, so its columns are not known: name the columns, or describe it, new Table('t', columns: […]). At line 1, column 8: SELECT ▸t.*, u.a AS ua FROM t JOI…
+
+TABLE t
+    not read: Unexpected "T" At line 1, column 1: ▸TABLE t
+
+VALUES (1, 2), (3, 4)
+    postgres: SELECT "t1"."column1" AS "column1", "t1"."column2" AS "column2" FROM (VALUES (CAST($1 AS bigint), CAST($2 AS bigint)), ($3, $4)) AS "t1" ("column1", "column2")
+    mysql:    SELECT `t1`.`column1` AS `column1`, `t1`.`column2` AS `column2` FROM (VALUES ROW(CAST(? AS SIGNED), CAST(? AS SIGNED)), ROW(?, ?)) AS `t1` (`column1`, `column2`)
+
+SELECT a INTO b FROM t
+    not read: Unexpected "I" At line 1, column 10: SELECT a ▸INTO b FROM t
+
+SELECT a FROM t WHERE a = ANY (SELECT a FROM u)
+    not read: ANY (…) is not supported: write CORRELATE orders o ON …, then o.every(x < o.total) or o.some(x = o.total) — there NULL means no, not unknown. At line 1, column 27: …ELECT a FROM t WHERE a = ▸ANY (SELECT a FROM u)
+
+SELECT a FROM t WHERE a > ALL (SELECT a FROM u)
+    not read: ALL (…) is not supported: write CORRELATE orders o ON …, then o.every(x < o.total) or o.some(x = o.total) — there NULL means no, not unknown. At line 1, column 27: …ELECT a FROM t WHERE a > ▸ALL (SELECT a FROM u)
+
+SELECT a FROM t WHERE a IN (SELECT a FROM u)
+    not read: A query stands in FROM and JOIN only. Write CORRELATE orders o ON …, then id IN o.user_id; for several values EXISTS (FROM orders o WHERE o.a = a AND o.b = b). At line 1, column 29: …ECT a FROM t WHERE a IN (▸SELECT a FROM u)
+
+SELECT (SELECT MAX(a) FROM u) AS m
+    not read: A query stands in FROM and JOIN only. Write CORRELATE orders o ON …, then its value: o.total, o.max(o.total), o.count(). At line 1, column 8: SELECT ▸(SELECT MAX(a) FROM u) AS…
+
+SELECT ARRAY(SELECT a FROM u) AS m
+    not read: A query stands in FROM and JOIN only. Write CORRELATE orders o ON …, then o.array_agg(o.total ORDER BY o.id): NULL, not an empty array, when there are no rows. At line 1, column 8: SELECT ▸ARRAY(SELECT a FROM u) AS…
+
+SELECT ROW(1, 2) AS r
+    not read: (a, b) is compared: =, <>, <, <=, >, >=, IN. It is no value by itself. At line 1, column 8: SELECT ▸ROW(1, 2) AS r
+
+SELECT a FROM f(1) x (a)
+    not read: Unexpected "(" At line 1, column 16: SELECT a FROM f▸(1) x (a)
+
+SELECT a FROM t MATCH_RECOGNIZE (PATTERN (A) DEFINE A AS TRUE)
+    not read: Unexpected "(" At line 1, column 33: …a FROM t MATCH_RECOGNIZE ▸(PATTERN (A) DEFINE A AS …
+
+SELECT a FROM t FOR SYSTEM_TIME AS OF TIMESTAMP '2026-01-01 00:00:00'
+    not read: Unexpected "S" At line 1, column 21: SELECT a FROM t FOR ▸SYSTEM_TIME AS OF TIMESTA…
+
+SELECT a FROM t USE INDEX (i)
+    not read: Unexpected "I" At line 1, column 21: SELECT a FROM t USE ▸INDEX (i)
+
+SELECT a FROM t PARTITION (p0)
+    not read: Unexpected "(" At line 1, column 27: …ELECT a FROM t PARTITION ▸(p0)
+
+SELECT t.a FROM t JOIN (FROM u WHERE u.a = t.a LIMIT 1) x ON TRUE
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" INNER JOIN LATERAL (SELECT 1 FROM "u" AS "t3" WHERE "t3"."a" = "t1"."a" LIMIT 1) AS "t2" ON $1
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` INNER JOIN LATERAL (SELECT 1 FROM `u` AS `t3` WHERE `t3`.`a` = `t1`.`a` LIMIT 1) AS `t2` ON ?
+
+WITH x AS (FROM t WHERE a > 1) SELECT x.a FROM x
+    postgres: SELECT "t1"."c1" AS "a" FROM (SELECT "t2"."a" AS "c1" FROM "t" AS "t2" WHERE "t2"."a" > $1) AS "t1"
+    mysql:    SELECT `t1`.`c1` AS `a` FROM (SELECT `t2`.`a` AS `c1` FROM `t` AS `t2` WHERE `t2`.`a` > ?) AS `t1`
+
+SELECT t.a FROM t CORRELATE u ON u.b = t.b WHERE t.a IN u.a
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" WHERE EXISTS (SELECT 1 FROM (SELECT "t6"."a" AS "c1" FROM "u" AS "t6" WHERE "t6"."b" = "t1"."b") AS "t5" WHERE "t5"."c1" = "t1"."a")
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WHERE EXISTS (SELECT 1 FROM (SELECT `t6`.`a` AS `c1` FROM `u` AS `t6` WHERE `t6`.`b` = `t1`.`b`) AS `t5` WHERE `t5`.`c1` = `t1`.`a`)
+
+SELECT u.MAX(u.a) AS m FROM t CORRELATE u ON u.b = t.b
+    postgres: SELECT "t2"."c1" AS "m" FROM "t" AS "t1" LEFT JOIN (SELECT MAX("t3"."a") AS "c1", "t3"."b" AS "c2" FROM "u" AS "t3" GROUP BY "t3"."b") AS "t2" ON "t2"."c2" = "t1"."b"
+    mysql:    SELECT `t2`.`c1` AS `m` FROM `t` AS `t1` LEFT JOIN (SELECT MAX(`t3`.`a`) AS `c1`, `t3`.`b` AS `c2` FROM `u` AS `t3` GROUP BY `t3`.`b`) AS `t2` ON `t2`.`c2` = `t1`.`b`
+
+SELECT u.SOME(u.a > t.a) AS m FROM t CORRELATE u
+    postgres: SELECT EXISTS (SELECT 1 FROM (SELECT "t6"."a" AS "c1" FROM "u" AS "t6") AS "t5" WHERE "t5"."c1" > "t1"."a") AS "m" FROM "t" AS "t1"
+    mysql:    SELECT EXISTS (SELECT 1 FROM (SELECT `t6`.`a` AS `c1` FROM `u` AS `t6`) AS `t5` WHERE `t5`.`c1` > `t1`.`a`) AS `m` FROM `t` AS `t1`
+
+SELECT u.EVERY(u.a > t.a) AS m FROM t CORRELATE u
+    postgres: SELECT NOT EXISTS (SELECT 1 FROM (SELECT "t6"."a" AS "c1" FROM "u" AS "t6") AS "t5" WHERE (("t5"."c1" > "t1"."a")) IS NOT TRUE) AS "m" FROM "t" AS "t1"
+    mysql:    SELECT NOT EXISTS (SELECT 1 FROM (SELECT `t6`.`a` AS `c1` FROM `u` AS `t6`) AS `t5` WHERE ((`t5`.`c1` > `t1`.`a`)) IS NOT TRUE) AS `m` FROM `t` AS `t1`
+
+SELECT a FROM t WHERE NOT EXISTS (FROM u WHERE u.a = t.a)
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" WHERE NOT EXISTS (SELECT 1 FROM "u" AS "t3" WHERE "t3"."a" = "t1"."a")
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WHERE NOT EXISTS (SELECT 1 FROM `u` AS `t3` WHERE `t3`.`a` = `t1`.`a`)
+
+SELECT a FROM t FOR SHARE
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" FOR SHARE
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` FOR SHARE
+
+SELECT a FROM t ORDER BY LOWER(a) COLLATE "C"
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" ORDER BY (LOWER("t1"."a")) COLLATE "C"
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY (LOWER(`t1`.`a`)) COLLATE `C` IS NULL, (LOWER(`t1`.`a`)) COLLATE `C`
+
+SELECT a FROM t ORDER BY a -> 'b'
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" ORDER BY (CAST("t1"."a" AS jsonb) -> CAST($1 AS text))
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY JSON_EXTRACT(CAST(`t1`.`a` AS JSON), CONCAT('$.', JSON_QUOTE(?))) IS NULL, JSON_EXTRACT(CAST(`t1`.`a` AS JSON), CONCAT('$.', JSON_QUOTE(?)))
+
+SELECT a FROM t ORDER BY (a) DESC
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" ORDER BY "t1"."a" DESC
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` ORDER BY `t1`.`a` IS NULL DESC, `t1`.`a` DESC
+
+SELECT DISTINCT ON (a COLLATE "C") a FROM t ORDER BY a COLLATE "C"
+    postgres: SELECT DISTINCT ON ("t1"."a" COLLATE "C") "t1"."a" AS "a" FROM "t" AS "t1" ORDER BY "t1"."a" COLLATE "C"
+    mysql:    SELECT `t2`.`a` AS `a` FROM (SELECT `t1`.`a` AS `a`, `t1`.`a` COLLATE `C` AS `__o1`, ROW_NUMBER() OVER (PARTITION BY `t1`.`a` COLLATE `C`) AS `__n` FROM `t` AS `t1`) AS `t2` WHERE `t2`.`__n` = 1 ORDER BY `t2`.`__o1` IS NULL, `t2`.`__o1`
+
+SELECT a FROM "only" t
+    postgres: SELECT "t1"."a" AS "a" FROM "only" AS "t1"
+    mysql:    SELECT `t1`.`a` AS `a` FROM `only` AS `t1`
+
+UPDATE ONLY t SET a = 1
+    not read: ONLY is not read: a table is always with its partitions. A table of that name is written in quotes, "only". At line 1, column 8: UPDATE ▸ONLY t SET a = 1
+
+DELETE FROM ONLY t
+    not read: ONLY is not read: a table is always with its partitions. A table of that name is written in quotes, "only". At line 1, column 13: DELETE FROM ▸ONLY t
+
+# Values
+
+SELECT EXTRACT(WEEK FROM a) AS x FROM t
+    postgres: SELECT CAST(FLOOR(EXTRACT(WEEK FROM "t1"."a")) AS integer) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT WEEK(`t1`.`a`, 3) AS `x` FROM `t` AS `t1`
+
+SELECT EXTRACT(QUARTER FROM a) AS x FROM t
+    postgres: SELECT CAST(FLOOR(EXTRACT(QUARTER FROM "t1"."a")) AS integer) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT EXTRACT(QUARTER FROM `t1`.`a`) AS `x` FROM `t` AS `t1`
+
+SELECT EXTRACT(DOY FROM a) AS x FROM t
+    postgres: SELECT CAST(FLOOR(EXTRACT(DOY FROM "t1"."a")) AS integer) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT DAYOFYEAR(`t1`.`a`) AS `x` FROM `t` AS `t1`
+
+SELECT EXTRACT(DOW FROM a) AS x FROM t
+    not read: Unexpected "D" At line 1, column 16: SELECT EXTRACT(▸DOW FROM a) AS x FROM t
+
+SELECT EXTRACT(ISOYEAR FROM a) AS x FROM t
+    postgres: SELECT CAST(FLOOR(EXTRACT(ISOYEAR FROM "t1"."a")) AS integer) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT (YEARWEEK(`t1`.`a`, 3) DIV 100) AS `x` FROM `t` AS `t1`
+
+SELECT EXTRACT(EPOCH FROM a) AS x FROM t
+    postgres: SELECT CAST(FLOOR(EXTRACT(EPOCH FROM "t1"."a")) AS bigint) AS "x" FROM "t" AS "t1"
+    mysql:    refused: [E14] EXTRACT(EPOCH …) of a value of which it is not known whether it is a moment or a time on some clock: say it, $t->column('at', Column::timestampTz()) or Column::timestamp() (docs/functions.md). The type is needed here: say it where the column is read, $table->column('at', Column::point()), or describe the table (docs/ddl.md).
+
+SELECT EXTRACT(MICROSECOND FROM a) AS x FROM t
+    postgres: SELECT CAST(MOD(CAST(EXTRACT(MICROSECONDS FROM "t1"."a") AS integer), 1000000) AS integer) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT EXTRACT(MICROSECOND FROM `t1`.`a`) AS `x` FROM `t` AS `t1`
+
+SELECT EXTRACT(TIMEZONE_HOUR FROM a) AS x FROM t
+    not read: Unexpected "T" At line 1, column 16: SELECT EXTRACT(▸TIMEZONE_HOUR FROM a) AS …
+
+SELECT DATE_TRUNC('week', a) AS x FROM t
+    postgres: SELECT DATE_TRUNC('week', "t1"."a") AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CAST(DATE(`t1`.`a`) - INTERVAL WEEKDAY(`t1`.`a`) DAY AS DATETIME) AS `x` FROM `t` AS `t1`
+
+SELECT DATE_TRUNC('quarter', a) AS x FROM t
+    postgres: SELECT DATE_TRUNC('quarter', "t1"."a") AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CAST(MAKEDATE(YEAR(`t1`.`a`), 1) + INTERVAL (QUARTER(`t1`.`a`) - 1) QUARTER AS DATETIME) AS `x` FROM `t` AS `t1`
+
+SELECT CURRENT_TIME AS x
+    not read: No source here has a column "CURRENT_TIME". At line 1, column 8: SELECT ▸CURRENT_TIME AS x
+
+SELECT LOCALTIMESTAMP AS x
+    postgres: SELECT LOCALTIMESTAMP AS "x"
+    mysql:    SELECT LOCALTIMESTAMP(6) AS `x`
+
+SELECT TIME '10:00:00' AS x
+    not read: Unexpected "'" At line 1, column 13: SELECT TIME ▸'…' AS x
+
+SELECT CAST(a AS date) AS x FROM t
+    postgres: SELECT CAST("t1"."a" AS date) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CAST(`t1`.`a` AS DATE) AS `x` FROM `t` AS `t1`
+
+SELECT CAST(a AS time) AS x FROM t
+    not read: Unexpected "t" At line 1, column 18: SELECT CAST(a AS ▸time) AS x FROM t
+
+SELECT CAST(a AS date FORMAT 'YYYY-MM-DD') AS x FROM t
+    postgres: SELECT CAST(CASE WHEN CAST("t1"."a" AS text) ~ '^((?!0000)[0-9]{4})\-(0[1-9]|1[0-2])\-(0[1-9]|[12][0-9]|3[01])$' THEN CAST(REGEXP_REPLACE(CAST("t1"."a" AS text), '^((?!0000)[0-9]{4})\-(0[1-9]|1[0-2])\-(0[1-9]|[12][0-9]|3[01])$', '\1-\2-\3 00:00:00.0') AS timestamp) WHEN CAST("t1"."a" AS text) IS NOT NULL THEN CAST('not a date by the format: ' || CAST("t1"."a" AS text) AS timestamp) END AS date) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CAST(CASE WHEN `t1`.`a` IS NULL THEN NULL WHEN REGEXP_LIKE(`t1`.`a`, '^((?!0000)[0-9]{4})\\-(0[1-9]|1[0-2])\\-(0[1-9]|[12][0-9]|3[01])\\z', 'c') AND CAST(REGEXP_REPLACE(`t1`.`a`, '^((?!0000)[0-9]{4})\\-(0[1-9]|1[0-2])\\-(0[1-9]|[12][0-9]|3[01])\\z', '$1-$2-$3 00:00:00.0', 1, 0, 'c') AS DATETIME(6)) IS NOT NULL THEN CAST(REGEXP_REPLACE(`t1`.`a`, '^((?!0000)[0-9]{4})\\-(0[1-9]|1[0-2])\\-(0[1-9]|[12][0-9]|3[01])\\z', '$1-$2-$3 00:00:00.0', 1, 0, 'c') AS DATETIME(6)) ELSE CAST(UUID_TO_BIN(CONCAT('not a date by the format: ', LEFT(`t1`.`a`, 50))) AS DATETIME(6)) END AS DATE) AS `x` FROM `t` AS `t1`
+
+SELECT TO_DATE(a, 'YYYY-MM-DD') AS x FROM t
+    not read: Write CAST(x AS date FORMAT 'DD.MM.YYYY') (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸TO_DATE(a, '…') AS x FROM…
+
+SELECT TO_TIMESTAMP(5) AS x
+    postgres: SELECT TO_TIMESTAMP(CAST($1 AS double precision)) AS "x"
+    mysql:    SELECT CASE WHEN ? IS NOT NULL AND FROM_UNIXTIME(CAST(? AS DECIMAL(20, 6))) IS NULL THEN CAST(UUID_TO_BIN(CONCAT(CONCAT('MySQL knows moments from 1970 on only: ', ?), LEFT(RAND(), 0))) AS DATETIME(6)) ELSE FROM_UNIXTIME(CAST(? AS DECIMAL(20, 6))) END AS `x`
+
+SELECT MAKE_DATE(2026, 1, 1) AS x
+    postgres: SELECT CAST(MAKE_DATE(CAST($1 AS integer), CAST($2 AS integer), CAST($3 AS integer)) AS timestamp) AS "x"
+    mysql:    SELECT CASE WHEN ? IS NULL OR ? IS NULL OR ? IS NULL THEN NULL WHEN CAST(? AS SIGNED) BETWEEN 1 AND 9999 AND CAST(? AS SIGNED) BETWEEN 1 AND 12 AND CAST(? AS SIGNED) BETWEEN 1 AND DAY(LAST_DAY(CONCAT(LPAD(CAST(? AS SIGNED), 4, '0'), '-', LPAD(CAST(? AS SIGNED), 2, '0'), '-01'))) THEN (CAST(CONCAT(LPAD(CAST(? AS SIGNED), 4, '0'), '-', LPAD(CAST(? AS SIGNED), 2, '0'), '-01') AS DATETIME(6)) + INTERVAL CAST(? AS SIGNED) - 1 DAY) ELSE CAST(UUID_TO_BIN(CONCAT(CONCAT_WS(' ', 'no such date:', ?, ?, ?), LEFT(RAND(), 0))) AS DATETIME(6)) END AS `x`
+
+SELECT AGE(a) AS x FROM t
+    not read: There is no AGE(…) of 1 values here. A function of your database is described, new DbFunction('AGE', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸AGE(a) AS x FROM t
+
+SELECT LAST_DAY(a) AS x FROM t
+    postgres: SELECT CAST(DATE_TRUNC('month', "t1"."a") + INTERVAL '1 month' - INTERVAL '1 day' AS timestamp) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CAST(LAST_DAY(`t1`.`a`) AS DATETIME) AS `x` FROM `t` AS `t1`
+
+SELECT INITCAP(a) AS x FROM t
+    postgres: SELECT INITCAP("t1"."a") AS "x" FROM "t" AS "t1"
+    mysql:    SELECT /*+ SET_VAR(group_concat_max_len = 4294967295) */ CASE WHEN LOCATE('􏿽', CONVERT(`t1`.`a` USING utf8mb4)) > 0 THEN HEX(UUID_TO_BIN(CONCAT('a text with U+10FFFD in it: ', LEFT(`t1`.`a`, 50)))) ELSE (SELECT GROUP_CONCAT(CONCAT(UPPER(LEFT(w.x, 1)), SUBSTRING(w.x, 2)) ORDER BY w.n SEPARATOR '') FROM JSON_TABLE(CAST(CONCAT('[', REPLACE(JSON_QUOTE(REGEXP_REPLACE(LOWER(CONVERT(`t1`.`a` USING utf8mb4)), '([[:alnum:]]+)', '􏿽$1')), '􏿽', '","'), ']') AS JSON), '$[*]' COLUMNS (n FOR ORDINALITY, x LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs PATH '$')) AS w) END AS `x` FROM `t` AS `t1`
+
+SELECT SPLIT_PART(a, ',', 1) AS x FROM t
+    postgres: SELECT SPLIT_PART("t1"."a", $1, CAST($2 AS integer)) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT SUBSTRING_INDEX(`t1`.`a`, ?, 1) AS `x` FROM `t` AS `t1`
+
+SELECT SUBSTRING_INDEX(a, ',', 1) AS x FROM t
+    not read: Write SPLIT_PART(x, ',', 1) (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸SUBSTRING_INDEX(a, '…', 1…
+
+SELECT OVERLAY(a PLACING 'x' FROM 2 FOR 1) AS x FROM t
+    postgres: SELECT OVERLAY("t1"."a" PLACING $1 FROM CAST($2 AS integer) FOR CAST($3 AS integer)) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CONCAT(LEFT(`t1`.`a`, ? - 1), ?, SUBSTRING(`t1`.`a`, GREATEST(? + ?, 1))) AS `x` FROM `t` AS `t1`
+
+SELECT TRANSLATE(a, 'ab', 'cd') AS x FROM t
+    postgres: SELECT TRANSLATE("t1"."a", $1, $2) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT REPLACE(REPLACE(`t1`.`a`, 'a', 'c'), 'b', 'd') AS `x` FROM `t` AS `t1`
+
+SELECT ASCII(a) AS x FROM t
+    postgres: SELECT ASCII("t1"."a") AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CASE WHEN CHAR_LENGTH(`t1`.`a`) = 0 THEN 0 ELSE CAST(CONV(HEX(CONVERT(LEFT(`t1`.`a`, 1) USING utf32)), 16, 10) AS SIGNED) END AS `x` FROM `t` AS `t1`
+
+SELECT CHR(65) AS x
+    postgres: SELECT CHR(CAST($1 AS integer)) AS "x"
+    mysql:    SELECT CASE WHEN ? IS NULL THEN NULL WHEN CAST(? AS SIGNED) BETWEEN 1 AND 55295 OR CAST(? AS SIGNED) BETWEEN 57344 AND 1114111 THEN CONVERT(CHAR(CAST(? AS SIGNED) USING utf32) USING utf8mb4) ELSE HEX(UUID_TO_BIN(CONCAT(CONCAT('no character has the code ', ?), LEFT(RAND(), 0)))) END AS `x`
+
+SELECT REPEAT('a', 3) AS x
+    postgres: SELECT REPEAT($1, CAST($2 AS integer)) AS "x"
+    mysql:    SELECT REPEAT(?, ?) AS `x`
+
+SELECT CONCAT_WS(',', a, b) AS x FROM t
+    postgres: SELECT CONCAT_WS(CAST($1 AS text), CAST("t1"."a" AS text), CAST("t1"."b" AS text)) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CONCAT_WS(?, `t1`.`a`, `t1`.`b`) AS `x` FROM `t` AS `t1`
+
+SELECT NORMALIZE(a) AS x FROM t
+    not read: There is no NORMALIZE(…) of 1 values here. A function of your database is described, new DbFunction('NORMALIZE', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸NORMALIZE(a) AS x FROM t
+
+SELECT OCTET_LENGTH(a) AS x FROM t
+    postgres: SELECT OCTET_LENGTH(CAST("t1"."a" AS text)) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT OCTET_LENGTH(CONVERT(`t1`.`a` USING utf8mb4)) AS `x` FROM `t` AS `t1`
+
+SELECT BIT_LENGTH(a) AS x FROM t
+    not read: Write OCTET_LENGTH(x) * 8 (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸BIT_LENGTH(a) AS x FROM t
+
+SELECT ENCODE(a, 'hex') AS x FROM t
+    postgres: SELECT ENCODE(DECODE(REPLACE("t1"."a", E'\\', E'\\\\'), 'escape'), 'hex') AS "x" FROM "t" AS "t1"
+    mysql:    SELECT LOWER(HEX(CONVERT(`t1`.`a` USING utf8mb4))) AS `x` FROM `t` AS `t1`
+
+SELECT DECODE(a, 'base64') AS x FROM t
+    postgres: SELECT DECODE("t1"."a", 'base64') AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CASE WHEN `t1`.`a` IS NULL THEN NULL WHEN FROM_BASE64(`t1`.`a`) IS NULL THEN CAST(UUID_TO_BIN(CONCAT('not base64: ', LEFT(`t1`.`a`, 50))) AS BINARY) ELSE FROM_BASE64(`t1`.`a`) END AS `x` FROM `t` AS `t1`
+
+SELECT HEX(a) AS x FROM t
+    not read: Write ENCODE(x, 'hex') (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸HEX(a) AS x FROM t
+
+SELECT TO_BASE64(a) AS x FROM t
+    not read: Write ENCODE(x, 'base64') (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸TO_BASE64(a) AS x FROM t
+
+SELECT STRING_TO_ARRAY(a, ',') AS x FROM t
+    postgres: SELECT CASE WHEN CAST($1 AS text) IS NOT NULL THEN STRING_TO_ARRAY("t1"."a", $2) END AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CASE WHEN `t1`.`a` IS NULL OR ? IS NULL THEN NULL WHEN CHAR_LENGTH(`t1`.`a`) = 0 THEN JSON_ARRAY() WHEN LOCATE('􏿽', `t1`.`a`) > 0 THEN CAST(UUID_TO_BIN(CONCAT('a text with U+10FFFD in it: ', LEFT(`t1`.`a`, 50))) AS JSON) ELSE CAST(CONCAT('[', REPLACE(JSON_QUOTE(REPLACE(`t1`.`a`, ?, '􏿽')), '􏿽', '","'), ']') AS JSON) END AS `x` FROM `t` AS `t1`
+
+SELECT ARRAY_TO_STRING(a, ',') AS x FROM t
+    not read: An array is wanted here (docs/arrays.md). At line 1, column 8: SELECT ▸ARRAY_TO_STRING(a, '…') A…
+
+SELECT FORMAT('%s', a) AS x FROM t
+    not read: There is no FORMAT(…) of 2 values here. A function of your database is described, new DbFunction('FORMAT', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸FORMAT('…', a) AS x FROM …
+
+SELECT TO_CHAR(a, '999.99') AS x FROM t
+    not read: Write CAST(at AS text FORMAT 'DD.MM.YYYY') (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸TO_CHAR(a, '…') AS x FROM…
+
+SELECT WIDTH_BUCKET(a, 0, 10, 5) AS x FROM t
+    postgres: SELECT WIDTH_BUCKET(CAST("t1"."a" AS numeric), CAST($1 AS numeric), CAST($2 AS numeric), CAST($3 AS integer)) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CASE WHEN CAST(`t1`.`a` AS DECIMAL(50, 20)) IS NULL OR CAST(? AS DECIMAL(50, 20)) IS NULL OR CAST(? AS DECIMAL(50, 20)) IS NULL OR CAST(? AS SIGNED) IS NULL THEN NULL WHEN CAST(? AS SIGNED) < 1 OR CAST(? AS DECIMAL(50, 20)) = CAST(? AS DECIMAL(50, 20)) THEN (UUID_TO_BIN(CONCAT(CONCAT_WS(' ', 'no parts from', CAST(? AS DECIMAL(50, 20)), 'to', CAST(? AS DECIMAL(50, 20)), 'by', CAST(? AS SIGNED)), LEFT(RAND(), 0))) IS NULL AND NULL) WHEN CAST(? AS DECIMAL(50, 20)) < CAST(? AS DECIMAL(50, 20)) THEN CASE WHEN CAST(`t1`.`a` AS DECIMAL(50, 20)) < CAST(? AS DECIMAL(50, 20)) THEN 0 WHEN CAST(`t1`.`a` AS DECIMAL(50, 20)) >= CAST(? AS DECIMAL(50, 20)) THEN CAST(? AS SIGNED) + 1 ELSE ((CAST(`t1`.`a` AS DECIMAL(50, 20)) - CAST(? AS DECIMAL(50, 20))) * CAST(? AS SIGNED)) DIV (CAST(? AS DECIMAL(50, 20)) - CAST(? AS DECIMAL(50, 20))) + 1 END ELSE CASE WHEN CAST(`t1`.`a` AS DECIMAL(50, 20)) > CAST(? AS DECIMAL(50, 20)) THEN 0 WHEN CAST(`t1`.`a` AS DECIMAL(50, 20)) <= CAST(? AS DECIMAL(50, 20)) THEN CAST(? AS SIGNED) + 1 ELSE ((CAST(? AS DECIMAL(50, 20)) - CAST(`t1`.`a` AS DECIMAL(50, 20))) * CAST(? AS SIGNED)) DIV (CAST(? AS DECIMAL(50, 20)) - CAST(? AS DECIMAL(50, 20))) + 1 END END AS `x` FROM `t` AS `t1`
+
+SELECT GCD(4, 6) AS x
+    postgres: SELECT GCD(CAST($1 AS bigint), CAST($2 AS bigint)) AS "x"
+    mysql:    SELECT (WITH RECURSIVE g (a, b) AS (SELECT ABS(CAST(? AS SIGNED)), ABS(CAST(? AS SIGNED)) UNION ALL SELECT g.b, g.a % g.b FROM g WHERE g.b <> 0) SELECT g.a FROM g WHERE g.b = 0) AS `x`
+
+SELECT LCM(4, 6) AS x
+    postgres: SELECT LCM(CAST($1 AS bigint), CAST($2 AS bigint)) AS "x"
+    mysql:    SELECT CASE WHEN CAST(? AS SIGNED) = 0 OR CAST(? AS SIGNED) = 0 THEN CAST(? AS SIGNED) * CAST(? AS SIGNED) ELSE ABS(CAST(? AS SIGNED) DIV (WITH RECURSIVE g (a, b) AS (SELECT ABS(CAST(? AS SIGNED)), ABS(CAST(? AS SIGNED)) UNION ALL SELECT g.b, g.a % g.b FROM g WHERE g.b <> 0) SELECT g.a FROM g WHERE g.b = 0) * CAST(? AS SIGNED)) END AS `x`
+
+SELECT FACTORIAL(5) AS x
+    postgres: SELECT FACTORIAL(CAST($1 AS bigint)) AS "x"
+    mysql:    SELECT CASE WHEN CAST(? AS SIGNED) IS NULL THEN NULL WHEN CAST(? AS SIGNED) BETWEEN 0 AND 50 THEN (WITH RECURSIVE f (n, v) AS (SELECT 0, CAST(1 AS DECIMAL(65, 0)) UNION ALL SELECT f.n + 1, f.v * (f.n + 1) FROM f WHERE f.n < CAST(? AS SIGNED)) SELECT MAX(f.v) FROM f) ELSE CAST(UUID_TO_BIN(CONCAT(CONCAT('MySQL keeps the factorial of 0 to 50, not of ', CAST(? AS SIGNED)), LEFT(RAND(), 0))) AS DECIMAL(65, 0)) END AS `x`
+
+SELECT PI() AS x
+    postgres: SELECT PI() AS "x"
+    mysql:    SELECT CAST(PI() AS DOUBLE) AS `x`
+
+SELECT COT(1) AS x
+    not read: There is no COT(…) of 1 values here. A function of your database is described, new DbFunction('COT', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸COT(1) AS x
+
+SELECT SINH(1) AS x
+    not read: There is no SINH(…) of 1 values here. A function of your database is described, new DbFunction('SINH', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸SINH(1) AS x
+
+SELECT CONV('ff', 16, 10) AS x
+    not read: There is no CONV(…) of 3 values here. A function of your database is described, new DbFunction('CONV', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸CONV('…', 16, 10) AS x
+
+SELECT a SIMILAR TO 'x%' AS x FROM t
+    not read: Unexpected "T" At line 1, column 18: SELECT a SIMILAR ▸TO '…' AS x FROM t
+
+SELECT a LIKE ANY (ARRAY['x%']) AS x FROM t
+    not read: ANY (…) is not supported: write CORRELATE orders o ON …, then o.every(x < o.total) or o.some(x = o.total) — there NULL means no, not unknown. At line 1, column 15: SELECT a LIKE ▸ANY (ARRAY['…']) AS x FRO…
+
+SELECT a IS NULL AS x FROM t
+    postgres: SELECT "t1"."a" IS NULL AS "x" FROM "t" AS "t1"
+    mysql:    SELECT `t1`.`a` IS NULL AS `x` FROM `t` AS `t1`
+
+SELECT a IS TRUE AS x FROM t
+    postgres: SELECT ("t1"."a" IS TRUE) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT (`t1`.`a` IS TRUE) AS `x` FROM `t` AS `t1`
+
+SELECT (a, b) OVERLAPS (c, d) AS x FROM t
+    postgres: SELECT (("t1"."a", "t1"."b") OVERLAPS ("t1"."c", "t1"."d")) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT (SELECT p.a > p.c AND NOT (p.a >= p.d AND p.b >= p.d) OR p.c > p.a AND NOT (p.c >= p.b AND p.d >= p.b) OR p.a = p.c AND (p.b <> p.d OR p.b = p.d) FROM (SELECT COALESCE(LEAST(o.a, o.b), o.a, o.b) AS a, GREATEST(o.a, o.b) AS b, COALESCE(LEAST(o.c, o.d), o.c, o.d) AS c, GREATEST(o.c, o.d) AS d FROM (SELECT CAST(`t1`.`a` AS DATETIME(6)) AS a, CAST(`t1`.`b` AS DATETIME(6)) AS b, CAST(`t1`.`c` AS DATETIME(6)) AS c, CAST(`t1`.`d` AS DATETIME(6)) AS d) AS o) AS p) AS `x` FROM `t` AS `t1`
+
+SELECT NULLIF(a, 1) AS x FROM t
+    postgres: SELECT NULLIF("t1"."a", $1) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT NULLIF(`t1`.`a`, ?) AS `x` FROM `t` AS `t1`
+
+SELECT STDDEV_POP(a) AS x FROM t
+    postgres: SELECT STDDEV_POP("t1"."a") AS "x" FROM "t" AS "t1"
+    mysql:    SELECT STDDEV_POP(`t1`.`a`) AS `x` FROM `t` AS `t1`
+
+SELECT REGR_SLOPE(a, b) AS x FROM t
+    postgres: SELECT REGR_SLOPE("t1"."a", "t1"."b") AS "x" FROM "t" AS "t1"
+    mysql:    SELECT (((VAR_POP((CASE WHEN (`t1`.`b`) IS NOT NULL THEN `t1`.`a` END) + (CASE WHEN (`t1`.`a`) IS NOT NULL THEN `t1`.`b` END)) - VAR_POP((CASE WHEN (`t1`.`b`) IS NOT NULL THEN `t1`.`a` END) - (CASE WHEN (`t1`.`a`) IS NOT NULL THEN `t1`.`b` END))) / 4 * COUNT(CASE WHEN (`t1`.`b`) IS NOT NULL THEN `t1`.`a` END) * COUNT(CASE WHEN (`t1`.`b`) IS NOT NULL THEN `t1`.`a` END)) / NULLIF((VAR_POP(CASE WHEN (`t1`.`a`) IS NOT NULL THEN `t1`.`b` END) * COUNT(CASE WHEN (`t1`.`b`) IS NOT NULL THEN `t1`.`a` END) * COUNT(CASE WHEN (`t1`.`b`) IS NOT NULL THEN `t1`.`a` END)), 0)) AS `x` FROM `t` AS `t1`
+
+SELECT ANY_VALUE(a) AS x FROM t
+    postgres: SELECT ANY_VALUE("t1"."a") AS "x" FROM "t" AS "t1"
+    mysql:    SELECT MIN(`t1`.`a`) AS `x` FROM `t` AS `t1`
+
+SELECT GROUP_CONCAT(a ORDER BY a SEPARATOR ',') AS x FROM t
+    not read: Write LISTAGG(x, ', ') WITHIN GROUP (ORDER BY …) (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸GROUP_CONCAT(a ORDER BY a…
+
+SELECT LISTAGG(a, ',' ON OVERFLOW TRUNCATE) WITHIN GROUP (ORDER BY a) AS x FROM t
+    not read: Unexpected "O" At line 1, column 23: SELECT LISTAGG(a, '…' ▸ON OVERFLOW TRUNCATE) WIT…
+
+SELECT RANK(5) WITHIN GROUP (ORDER BY a) AS x FROM t
+    not read: Unexpected "(" At line 1, column 29: …ECT RANK(5) WITHIN GROUP ▸(ORDER BY a) AS x FROM t
+
+SELECT XMLELEMENT(NAME foo) AS x
+    not read: Unexpected "f" At line 1, column 24: SELECT XMLELEMENT(NAME ▸foo) AS x
+
+SELECT CURRENT_USER AS x
+    not read: No source here has a column "CURRENT_USER". At line 1, column 8: SELECT ▸CURRENT_USER AS x
+
+SELECT CURRENT_SCHEMA AS x
+    not read: No source here has a column "CURRENT_SCHEMA". At line 1, column 8: SELECT ▸CURRENT_SCHEMA AS x
+
+SELECT VERSION() AS x
+    not read: There is no VERSION(…) of 0 values here. A function of your database is described, new DbFunction('VERSION', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸VERSION() AS x
+
+SELECT LAST_INSERT_ID() AS x
+    not read: There is no LAST_INSERT_ID(…) of 0 values here. A function of your database is described, new DbFunction('LAST_INSERT_ID', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸LAST_INSERT_ID() AS x
+
+SELECT NEXTVAL('s') AS x
+    not read: Write NEXT VALUE FOR doc_numbers (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸NEXTVAL('…') AS x
+
+SELECT NEXT VALUE FOR s AS x
+    postgres: SELECT NEXTVAL('"s"') AS "x"
+    mysql:    SELECT `s_next`() AS `x`
+
+SELECT PG_SLEEP(1) AS x
+    not read: There is no PG_SLEEP(…) of 1 values here. A function of your database is described, new DbFunction('PG_SLEEP', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸PG_SLEEP(1) AS x
+
+SELECT PG_ADVISORY_LOCK(1) AS x
+    not read: There is no PG_ADVISORY_LOCK(…) of 1 values here. A function of your database is described, new DbFunction('PG_ADVISORY_LOCK', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸PG_ADVISORY_LOCK(1) AS x
+
+SELECT GET_LOCK('a', 1) AS x
+    postgres: SELECT (WITH RECURSIVE tries(taken) AS (SELECT pg_try_advisory_lock(hashtextextended('a', 0)) UNION ALL SELECT CASE WHEN CAST(pg_sleep(0.05) AS text) IS NOT NULL THEN pg_try_advisory_lock(hashtextextended('a', 0)) END FROM tries WHERE NOT taken AND clock_timestamp() < statement_timestamp() + 1 * INTERVAL '1 second') SELECT bool_or(taken) FROM tries) AS "x"
+    mysql:    SELECT (COALESCE(GET_LOCK(SHA2(CONCAT_WS(CHAR(0), DATABASE(), 'a'), 256), 1), 0) = 1) AS `x`
+
+SELECT CASE a WHEN 1 THEN 'x' END AS x FROM t
+    postgres: SELECT CASE WHEN "t1"."a" = $1 THEN $2 END AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CASE WHEN `t1`.`a` = ? THEN ? END AS `x` FROM `t` AS `t1`
+
+SELECT -a AS x FROM t
+    postgres: SELECT $1 - "t1"."a" AS "x" FROM "t" AS "t1"
+    mysql:    SELECT ? - `t1`.`a` AS `x` FROM `t` AS `t1`
+
+SELECT 1e5 AS x
+    not read: Unexpected "A" At line 1, column 12: SELECT 1e5 ▸AS x
+
+SELECT 0x1F AS x
+    not read: Unexpected "A" At line 1, column 13: SELECT 0x1F ▸AS x
+
+SELECT B'101' AS x
+    not read: Unexpected "'" At line 1, column 9: SELECT B▸'…' AS x
+
+SELECT 'a' 'b' AS x
+    not read: Unexpected "'" At line 1, column 12: SELECT '…' ▸'…' AS x
+
+SELECT E'a\n' AS x
+    not read: Unexpected "'" At line 1, column 9: SELECT E▸'…' AS x
+
+SELECT JSON_OBJECT(KEY 'a' VALUE 1) AS x
+    not read: Unexpected "'" At line 1, column 24: SELECT JSON_OBJECT(KEY ▸'…' VALUE 1) AS x
+
+SELECT JSON_OBJECT('a' VALUE 1) AS x
+    postgres: SELECT jsonb_build_object('a', CAST($1 AS bigint)) AS "x"
+    mysql:    SELECT JSON_OBJECT('a', CAST(CAST(? AS SIGNED) AS SIGNED)) AS `x`
+
+SELECT JSON_KEYS(a) AS x FROM t
+    postgres: SELECT CASE WHEN CAST("t1"."a" AS jsonb) IS NOT NULL THEN ARRAY(SELECT m.k FROM jsonb_object_keys(CAST("t1"."a" AS jsonb)) WITH ORDINALITY AS m (k, n) ORDER BY m.n) END AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CASE WHEN CAST(`t1`.`a` AS JSON) IS NULL THEN NULL WHEN JSON_TYPE(CAST(`t1`.`a` AS JSON)) = 'OBJECT' THEN JSON_KEYS(CAST(`t1`.`a` AS JSON)) ELSE CAST(UUID_TO_BIN(CONCAT('the names of JSON that is ', LOWER(JSON_TYPE(CAST(`t1`.`a` AS JSON))))) AS JSON) END AS `x` FROM `t` AS `t1`
+
+SELECT JSON_LENGTH(a) AS x FROM t
+    not read: Write JSON_ARRAY_LENGTH(json) (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸JSON_LENGTH(a) AS x FROM …
+
+SELECT JSONB_ARRAY_LENGTH(a) AS x FROM t
+    not read: Write JSON_ARRAY_LENGTH(json) (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸JSONB_ARRAY_LENGTH(a) AS …
+
+SELECT JSONB_SET(a, '{b}', '1') AS x FROM t
+    not read: Write SET data.to.zip = x in an UPDATE (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸JSONB_SET(a, '…', '…') AS…
+
+SELECT JSON_REMOVE(a, '$.b') AS x FROM t
+    postgres: SELECT CASE WHEN jsonb_typeof(CAST("t1"."a" AS jsonb)) <> 'object' THEN CAST('nothing is removed so from JSON that is ' || jsonb_typeof(CAST("t1"."a" AS jsonb)) AS jsonb) WHEN jsonb_typeof(CAST("t1"."a" AS jsonb)) = 'object' AND CAST($1 AS text) IS NOT NULL THEN CAST("t1"."a" AS jsonb) #- ARRAY[CAST($2 AS text)] ELSE CAST("t1"."a" AS jsonb) END AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CASE WHEN JSON_TYPE(CAST(`t1`.`a` AS JSON)) <> 'OBJECT' THEN CAST(UUID_TO_BIN(CONCAT('nothing is removed so from JSON that is ', LOWER(JSON_TYPE(CAST(`t1`.`a` AS JSON))))) AS JSON) WHEN JSON_TYPE(CAST(`t1`.`a` AS JSON)) = 'OBJECT' AND ? IS NOT NULL THEN JSON_REMOVE(CAST(`t1`.`a` AS JSON), CONCAT('$', '.', JSON_QUOTE(?))) ELSE CAST(`t1`.`a` AS JSON) END AS `x` FROM `t` AS `t1`
+
+SELECT a - 'b' AS x FROM t
+    postgres: SELECT "t1"."a" - $1 AS "x" FROM "t" AS "t1"
+    mysql:    SELECT `t1`.`a` - ? AS `x` FROM `t` AS `t1`
+
+SELECT a ? 'b' AS x FROM t
+    not read: Unexpected "?" At line 1, column 10: SELECT a ▸? '…' AS x FROM t
+
+SELECT JSONB_EACH(a) AS x FROM t
+    not read: There is no JSONB_EACH(…) of 1 values here. A function of your database is described, new DbFunction('JSONB_EACH', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸JSONB_EACH(a) AS x FROM t
+
+SELECT x.k FROM JSONB_EACH(a) x (k, v)
+    not read: Unexpected "(" At line 1, column 27: …ELECT x.k FROM JSONB_EACH▸(a) x (k, v)
+
+SELECT JSON_SERIALIZE(a) AS x FROM t
+    not read: Write CAST(json AS text) (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸JSON_SERIALIZE(a) AS x FR…
+
+SELECT JSON_SCALAR(1) AS x
+    not read: Write CAST('5' AS jsonb) (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸JSON_SCALAR(1) AS x
+
+SELECT JSON(a) AS x FROM t
+    not read: There is no JSON(…) of 1 values here. A function of your database is described, new DbFunction('JSON', …), and called by the object, {$f}(…) (docs/routines.md). At line 1, column 8: SELECT ▸JSON(a) AS x FROM t
+
+SELECT JSON_MERGE_PATCH(a, b) AS x FROM t
+    not read: Write a || b (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸JSON_MERGE_PATCH(a, b) AS…
+
+# Changes
+
+INSERT INTO t (a) VALUES (1)
+    postgres: INSERT INTO "t" ("a") VALUES ($1)
+    mysql:    INSERT INTO `t` (`a`) VALUES (?)
+
+INSERT INTO t (a) SELECT a FROM u
+    postgres: INSERT INTO "t" ("a") SELECT "t1"."a" AS "a" FROM "u" AS "t1"
+    mysql:    INSERT INTO `t` (`a`) SELECT `t1`.`a` AS `a` FROM `u` AS `t1`
+
+INSERT INTO t DEFAULT VALUES
+    postgres: INSERT INTO "t" DEFAULT VALUES
+    mysql:    INSERT INTO `t` () VALUES ()
+
+INSERT INTO t (a) VALUES (DEFAULT)
+    postgres: INSERT INTO "t" ("a") VALUES (DEFAULT)
+    mysql:    INSERT INTO `t` (`a`) VALUES (DEFAULT)
+
+INSERT INTO t (a) OVERRIDING SYSTEM VALUE VALUES (1)
+    postgres: INSERT INTO "t" ("a") OVERRIDING SYSTEM VALUE VALUES ($1)
+    mysql:    INSERT INTO `t` (`a`) VALUES (?)
+
+INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING
+    postgres: INSERT INTO "t" ("a") VALUES ($1) ON CONFLICT DO NOTHING
+    mysql:    INSERT INTO `t` (`a`) VALUES (?) AS `excluded` ON DUPLICATE KEY UPDATE `a` = `t`.`a`
+
+INSERT INTO t (a) VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING
+    not read: Unexpected "O" At line 1, column 42: …) VALUES (1) ON CONFLICT ▸ON CONSTRAINT c DO NOTHIN…
+
+INSERT INTO t (a) VALUES (1) ON CONFLICT (a) WHERE a > 0 DO NOTHING
+    postgres: INSERT INTO "t" ("a") VALUES ($1) ON CONFLICT ("a") WHERE "t"."a" > 0 DO NOTHING
+    mysql:    refused: [E15] A unique index of some rows, among: …: MySQL has none. The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+INSERT INTO t (a) VALUES (1) ON CONFLICT (LOWER(a)) DO NOTHING
+    postgres: INSERT INTO "t" ("a") VALUES ($1) ON CONFLICT ((LOWER("t"."a"))) DO NOTHING
+    mysql:    INSERT INTO `t` (`a`) VALUES (?) AS `excluded` ON DUPLICATE KEY UPDATE `a` = CASE WHEN (LOWER(`t`.`a`)) = (LOWER(`excluded`.`a`)) THEN `t`.`a` WHEN UUID_TO_BIN(CONCAT('the row is there by another unique key, not by LOWER(`t`.`a`)', LEFT(CONCAT_WS('', `t`.`a`), 0))) IS NULL THEN NULL END
+
+INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = excluded.a WHERE t.a > 1
+    postgres: INSERT INTO "t" ("a") VALUES ($1) ON CONFLICT ("a") DO UPDATE SET "a" = EXCLUDED."a" WHERE "t"."a" > $2
+    mysql:    INSERT INTO `t` (`a`) VALUES (?) AS `excluded` ON DUPLICATE KEY UPDATE `a` = CASE WHEN `t`.`a` = `excluded`.`a` THEN CASE WHEN `t`.`a` > ? THEN `excluded`.`a` ELSE `t`.`a` END WHEN UUID_TO_BIN(CONCAT('the row is there by another unique key, not by a', LEFT(CONCAT_WS('', `t`.`a`), 0))) IS NULL THEN NULL END
+
+INSERT INTO t (a) VALUES (1) RETURNING a
+    postgres: INSERT INTO "t" ("a") VALUES ($1) RETURNING "a" AS "a"
+    mysql:    by several queries, or by one after the table is read from the database
+
+INSERT IGNORE INTO t (a) VALUES (1)
+    not read: Unexpected "I" At line 1, column 8: INSERT ▸IGNORE INTO t (a) VALUES …
+
+REPLACE INTO t (a) VALUES (1)
+    not read: Unexpected "R" At line 1, column 1: ▸REPLACE INTO t (a) VALUES…
+
+UPDATE t SET a = 1, b = 2 WHERE c = 3
+    postgres: UPDATE "t" AS "t1" SET "a" = $1, "b" = $2 WHERE "t1"."c" = $3
+    mysql:    UPDATE `t` AS `t1` SET `a` = ?, `b` = ? WHERE `t1`.`c` = ?
+
+UPDATE t SET (a, b) = (1, 2)
+    postgres: UPDATE "t" AS "t1" SET "a" = $1, "b" = $2
+    mysql:    UPDATE `t` AS `t1` SET `a` = ?, `b` = ?
+
+UPDATE t SET a = u.a FROM u WHERE u.b = t.b
+    postgres: UPDATE "t" AS "t1" SET "a" = (SELECT "t3"."a" FROM "u" AS "t3" WHERE "t3"."b" = "t1"."b") WHERE EXISTS (SELECT 1 FROM "u" AS "t3" WHERE "t3"."b" = "t1"."b")
+    mysql:    UPDATE `t` AS `t1` SET `a` = (SELECT `t3`.`a` FROM `u` AS `t3` WHERE `t3`.`b` = `t1`.`b`) WHERE EXISTS (SELECT 1 FROM `u` AS `t3` WHERE `t3`.`b` = `t1`.`b`)
+
+UPDATE t SET a = 1 ORDER BY b LIMIT 1
+    postgres: UPDATE "t" AS "t1" SET "a" = $1 WHERE (tableoid, ctid) IN (WITH r AS MATERIALIZED (SELECT tableoid, ctid FROM "t" AS "t1" ORDER BY "t1"."b" LIMIT 1 FOR UPDATE) SELECT tableoid, ctid FROM r)
+    mysql:    UPDATE `t` AS `t1` SET `a` = ? ORDER BY `t1`.`b` IS NULL, `t1`.`b` LIMIT 1
+
+UPDATE t SET a = DEFAULT
+    postgres: UPDATE "t" AS "t1" SET "a" = DEFAULT
+    mysql:    UPDATE `t` AS `t1` SET `a` = DEFAULT
+
+UPDATE t SET a = 1 WHERE CURRENT OF c
+    not read: Unexpected "O" At line 1, column 34: … SET a = 1 WHERE CURRENT ▸OF c
+
+UPDATE t SET a = 1 RETURNING OLD.a, NEW.a
+    not read: Write "a": a column is what the row has now, of one deleted — what it had; old.a is what it was before. At line 1, column 37: …T a = 1 RETURNING OLD.a, ▸NEW.a
+
+DELETE FROM t USING u WHERE u.a = t.a
+    postgres: DELETE FROM "t" AS "t1" WHERE EXISTS (SELECT 1 FROM "u" AS "t3" WHERE "t3"."a" = "t1"."a")
+    mysql:    DELETE `t1` FROM `t` AS `t1` WHERE EXISTS (SELECT 1 FROM `u` AS `t3` WHERE `t3`.`a` = `t1`.`a`)
+
+DELETE FROM t WHERE a = 1 RETURNING a
+    postgres: DELETE FROM "t" AS "t1" WHERE "t1"."a" = $1 RETURNING "t1"."a" AS "a"
+    mysql:    by several queries, or by one after the table is read from the database
+
+DELETE FROM t WHERE a = 1 LIMIT 5
+    postgres: DELETE FROM "t" AS "t1" WHERE (tableoid, ctid) IN (WITH r AS MATERIALIZED (SELECT tableoid, ctid FROM "t" AS "t1" WHERE "t1"."a" = $1 LIMIT 5 FOR UPDATE) SELECT tableoid, ctid FROM r)
+    mysql:    DELETE FROM `t` AS `t1` WHERE `t1`.`a` = ? LIMIT 5
+
+MERGE INTO t USING u ON u.a = t.a WHEN MATCHED THEN UPDATE SET b = u.b WHEN NOT MATCHED THEN INSERT (a) VALUES (u.a)
+    postgres: MERGE INTO "t" AS "t1" USING "u" AS "t2" ON "t2"."a" = "t1"."a" WHEN MATCHED THEN UPDATE SET "b" = "t2"."b" WHEN NOT MATCHED THEN INSERT ("a") VALUES ("t2"."a")
+    mysql:    by several queries, or by one after the table is read from the database
+
+MERGE INTO t USING u ON u.a = t.a WHEN MATCHED THEN DELETE
+    postgres: MERGE INTO "t" AS "t1" USING "u" AS "t2" ON "t2"."a" = "t1"."a" WHEN MATCHED THEN DELETE
+    mysql:    by several queries, or by one after the table is read from the database
+
+MERGE INTO t USING u ON u.a = t.a WHEN NOT MATCHED BY SOURCE THEN DELETE
+    postgres: refused: [E15] WHEN NOT MATCHED BY SOURCE is of PostgreSQL from version 17: before it, DELETE or UPDATE … WHERE NOT EXISTS beside the MERGE, in one transaction. The dialect cannot do this, and it cannot be emulated without changing what it means.
+    mysql:    by several queries, or by one after the table is read from the database
+
+MERGE INTO t USING u ON u.a = t.a WHEN MATCHED THEN DELETE RETURNING t.a
+    postgres: refused: [E15] What MERGE has changed: PostgreSQL returns it from version 17. The dialect cannot do this, and it cannot be emulated without changing what it means.
+    mysql:    by several queries, or by one after the table is read from the database
+
+MERGE INTO t USING u ON u.a = t.a WHEN MATCHED THEN DO NOTHING
+    postgres: MERGE INTO "t" AS "t1" USING "u" AS "t2" ON "t2"."a" = "t1"."a" WHEN MATCHED THEN DO NOTHING
+    mysql:    by several queries, or by one after the table is read from the database
+
+TRUNCATE TABLE t
+    postgres: TRUNCATE TABLE "t" RESTART IDENTITY
+    mysql:    TRUNCATE TABLE `t`
+
+TRUNCATE TABLE t RESTART IDENTITY CASCADE
+    postgres: TRUNCATE TABLE "t" RESTART IDENTITY CASCADE
+    mysql:    refused: [E15] TRUNCATE … CASCADE. The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+COPY t FROM STDIN
+    not read: Unexpected "C" At line 1, column 1: ▸COPY t FROM STDIN
+
+LOAD DATA INFILE 'x' INTO TABLE t
+    not read: Unexpected "L" At line 1, column 1: ▸LOAD DATA INFILE '…' INTO…
+
+INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET a = t.a + 1 RETURNING a
+    postgres: INSERT INTO "t" ("a") VALUES ($1) ON CONFLICT ("a") DO UPDATE SET "a" = "t"."a" + $2 RETURNING "a" AS "a"
+    mysql:    by several queries, or by one after the table is read from the database
+
+WITH x AS (FROM t WHERE a > 1) DELETE FROM t USING x WHERE x.b = t.b
+    postgres: DELETE FROM "t" AS "t1" WHERE EXISTS (SELECT 1 FROM (SELECT "t4"."b" AS "c1" FROM "t" AS "t4" WHERE "t4"."a" > $1) AS "t3" WHERE "t3"."c1" = "t1"."b")
+    mysql:    WITH `__before` AS (SELECT `b`, `a` FROM `t` LIMIT 9223372036854775807) DELETE `t1` FROM `t` AS `t1` WHERE ((SELECT COUNT(*) FROM `__before`) >= 0) AND EXISTS (SELECT 1 FROM (SELECT `t4`.`b` AS `c1` FROM `__before` AS `t4` WHERE `t4`.`a` > ?) AS `t3` WHERE `t3`.`c1` = `t1`.`b`)
+
+UPDATE t SET a = 1 WHERE b = :b
+    postgres: UPDATE "t" AS "t1" SET "a" = $1 WHERE "t1"."b" = $2
+    mysql:    UPDATE `t` AS `t1` SET `a` = ? WHERE `t1`.`b` = ?
+
+# The schema
+
+CREATE TABLE t (a integer NOT NULL PRIMARY KEY, b text NULL)
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL, "b" text, CONSTRAINT "t_pkey" PRIMARY KEY ("a"))
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL, `b` LONGTEXT COLLATE utf8mb4_0900_as_cs, CONSTRAINT `t_pkey` PRIMARY KEY (`a`))
+
+CREATE TEMPORARY TABLE t (a integer NOT NULL)
+    postgres: CREATE TEMPORARY TABLE "t" ("a" integer NOT NULL)
+    mysql:    CREATE TEMPORARY TABLE `t` (`a` INT NOT NULL)
+
+CREATE UNLOGGED TABLE t (a integer NOT NULL)
+    not read: Unexpected "U" At line 1, column 8: CREATE ▸UNLOGGED TABLE t (a integ…
+
+CREATE TABLE t AS SELECT a FROM u
+    postgres: CREATE TABLE "t" AS SELECT "t1"."a" AS "a" FROM "u" AS "t1"
+    mysql:    CREATE TABLE `t` AS SELECT `t1`.`a` AS `a` FROM `u` AS `t1`
+
+CREATE TABLE t (LIKE u INCLUDING ALL)
+    postgres: CREATE TABLE "t" (LIKE "u" INCLUDING ALL)
+    mysql:    CREATE TABLE `t` LIKE `u`
+
+CREATE TABLE t (a integer NOT NULL GENERATED ALWAYS AS IDENTITY)
+    not read: GENERATED ALWAYS forbids giving the value: ours is BY DEFAULT (AUTO_INCREMENT in MySQL). At line 1, column 36: …LE t (a integer NOT NULL ▸GENERATED ALWAYS AS IDENT…
+
+CREATE TABLE t (a integer NOT NULL, b integer NULL GENERATED ALWAYS AS (a * 2) STORED)
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL, "b" integer GENERATED ALWAYS AS ("a" * 2) STORED)
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL, `b` INT GENERATED ALWAYS AS (`a` * 2) STORED)
+
+CREATE TABLE t (a integer NOT NULL, b integer NULL GENERATED ALWAYS AS (a * 2) VIRTUAL)
+    postgres: refused: [E15] PostgreSQL computes a column when read from version 18 on: before it only stored: true (docs/ddl.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL, `b` INT GENERATED ALWAYS AS (`a` * 2) VIRTUAL)
+
+CREATE TABLE t (a integer NOT NULL, CONSTRAINT c CHECK (a > 0))
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL, CONSTRAINT "c" CHECK ("a" > 0))
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL, CONSTRAINT `c` CHECK (`a` > 0))
+
+CREATE TABLE t (a integer NOT NULL REFERENCES u (a) ON DELETE CASCADE)
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL, CONSTRAINT "t_a_fkey" FOREIGN KEY ("a") REFERENCES "u" ("a") ON DELETE CASCADE)
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL, CONSTRAINT `t_a_fkey` FOREIGN KEY (`a`) REFERENCES `u` (`a`) ON DELETE CASCADE)
+
+CREATE TABLE t (a integer NOT NULL REFERENCES u (a) DEFERRABLE INITIALLY DEFERRED)
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL, CONSTRAINT "t_a_fkey" FOREIGN KEY ("a") REFERENCES "u" ("a") DEFERRABLE INITIALLY DEFERRED)
+    mysql:    refused: [E15] A key checked at COMMIT, DEFERRABLE and SET CONSTRAINTS: MySQL checks each row at once, and with the check off never comes back to it (docs/ddl.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE TABLE t (a text COLLATE "C" NOT NULL)
+    not read: Unexpected "\"" At line 1, column 32: … TABLE t (a text COLLATE ▸"C" NOT NULL)
+
+CREATE TABLE t (a integer NOT NULL) PARTITION BY RANGE (a)
+    not read: Unexpected end of input At line 1, column 59: …L) PARTITION BY RANGE (a)▸
+
+CREATE TABLE t (r int4range NOT NULL, EXCLUDE USING gist (r WITH &&))
+    not read: Write UNIQUE (room, during WITHOUT OVERLAPS) [WHERE (…)] (one spelling per operation: docs/syntax.md, C5). At line 1, column 39: …t (r int4range NOT NULL, ▸EXCLUDE USING gist (r WIT…
+
+CREATE TABLE t (a integer NOT NULL) INHERITS (u)
+    not read: Unexpected "I" At line 1, column 37: …E t (a integer NOT NULL) ▸INHERITS (u)
+
+CREATE TABLE t (a integer NOT NULL COMMENT 'x')
+    not read: Write it after the table is made: COMMENT ON COLUMN t.a IS '…' (one spelling per operation: docs/syntax.md, C5). At line 1, column 36: …LE t (a integer NOT NULL ▸COMMENT '…')
+
+COMMENT ON TABLE t IS 'x'
+    postgres: COMMENT ON TABLE "t" IS 'x'
+    mysql:    ALTER TABLE `t` COMMENT = 'x'
+
+COMMENT ON COLUMN t.a IS 'x'
+    postgres: COMMENT ON COLUMN "t"."a" IS 'x'
+    mysql:    by several queries, or by one after the table is read from the database
+
+ALTER TABLE t ADD COLUMN a integer NULL
+    postgres: ALTER TABLE "t" ADD COLUMN "a" integer
+    mysql:    ALTER TABLE `t` ADD COLUMN `a` INT
+
+ALTER TABLE t DROP COLUMN a
+    postgres: ALTER TABLE "t" DROP COLUMN "a"
+    mysql:    ALTER TABLE `t` DROP COLUMN `a`
+
+ALTER TABLE t RENAME COLUMN a TO b
+    postgres: ALTER TABLE "t" RENAME COLUMN "a" TO "b"
+    mysql:    ALTER TABLE `t` RENAME COLUMN `a` TO `b`
+
+ALTER TABLE t RENAME TO u
+    postgres: ALTER TABLE "t" RENAME TO "u"
+    mysql:    ALTER TABLE `t` RENAME TO `u`
+
+ALTER TABLE t ALTER COLUMN a TYPE text
+    not read: Write ALTER COLUMN x SET DATA TYPE t (one spelling per operation: docs/syntax.md, C5). At line 1, column 30: …R TABLE t ALTER COLUMN a ▸TYPE text
+
+ALTER TABLE t ALTER COLUMN a SET DEFAULT 5
+    postgres: ALTER TABLE "t" ALTER COLUMN "a" SET DEFAULT 5
+    mysql:    ALTER TABLE `t` ALTER COLUMN `a` SET DEFAULT 5
+
+ALTER TABLE t ALTER COLUMN a SET NOT NULL
+    postgres: ALTER TABLE "t" ALTER COLUMN "a" SET NOT NULL
+    mysql:    by several queries, or by one after the table is read from the database
+
+ALTER TABLE t ADD CONSTRAINT c UNIQUE (a)
+    postgres: ALTER TABLE "t" ADD CONSTRAINT "c" UNIQUE ("a")
+    mysql:    ALTER TABLE `t` ADD CONSTRAINT `c` UNIQUE (`a`)
+
+ALTER TABLE t DROP CONSTRAINT c
+    postgres: ALTER TABLE "t" DROP CONSTRAINT "c"
+    mysql:    ALTER TABLE `t` DROP CONSTRAINT `c`
+
+ALTER TABLE t SET SCHEMA s
+    not read: Unexpected "S" At line 1, column 15: ALTER TABLE t ▸SET SCHEMA s
+
+ALTER TABLE t VALIDATE CONSTRAINT c
+    not read: Unexpected "V" At line 1, column 15: ALTER TABLE t ▸VALIDATE CONSTRAINT c
+
+CREATE INDEX i ON t (a)
+    postgres: CREATE INDEX "i" ON "t" ("a")
+    mysql:    CREATE INDEX `i` ON `t` (`a`)
+
+CREATE UNIQUE INDEX i ON t (a) WHERE a > 0
+    postgres: CREATE UNIQUE INDEX "i" ON "t" ("a") WHERE "a" > 0
+    mysql:    refused: [E15] Partial indexes (CREATE INDEX … WHERE). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE INDEX i ON t (LOWER(a))
+    postgres: CREATE INDEX "i" ON "t" ((LOWER("a")))
+    mysql:    CREATE INDEX `i` ON `t` ((LOWER(`a`)))
+
+CREATE INDEX i ON t USING gin (a)
+    postgres: CREATE INDEX "i" ON "t" USING gin ("a")
+    mysql:    refused: [E15] gin() in MySQL is of a described column with an array of whole numbers, or of strings of a known length, Column::array(Column::varchar(20)) (docs/ddl.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE INDEX i ON t (a) INCLUDE (b)
+    postgres: CREATE INDEX "i" ON "t" ("a") INCLUDE ("b")
+    mysql:    CREATE INDEX `i` ON `t` (`a`, `b`)
+
+CREATE INDEX CONCURRENTLY i ON t (a)
+    postgres: CREATE INDEX CONCURRENTLY "i" ON "t" ("a")
+    mysql:    CREATE INDEX `i` ON `t` (`a`) LOCK = NONE
+
+CREATE INDEX i ON t (a DESC NULLS LAST)
+    postgres: CREATE INDEX "i" ON "t" ("a" DESC NULLS LAST)
+    mysql:    refused: [E15] NULLS FIRST / LAST in an index. The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+DROP INDEX i
+    not read: Unexpected end of input At line 1, column 13: DROP INDEX i▸
+
+ALTER INDEX i RENAME TO j
+    not read: Unexpected "I" At line 1, column 7: ALTER ▸INDEX i RENAME TO j
+
+REINDEX TABLE t
+    not read: Unexpected "R" At line 1, column 1: ▸REINDEX TABLE t
+
+CREATE VIEW v AS SELECT a FROM t
+    postgres: CREATE VIEW "v" AS SELECT "t1"."a" AS "a" FROM "t" AS "t1"
+    mysql:    CREATE VIEW `v` AS SELECT `t1`.`a` AS `a` FROM `t` AS `t1`
+
+CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION
+    postgres: CREATE VIEW "v" AS SELECT "t1"."a" AS "a" FROM "t" AS "t1" WITH CASCADED CHECK OPTION
+    mysql:    CREATE VIEW `v` AS SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WITH CASCADED CHECK OPTION
+
+CREATE OR REPLACE VIEW v AS SELECT a FROM t
+    postgres: CREATE OR REPLACE VIEW "v" AS SELECT "t1"."a" AS "a" FROM "t" AS "t1"
+    mysql:    CREATE OR REPLACE VIEW `v` AS SELECT `t1`.`a` AS `a` FROM `t` AS `t1`
+
+CREATE MATERIALIZED VIEW v AS SELECT a FROM t
+    postgres: CREATE MATERIALIZED VIEW "v" AS SELECT "t1"."a" AS "a" FROM "t" AS "t1"
+    mysql:    refused: [E15] Materialized views. The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+REFRESH MATERIALIZED VIEW v
+    postgres: REFRESH MATERIALIZED VIEW "v"
+    mysql:    refused: [E15] Materialized views. The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE SEQUENCE s START WITH 5
+    postgres: CREATE SEQUENCE "s" START WITH 5 INCREMENT BY 1
+    mysql:    CREATE FUNCTION `s_next`() RETURNS BIGINT NOT DETERMINISTIC READS SQL DATA COMMENT 'preparer: a sequence' BEGIN DECLARE `next` BIGINT; INSERT INTO `s_sequence` () VALUES (); SELECT COALESCE(`restart`, `start`) + `step` * (`given` - 1) INTO `next` FROM `s_sequence` WHERE `given` = LAST_INSERT_ID(); DELETE FROM `s_sequence` WHERE `given` = LAST_INSERT_ID(); RETURN `next`; END;
+              CREATE TABLE `s_sequence` (`given` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, `start` BIGINT NOT NULL DEFAULT 5, `step` BIGINT NOT NULL DEFAULT 1, `restart` BIGINT DEFAULT NULL) COMMENT = 'preparer: a sequence'
+
+ALTER SEQUENCE s RESTART WITH 5
+    postgres: ALTER SEQUENCE "s" RESTART WITH 5
+    mysql:    ALTER TABLE `s_sequence` ALTER COLUMN `restart` SET DEFAULT 5, AUTO_INCREMENT = 1
+
+DROP SEQUENCE s
+    postgres: DROP SEQUENCE "s"
+    mysql:    DROP TABLE `s_sequence`;
+              DROP FUNCTION `s_next`
+
+CREATE TYPE e AS ENUM ('a')
+    not read: Unexpected "T" At line 1, column 8: CREATE ▸TYPE e AS ENUM ('…')
+
+CREATE DOMAIN d AS integer CHECK (VALUE > 0)
+    not read: Unexpected "D" At line 1, column 8: CREATE ▸DOMAIN d AS integer CHECK…
+
+CREATE EXTENSION postgis
+    not read: Unexpected "E" At line 1, column 8: CREATE ▸EXTENSION postgis
+
+CREATE SCHEMA s
+    postgres: CREATE SCHEMA "s"
+    mysql:    CREATE SCHEMA `s`
+
+CREATE DATABASE d
+    postgres: CREATE DATABASE "d"
+    mysql:    CREATE DATABASE `d`
+
+CREATE TRIGGER g BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.a = 1; END
+    postgres: DROP FUNCTION IF EXISTS "t_g_trigger"();
+              CREATE FUNCTION "t_g_trigger"() RETURNS trigger LANGUAGE plpgsql AS $body$
+              #variable_conflict use_variable
+              BEGIN "new"."a" := 1; RETURN NEW; END $body$;
+              CREATE TRIGGER "t_g" BEFORE INSERT ON "t" FOR EACH ROW EXECUTE FUNCTION "t_g_trigger"()
+    mysql:    CREATE TRIGGER `t_g_insert` BEFORE INSERT ON `t` FOR EACH ROW BEGIN SET `NEW`.`a` = 1; END
+
+CREATE TRIGGER g AFTER INSERT ON t FOR EACH STATEMENT BEGIN DELETE FROM u; END
+    postgres: DROP FUNCTION IF EXISTS "t_g_trigger"();
+              CREATE FUNCTION "t_g_trigger"() RETURNS trigger LANGUAGE plpgsql AS $body$
+              #variable_conflict use_variable
+              BEGIN DELETE FROM "u" AS "t1"; RETURN NULL; END $body$;
+              CREATE TRIGGER "t_g" AFTER INSERT ON "t" FOR EACH STATEMENT EXECUTE FUNCTION "t_g_trigger"()
+    mysql:    refused: [E15] forStatement: MySQL has triggers of a row only, and none of them knows that it is the last. A sum is kept row by row: add $new->total, take away $old->total (docs/triggers.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE POLICY p ON t USING (a = 1)
+    postgres: CREATE POLICY "p" ON "t" USING ("t"."a" = 1);
+              ALTER TABLE "t" ENABLE ROW LEVEL SECURITY
+    mysql:    refused: [E15] Policies, rights on rows: MySQL has none; a view of the rows of a user is instead, with the rights on it and none on the table (docs/policies.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE USER u WITH PASSWORD 'x'
+    postgres: CREATE ROLE "u" WITH LOGIN PASSWORD 'x'
+    mysql:    CREATE USER 'u'@'%' IDENTIFIED BY 'x'
+
+CREATE ROLE r
+    postgres: CREATE ROLE "r" WITH NOLOGIN
+    mysql:    CREATE ROLE 'r'@'%'
+
+GRANT SELECT ON t TO u
+    postgres: GRANT SELECT ON TABLE "t" TO "u"
+    mysql:    GRANT SELECT ON TABLE `t` TO 'u'@'%'
+
+REVOKE SELECT ON t FROM u
+    postgres: REVOKE SELECT ON TABLE "t" FROM "u"
+    mysql:    REVOKE SELECT ON TABLE `t` FROM 'u'@'%'
+
+CREATE TABLE t (a integer NOT NULL, b date NOT NULL) PARTITION BY RANGE (b) (PARTITION p FOR VALUES FROM ('2026-01-01') TO ('2027-01-01'))
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL, "b" date NOT NULL) PARTITION BY RANGE ("b");
+              CREATE TABLE "t_p" PARTITION OF "t" FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL, `b` DATE NOT NULL, CONSTRAINT `t_b_partitions` CHECK (`b` >= '2026-01-01')) PARTITION BY RANGE COLUMNS (`b`) (PARTITION `p` VALUES LESS THAN ('2027-01-01'))
+
+CREATE TABLE t (a integer NOT NULL) PARTITION BY LIST (a) (PARTITION p FOR VALUES IN (1, 2))
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL) PARTITION BY LIST ("a");
+              CREATE TABLE "t_p" PARTITION OF "t" FOR VALUES IN (1, 2)
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL) PARTITION BY LIST COLUMNS (`a`) (PARTITION `p` VALUES IN (1, 2))
+
+CREATE TABLE t (a integer NOT NULL) PARTITION BY HASH (a) PARTITIONS 4
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL) PARTITION BY HASH ("a");
+              CREATE TABLE "t_p0" PARTITION OF "t" FOR VALUES WITH (MODULUS 4, REMAINDER 0);
+              CREATE TABLE "t_p1" PARTITION OF "t" FOR VALUES WITH (MODULUS 4, REMAINDER 1);
+              CREATE TABLE "t_p2" PARTITION OF "t" FOR VALUES WITH (MODULUS 4, REMAINDER 2);
+              CREATE TABLE "t_p3" PARTITION OF "t" FOR VALUES WITH (MODULUS 4, REMAINDER 3)
+    mysql:    CREATE TABLE `t` (`a` INT NOT NULL) PARTITION BY KEY (`a`) PARTITIONS 4
+
+ALTER TABLE t ADD PARTITION p FOR VALUES IN (3)
+    postgres: CREATE TABLE "t_p" PARTITION OF "t" FOR VALUES IN (3)
+    mysql:    ALTER TABLE `t` ADD PARTITION (PARTITION `p` VALUES IN (3))
+
+ALTER TABLE t DROP PARTITION p
+    postgres: DROP TABLE "t_p"
+    mysql:    ALTER TABLE `t` DROP PARTITION `p`
+
+ALTER TABLE t DETACH PARTITION p
+    postgres: ALTER TABLE "t" DETACH PARTITION "t_p"
+    mysql:    CREATE TABLE `t_p` LIKE `t`;
+              ALTER TABLE `t_p` REMOVE PARTITIONING;
+              ALTER TABLE `t` EXCHANGE PARTITION `p` WITH TABLE `t_p`;
+              ALTER TABLE `t` DROP PARTITION `p`
+
+CREATE TABLE t (a integer NOT NULL, r int4range NOT NULL, UNIQUE (a, r WITHOUT OVERLAPS))
+    postgres: CREATE TABLE "t" ("a" integer NOT NULL, "r" int4range NOT NULL, CONSTRAINT "t_a_r_excl" EXCLUDE USING gist ("a" WITH =, "r" WITH &&))
+    mysql:    CREATE TABLE IF NOT EXISTS `preparer_locks` (`slot` SMALLINT UNSIGNED NOT NULL PRIMARY KEY) COMMENT = 'preparer: locks';
+              CREATE TABLE `t` (`a` INT NOT NULL, `r` JSON NOT NULL CONSTRAINT `t_r_type` CHECK (JSON_SCHEMA_VALID('{"$comment":"range of integer","anyOf":[{"enum":["empty"]},{"type":"object","required":["lower","upper","bounds"],"additionalProperties":false,"properties":{"lower":{"type":["integer","null"],"minimum":-2147483648,"maximum":2147483647},"upper":{"type":["integer","null"],"minimum":-2147483648,"maximum":2147483647},"bounds":{"enum":["[)","[]","()","(]"]}}}]}', `r`)), INDEX `t_a_r_excl` (`a`));
+              CREATE TRIGGER `t_a_r_excl_lock_insert` BEFORE INSERT ON `t` FOR EACH ROW BEGIN IF NEW.`a` IS NOT NULL AND NEW.`r` IS NOT NULL THEN INSERT INTO `preparer_locks` (`slot`) VALUES (CRC32(CONCAT_WS('|', 't_a_r_excl', CAST(NEW.`a` AS CHAR))) MOD 4096) ON DUPLICATE KEY UPDATE `slot` = `slot`; END IF; END;
+              CREATE TRIGGER `t_a_r_excl_lock_update` BEFORE UPDATE ON `t` FOR EACH ROW BEGIN IF NEW.`a` IS NOT NULL AND NEW.`r` IS NOT NULL AND NOT (NEW.`a` <=> OLD.`a` AND NEW.`r` <=> OLD.`r`) THEN INSERT INTO `preparer_locks` (`slot`) VALUES (CRC32(CONCAT_WS('|', 't_a_r_excl', CAST(NEW.`a` AS CHAR))) MOD 4096) ON DUPLICATE KEY UPDATE `slot` = `slot`; END IF; END;
+              CREATE TRIGGER `t_a_r_excl_insert` AFTER INSERT ON `t` FOR EACH ROW BEGIN /* preparer {"columns":["a"],"withoutOverlaps":"r","where":null} */ IF NEW.`a` IS NOT NULL AND NEW.`r` IS NOT NULL THEN INSERT INTO `preparer_locks` (`slot`) VALUES (CRC32(CONCAT_WS('|', 't_a_r_excl', CAST(NEW.`a` AS CHAR))) MOD 4096) ON DUPLICATE KEY UPDATE `slot` = `slot`; IF (SELECT COUNT(*) FROM `t` WHERE `a` = `NEW`.`a` AND ((SELECT CASE WHEN rg.a IS NULL OR rg.b IS NULL THEN NULL WHEN (JSON_TYPE(rg.a) = 'STRING') OR (JSON_TYPE(rg.b) = 'STRING') THEN FALSE ELSE ((JSON_TYPE(JSON_EXTRACT(rg.a, '$.lower')) = 'NULL') OR (JSON_TYPE(JSON_EXTRACT(rg.b, '$.upper')) = 'NULL') OR JSON_VALUE(rg.a, '$.lower' RETURNING SIGNED) < JSON_VALUE(rg.b, '$.upper' RETURNING SIGNED) OR JSON_VALUE(rg.a, '$.lower' RETURNING SIGNED) = JSON_VALUE(rg.b, '$.upper' RETURNING SIGNED) AND (JSON_UNQUOTE(JSON_EXTRACT(rg.a, '$.bounds')) LIKE '[%') AND (JSON_UNQUOTE(JSON_EXTRACT(rg.b, '$.bounds')) LIKE '%]')) AND ((JSON_TYPE(JSON_EXTRACT(rg.b, '$.lower')) = 'NULL') OR (JSON_TYPE(JSON_EXTRACT(rg.a, '$.upper')) = 'NULL') OR JSON_VALUE(rg.b, '$.lower' RETURNING SIGNED) < JSON_VALUE(rg.a, '$.upper' RETURNING SIGNED) OR JSON_VALUE(rg.b, '$.lower' RETURNING SIGNED) = JSON_VALUE(rg.a, '$.upper' RETURNING SIGNED) AND (JSON_UNQUOTE(JSON_EXTRACT(rg.b, '$.bounds')) LIKE '[%') AND (JSON_UNQUOTE(JSON_EXTRACT(rg.a, '$.bounds')) LIKE '%]')) END FROM (SELECT (SELECT `r`) AS a, (SELECT `NEW`.`r`) AS b) AS rg)) FOR SHARE) > 1 THEN SIGNAL SQLSTATE '23P01' SET MESSAGE_TEXT = 'conflicting key value violates exclusion constraint "t_a_r_excl"'; END IF; END IF; END;
+              CREATE TRIGGER `t_a_r_excl_update` AFTER UPDATE ON `t` FOR EACH ROW BEGIN /* preparer {"columns":["a"],"withoutOverlaps":"r","where":null} */ IF NEW.`a` IS NOT NULL AND NEW.`r` IS NOT NULL AND NOT (NEW.`a` <=> OLD.`a` AND NEW.`r` <=> OLD.`r`) THEN INSERT INTO `preparer_locks` (`slot`) VALUES (CRC32(CONCAT_WS('|', 't_a_r_excl', CAST(NEW.`a` AS CHAR))) MOD 4096) ON DUPLICATE KEY UPDATE `slot` = `slot`; IF (SELECT COUNT(*) FROM `t` WHERE `a` = `NEW`.`a` AND ((SELECT CASE WHEN rg.a IS NULL OR rg.b IS NULL THEN NULL WHEN (JSON_TYPE(rg.a) = 'STRING') OR (JSON_TYPE(rg.b) = 'STRING') THEN FALSE ELSE ((JSON_TYPE(JSON_EXTRACT(rg.a, '$.lower')) = 'NULL') OR (JSON_TYPE(JSON_EXTRACT(rg.b, '$.upper')) = 'NULL') OR JSON_VALUE(rg.a, '$.lower' RETURNING SIGNED) < JSON_VALUE(rg.b, '$.upper' RETURNING SIGNED) OR JSON_VALUE(rg.a, '$.lower' RETURNING SIGNED) = JSON_VALUE(rg.b, '$.upper' RETURNING SIGNED) AND (JSON_UNQUOTE(JSON_EXTRACT(rg.a, '$.bounds')) LIKE '[%') AND (JSON_UNQUOTE(JSON_EXTRACT(rg.b, '$.bounds')) LIKE '%]')) AND ((JSON_TYPE(JSON_EXTRACT(rg.b, '$.lower')) = 'NULL') OR (JSON_TYPE(JSON_EXTRACT(rg.a, '$.upper')) = 'NULL') OR JSON_VALUE(rg.b, '$.lower' RETURNING SIGNED) < JSON_VALUE(rg.a, '$.upper' RETURNING SIGNED) OR JSON_VALUE(rg.b, '$.lower' RETURNING SIGNED) = JSON_VALUE(rg.a, '$.upper' RETURNING SIGNED) AND (JSON_UNQUOTE(JSON_EXTRACT(rg.b, '$.bounds')) LIKE '[%') AND (JSON_UNQUOTE(JSON_EXTRACT(rg.a, '$.bounds')) LIKE '%]')) END FROM (SELECT (SELECT `r`) AS a, (SELECT `NEW`.`r`) AS b) AS rg)) FOR SHARE) > 1 THEN SIGNAL SQLSTATE '23P01' SET MESSAGE_TEXT = 'conflicting key value violates exclusion constraint "t_a_r_excl"'; END IF; END IF; END
+
+ALTER TABLE t ALTER COLUMN a SET DATA TYPE text
+    postgres: ALTER TABLE "t" ALTER COLUMN "a" TYPE text
+    mysql:    by several queries, or by one after the table is read from the database
+
+ALTER TABLE t ALTER COLUMN a SET DATA TYPE integer USING CAST(a AS integer)
+    postgres: ALTER TABLE "t" ALTER COLUMN "a" TYPE integer USING CAST("a" AS integer)
+    mysql:    by several queries, or by one after the table is read from the database
+
+DROP INDEX i ON t
+    postgres: DROP INDEX "i"
+    mysql:    DROP INDEX `i` ON `t`
+
+DROP TABLE IF EXISTS t
+    postgres: DROP TABLE IF EXISTS "t"
+    mysql:    DROP TABLE IF EXISTS `t`
+
+ANALYZE t (a, b)
+    postgres: ANALYZE "t" ("a", "b")
+    mysql:    refused: [E15] ANALYZE of some columns: MySQL looks at the whole table (docs/explain.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+SET CONSTRAINTS c DEFERRED
+    postgres: SET CONSTRAINTS "c" DEFERRED
+    mysql:    refused: [E15] A key checked at COMMIT, DEFERRABLE and SET CONSTRAINTS: MySQL checks each row at once, and with the check off never comes back to it (docs/ddl.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE TRIGGER g AFTER UPDATE ON t REFERENCING OLD TABLE AS o NEW TABLE AS n FOR EACH STATEMENT BEGIN DELETE FROM u; END
+    postgres: DROP FUNCTION IF EXISTS "t_g_trigger"();
+              CREATE FUNCTION "t_g_trigger"() RETURNS trigger LANGUAGE plpgsql AS $body$
+              #variable_conflict use_variable
+              BEGIN DELETE FROM "u" AS "t1"; RETURN NULL; END $body$;
+              CREATE TRIGGER "t_g" AFTER UPDATE ON "t" FOR EACH STATEMENT EXECUTE FUNCTION "t_g_trigger"()
+    mysql:    refused: [E15] forStatement: MySQL has triggers of a row only, and none of them knows that it is the last. A sum is kept row by row: add $new->total, take away $old->total (docs/triggers.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+DROP TRIGGER g ON t
+    postgres: DROP TRIGGER "t_g" ON "t";
+              DROP TRIGGER IF EXISTS "t_g_statement_update" ON "t";
+              DROP TRIGGER IF EXISTS "t_g_statement_delete" ON "t";
+              DROP FUNCTION IF EXISTS "t_g_trigger"(), "t_g_statement_update_trigger"(), "t_g_statement_delete_trigger"()
+    mysql:    DROP TRIGGER IF EXISTS `t_g_insert`;
+              DROP TRIGGER IF EXISTS `t_g_update`;
+              DROP TRIGGER IF EXISTS `t_g_delete`
+
+CREATE POLICY p ON t AS RESTRICTIVE FOR UPDATE TO r USING (a = 1) WITH CHECK (b = 1)
+    postgres: CREATE POLICY "p" ON "t" AS RESTRICTIVE FOR UPDATE TO "r" USING ("t"."a" = 1) WITH CHECK ("t"."b" = 1);
+              ALTER TABLE "t" ENABLE ROW LEVEL SECURITY
+    mysql:    refused: [E15] Policies, rights on rows: MySQL has none; a view of the rows of a user is instead, with the rights on it and none on the table (docs/policies.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+DROP POLICY p ON t
+    postgres: DROP POLICY "p" ON "t"
+    mysql:    refused: [E15] Policies, rights on rows: MySQL has none; a view of the rows of a user is instead, with the rights on it and none on the table (docs/policies.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+ALTER TABLE t FORCE ROW LEVEL SECURITY
+    postgres: ALTER TABLE "t" ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY
+    mysql:    refused: [E15] Policies, rights on rows: MySQL has none; a view of the rows of a user is instead, with the rights on it and none on the table (docs/policies.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+CREATE SEQUENCE s
+    postgres: CREATE SEQUENCE "s" START WITH 1 INCREMENT BY 1
+    mysql:    CREATE FUNCTION `s_next`() RETURNS BIGINT NOT DETERMINISTIC READS SQL DATA COMMENT 'preparer: a sequence' BEGIN DECLARE `next` BIGINT; INSERT INTO `s_sequence` () VALUES (); SELECT COALESCE(`restart`, `start`) + `step` * (`given` - 1) INTO `next` FROM `s_sequence` WHERE `given` = LAST_INSERT_ID(); DELETE FROM `s_sequence` WHERE `given` = LAST_INSERT_ID(); RETURN `next`; END;
+              CREATE TABLE `s_sequence` (`given` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, `start` BIGINT NOT NULL DEFAULT 1, `step` BIGINT NOT NULL DEFAULT 1, `restart` BIGINT DEFAULT NULL) COMMENT = 'preparer: a sequence'
+
+CREATE FUNCTION f(a integer) RETURNS integer RETURN a + 1
+    postgres: CREATE FUNCTION "f" ("a" integer) RETURNS integer IMMUTABLE RETURN CAST("a" + 1 AS integer)
+    mysql:    CREATE FUNCTION `f` (`a` INT) RETURNS INT DETERMINISTIC RETURN `a` + 1
+
+# The rest
+
+EXPLAIN SELECT a FROM t
+    postgres: EXPLAIN SELECT "t1"."a" AS "a" FROM "t" AS "t1"
+    mysql:    EXPLAIN FORMAT=TREE SELECT `t1`.`a` AS `a` FROM `t` AS `t1`
+
+EXPLAIN ANALYZE SELECT a FROM t
+    postgres: EXPLAIN (ANALYZE, BUFFERS) SELECT "t1"."a" AS "a" FROM "t" AS "t1"
+    mysql:    EXPLAIN ANALYZE SELECT `t1`.`a` AS `a` FROM `t` AS `t1`
+
+ANALYZE t
+    postgres: ANALYZE "t"
+    mysql:    ANALYZE TABLE `t`
+
+VACUUM t
+    not read: Unexpected "V" At line 1, column 1: ▸VACUUM t
+
+OPTIMIZE TABLE t
+    not read: Unexpected "O" At line 1, column 1: ▸OPTIMIZE TABLE t
+
+LOCK TABLE t IN EXCLUSIVE MODE
+    postgres: LOCK TABLE "t" IN EXCLUSIVE MODE
+    mysql:    SELECT SUM(1) FROM `t` USE INDEX () FOR UPDATE
+
+SET TRANSACTION ISOLATION LEVEL SERIALIZABLE
+    not read: Unexpected "T" At line 1, column 5: SET ▸TRANSACTION ISOLATION LEV…
+
+BEGIN
+    not read: Unexpected "B" At line 1, column 1: ▸BEGIN
+
+SAVEPOINT a
+    not read: Unexpected "S" At line 1, column 1: ▸SAVEPOINT a
+
+SET search_path = 'x'
+    not read: Unexpected "s" At line 1, column 5: SET ▸search_path = '…'
+
+SHOW TABLES
+    not read: Unexpected "S" At line 1, column 1: ▸SHOW TABLES
+
+SHOW search_path
+    not read: Unexpected "S" At line 1, column 1: ▸SHOW search_path
+
+DECLARE c CURSOR FOR SELECT a FROM t
+    not read: Unexpected "D" At line 1, column 1: ▸DECLARE c CURSOR FOR SELE…
+
+PREPARE p AS SELECT 1
+    not read: Unexpected "P" At line 1, column 1: ▸PREPARE p AS SELECT 1
+
+LISTEN c
+    postgres: LISTEN "c"
+    mysql:    refused: [E15] NOTIFY, LISTEN: MySQL has no messages between connections. A table of them that is asked now and then is instead (docs/notify.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+NOTIFY c, 'x'
+    postgres: SELECT pg_notify('c', CAST($1 AS text))
+    mysql:    refused: [E15] NOTIFY, LISTEN: MySQL has no messages between connections. A table of them that is asked now and then is instead (docs/notify.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+DO $$ BEGIN END $$
+    not read: Unexpected "D" At line 1, column 1: ▸DO $$ BEGIN END $$
+
+KILL 5
+    not read: Unexpected "K" At line 1, column 1: ▸KILL 5
+
+EXPLAIN UPDATE t SET a = 1
+    postgres: EXPLAIN UPDATE "t" AS "t1" SET "a" = $1
+    mysql:    EXPLAIN FORMAT=JSON UPDATE `t` AS `t1` SET `a` = ?
+
+EXPLAIN ANALYZE DELETE FROM t
+    postgres: EXPLAIN (ANALYZE, BUFFERS) DELETE FROM "t" AS "t1"
+    mysql:    refused: [E15] EXPLAIN ANALYZE in MySQL is of a SELECT only: of a change ask for the plan without analyze (docs/explain.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+LOCK TABLE t, u IN SHARE MODE NOWAIT
+    postgres: LOCK TABLE "t", "u" IN SHARE MODE NOWAIT
+    mysql:    SELECT SUM(1) FROM `t` USE INDEX () FOR SHARE NOWAIT;
+              SELECT SUM(1) FROM `u` USE INDEX () FOR SHARE NOWAIT
+
+LOCK TABLE t IN ACCESS EXCLUSIVE MODE
+    postgres: LOCK TABLE "t" IN ACCESS EXCLUSIVE MODE
+    mysql:    refused: [E15] LOCK TABLE … IN ACCESS EXCLUSIVE MODE: MySQL holds a table in a transaction by its rows only, EXCLUSIVE or SHARE (docs/locks.md). The dialect cannot do this, and it cannot be emulated without changing what it means.
+
+LOCK TABLE t
+    not read: Say what is left to others: LOCK TABLE orders IN EXCLUSIVE MODE — to read, IN ACCESS EXCLUSIVE MODE — nothing (docs/locks.md). At line 1, column 1: ▸LOCK TABLE t
+
+SELECT GET_LOCK('a', 0) AS x
+    postgres: SELECT pg_try_advisory_lock(hashtextextended('a', 0)) AS "x"
+    mysql:    SELECT (COALESCE(GET_LOCK(SHA2(CONCAT_WS(CHAR(0), DATABASE(), 'a'), 256), 0), 0) = 1) AS `x`
+
+SELECT GET_LOCK('a', -1) AS x
+    postgres: SELECT (CAST(pg_advisory_lock(hashtextextended('a', 0)) AS text) IS NOT NULL) AS "x"
+    mysql:    SELECT (COALESCE(GET_LOCK(SHA2(CONCAT_WS(CHAR(0), DATABASE(), 'a'), 256), -1), 0) = 1) AS `x`
+
+SELECT RELEASE_LOCK('a') AS x
+    postgres: SELECT pg_advisory_unlock(hashtextextended('a', 0)) AS "x"
+    mysql:    SELECT (COALESCE(RELEASE_LOCK(SHA2(CONCAT_WS(CHAR(0), DATABASE(), 'a'), 256)), 0) = 1) AS `x`
+
+UNLISTEN *
+    postgres: UNLISTEN *
+    mysql:    refused: [E15] NOTIFY, LISTEN: MySQL has no messages between connections. A table of them that is asked now and then is instead (docs/notify.md). The dialect cannot do this, and it cannot be emulated without changing what it means.

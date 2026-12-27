@@ -114,12 +114,19 @@ final class Tree
         return $unit ?? throw $this->error($node, "The unit is written as text: 'second', 'minute', 'hour', 'day', 'week', 'month', 'quarter' or 'year'.");
     }
 
-    /** The node itself under single-child wrappers (a term of a sum or product, a unary without minus). */
+    /** ONLY orders of PostgreSQL: a table without its partitions, or without those that inherit it. */
+    public function notOnly(Node $node): void
+    {
+        if (($only = $node->get('only')) instanceof Token) {
+            throw $this->error($only, 'ONLY is not read: a table is always with its partitions. A table of that name is written in quotes, "only".');
+        }
+    }
+
+    /** The node itself under wrappers that add nothing to it: a term of a sum or product, a unary without minus and without ::type, [i], -> or COLLATE after it. */
     public function unwrap(Node $node): Node
     {
         while (in_array($node->name, ['or', 'and', 'not', 'compare', 'bits', 'sum', 'product', 'unary', 'paren'], true)
-            && count($this->nodes($node)) >= 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null
-            && ($node->name === 'unary' || count($this->nodes($node)) === 1)) {
+            && count($this->nodes($node)) === 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null) {
             $node = $this->nodes($node)[0];
         }
 

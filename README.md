@@ -49,3 +49,10 @@ PREPARER_PG_DSN="pgsql:host=localhost;dbname=test;user=test;password=test" \
 PREPARER_MYSQL_DSN="mysql:host=localhost;dbname=preparer_test;user=test;password=test" \
 vendor/bin/phpunit
 ```
+
+`tests/Coverage/queries.txt` keeps a query for each thing the library can say, with its SQL of both databases. Add a line with
+a query, or change how something is written, and let the file be written anew; what changed is then seen in its diff:
+
+```bash
+COVERAGE_WRITE=1 vendor/bin/phpunit tests/Coverage
+```

@@ -892,6 +892,7 @@ final class SqlGrammar
             'source' => Peg::node(
                 'source',
                 Peg::optional(self::ws(Peg::token('lateral', self::kw('lateral')))), // refused: every subquery is
+                Peg::ref('onlyOf'),
                 Peg::choice(
                     // UNNEST(a, b) [WITH ORDINALITY] AS u(x, y[, n]) of the standard
                     Peg::node(
@@ -1142,7 +1143,9 @@ final class SqlGrammar
             'jsonItem' => Peg::node('jsonItem', Peg::ref('expr'), Peg::optional(self::kw('value'), Peg::ref('expr'))),
             // shop.users: the table's name in a query is still users
             'inSchema' => Peg::node('inSchema', Peg::ref('name'), self::sym('.'), Peg::ref('member name')),
-            'target' => Peg::node('target', Peg::choice(Peg::ref('object'), Peg::ref('inSchema'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
+            // ONLY orders: refused; a table named so and no other after it is that table
+            'onlyOf' => Peg::optional(Peg::token('only', self::kw('only')), Peg::and(Peg::choice(Peg::ref('object'), Peg::ref('name')))),
+            'target' => Peg::node('target', Peg::ref('onlyOf'), Peg::choice(Peg::ref('object'), Peg::ref('inSchema'), Peg::ref('name')), Peg::optional(Peg::ref('alias'))),
             // SET a[i] = x: one element of an array (the standard's; past the end the array grows)
             // SET data.to.zip = x, data.items[1].price = y: members of described JSON
             // SET (a, b) = (1, o.sum(o.total)) of the standard; its (SELECT x, y …) is refused with what to write

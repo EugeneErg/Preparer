@@ -557,6 +557,7 @@ final class ChangeBuilder
     /** @return array{Table, ?string} */
     private function target(Node $node, Scope $scope): array
     {
+        $this->tree->notOnly($node);
         $first = $node->children[0];
         $table = $first instanceof Token && $first->name === 'object' ? $this->tree->object($first) : null;
         $table ??= $first instanceof Token ? new Table($this->tree->unquote($first->value)) : $this->tree->tableInSchema($first);

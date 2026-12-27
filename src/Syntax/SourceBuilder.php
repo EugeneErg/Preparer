@@ -164,6 +164,7 @@ final class SourceBuilder
             throw $this->tree->error($lateral, 'LATERAL is not needed: JOIN (FROM … WHERE …) x reads the tables before it as it is.');
         }
 
+        $this->tree->notOnly($node);
         $first = $node->children[0];
         $alias = $this->tree->aliasOf($node);
 
