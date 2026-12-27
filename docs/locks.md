@@ -57,4 +57,5 @@ LOCK TABLE orders, customers IN SHARE MODE NOWAIT
 
 - блокируется каждая строка: на миллионах строк это долго;
 - нужен уровень `REPEATABLE READ` (обычный для MySQL). На `READ COMMITTED` вставки проходили бы, поэтому, если так настроено соединение, — E15. Уровень,
-  сказанный только для одной транзакции (`SET TRANSACTION …`), база не показывает: здесь следите сами.
+  сказанный только для одной транзакции (`SET TRANSACTION …`), база не показывает: `preparer-pdo` следит за тем, что начал он
+  (`$db->transaction(…, IsolationLevel::ReadCommitted)`), за остальным — сами.

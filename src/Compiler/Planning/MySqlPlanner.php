@@ -477,7 +477,7 @@ final class MySqlPlanner extends StandardPlanner
         $level = $inTransaction ? (yield new CompiledQuery('SELECT @@transaction_isolation AS level'))->rows()[0]['level'] ?? null : null;
 
         if ($level === 'READ-COMMITTED' || $level === 'READ-UNCOMMITTED') {
-            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('LOCK TABLE at %s: MySQL would let others insert into the table. Begin the transaction at REPEATABLE READ (docs/locks.md).', str_replace('-', ' ', $level)));
+            throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('LOCK TABLE at %s: MySQL would let others insert into the table. The connection is set so: SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ before the transaction; of a level said for one transaction the server does not tell (docs/locks.md).', str_replace('-', ' ', $level)));
         }
 
         return yield from parent::steps($statement, $compiled, $bind, $inTransaction);
