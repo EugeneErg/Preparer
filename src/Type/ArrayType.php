@@ -52,7 +52,7 @@ final readonly class ArrayType extends AbstractType
         }
 
         /** @var T */
-        return AbstractType::of(new Call($fn, $of->elementType(), $of->option(), $this->expression, self::number($index)));
+        return AbstractType::of($of->read(new Call($fn, $of->elementType(), $of->option(), $this->expression, self::number($index))));
     }
 
     /** CARDINALITY: how many elements, NULLs among them. */
@@ -96,7 +96,7 @@ final readonly class ArrayType extends AbstractType
 
         $of = $this->elements();
         $element = match (true) {
-            $value instanceof AbstractType => $value->expression,
+            $value instanceof AbstractType => $of->held($value->expression),
             is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
             $of->nested() => $value === null ? new Literal(null, SqlType::Array) : throw new InvalidArgumentException('An element of an array of arrays is an array.'),
             is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),
@@ -270,7 +270,7 @@ final readonly class ArrayType extends AbstractType
 
         $element = match (true) {
             $value instanceof self => $value->loose()->expression,
-            $value instanceof AbstractType => $value->expression,
+            $value instanceof AbstractType => $of->held($value->expression),
             // in an array of arrays, an element is an array: equal as = says, down to the leaves
             is_array($value) && $of->nested() => ArrayValue::ofList($value, $of->inner()),
             is_array($value) => throw new InvalidArgumentException('An element of this array is not an array.'),

@@ -123,6 +123,11 @@ final class MySqlColumnsDdl extends ColumnsDdl
             return 'DEFAULT CURRENT_TIMESTAMP' . ((int) $type->fraction > 0 ? '(' . $type->fraction . ')' : '');
         }
 
+        // TIME '08:00', DATE '2026-01-02': the column says the type, and a plain default takes no CAST
+        if ($isLiteral && preg_match("/^CAST\\(('[^']*') AS (?:DATE|TIME|DATETIME)(?:\\(6\\))?\\)$/D", $value, $m) === 1) {
+            $value = $m[1];
+        }
+
         // bytes too: of a plain default information_schema keeps only what is before a NUL
         $blob = self::isBlob($type) || $type->kind === TypeKind::Bytes;
 

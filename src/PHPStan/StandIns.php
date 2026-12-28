@@ -123,6 +123,7 @@ final class StandIns
             Type\StringType::class => Column::text(),
             Type\BooleanType::class => Column::boolean(),
             Type\DateTimeType::class => Column::timestamp(),
+            Type\TimeType::class => Column::time(),
             Type\JsonType::class => Column::json(),
             Type\InetType::class => Column::inet(),
             Type\MonthsType::class => Column::months(),

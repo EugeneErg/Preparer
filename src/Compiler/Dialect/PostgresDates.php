@@ -31,6 +31,12 @@ final class PostgresDates
         };
     }
 
+    /** A time of day moved, on around the clock. */
+    public static function addTime(string $time, string $amount, string $unit): string
+    {
+        return "($time + $amount * INTERVAL '1 $unit')";
+    }
+
     /** An interval of both: months · 10²⁰ + microseconds. */
     public const SHIFT = '100000000000000000000';
 

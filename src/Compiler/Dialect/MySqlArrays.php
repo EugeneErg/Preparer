@@ -345,6 +345,7 @@ final class MySqlArrays
             SqlType::Integer, SqlType::Months, SqlType::Duration => ['SIGNED', self::json($value, $type->sqlType(), $type)],
             SqlType::Interval => ['DECIMAL(65, 0)', self::json($value, $type->sqlType(), $type)],
             SqlType::Numeric, SqlType::Float => [self::element($type->sqlType(), $type), self::json($value, $type->sqlType(), $type)],
+            SqlType::Time => ['TIME(6)', 'CAST(' . self::json($value, SqlType::String, $type) . ' AS TIME(6))'],
             default => ['CHAR', self::json($value, $type->sqlType(), $type)],
         };
         $failure = $fail("CONCAT('cannot read JSON as $what: ', CAST(m.v AS CHAR))", $as);

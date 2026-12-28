@@ -46,6 +46,10 @@
 - Fixed: in strings `ORDER BY name …`, `DISTINCT ON (name …)` with a selected column lost what stands after its name: `COLLATE`, `->`, `[i]`, `AT TIME ZONE`. The rows came in another order.
 - Fixed: `FROM ONLY orders` was read as a table named ONLY; now it is refused.
 - Fixed: `LOCK TABLE` refused in MySQL at READ COMMITTED says how to set the connection; its former advice did not help.
+- **Times of day** are a type of their own, `TimeType`: `$shops->opens->less('10:00')`, `->hour()`, `->plus(1, TimeUnit::Hour)` on around the clock, `$closes->since($opens)`, `->format('H:i')`, `$at->time()`, `Sql::currentTime()`; in strings `TIME '10:00'`, `CURRENT_TIME`, `CAST(at AS time)`.
+- Changed: a column of `time` is no more a text: `->like()` and others of texts are after `->toString()`. A fraction is read without zeros at its end, `10:00:00.5` in both databases.
+- Fixed: a CHECK with `DATE '…'` read from MySQL could not be made anew.
+- Fixed: `DEFAULT DATE '…'` of a column was refused by MySQL.
 - **Messages between connections** (PostgreSQL): `new Notify('orders.paid', '5')`, `new Listen('orders.paid')`, `new Unlisten()`, `$body->notify(…)` in triggers; in strings `NOTIFY "orders.paid", '5'` (docs/notify.md).
 - **ANALYZE**: `new AnalyzeTable($orders)`, in strings `ANALYZE orders`; in MySQL what went wrong is an error and not a row of the answer (docs/explain.md).
 - **LOCK TABLE**: `new LockTable($orders)`, `new LockTable($orders, TableLock::Share, noWait: true)`, in strings `LOCK TABLE orders IN EXCLUSIVE MODE`; in MySQL by a locking read of the whole table (docs/locks.md).

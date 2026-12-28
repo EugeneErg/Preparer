@@ -204,9 +204,10 @@ makes 12 of `'12abc'`, 0 of `''`, NULL of `'2026-02-30'` and the nearest number 
 | number | rounded (halves of a double — to even); out of range fails | rounded; out of range fails | ✓ | not 0 | error |
 | boolean | 1 / 0 | 1 / 0 | `'true'` / `'false'` | ✓ | error |
 | date, timestamp | error | error | `Y-m-d H:i:s` | error | ✓ |
+| time | error | error | `H:i:s` | error | error |
 | JSON | a JSON number | a JSON number | its JSON | a JSON boolean | error |
 
-Text also becomes JSON and an address, an address text, an array an array of other elements. "Error" is one of PHP,
+Text and a timestamp also become a time of day (`H:i[:s[.u]]`). Text also becomes JSON and an address, an address text, an array an array of other elements. "Error" is one of PHP,
 before the database; so are figures, sets, ranges, unsigned integers and a moment (`timestampTz`: whose clock was it?).
 A whole number of unknown size (`getInteger('x')`, `count()`) into `integer` is not checked in MySQL.
 
@@ -289,6 +290,30 @@ Neither is guessed: a time without a zone is never shifted to the session's zone
 offset. PostgreSQL itself takes a time with an offset so; MySQL shifts any to the session's zone, so the offset
 is sent only where a moment is meant (`CAST(? AS DATETIME(6))` there — MySQL 8.0.19+ reads it).
 Parameters of string syntax (`:at`) are bound as they come: the column is not known there.
+
+### Times of day
+
+A column `Column::time()`, `$t->getTime('opens')`, `$at->time()` is a time by the clock, 00:00:00 to 24:00:00. In PHP it is a text,
+`'10:30'` or `'10:30:00.5'`; a date given to it is the time on its own clock.
+
+```php
+$rows->where($shops->opens->lessOrEquals('10:00'))
+$rows->where($shops->closes->greater(Sql::currentTime()))
+```
+```sql
+WHERE opens <= TIME '10:00' AND closes > CURRENT_TIME
+```
+
+| Object | String | |
+|---|---|---|
+| `Sql::currentTime()` | `CURRENT_TIME` | by the clock of the session, no offset (PostgreSQL's own has one) |
+| `$at->time()` | `CAST(at AS time)` | |
+| `->hour()`, `->minute()`, `->second()`, `->extract(DatePart::Microsecond)` | `EXTRACT(HOUR FROM opens)` | |
+| `->plus(1, TimeUnit::Hour)`, `->minus($interval)` | `opens + INTERVAL '1' HOUR` | on around the clock: 23:30 and an hour is 00:30 in both databases (MySQL alone makes 24:30) |
+| `$closes->since($opens)` | `closes - opens` | a duration within one day; less than nothing when it is earlier |
+| `->format('H:i')`, `->toString()` | `CAST(opens AS text FORMAT 'HH24:MI')`, `CAST(opens AS text)` | the second is `H:i:s` |
+
+A text of a column becomes a time by `->to(Column::time())`; what is no time fails.
 
 ### Time zones
 

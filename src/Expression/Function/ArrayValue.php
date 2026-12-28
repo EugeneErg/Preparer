@@ -33,7 +33,7 @@ final readonly class ArrayValue extends FunctionCall
 
         return self::fitted($of->unlimited(), ...array_map(
             static fn (mixed $value): Expression => match (true) {
-                $value instanceof Expression => $value,
+                $value instanceof Expression => $of->held($value),
                 is_array($value) && $of->nested() => self::ofList($value, $of->inner(), $strict),
                 $value === null && $of->nested() => new Literal(null, SqlType::Array),
                 is_int($value) || is_float($value) || is_string($value) || is_bool($value) || $value === null => new Literal($value, $type),

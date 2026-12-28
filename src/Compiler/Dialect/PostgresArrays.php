@@ -548,7 +548,7 @@ final class PostgresArrays
             return "NULLIF($json, 'null'::jsonb)";
         }
 
-        $e = self::element($type->sqlType(), $type);
+        $e = $type->sqlType() === SqlType::Time ? 'time' : self::element($type->sqlType(), $type);
         [$what, $checks, $value] = self::leafFromJson('m.v', $type);
         $checks = implode(' ', array_map(static fn (string $check): string => "WHEN $check THEN CAST(CAST(" . self::failure("'cannot read JSON as $what: ' || CAST(m.v AS text)") . " AS text) AS $e)", $checks));
 

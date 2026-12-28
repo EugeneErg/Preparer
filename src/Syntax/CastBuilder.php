@@ -130,12 +130,14 @@ final class CastBuilder
             return $this->read($cast, $node, $value);
         }
 
-        if ($type !== SqlType::String || !in_array($value->sqlType(), [SqlType::DateTime, SqlType::Unknown], true)) {
+        if ($type !== SqlType::String || !in_array($value->sqlType(), [SqlType::DateTime, SqlType::Time, SqlType::Unknown], true)) {
             throw $this->tree->error($node, "FORMAT is of a date made a text, CAST(at AS text FORMAT 'DD.MM.YYYY HH24:MI'), or of a text read as a date, CAST(x AS date FORMAT 'DD.MM.YYYY').");
         }
 
         try {
-            return new Call(Func::Format, SqlType::String, DateFormat::ofSql(str_replace("''", "'", $this->tree->token($node, 'string')->groups['value'] ?? '')), $value);
+            $by = DateFormat::ofSql(str_replace("''", "'", $this->tree->token($node, 'string')->groups['value'] ?? ''));
+
+            return new Call(Func::Format, SqlType::String, $value->sqlType() === SqlType::Time ? DateFormat::ofTime($by) : $by, $value);
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }
@@ -148,8 +150,8 @@ final class CastBuilder
         $sizes = $node->get('sizes');
         $sizes = $sizes instanceof Token ? array_map(static fn (string $n): int => (int) $n, explode(',', trim($sizes->value, "() \t\n\r"))) : [];
 
-        if (count($sizes) > (['numeric' => 2, 'varchar' => 1, 'timestamp' => 1][$type] ?? 0)) {
-            throw $this->tree->error($node, 'Sizes go with numeric(10, 2), varchar(20) and timestamp(3).');
+        if (count($sizes) > (['numeric' => 2, 'varchar' => 1, 'timestamp' => 1, 'time' => 1][$type] ?? 0)) {
+            throw $this->tree->error($node, 'Sizes go with numeric(10, 2), varchar(20), timestamp(3) and time(3).');
         }
 
         return match ($type) {
@@ -160,6 +162,7 @@ final class CastBuilder
             'double precision' => ColumnType::double(),
             'boolean' => ColumnType::boolean(),
             'date' => ColumnType::date(),
+            'time' => ColumnType::time($sizes[0] ?? 6),
             'timestamp' => ColumnType::dateTime(fraction: $sizes[0] ?? 6),
             'json', 'jsonb' => ColumnType::json(),
             'inet' => ColumnType::inet(),
@@ -200,7 +203,7 @@ final class CastBuilder
             SqlType::Boolean => $json->bool()->expression,
             SqlType::Json, SqlType::Unknown => $value,
             SqlType::String => new Call(Func::Cast, SqlType::String, SqlType::String->value, $value),
-            SqlType::DateTime => throw $this->tree->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
+            SqlType::DateTime, SqlType::Time => throw $this->tree->error($node, "JSON has no dates: JSON_VALUE(json, '\$.at' RETURNING text ERROR ON ERROR), then a cast."),
             SqlType::Months, SqlType::Duration, SqlType::Interval => throw $this->tree->error($node, 'JSON has no intervals: read a number by JSON_VALUE, then INTERVAL (n) DAY.'),
             SqlType::Array => throw $this->tree->error($node, 'JSON to an array: not yet (docs/arrays.md).'),
             SqlType::Range, SqlType::MultiRange => throw $this->tree->error($node, 'JSON has no ranges (docs/ranges.md).'),
@@ -225,7 +228,8 @@ final class CastBuilder
             in_array($name, ['date', 'timestamp', 'datetime', 'timestamptz', 'timestamp without time zone', 'timestamp with time zone'], true) => SqlType::DateTime,
             in_array($name, ['json', 'jsonb'], true) => SqlType::Json,
             in_array($name, ['text', 'varchar', 'char', 'character', 'character varying', 'citext', 'string', 'bpchar', 'uuid', 'bytea',
-                'time', 'time without time zone', 'time with time zone', 'timetz'], true) => SqlType::String,
+                'time with time zone', 'timetz'], true) => SqlType::String,
+            in_array($name, ['time', 'time without time zone'], true) => SqlType::Time,
             default => SqlType::Unknown,
         };
     }
@@ -240,6 +244,7 @@ final class CastBuilder
             'float', 'real', 'double', 'double precision' => SqlType::Float,
             'boolean', 'bool' => SqlType::Boolean,
             'timestamp', 'datetime', 'date' => SqlType::DateTime,
+            'time' => SqlType::Time,
             'json', 'jsonb' => SqlType::Json,
             'inet' => SqlType::Inet,
             'point' => SqlType::Point,

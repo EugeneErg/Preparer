@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Syntax;
 
 use EugeneErg\Preparer\Schema\NamedLock;
+use EugeneErg\Preparer\Type\TimeType;
 use EugeneErg\Preparer\Expression\Function\NextValue;
 use EugeneErg\Preparer\Expression\Function\AtTimeZone;
 use EugeneErg\PegParser\Nodes\Node;
@@ -248,7 +249,7 @@ final class ExpressionBuilder
 
             // INTERVAL '2' DAY next to a date: a number of that unit; other intervals are values, below
             if ($interval !== null && ($result === null || !in_array($op, ['+', '-'], true) || $interval->get('toUnit') !== null || $this->builder->intervals->intervalAmountIsFraction($interval)
-                || in_array($result->sqlType(), [SqlType::Months, SqlType::Duration, SqlType::Interval], true))) {
+                || in_array($result->sqlType(), [SqlType::Time, SqlType::Months, SqlType::Duration, SqlType::Interval], true))) {
                 $interval = null;
             }
 
@@ -377,12 +378,22 @@ final class ExpressionBuilder
         return new Exists($this->builder->queries->asQuery($query));
     }
 
-    /** DATE '…', TIMESTAMP '…': of the type it says, whatever it is compared with; a wrong one is said here. */
+    /** DATE '…', TIMESTAMP '…', TIME '…': of the type it says, whatever it is compared with; a wrong one is said here. */
     private function moment(Node $node): Expression
     {
         $text = $this->tree->token($node, 'text');
-        $date = strtolower($text->groups['kind']) === 'date';
+        $kind = strtolower($text->groups['kind']);
+        $date = $kind === 'date';
         $value = trim($text->groups['value']);
+
+        if ($kind === 'time') {
+            try {
+                return new Literal(TimeType::text($value), SqlType::Time, written: 'time');
+            } catch (\InvalidArgumentException $e) {
+                throw $this->tree->error($text, $e->getMessage());
+            }
+        }
+
         $form = $date ? '/^(\\d{4})-(\\d\\d)-(\\d\\d)$/D' : '/^(\\d{4})-(\\d\\d)-(\\d\\d) ([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,6})?(?: ?[+-]\\d\\d:\\d\\d)?$/D';
 
         if (preg_match($form, $value, $m) !== 1) {

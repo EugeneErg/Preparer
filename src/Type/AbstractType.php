@@ -168,6 +168,7 @@ abstract readonly class AbstractType
             SqlType::String => new StringType($expression),
             SqlType::Boolean => new BooleanType($expression),
             SqlType::DateTime => new DateTimeType($expression),
+            SqlType::Time => new TimeType($expression),
             SqlType::Json => new JsonType($expression),
             SqlType::Months => new MonthsType($expression),
             SqlType::Duration => new DurationType($expression),

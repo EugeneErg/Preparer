@@ -126,6 +126,7 @@ final class PostgresWriter extends Writer
             SqlType::String => 'text',
             SqlType::Boolean => 'boolean',
             SqlType::DateTime => 'timestamp',
+            SqlType::Time => 'time',
             SqlType::Json => 'jsonb',
             SqlType::Months => 'integer',
             SqlType::Duration => 'bigint',
@@ -497,6 +498,9 @@ final class PostgresWriter extends Writer
             Func::Cast => $this->cast($a, $types[0] ?? null, (string) $option),
             Func::Format => PostgresZones::format($a, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
+            Func::CurrentTime => 'LOCALTIME', // CURRENT_TIME of PostgreSQL has an offset
+            Func::AddTime => PostgresDates::addTime($a, $b, (string) $option),
+            Func::TimeDiff => "CAST(EXTRACT(EPOCH FROM ($a - $b)) * 1000000 AS bigint)",
             Func::MakeDate, Func::MakeTimestamp, Func::ToTimestamp, Func::LastDay, Func::DateBin, Func::LocalTimestamp => PostgresDates::made($fn, $option, $args),
             Func::ParseDate => PostgresZones::read($a, (string) $option, $this->spelling->literal(...)),
             Func::Position => "POSITION($a IN $b)",
@@ -774,6 +778,12 @@ final class PostgresWriter extends Writer
             return $detail === '' ? $a : "CAST($a AS varchar($detail))";
         }
 
+        if ($from === SqlType::Time && $to === SqlType::String) {
+            $a = "TO_CHAR($a, 'HH24:MI:SS')";
+
+            return $detail === '' ? $a : "CAST($a AS varchar($detail))";
+        }
+
         // PostgreSQL casts only integers to boolean
         if ($to === SqlType::Boolean && in_array($from, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true)) {
             return "($a <> 0)";
@@ -794,12 +804,18 @@ final class PostgresWriter extends Writer
             $to === SqlType::Float => 'real',
             $to === SqlType::String => "varchar($detail)",
             $detail === 'date' => 'date',
+            $to === SqlType::Time => "time($detail)",
             default => "timestamp($detail)",
         };
 
         // a text with an offset would lose it silently, 'Jan 2' and 'now' are PostgreSQL's own
         if ($from === SqlType::String && $to === SqlType::DateTime) {
             return "CASE WHEN CAST($a AS text) ~ '" . Texts::DATE_TEXT . "' THEN CAST(CAST($a AS text) AS $type) ELSE CAST('not a date: ' || CAST($a AS text) AS $type) END";
+        }
+
+        // 'now' and '10:00 PM' are PostgreSQL's own
+        if ($from === SqlType::String && $to === SqlType::Time) {
+            return "CASE WHEN CAST($a AS text) ~ '" . Texts::TIME_TEXT . "' THEN CAST(CAST($a AS text) AS $type) ELSE CAST('not a time of day: ' || CAST($a AS text) AS $type) END";
         }
 
         return "CAST($a AS $type)";
@@ -942,7 +958,11 @@ final class PostgresWriter extends Writer
 
     protected function typedValue(string $sql, SqlType $type): string
     {
-        return $type === SqlType::DateTime ? "CAST($sql AS timestamp)" : $sql;
+        return match ($type) {
+            SqlType::DateTime => "CAST($sql AS timestamp)",
+            SqlType::Time => str_starts_with($sql, 'CAST(') ? $sql : "CAST($sql AS time)",
+            default => $sql,
+        };
     }
 
     /** $1 / $0 / \$ / \\ (ICU, as in MySQL) into PostgreSQL's \1 / \& / $ / \\. */

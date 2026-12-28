@@ -181,7 +181,7 @@ final class Unnest implements Source, ReadsBeside
         $of = $this->of[$array] ?? throw new InvalidArgumentException(sprintf('UNNEST of %d arrays has no array %d.', count($this->of), $array));
 
         /** @var T */
-        return AbstractType::of(new Field($this, $this->names[$array], $of->elementType()));
+        return AbstractType::of($of->read(new Field($this, $this->names[$array], $of->elementType())));
     }
 
     /** WITH ORDINALITY: the element's number, from 1. */

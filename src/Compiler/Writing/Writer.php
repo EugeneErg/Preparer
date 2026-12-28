@@ -820,7 +820,7 @@ abstract class Writer
     /** Sorted by itself, so its number in the list will do. */
     public static function isPlain(Expression $of): bool
     {
-        return in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Unknown], true);
+        return in_array($of->sqlType(), [...self::NUMBERS, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Time, SqlType::Unknown], true);
     }
 
     /** What the value is sorted by. */
@@ -903,6 +903,7 @@ abstract class Writer
     private function given(Expression $e): string
     {
         return match (true) {
+            $e instanceof Literal && $e->written === 'time' => $this->timeOf($this->param($e->value)),
             $e instanceof Literal && $e->written !== null => $this->dateOf($this->param($e->value), $e->written === 'date'),
             ($e instanceof Literal || $e instanceof Param) && $e->bytes => $this->bytes($e),
             $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
@@ -2035,6 +2036,12 @@ abstract class Writer
     protected function dateOf(string $sql, bool $day): string
     {
         return "CAST($sql AS " . ($day ? 'date' : 'timestamp') . ')';
+    }
+
+    /** A text as a time of day. */
+    protected function timeOf(string $sql): string
+    {
+        return "CAST($sql AS time)";
     }
 
     /** A date with its offset ('2026-01-02 03:00:00.000000+03:00') as a moment: the same one in any session's zone. */

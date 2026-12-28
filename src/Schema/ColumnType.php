@@ -559,7 +559,8 @@ final readonly class ColumnType
             TypeKind::Line => SqlType::Line,
             TypeKind::Geometry => SqlType::Geometry,
             TypeKind::Point => SqlType::Point,
-            TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Time, TypeKind::Enum => SqlType::String,
+            TypeKind::String, TypeKind::Uuid, TypeKind::Bytes, TypeKind::Enum => SqlType::String,
+            TypeKind::Time => $this->timeZone ? SqlType::String : SqlType::Time, // with an offset: PostgreSQL's own, only kept
             TypeKind::Year, TypeKind::Bits => SqlType::Integer,
             TypeKind::Money => SqlType::Numeric,
             TypeKind::Macaddr => SqlType::String,

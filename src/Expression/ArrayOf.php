@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Expression;
 
+use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Function\ArrayCall;
 use EugeneErg\Preparer\Expression\Function\ArrayValue;
@@ -39,7 +40,23 @@ final readonly class ArrayOf
 
     public function elementType(): SqlType
     {
-        return $this->element->sqlType();
+        $type = $this->element->sqlType();
+
+        return $type === SqlType::Time ? SqlType::String : $type; // kept as their texts of one width: they sort so too
+    }
+
+    /** An element taken out, as a value of its own type. */
+    public function read(Expression $element): Expression
+    {
+        return $this->element->sqlType() === SqlType::Time ? new Call(Func::Cast, SqlType::Time, SqlType::Time->value, $element) : $element;
+    }
+
+    /** A value as an element is kept: a time of day as its text. */
+    public function held(Expression $value): Expression
+    {
+        return $value->sqlType() === SqlType::Time && $this->element->sqlType() === SqlType::Time
+            ? new Call(Func::Format, SqlType::String, DateFormat::ofPhp($this->element->fraction === 0 ? 'H:i:s' : 'H:i:s.u'), $value)
+            : $value;
     }
 
     /** The same elements without a limit: what an operation on an array gives. */
@@ -105,6 +122,7 @@ final readonly class ArrayOf
             SqlType::String => ColumnType::text(),
             SqlType::Boolean => ColumnType::boolean(),
             SqlType::DateTime => ColumnType::dateTime(),
+            SqlType::Time => $element instanceof OfColumn && $element->ofColumn()->sqlType() === SqlType::Time ? ColumnType::time((int) $element->ofColumn()->fraction) : ColumnType::time(6),
             SqlType::Months => ColumnType::months(),
             SqlType::Duration => ColumnType::duration(),
             SqlType::Interval => ColumnType::interval(),

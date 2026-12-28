@@ -35,7 +35,7 @@ final readonly class Literal implements Expression
      * an interval as its number of months or microseconds.
      */
     public function __construct(int|float|string|bool|\DateTimeInterface|\DateInterval|Secret|null $value, ?SqlType $type = null, ?string $instant = null, bool $moment = false,
-        /** DATE '…' or TIMESTAMP '…' of the string syntax: 'date' or 'timestamp', the type it is written with, whatever it meets. */
+        /** DATE '…', TIMESTAMP '…' or TIME '…' of the string syntax: 'date', 'timestamp' or 'time', the type it is written with, whatever it meets. */
         public ?string $written = null,
         /** A string of bytes, not a text: next to a column of them, or said to be (docs/bytes.md). */
         public bool $bytes = false,

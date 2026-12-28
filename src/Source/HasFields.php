@@ -10,6 +10,7 @@ use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Type\TimeType;
 
 /** Typed access to the columns of a source. */
 trait HasFields
@@ -37,6 +38,12 @@ trait HasFields
     public function getDateTime(string $name): DateTimeType
     {
         return new DateTimeType($this->field($name, SqlType::DateTime));
+    }
+
+    /** A time of day. */
+    public function getTime(string $name): TimeType
+    {
+        return new TimeType($this->field($name, SqlType::Time));
     }
 
     abstract protected function field(string $name, SqlType $type): Field;

@@ -13,6 +13,8 @@ enum SqlType: string
     case String = 'string';
     case Boolean = 'boolean';
     case DateTime = 'datetime';
+    /** A time of day, 10:30:00: TimeType. */
+    case Time = 'time';
     /** json / jsonb in PostgreSQL, JSON in MySQL: a value read as JSON in queries, its text in PHP. */
     case Json = 'json';
     /** An interval of the standard's year-month family: whole months in queries, a DateInterval (y, m) in PHP. */

@@ -114,7 +114,7 @@ E15. Опции, которые только ограничивают (байт�
 | `->caseInsensitive()`, `->accentInsensitive()` | citext (нужно расширение citext); без ударений — E15 | COLLATE …_as_ci / …_ai_ci | `'a' = 'A'` в обеих |
 | `boolean` | boolean | BOOLEAN | `bool` |
 | `date`, `dateTime(timeZone, fraction: 0…6)`; `timestamp`, `timestampTz` | date / timestamp[(f)] / timestamptz | DATE / DATETIME(f) / TIMESTAMP(f) | `DateTimeImmutable`, микросекунды по умолчанию |
-| `time(fraction, timeZone)` | time / time with time zone | TIME; с поясом — E15 | строка |
+| `time(fraction, timeZone)` | time / time with time zone | TIME; с поясом — E15 | строка `10:30:00`, дробь без нулей в конце (docs/functions.md, Times of day) |
 | `year` | smallint + CHECK (0, 1901…2155) | YEAR | `int` |
 | `enum(['low', 'mid', 'high'])` | свой тип `<таблица>_<колонка>` (`CREATE TYPE … AS ENUM`, Т1); регистронезависимый — citext + CHECK IN | ENUM(…) | строка; сортируется по списку, сравнивается как текст (как в MySQL): `= 'нет такого'` — ложь, не ошибка |
 | `months()`, `duration()` | interval year to month / interval day to second(6) | INT месяцев / BIGINT микросекунд + CHECK | `DateInterval` (docs/functions.md, Intervals) |

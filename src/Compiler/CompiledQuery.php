@@ -190,7 +190,7 @@ final readonly class CompiledQuery
             SqlType::Numeric => is_int($value) || is_float($value) || (is_string($value) && is_numeric($value)),
             SqlType::Float => is_int($value) || is_float($value),
             SqlType::Boolean => is_bool($value),
-            SqlType::String, SqlType::DateTime, SqlType::Json, SqlType::Inet => is_string($value),
+            SqlType::String, SqlType::DateTime, SqlType::Time, SqlType::Json, SqlType::Inet => is_string($value),
             SqlType::Set, SqlType::TextVector, SqlType::Geometry, SqlType::Point, SqlType::SolidPolygon, SqlType::Path, SqlType::Segment, SqlType::Box, SqlType::Circle, SqlType::Line => false,
             SqlType::Months, SqlType::Duration => is_int($value),
             SqlType::Interval => is_string($value) && preg_match('/^-?\d+$/', $value) === 1,

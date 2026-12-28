@@ -355,9 +355,10 @@ abstract class Steps
                 SqlType::String => ColumnType::text(),
                 SqlType::Boolean => ColumnType::boolean(),
                 SqlType::DateTime => ColumnType::dateTime(),
+                SqlType::Time => ColumnType::time(6),
                 SqlType::Json => ColumnType::json(),
                 SqlType::Unknown => throw new InvalidArgumentException('The type of a column of the loop is not known: describe the table, or convert it, ->to(…).'),
-                default => throw new InvalidArgumentException(sprintf('A row of a loop holds numbers, texts, dates, booleans and JSON, not %s: convert it, ->to(…).', $column->sqlType()->value)),
+                default => throw new InvalidArgumentException(sprintf('A row of a loop holds numbers, texts, dates, times, booleans and JSON, not %s: convert it, ->to(…).', $column->sqlType()->value)),
             },
         };
     }

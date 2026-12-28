@@ -361,10 +361,10 @@ final readonly class Column
         return new self(ColumnType::date());
     }
 
-    /** @return self<StringType> */
+    /** @return self<\EugeneErg\Preparer\Type\TimeType> */
     public static function time(): self
     {
-        /** @var self<StringType> */
+        /** @var self<\EugeneErg\Preparer\Type\TimeType> */
         return new self(ColumnType::time());
     }
 
