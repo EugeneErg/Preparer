@@ -180,6 +180,8 @@
 
 - **Mathematics** (docs/functions.md): `->ln()`, `->exp()`, `->log(10)`, `->root(3)`; angles, `$t->lat->degrees()->sin()`, `$x->asin()->toDegrees()`; rounding to a side, `->floor(2)`, `->ceil(2)`, `->truncate(2)`. In a string `LN(x)`, `LOG(10, x)`, `SIN(RADIANS(lat))`, `FLOOR(x, 2)`, `TRUNC(x, 2)`, `ROOT(x, 3)`.
 - **Changed: division by zero fails in MySQL**, as in PostgreSQL, and `mod()` by zero; it was NULL. Where NULL is wanted: `$a->divide($b->nullIf(0))`.
+- `$query->also('key', $orders->id, $rows)`: the same list with one value more, of other rows; the arrays inside it stay. For those who read a query in portions.
+
 - **An aggregate of groups is read by the queries beside them**: `EXISTS (FROM returns r WHERE r.total = x.max(o.total))`, also in the condition of `CORRELATE`; it was refused as not supported yet. A source inside a query of FROM is named in EXISTS by its own name.
 - `FULL JOIN` in MySQL with the first rows of a join: ordered by the keys of all its tables they are always the same, and are not refused.
 - **Fixed in MySQL: `INTERSECT` and `EXCEPT` with NULLs, or joined to other tables, gave rows they do not have.** The fault is of MySQL itself (8.0.46); it is written around.

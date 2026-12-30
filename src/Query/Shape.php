@@ -38,6 +38,16 @@ final readonly class Shape
         return new self($values, $tree, $isFlat);
     }
 
+    /** The same with one value more, under a name of its own. */
+    public function also(string $name, AbstractType $value): self
+    {
+        if (isset($this->values[$name]) || array_key_exists($name, $this->tree)) {
+            throw new InvalidArgumentException(sprintf('"%s" is in the list twice.', $name));
+        }
+
+        return new self([...$this->values, $name => $value], [...$this->tree, $name => $name], $this->isFlat);
+    }
+
     /**
      * @param array<string, mixed> $row by the names of the columns
      *
