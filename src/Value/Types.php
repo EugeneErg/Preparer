@@ -79,6 +79,8 @@ final class Types
             SqlType::Geometry => \EugeneErg\Preparer\Geometry::fromDatabase((string) $value),
             SqlType::Set => $value, // its values come by its list (a ColumnType of the result)
             SqlType::Boolean => is_string($value) ? in_array(strtolower($value), ['1', 't', 'true', 'y', 'yes', 'on'], true) : (bool) $value,
+            // 10:30:00.500000 of MySQL is 10:30:00.5 of PostgreSQL
+            SqlType::Time => str_contains((string) $value, '.') ? rtrim(rtrim((string) $value, '0'), '.') : (string) $value,
             SqlType::DateTime => new DateTimeImmutable((string) $value),
             SqlType::Months => Intervals::months((int) $value),
             SqlType::Duration => Intervals::duration((int) $value),

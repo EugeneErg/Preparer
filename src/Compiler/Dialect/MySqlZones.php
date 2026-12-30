@@ -44,7 +44,7 @@ final class MySqlZones
         } . ' END';
     }
 
-    public static function format(string $value, string $option): string
+    public static function format(string $value, string $option, bool $time = false): string
     {
         $texts = [];
         $format = '';
@@ -57,12 +57,12 @@ final class MySqlZones
             }
 
             // no milliseconds there
-            $texts[] = $format === '' ? null : self::formatted($value, $format);
-            $texts[] = 'LEFT(' . self::formatted($value, '%f') . ', 3)';
+            $texts[] = $format === '' ? null : self::formatted($value, $format, $time);
+            $texts[] = 'LEFT(' . self::formatted($value, '%f', $time) . ', 3)';
             $format = '';
         }
 
-        $texts = array_values(array_filter([...$texts, $format === '' ? null : self::formatted($value, $format)]));
+        $texts = array_values(array_filter([...$texts, $format === '' ? null : self::formatted($value, $format, $time)]));
 
         return count($texts) === 1 ? $texts[0] : 'CONCAT(' . implode(', ', $texts) . ')';
     }
@@ -82,9 +82,9 @@ final class MySqlZones
             . MySqlRefusal::when("CONCAT('not a date by the format: ', LEFT($text, 50))", 'DATETIME(6)') . ' END';
     }
 
-    private static function formatted(string $value, string $format): string
+    private static function formatted(string $value, string $format, bool $time): string
     {
-        return "DATE_FORMAT($value, '" . str_replace(['\\', "'"], ['\\\\', "''"], $format) . "')";
+        return ($time ? 'TIME' : 'DATE') . "_FORMAT($value, '" . str_replace(['\\', "'"], ['\\\\', "''"], $format) . "')";
     }
 
     private static function seconds(string $offset): int

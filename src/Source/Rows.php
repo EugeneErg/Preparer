@@ -707,7 +707,7 @@ final class Rows implements Source
         $of = \EugeneErg\Preparer\Expression\ArrayOf::ofElement($value->expression);
 
         /** @var \EugeneErg\Preparer\Type\ArrayType<E> */
-        return new \EugeneErg\Preparer\Type\ArrayType(new \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg($this, $value->expression, $of, $order, $distinct, $filter?->expression));
+        return new \EugeneErg\Preparer\Type\ArrayType(new \EugeneErg\Preparer\Expression\Aggregate\ArrayAgg($this, $of->held($value->expression), $of, $order, $distinct, $filter?->expression));
     }
 
     /**

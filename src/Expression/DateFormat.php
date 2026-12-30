@@ -90,6 +90,18 @@ final class DateFormat
         return array_filter(self::parts($option), static fn (array $p): bool => $p[0] !== null && preg_match('/^(?:FM)?(?:HH|MI|SS|FF|AM)/', $p[0]) === 1) !== [];
     }
 
+    /** The same of a time of day, that has no day. */
+    public static function ofTime(string $option): string
+    {
+        foreach (self::parts($option) as [$part]) {
+            if ($part !== null && preg_match('/^(?:FM)?(?:HH|MI|SS|FF|AM)/', $part) !== 1) {
+                throw new InvalidArgumentException("A time of day has no days, months and years: $part.");
+            }
+        }
+
+        return $option;
+    }
+
     /**
      * @return list<array{string}|array{null, string}> a part of the date, or a text
      */

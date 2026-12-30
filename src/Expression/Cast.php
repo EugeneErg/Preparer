@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Type\ArrayType;
 use EugeneErg\Preparer\Type\GeometryType;
 use EugeneErg\Preparer\Type\JsonType;
+use EugeneErg\Preparer\Type\TimeType;
 use LogicException;
 
 /**
@@ -26,7 +27,7 @@ use LogicException;
  *
  * The option of Func::Cast is the behaviour of the new type and, after a colon, its details:
  * integer[:bytes[!]] (! — a wider integer, to be checked), numeric[:precision,scale], float[:bytes],
- * string[:length], datetime[:fraction | :date].
+ * string[:length], datetime[:fraction | :date], time[:fraction].
  *
  * @internal
  */
@@ -56,13 +57,18 @@ final class Cast
             $value = new Literal($text);
         }
 
+        // of a text known to be a day or a time it is DATE '…', TIMESTAMP '…', TIME '…'; the database says what is wrong with others
+        if ($value instanceof Literal && !$value->secret && $value->type === SqlType::String && is_string($value->value) && ($known = self::written($value->value, $to)) !== null) {
+            return $known;
+        }
+
         $from = $value->sqlType();
         $target = self::target($to);
         $type = $to->sqlType();
 
         if ($from === SqlType::Unknown) {
             return match ($type) {
-                SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Json => new Call(Func::Cast, $type, $target, $value),
+                SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Time, SqlType::Json => new Call(Func::Cast, $type, $target, $value),
                 default => throw new PlacementException(PlacementError::TypeUnknown, sprintf(
                     '%s is made %s: how, depends on what it is now.',
                     $value instanceof Field ? '"' . $value->name . '", a column of unknown type,' : 'A value of unknown type',
@@ -102,7 +108,8 @@ final class Cast
         $numbers = [SqlType::Integer, SqlType::Numeric, SqlType::Float];
         $possible = match ($type) {
             SqlType::Integer, SqlType::Numeric, SqlType::Float, SqlType::Boolean => [...$numbers, SqlType::String, SqlType::Boolean],
-            SqlType::String => [...$numbers, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Inet],
+            SqlType::String => [...$numbers, SqlType::String, SqlType::Boolean, SqlType::DateTime, SqlType::Time, SqlType::Inet],
+            SqlType::Time => [SqlType::String, SqlType::DateTime, SqlType::Time],
             SqlType::DateTime => [SqlType::String, SqlType::DateTime],
             default => [SqlType::String], // JSON, an address: of their text
         };
@@ -142,6 +149,22 @@ final class Cast
         return in_array($type, [SqlType::Numeric, SqlType::Float, SqlType::Boolean], true) ? new Call(Func::Cast, $type, $type->value, $value) : $value;
     }
 
+    private static function written(string $text, ColumnType $to): ?Literal
+    {
+        if ($to->timeZone || $to->kind !== TypeKind::Date && $to->fraction !== 6) {
+            return null;
+        }
+
+        $isDay = preg_match('/^(\d{4})-(\d\d)-(\d\d)( ([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?)?$/D', $text, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
+
+        return match ($to->kind) {
+            TypeKind::Date => $isDay && !isset($m[4]) ? new Literal($text, SqlType::DateTime, written: 'date') : null,
+            TypeKind::DateTime => $isDay && isset($m[4]) ? new Literal($text, SqlType::DateTime, written: 'timestamp') : null,
+            TypeKind::Time => TimeType::isText($text) ? new Literal(TimeType::text($text), SqlType::Time, written: 'time') : null,
+            default => null,
+        };
+    }
+
     private static function target(ColumnType $to): string
     {
         $type = $to->sqlType()->value;
@@ -159,6 +182,9 @@ final class Cast
             TypeKind::DateTime => $to->timeZone
                 ? throw new LogicException('A conversion makes a date and time without a zone: Column::timestamp(). A moment needs to know whose clock it was.')
                 : $type . ($to->fraction === null || $to->fraction === 6 ? '' : ':' . $to->fraction),
+            TypeKind::Time => $to->timeZone
+                ? throw new LogicException('A conversion makes a time of day without a zone: Column::time().')
+                : $type . ($to->fraction === 6 ? '' : ':' . $to->fraction),
             TypeKind::Geometry => $to->shape !== null || $to->srid !== null || $to->dimension !== \EugeneErg\Preparer\Enum\Dimension::Any
                 ? throw new LogicException('A figure is converted to Column::geometry() or Column::point(); its dimension is said by $table->column(…) (docs/geometry.md).')
                 : $type,
@@ -169,7 +195,7 @@ final class Cast
 
     private static function unsupported(ColumnType $to): LogicException
     {
-        return new LogicException(sprintf('Nothing is converted to %s: to() makes numbers, text, booleans, dates, JSON, addresses, arrays and points (docs/functions.md).', self::name($to)));
+        return new LogicException(sprintf('Nothing is converted to %s: to() makes numbers, text, booleans, dates, times, JSON, addresses, arrays and points (docs/functions.md).', self::name($to)));
     }
 
     private static function none(SqlType $from, ColumnType $to): LogicException

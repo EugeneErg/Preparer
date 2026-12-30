@@ -194,6 +194,12 @@ final readonly class DateTimeType extends AbstractType
         }));
     }
 
+    /** Its time of day: 2026-01-31 10:20:30 is 10:20:30. */
+    public function time(): TimeType
+    {
+        return new TimeType(\EugeneErg\Preparer\Expression\Cast::of($this->expression, \EugeneErg\Preparer\Schema\ColumnType::time(6)));
+    }
+
     /** The last day of its month, at 00:00. */
     public function lastDay(): self
     {

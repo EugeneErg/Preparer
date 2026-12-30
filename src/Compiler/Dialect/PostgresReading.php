@@ -520,7 +520,8 @@ final class PostgresReading implements SchemaReading
             'bool' => SqlType::Boolean,
             'json', 'jsonb' => SqlType::Json,
             'date', 'timestamp', 'timestamptz' => SqlType::DateTime,
-            'text', 'varchar', 'bpchar', 'name', 'uuid', 'citext', 'macaddr', 'time', 'timetz' => SqlType::String,
+            'text', 'varchar', 'bpchar', 'name', 'uuid', 'citext', 'macaddr', 'timetz' => SqlType::String,
+            'time' => SqlType::Time,
             'inet', 'cidr' => SqlType::Inet,
             default => SqlType::Unknown, // arrays, intervals, ranges, money: their own types, later
         };

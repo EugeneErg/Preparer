@@ -317,22 +317,48 @@ SELECT DATE_TRUNC('quarter', a) AS x FROM t
     postgres: SELECT DATE_TRUNC('quarter', "t1"."a") AS "x" FROM "t" AS "t1"
     mysql:    SELECT CAST(MAKEDATE(YEAR(`t1`.`a`), 1) + INTERVAL (QUARTER(`t1`.`a`) - 1) QUARTER AS DATETIME) AS `x` FROM `t` AS `t1`
 
+SELECT CAST(a AS time) + INTERVAL '1' HOUR AS x FROM t
+    postgres: SELECT (CAST("t1"."a" AS time) + $1 * INTERVAL '1 microsecond') AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CAST((TIMESTAMP('2000-01-01', CAST(`t1`.`a` AS TIME(6))) + INTERVAL ? MICROSECOND) AS TIME(6)) AS `x` FROM `t` AS `t1`
+
+SELECT TIME '10:00' - CAST(a AS time) AS x FROM t
+    postgres: SELECT CAST(EXTRACT(EPOCH FROM (CAST($1 AS time) - CAST("t1"."a" AS time))) * 1000000 AS bigint) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT TIMESTAMPDIFF(MICROSECOND, TIMESTAMP('2000-01-01', CAST(`t1`.`a` AS TIME(6))), TIMESTAMP('2000-01-01', CAST(? AS TIME(6)))) AS `x` FROM `t` AS `t1`
+
+SELECT EXTRACT(HOUR FROM CAST(a AS time)) AS x FROM t
+    postgres: SELECT CAST(FLOOR(EXTRACT(HOUR FROM CAST("t1"."a" AS time))) AS integer) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT EXTRACT(HOUR FROM CAST(`t1`.`a` AS TIME(6))) AS `x` FROM `t` AS `t1`
+
+SELECT CAST(CAST(a AS time) AS text FORMAT 'HH24:MI') AS x FROM t
+    postgres: SELECT TO_CHAR(CAST("t1"."a" AS time), 'HH24":"MI') AS "x" FROM "t" AS "t1"
+    mysql:    SELECT TIME_FORMAT(CAST(`t1`.`a` AS TIME(6)), '%H:%i') AS `x` FROM `t` AS `t1`
+
+SELECT a FROM t WHERE a <= TIME '10:00:00.5'
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" WHERE "t1"."a" <= CAST($1 AS time)
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WHERE `t1`.`a` <= CAST(? AS TIME(6))
+
+SELECT TIME '25:00' AS x
+    not read: A time of day is written '10:30', '10:30:00' or '10:30:00.5', up to '24:00', not '25:00'. At line 1, column 8: SELECT ▸TIME '…' AS x
+
 SELECT CURRENT_TIME AS x
-    not read: No source here has a column "CURRENT_TIME". At line 1, column 8: SELECT ▸CURRENT_TIME AS x
+    postgres: SELECT LOCALTIME AS "x"
+    mysql:    SELECT CURRENT_TIME(6) AS `x`
 
 SELECT LOCALTIMESTAMP AS x
     postgres: SELECT LOCALTIMESTAMP AS "x"
     mysql:    SELECT LOCALTIMESTAMP(6) AS `x`
 
 SELECT TIME '10:00:00' AS x
-    not read: Unexpected "'" At line 1, column 13: SELECT TIME ▸'…' AS x
+    postgres: SELECT CAST($1 AS time) AS "x"
+    mysql:    SELECT CAST(? AS TIME(6)) AS `x`
 
 SELECT CAST(a AS date) AS x FROM t
     postgres: SELECT CAST("t1"."a" AS date) AS "x" FROM "t" AS "t1"
     mysql:    SELECT CAST(`t1`.`a` AS DATE) AS `x` FROM `t` AS `t1`
 
 SELECT CAST(a AS time) AS x FROM t
-    not read: Unexpected "t" At line 1, column 18: SELECT CAST(a AS ▸time) AS x FROM t
+    postgres: SELECT CAST("t1"."a" AS time) AS "x" FROM "t" AS "t1"
+    mysql:    SELECT CAST(`t1`.`a` AS TIME(6)) AS `x` FROM `t` AS `t1`
 
 SELECT CAST(a AS date FORMAT 'YYYY-MM-DD') AS x FROM t
     postgres: SELECT CAST(CASE WHEN CAST("t1"."a" AS text) ~ '^((?!0000)[0-9]{4})\-(0[1-9]|1[0-2])\-(0[1-9]|[12][0-9]|3[01])$' THEN CAST(REGEXP_REPLACE(CAST("t1"."a" AS text), '^((?!0000)[0-9]{4})\-(0[1-9]|1[0-2])\-(0[1-9]|[12][0-9]|3[01])$', '\1-\2-\3 00:00:00.0') AS timestamp) WHEN CAST("t1"."a" AS text) IS NOT NULL THEN CAST('not a date by the format: ' || CAST("t1"."a" AS text) AS timestamp) END AS date) AS "x" FROM "t" AS "t1"

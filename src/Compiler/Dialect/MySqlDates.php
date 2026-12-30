@@ -123,6 +123,12 @@ final class MySqlDates
         );
     }
 
+    /** A time of day moved, on around the clock: as of some day, for TIME alone would go on to 24:30. */
+    public static function addTime(string $time, string $amount, string $unit): string
+    {
+        return "CAST((TIMESTAMP('2000-01-01', $time) + INTERVAL $amount " . strtoupper($unit) . ') AS TIME(6))';
+    }
+
     /**
      * A date later by a number of units. Months keep the day, as the standard does: a day the month lacks
      * (January 31 + 1 month) fails instead of moving to the last day, so taking the months away gives the date back.

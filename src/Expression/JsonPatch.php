@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Syntax\Registry;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\ArrayType;
 use EugeneErg\Preparer\Type\JsonType;
+use EugeneErg\Preparer\Type\TimeType;
 use InvalidArgumentException;
 
 /**
@@ -262,6 +263,10 @@ final class JsonPatch
             [$expression, $from] = [new Param($expression->name, $to), $to];
         }
 
+        if ($to === SqlType::Time && $value instanceof \DateTimeInterface) {
+            $value = $given = TimeType::text($value->format('H:i:s.u'));
+        }
+
         $fits = match (true) {
             $value instanceof \DateTimeInterface => $to === SqlType::DateTime,
             $value instanceof \DateInterval => in_array($to, [SqlType::Months, SqlType::Duration, SqlType::Interval], true),
@@ -270,7 +275,7 @@ final class JsonPatch
             is_bool($given) => $to === SqlType::Boolean,
             // as in a column: '4.80' is a decimal, '2026-01-02' a date
             is_string($given) && ($from === null || $from === SqlType::String) => $to === SqlType::String && ($type->kind !== TypeKind::Enum || in_array($given, $type->values, true))
-                || $to === SqlType::DateTime || in_array($to, [SqlType::Numeric, SqlType::Float], true) && is_numeric($given),
+                || in_array($to, [SqlType::DateTime, SqlType::Time], true) || in_array($to, [SqlType::Numeric, SqlType::Float], true) && is_numeric($given),
             $from !== null => $from === $to || $to !== SqlType::Integer && in_array($from, $numbers, true) && in_array($to, $numbers, true),
             default => false,
         };

@@ -422,7 +422,7 @@ final class CallBuilder
     private function arrayAgg(Node $node, Rows $query, Expression $value, array $order, bool $distinct, ?Expression $filter): ArrayAgg
     {
         try {
-            return new ArrayAgg($query, $value, ArrayOf::ofElement($value), $order, $distinct, $filter);
+            return new ArrayAgg($query, ArrayOf::ofElement($value)->held($value), ArrayOf::ofElement($value), $order, $distinct, $filter);
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }

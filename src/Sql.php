@@ -25,6 +25,7 @@ use EugeneErg\Preparer\Syntax\SqlGrammar;
 use EugeneErg\Preparer\Syntax\SyntaxException;
 use EugeneErg\Preparer\Syntax\Tree;
 use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Type\TimeType;
 use EugeneErg\Preparer\Type\JsonType;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -248,6 +249,12 @@ final class Sql
         return new DateTimeType(new Call(Func::CurrentDate, SqlType::DateTime, null));
     }
 
+    /** What the clock of the session shows now: CURRENT_TIME, without an offset. */
+    public static function currentTime(): TimeType
+    {
+        return new TimeType(new Call(Func::CurrentTime, SqlType::Time, null));
+    }
+
     /**
      * Full-text search in several texts read as one document (docs/search.md): words may be in any of them,
      * a phrase stays inside one; NULL ones have no words. Its index: CreateIndex with the same columns.
@@ -335,9 +342,9 @@ final class Sql
      * Sql::param('min', SqlType::Integer) compares with numbers, and bind() refuses a value of another kind.
      *
      * @return ($type is SqlType::Integer|SqlType::Numeric|SqlType::Float ? NumericType : ($type is SqlType::String ? StringType
-     *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : ($type is SqlType::Json ? JsonType : ($type is SqlType::Months ? \EugeneErg\Preparer\Type\MonthsType
+     *     : ($type is SqlType::Boolean ? BooleanType : ($type is SqlType::DateTime ? DateTimeType : ($type is SqlType::Time ? TimeType : ($type is SqlType::Json ? JsonType : ($type is SqlType::Months ? \EugeneErg\Preparer\Type\MonthsType
      *     : ($type is SqlType::Duration ? \EugeneErg\Preparer\Type\DurationType
-     *     : ($type is SqlType::Interval ? \EugeneErg\Preparer\Type\IntervalType : ($type is SqlType::Inet ? \EugeneErg\Preparer\Type\InetType : MixedType)))))))))
+     *     : ($type is SqlType::Interval ? \EugeneErg\Preparer\Type\IntervalType : ($type is SqlType::Inet ? \EugeneErg\Preparer\Type\InetType : MixedType))))))))))
      */
     public static function param(string $name, SqlType $type = SqlType::Unknown): AbstractType
     {
@@ -348,6 +355,7 @@ final class Sql
             SqlType::String => new StringType($param),
             SqlType::Boolean => new BooleanType($param),
             SqlType::DateTime => new DateTimeType($param),
+            SqlType::Time => new TimeType($param),
             SqlType::Json => new JsonType($param),
             SqlType::Set => throw new \InvalidArgumentException('A set is not a parameter: its values are a list, of a column (docs/set.md).'),
             SqlType::TextVector => throw new \InvalidArgumentException('A text vector is not a parameter: the database makes it from text (docs/search.md).'),

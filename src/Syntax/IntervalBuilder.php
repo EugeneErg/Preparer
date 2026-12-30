@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Enum\TimeUnit;
+use EugeneErg\Preparer\Type\TimeType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Minus;
 use EugeneErg\Preparer\Expression\Function\Not;
@@ -16,6 +17,7 @@ use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\DurationType;
 use EugeneErg\Preparer\Type\IntervalType;
+use EugeneErg\Preparer\Type\MixedType;
 use EugeneErg\Preparer\Type\MonthsType;
 use EugeneErg\Preparer\Type\NumericType;
 
@@ -106,6 +108,26 @@ final class IntervalBuilder
 
             if ($a instanceof NumericType && $b instanceof IntervalType && $op === '*') {
                 return $b->times($a)->expression;
+            }
+
+            if ($a instanceof TimeType && ($b instanceof MonthsType || $b instanceof IntervalType) || $b instanceof TimeType && $a instanceof MonthsType) {
+                throw $this->tree->error($at, 'A time of day has no months: it is moved by hours, minutes and seconds.');
+            }
+
+            if ($a instanceof TimeType && $b instanceof DurationType && in_array($op, ['+', '-'], true)) {
+                return ($op === '+' ? $a->plus($b) : $a->minus($b))->expression;
+            }
+
+            if ($a instanceof DurationType && $b instanceof TimeType && $op === '+') {
+                return $b->plus($a)->expression;
+            }
+
+            if ($a instanceof TimeType && $b instanceof TimeType && $op === '-') {
+                return $a->since($b)->expression;
+            }
+
+            if ($op !== '||' && ($a instanceof TimeType && !$b instanceof MixedType || $b instanceof TimeType && !$a instanceof MixedType)) {
+                throw $this->tree->error($at, "A time of day is moved by hours, minutes and seconds, + INTERVAL '1' HOUR, and another is taken from it: closes - opens.");
             }
 
             if ($a instanceof DateTimeType && $b instanceof DateTimeType && $op === '-') {

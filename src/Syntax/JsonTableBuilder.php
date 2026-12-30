@@ -147,13 +147,13 @@ final class JsonTableBuilder
         }
 
         $read = $this->builder->casts->castType($node);
-        $whole = $read !== SqlType::DateTime && $node->get('sizes') === null && strtolower($this->tree->token($node, 'type')->value) !== 'smallint';
+        $whole = !in_array($read, [SqlType::DateTime, SqlType::Time], true) && $node->get('sizes') === null && strtolower($this->tree->token($node, 'type')->value) !== 'smallint';
 
         if ($null && !$whole) {
             throw $this->tree->error($node, sprintf('NULL ON ERROR is of text, integer, bigint, numeric, double precision and boolean: "%s" is cast after it is read, and fails there.', $name));
         }
 
-        $value = $path->value($read === SqlType::DateTime ? SqlType::String : $read, $null);
+        $value = $path->value(in_array($read, [SqlType::DateTime, SqlType::Time], true) ? SqlType::String : $read, $null);
 
         return $whole ? $value : AbstractType::of(Cast::of($value->expression, $type));
     }

@@ -699,7 +699,7 @@ final class MySqlReturning
     /** Read as a text and compared with it, it is the same value. */
     private static function plain(SqlType $type): bool
     {
-        return in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::String, SqlType::DateTime], true);
+        return in_array($type, [SqlType::Integer, SqlType::Numeric, SqlType::String, SqlType::DateTime, SqlType::Time], true);
     }
 
     private static function reads(Plain\Value|Plain\Select $in, Table $table): bool

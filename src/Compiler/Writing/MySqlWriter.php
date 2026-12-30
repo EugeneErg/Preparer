@@ -529,6 +529,7 @@ final class MySqlWriter extends Writer
             SqlType::Float => 'DOUBLE',
             SqlType::String => 'CHAR',
             SqlType::DateTime => 'DATETIME',
+            SqlType::Time => 'TIME(6)',
             SqlType::Json => 'JSON',
             SqlType::Months, SqlType::Duration => 'SIGNED',
             SqlType::Interval => 'DECIMAL(65, 0)',
@@ -889,8 +890,11 @@ final class MySqlWriter extends Writer
             Func::JsonKeys => MySqlJson::ofKind($a, 'OBJECT', "JSON_KEYS($a)", 'JSON', 'the names'),
             Func::JsonValues => MySqlJson::ofKind($a, 'OBJECT', "COALESCE(JSON_EXTRACT($a, '$.*'), JSON_ARRAY())", 'JSON', 'the values'),
             Func::JsonMerge => MySqlJson::merge($a, $args[1]),
-            Func::Format => MySqlZones::format($a, (string) $option),
+            Func::Format => MySqlZones::format($a, (string) $option, ($types[0] ?? null) === SqlType::Time),
             Func::CurrentDate => 'CURRENT_DATE',
+            Func::CurrentTime => 'CURRENT_TIME(6)',
+            Func::AddTime => MySqlDates::addTime($a, $b, (string) $option),
+            Func::TimeDiff => "TIMESTAMPDIFF(MICROSECOND, TIMESTAMP('2000-01-01', $b), TIMESTAMP('2000-01-01', $a))",
             Func::MakeDate, Func::MakeTimestamp, Func::ToTimestamp, Func::LastDay, Func::DateBin, Func::LocalTimestamp => MySqlDates::made($fn, $option, $args),
             Func::ParseDate => MySqlZones::read($a, (string) $option, $this->spelling->literal(...)),
             Func::Position => "POSITION($a IN $b)",
@@ -1204,15 +1208,18 @@ final class MySqlWriter extends Writer
             $to === SqlType::Float && $detail !== '' => 'FLOAT',
             $to === SqlType::String && $detail !== '' => "CHAR($detail)",
             $to === SqlType::DateTime => $detail === 'date' ? 'DATE' : 'DATETIME' . ($detail === '0' ? '' : '(' . ($detail === '' ? '6' : $detail) . ')'),
+            $to === SqlType::Time && $detail !== '' => "TIME($detail)",
             default => $this->castType($to),
         };
         $cast = "CAST($a AS $type)";
         $number = in_array($from, [SqlType::Integer, SqlType::Numeric, SqlType::Float], true);
 
-        if ($to === SqlType::String && ($from === SqlType::Boolean || $from === SqlType::DateTime)) {
-            $text = $from === SqlType::Boolean
-                ? "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END" // PostgreSQL's text of a boolean
-                : "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')"; // Y-m-d H:i:s whatever fractions the column keeps
+        if ($to === SqlType::String && in_array($from, [SqlType::Boolean, SqlType::DateTime, SqlType::Time], true)) {
+            $text = match ($from) {
+                SqlType::Boolean => "CASE WHEN $a THEN 'true' WHEN NOT $a THEN 'false' END", // PostgreSQL's text of a boolean
+                SqlType::Time => "TIME_FORMAT($a, '%H:%i:%s')",
+                default => "DATE_FORMAT($a, '%Y-%m-%d %H:%i:%s')", // Y-m-d H:i:s whatever fractions the column keeps
+            };
 
             return $detail === '' ? $text : MySqlText::computed("CAST($text AS $type)");
         }
@@ -1263,6 +1270,10 @@ final class MySqlWriter extends Writer
             return $checked("REGEXP_LIKE($text, '" . Texts::DATE_TEXT . "') AND CAST($text AS $type) IS NOT NULL", "CAST($text AS $type)", 'timestamp');
         }
 
+        if ($to === SqlType::Time && $from === SqlType::String) {
+            return $checked("REGEXP_LIKE($text, '" . Texts::TIME_TEXT . "')", "CAST($text AS $type)", 'time');
+        }
+
         // an index takes no text without an end, and compares by the rules of its table
         return $to === SqlType::String && !$this->inTable ? MySqlText::computed($cast) : $cast;
     }
@@ -1271,6 +1282,11 @@ final class MySqlWriter extends Writer
     protected function dateOf(string $sql, bool $day): string
     {
         return "CAST($sql AS " . ($day ? 'DATE' : 'DATETIME(6)') . ')';
+    }
+
+    protected function timeOf(string $sql): string
+    {
+        return "CAST($sql AS TIME(6))";
     }
 
     protected function bytes(Literal|Param $value): string

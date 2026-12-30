@@ -27,6 +27,7 @@ final class MySqlJsonBuild
             $type === SqlType::DateTime && $column?->kind !== TypeKind::Date && $column !== null && $column->timeZone
                 => 'CONCAT(' . $short("DATE_FORMAT(CONVERT_TZ($sql, @@session.time_zone, '+00:00'), '%Y-%m-%dT%H:%i:%s.%f')") . ", '+00:00')",
             $type === SqlType::DateTime && $column?->kind !== TypeKind::Date => $short(MySqlArrays::json($sql, $type, $column)),
+            $type === SqlType::Time => $short("TIME_FORMAT(CAST($sql AS TIME(6)), '%H:%i:%s.%f')"),
             default => MySqlArrays::json($sql, $type, $column),
         };
     }
@@ -50,6 +51,7 @@ final class MySqlJsonBuild
             $columns .= ", k$i " . match ($types[$i]) {
                 SqlType::String => 'LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs',
                 SqlType::DateTime => 'DATETIME(6)',
+                SqlType::Time => 'TIME(6)',
                 SqlType::Integer, SqlType::Numeric, SqlType::Boolean, SqlType::Months, SqlType::Duration, SqlType::Interval => 'DECIMAL(65, 30)',
                 SqlType::Float => 'DOUBLE',
                 default => 'JSON', // sorted as its own kind is

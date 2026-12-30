@@ -16,6 +16,7 @@ use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Type\DateTimeType;
 use EugeneErg\Preparer\Type\NumericType;
 use EugeneErg\Preparer\Type\StringType;
+use EugeneErg\Preparer\Type\TimeType;
 use InvalidArgumentException;
 
 /**
@@ -88,6 +89,11 @@ final readonly class Row
     public function getDateTime(string $name): DateTimeType
     {
         return $this->typed($name, ColumnType::dateTime(), DateTimeType::class);
+    }
+
+    public function getTime(string $name): TimeType
+    {
+        return $this->typed($name, ColumnType::time(6), TimeType::class);
     }
 
     /** @param ColumnType|null $type of a table that is not described */

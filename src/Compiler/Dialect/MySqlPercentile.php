@@ -75,6 +75,7 @@ final class MySqlPercentile
             SqlType::Numeric => [$value, $cast(MySqlArrays::element($type, $column))],
             SqlType::Float => [$value, static fn (string $v): string => "($v + 0e0)"],
             SqlType::DateTime => ["CAST($value AS CHAR)", $cast($column?->kind === TypeKind::Date ? 'DATE' : 'DATETIME(6)')],
+            SqlType::Time => ["CAST($value AS CHAR)", $cast('TIME(6)')],
             SqlType::String => ["HEX(CONVERT($value USING utf8mb4))", static fn (string $v): string => "CONVERT(UNHEX($v) USING utf8mb4) COLLATE utf8mb4_0900_as_cs"],
             SqlType::Unknown => throw new PlacementException(PlacementError::TypeUnknown, "$function is written here through a text, and the type of its value is not known."),
             default => throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('%s of %s.', $function, $type->value)),

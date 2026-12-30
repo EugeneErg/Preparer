@@ -102,6 +102,11 @@ enum Func: string
     case Same = 'same';
     // dates
     case CurrentDate = 'current_date';
+    case CurrentTime = 'current_time';
+    /** a time of day moved by $1 of its option: hour, minute, second or microsecond; on around the clock */
+    case AddTime = 'add_time';
+    /** the microseconds from $1 to $0 within one day */
+    case TimeDiff = 'time_diff';
     /** the time on the session's clocks */
     case LocalTimestamp = 'localtimestamp';
     /** of a year, a month and a day; then of an hour, a minute and seconds */

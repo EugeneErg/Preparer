@@ -52,7 +52,7 @@ final class FunctionBuilder
         $standard = [
             'ceiling' => 'CEIL(x)', 'pow' => 'POWER(x, y)', 'substr' => 'SUBSTRING(x FROM a FOR b)', 'substring' => 'SUBSTRING(x FROM a FOR b)',
             'length' => 'CHAR_LENGTH(x)', 'ltrim' => 'TRIM(LEADING FROM x)', 'rtrim' => 'TRIM(TRAILING FROM x)', 'now' => 'CURRENT_TIMESTAMP',
-            'rand' => 'random()', 'datediff' => "date_diff('day', from, to)", 'regexp_like' => "x LIKE_REGEX 'pattern' [FLAG 'i']",
+            'localtime' => 'CURRENT_TIME', 'rand' => 'random()', 'datediff' => "date_diff('day', from, to)", 'regexp_like' => "x LIKE_REGEX 'pattern' [FLAG 'i']",
             'regexp_substr' => "SUBSTRING_REGEX('pattern' IN x)", 'regexp_replace' => "TRANSLATE_REGEX('pattern' IN x WITH 'replacement')",
             'json_typeof' => 'jsonb_typeof(x)',
             'truncate' => 'TRUNC(x, 2)', 'log10' => 'LOG(10, x)', 'log2' => 'LOG(2, x)', 'cbrt' => 'ROOT(x, 3)',
@@ -89,11 +89,11 @@ final class FunctionBuilder
             $this->tree->canonical($token, $standard);
         }
 
-        if (in_array($name, ['current_date', 'current_timestamp', 'localtimestamp'], true) && str_contains($node->text, '(')) {
+        if (in_array($name, ['current_date', 'current_time', 'current_timestamp', 'localtimestamp'], true) && str_contains($node->text, '(')) {
             $this->tree->canonical($token, strtoupper($name));
         }
 
-        $name = ['ceiling' => 'ceil', 'pow' => 'power', 'substr' => 'substring'][$name] ?? $name;
+        $name = ['localtime' => 'current_time', 'ceiling' => 'ceil', 'pow' => 'power', 'substr' => 'substring'][$name] ?? $name;
         $zoned = ['to_char' => "CAST(at AS text FORMAT 'DD.MM.YYYY')", 'date_format' => "CAST(at AS text FORMAT 'DD.MM.YYYY')", 'convert_tz' => "at AT TIME ZONE 'Europe/Berlin'"][$name] ?? null;
 
         if ($zoned !== null) {
@@ -108,7 +108,7 @@ final class FunctionBuilder
         $arity = [
             'coalesce' => [1, null], 'concat' => [1, null], 'greatest' => [1, null], 'least' => [1, null],
             'lower' => [1, 1], 'upper' => [1, 1], 'length' => [1, 1], 'char_length' => [1, 1], 'now' => [0, 0], 'current_timestamp' => [0, 0],
-            'current_date' => [0, 0], 'localtimestamp' => [0, 0], 'make_date' => [3, 3], 'make_timestamp' => [6, 6], 'to_timestamp' => [1, 1], 'last_day' => [1, 1], 'date_bin' => [3, 3], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 2], 'ceil' => [1, 2], 'trunc' => [1, 2],
+            'current_date' => [0, 0], 'current_time' => [0, 0], 'localtimestamp' => [0, 0], 'make_date' => [3, 3], 'make_timestamp' => [6, 6], 'to_timestamp' => [1, 1], 'last_day' => [1, 1], 'date_bin' => [3, 3], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 2], 'ceil' => [1, 2], 'trunc' => [1, 2],
             'exp' => [1, 1], 'ln' => [1, 1], 'log' => [2, 2], 'root' => [2, 2], 'sin' => [1, 1], 'cos' => [1, 1], 'tan' => [1, 1], 'asin' => [1, 1], 'acos' => [1, 1], 'atan' => [1, 1],
             'atan2' => [2, 2], 'degrees' => [1, 1], 'radians' => [1, 1],
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
@@ -274,6 +274,7 @@ final class FunctionBuilder
             'pi', 'gcd', 'lcm', 'factorial', 'width_bucket', 'bit_count', 'to_hex', 'chr' => $this->counted($node, $name, $arguments),
             'now', 'current_timestamp' => new Now(),
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
+            'current_time' => $call(Func::CurrentTime, SqlType::Time),
             'localtimestamp', 'make_date', 'make_timestamp', 'to_timestamp', 'last_day', 'date_bin' => $this->date($node, $name, $arguments),
             'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
             'greatest', 'least' => $call(Func::from($name), \EugeneErg\Preparer\Expression\Function\Widest::of(...Number::among(...$arguments)), ...Number::among(...$arguments)),
