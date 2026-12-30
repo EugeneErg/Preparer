@@ -89,7 +89,7 @@ final class FunctionBuilder
             $this->tree->canonical($token, $standard);
         }
 
-        if (in_array($name, ['current_date', 'current_time', 'current_timestamp', 'localtimestamp'], true) && str_contains($node->text, '(')) {
+        if (in_array($name, ['current_date', 'current_time', 'current_timestamp', 'current_user', 'localtimestamp'], true) && str_contains($node->text, '(')) {
             $this->tree->canonical($token, strtoupper($name));
         }
 
@@ -108,7 +108,7 @@ final class FunctionBuilder
         $arity = [
             'coalesce' => [1, null], 'concat' => [1, null], 'greatest' => [1, null], 'least' => [1, null],
             'lower' => [1, 1], 'upper' => [1, 1], 'length' => [1, 1], 'char_length' => [1, 1], 'now' => [0, 0], 'current_timestamp' => [0, 0],
-            'current_date' => [0, 0], 'current_time' => [0, 0], 'localtimestamp' => [0, 0], 'make_date' => [3, 3], 'make_timestamp' => [6, 6], 'to_timestamp' => [1, 1], 'last_day' => [1, 1], 'date_bin' => [3, 3], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 2], 'ceil' => [1, 2], 'trunc' => [1, 2],
+            'current_date' => [0, 0], 'current_time' => [0, 0], 'current_user' => [0, 0], 'localtimestamp' => [0, 0], 'make_date' => [3, 3], 'make_timestamp' => [6, 6], 'to_timestamp' => [1, 1], 'last_day' => [1, 1], 'date_bin' => [3, 3], 'random' => [0, 0], 'rand' => [0, 0], 'round' => [1, 2], 'abs' => [1, 1], 'floor' => [1, 2], 'ceil' => [1, 2], 'trunc' => [1, 2],
             'exp' => [1, 1], 'ln' => [1, 1], 'log' => [2, 2], 'root' => [2, 2], 'sin' => [1, 1], 'cos' => [1, 1], 'tan' => [1, 1], 'asin' => [1, 1], 'acos' => [1, 1], 'atan' => [1, 1],
             'atan2' => [2, 2], 'degrees' => [1, 1], 'radians' => [1, 1],
             'mod' => [2, 2], 'power' => [2, 2], 'sqrt' => [1, 1], 'sign' => [1, 1], 'substring' => [2, 3], 'trim' => [1, 1], 'ltrim' => [1, 1],
@@ -275,6 +275,7 @@ final class FunctionBuilder
             'now', 'current_timestamp' => new Now(),
             'current_date' => $call(Func::CurrentDate, SqlType::DateTime),
             'current_time' => $call(Func::CurrentTime, SqlType::Time),
+            'current_user' => $call(Func::CurrentUser, SqlType::String),
             'localtimestamp', 'make_date', 'make_timestamp', 'to_timestamp', 'last_day', 'date_bin' => $this->date($node, $name, $arguments),
             'round' => $call(Func::Round, SqlType::Numeric, ...$arguments),
             'greatest', 'least' => $call(Func::from($name), \EugeneErg\Preparer\Expression\Function\Widest::of(...Number::among(...$arguments)), ...Number::among(...$arguments)),

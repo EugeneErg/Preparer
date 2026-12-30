@@ -499,6 +499,7 @@ final class PostgresWriter extends Writer
             Func::Format => PostgresZones::format($a, (string) $option),
             Func::CurrentDate => 'CURRENT_DATE',
             Func::CurrentTime => 'LOCALTIME', // CURRENT_TIME of PostgreSQL has an offset
+            Func::CurrentUser => 'CAST(CURRENT_USER AS text)', // its own type, name, cuts texts next to it at 63 bytes
             Func::AddTime => PostgresDates::addTime($a, $b, (string) $option),
             Func::TimeDiff => "CAST(EXTRACT(EPOCH FROM ($a - $b)) * 1000000 AS bigint)",
             Func::MakeDate, Func::MakeTimestamp, Func::ToTimestamp, Func::LastDay, Func::DateBin, Func::LocalTimestamp => PostgresDates::made($fn, $option, $args),

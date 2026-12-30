@@ -50,6 +50,7 @@
 - Changed: a column of `time` is no more a text: `->like()` and others of texts are after `->toString()`. A fraction is read without zeros at its end, `10:00:00.5` in both databases.
 - Fixed: a CHECK with `DATE '…'` read from MySQL could not be made anew.
 - Fixed: `DEFAULT DATE '…'` of a column was refused by MySQL.
+- **Who is connected**: `Sql::currentUser()`, in strings `CURRENT_USER`: `anna` in PostgreSQL, `anna@localhost` in MySQL.
 - **Messages between connections** (PostgreSQL): `new Notify('orders.paid', '5')`, `new Listen('orders.paid')`, `new Unlisten()`, `$body->notify(…)` in triggers; in strings `NOTIFY "orders.paid", '5'` (docs/notify.md).
 - **ANALYZE**: `new AnalyzeTable($orders)`, in strings `ANALYZE orders`; in MySQL what went wrong is an error and not a row of the answer (docs/explain.md).
 - **LOCK TABLE**: `new LockTable($orders)`, `new LockTable($orders, TableLock::Share, noWait: true)`, in strings `LOCK TABLE orders IN EXCLUSIVE MODE`; in MySQL by a locking read of the whole table (docs/locks.md).

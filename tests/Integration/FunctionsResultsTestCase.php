@@ -1673,6 +1673,31 @@ abstract class FunctionsResultsTestCase extends TestCase
         return $t;
     }
 
+    #[TestDox('CURRENT_USER is who the database says, a text like others: compared by case, a default, read back')]
+    public function testCurrentUser(): void
+    {
+        $db = $this->db ?? self::fail();
+        $name = $db->fetchValue((new Rows())->select(['x' => Sql::currentUser()]));
+        self::assertIsString($name);
+        self::assertMatchesRegularExpression($this instanceof MySqlFunctionsTest ? '/^[^@]+@[^@]+$/' : '/^[^@]+$/', $name);
+        self::assertSame($name, $db->fetchValue(Sql::statement('SELECT CURRENT_USER AS x')));
+
+        $t = new Table('t_whose', columns: ['id' => Column::integer(), 'owner' => Column::text()->default(Sql::currentUser())]);
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $read = $db->schema()->table('t_whose') ?? self::fail();
+        $made = $db->compile(new CreateTable($read))->sql;
+        $db->execute(new DropTable([$t]));
+        $db->execute(new CreateTable($read));
+        self::assertSame($made, $db->compile(new CreateTable($db->schema()->table('t_whose')))->sql);
+
+        $db->execute((new Rows())->insert($t, ['id' => 1]));
+        $db->execute((new Rows())->insert($t, ['id' => 2, 'owner' => strtoupper($name)]));
+        self::assertSame([['id' => 1, 'x' => $name . '!']], $db->fetchAll((new Rows())->from($t)->where($t->owner->equals(Sql::currentUser()))->select(['id' => $t->id, 'x' => Sql::currentUser()->concat('!')])));
+        self::assertFalse($db->fetchValue((new Rows())->select(['x' => Sql::currentUser()->equals(strtoupper($name))])));
+        $db->execute(new DropTable([$t]));
+    }
+
     /** @return list<array<string, mixed>> numbers as floats and dates as text, so both databases compare alike */
     private function rows(SelectQuery $q): array
     {

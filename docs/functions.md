@@ -223,6 +223,7 @@ an address, an array the query itself depends on what the column is, so its type
 |---|---|---|
 | `->nullIf('a')` | `nullif(x, 'a')` | |
 | `Sql::greatest($a, $b)`, `Sql::least(…)` | `greatest(a, b)`, `least(…)` | NULLs are skipped (NULL only when all are), as in PostgreSQL; MySQL would give NULL for any NULL, so it gets COALESCE around each |
+| `Sql::currentUser()` | `CURRENT_USER` | whose rights count: `anna` in PostgreSQL, `anna@localhost` in MySQL, where the host is a part of the name. In a view or a function with its owner's rights it is the owner (MySQL's views; PostgreSQL's `SECURITY DEFINER`) |
 | `$bool->toString()` | `CAST(b AS text)` | `'true'` / `'false'` in both (MySQL would say 1 / 0) |
 | `$t->x->same($y)`, `->same(null)` | — | equal with NULL as a value: never unknown. `IS NOT DISTINCT FROM` / `<=>`; in PostgreSQL it does not use a plain index, so `equals()` stays the default |
 
