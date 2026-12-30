@@ -597,7 +597,7 @@ abstract class Writer
 
             // written twice, its constants would be other parameters and it another expression: GROUP BY 1, ORDER BY 1;
             // MySQL also reads DISTINCT … ORDER BY by the names and numbers of the list only
-            if (($value instanceof Plain\Applied || $value instanceof Plain\Windowed) && ($s->distinct || self::hasConstant($value))) {
+            if (($value instanceof Plain\Applied || $value instanceof Plain\Windowed || $value instanceof Plain\Constant) && ($s->distinct || self::hasConstant($value))) {
                 $positions[(string) $value->of->identity()] ??= [count($list), (string) $name];
             }
         }
@@ -619,7 +619,8 @@ abstract class Writer
         $from = implode('', array_map(fn (Plain\Join $j, int $i): string => $this->join($j, $i), $s->from, array_keys($s->from)));
         $where = $this->allOf($s->where);
         $having = $this->allOf($s->having);
-        $orderBy = array_map($key, $s->orderBy);
+        // a constant orders nothing, and FALSE written in place is a number of a column for MySQL
+        $orderBy = array_map($key, $s->ties || $s->distinctOn !== [] ? $s->orderBy : array_values(array_filter($s->orderBy, static fn (Plain\Order $o): bool => !$o->value instanceof Plain\Constant || !$o->value->of instanceof Literal)));
         $distinctOn = array_map(static fn (Plain\Value $v): SortKey => $key(new Plain\Order($v)), $s->distinctOn);
         $first = array_map($key, $s->first);
         $groupBy = $s->grouping === null ? [...$group, ...$keys] : [$this->grouping(
@@ -809,6 +810,7 @@ abstract class Writer
             $position !== null && $distinct ? $this->spelling->quote($position[1]) : null,
             $plain && $grouped && ($of instanceof F\FunctionCall || $order->value instanceof Plain\InSets) && !self::has($order->value, static fn (Plain\Value $v): bool => $v instanceof Plain\Aggregated || $v instanceof Plain\Nested),
             $inSets,
+            $of instanceof F\Not || $of instanceof F\AnyOf || $of instanceof F\AllOf || $of instanceof F\Between,
         );
     }
 
@@ -952,7 +954,7 @@ abstract class Writer
         if ($v->value !== null) {
             $value = $this->value($v->value);
 
-            return ($v->value->of instanceof Operator ? '(' . $value . ')' : $value) . ' IN (' . $this->semijoin($this->select($v->select)) . ')';
+            return (self::isOperand($v->value->of) ? '(' . $value . ')' : $value) . ' IN (' . $this->semijoin($this->select($v->select)) . ')';
         }
 
         return match (true) {
@@ -1121,7 +1123,7 @@ abstract class Writer
             return $this->jsonObjectAgg($this->value($v->order[0]->value), $this->jsonValue($v->value), $filter);
         }
 
-        $value = $v->value === null ? null : $this->value($v->value);
+        $value = $v->value === null ? null : $this->ofRows($v->value, $aggregate->distinct || $aggregate instanceof A\Min || $aggregate instanceof A\Max || $aggregate instanceof A\Mode);
         $value = $aggregate instanceof A\Avg ? $this->averaged((string) $value) : $value;
 
         if ($aggregate instanceof A\RangeAgg) {
@@ -1161,8 +1163,8 @@ abstract class Writer
             $aggregate instanceof A\Count => 'COUNT',
             $aggregate instanceof A\Sum => 'SUM',
             $aggregate instanceof A\Avg => 'AVG',
-            $aggregate instanceof A\Min => 'MIN',
-            $aggregate instanceof A\Max => 'MAX',
+            $aggregate instanceof A\Min => $aggregate->sqlType() === SqlType::Boolean ? $this->boolAggregate(true) : 'MIN',
+            $aggregate instanceof A\Max => $aggregate->sqlType() === SqlType::Boolean ? $this->boolAggregate(false) : 'MAX',
             $aggregate instanceof A\StdDev => $aggregate->population ? 'STDDEV_POP' : 'STDDEV_SAMP',
             $aggregate instanceof A\Variance => $aggregate->population ? 'VAR_POP' : 'VAR_SAMP',
             $aggregate instanceof A\BitAnd => 'BIT_AND',
@@ -1178,9 +1180,10 @@ abstract class Writer
     {
         $function = $v->function;
         // the default takes the value's type in both databases
-        $arguments = [...array_map(fn (Plain\Value $v): string => $this->value($v), $v->arguments), ...array_map('strval', $function->numbers), ...($v->default === null ? [] : [$this->value($v->default)])];
+        $arguments = [...array_map(fn (Plain\Value $v): string => $this->ofRows($v), $v->arguments), ...array_map('strval', $function->numbers), ...($v->default === null ? [] : [$this->value($v->default)])];
         $arguments = $function->name === 'AVG' ? array_map($this->averaged(...), $arguments) : $arguments;
         $over = [];
+        $name = $function->sqlType() === SqlType::Boolean && in_array($function->name, ['MIN', 'MAX'], true) ? $this->boolAggregate($function->name === 'MIN') : $function->name;
 
         if ($v->partition !== []) {
             $over[] = 'PARTITION BY ' . implode(', ', array_map(fn (Plain\Value $v): string => $this->value($v), $v->partition));
@@ -1199,10 +1202,10 @@ abstract class Writer
         return match (true) {
             // PostgreSQL takes no aggregate in a FILTER, though the window is over the groups
             $v->filter !== null && self::has($v->filter, static fn (Plain\Value $p): bool => $p instanceof Plain\Aggregated)
-                => $function->name . '(CASE WHEN ' . $this->value($v->filter) . ' THEN ' . ($arguments[0] ?? '1') . ' END)',
-            $v->filter !== null => $this->aggregate($function->name, $arguments[0] ?? null, false, $this->value($v->filter)),
+                => $name . '(CASE WHEN ' . $this->value($v->filter) . ' THEN ' . ($arguments[0] ?? '1') . ' END)',
+            $v->filter !== null => $this->aggregate($name, $arguments[0] ?? null, false, $this->value($v->filter)),
             $function->name === 'COUNT' && $arguments === [] => 'COUNT(*)',
-            default => $function->name . '(' . implode(', ', $arguments) . ')' . ($function->ignoreNulls ? ' IGNORE NULLS' : ''),
+            default => $name . '(' . implode(', ', $arguments) . ')' . ($function->ignoreNulls ? ' IGNORE NULLS' : ''),
         } . ' OVER (' . implode(' ', $over) . ')';
     }
 
@@ -1346,8 +1349,9 @@ abstract class Writer
         $of = array_map(static fn (Plain\Value $a): Expression => $a->of, $v->arguments);
         $types = array_map(static fn (Expression $e): SqlType => $e->sqlType(), $of);
         $raw = $this->arguments($c, $v->arguments);
-        // Operators nested in operators get parentheses; arguments of function-style calls need none.
-        $args = array_map(static fn (Expression $a, string $sql): string => $a instanceof Operator ? '(' . $sql . ')' : $sql, $of, $raw);
+        // Operators nested in operators get parentheses; arguments of function-style calls need none. NOT a AND b is read right as it is.
+        $logic = $c instanceof F\AllOf || $c instanceof F\AnyOf || $c instanceof F\Not;
+        $args = array_map(static fn (Expression $a, string $sql): string => self::isOperand($a) && !($a instanceof F\Not && $logic) ? '(' . $sql . ')' : $sql, $of, $raw);
         $typed = fn (array $sql): array => array_map(
             fn (string $sql, Expression $e): string => !Bytes::of($e) && ($e instanceof Literal || $e instanceof Param) && !$e->moment ? $this->typedValue($sql, $e->sqlType()) : $sql,
             $sql,
@@ -1400,6 +1404,12 @@ abstract class Writer
         };
     }
 
+    /** What is written with an operator, and so is put in parentheses beside another one: (NOT a) IS NULL is not NOT a IS NULL. */
+    private static function isOperand(Expression $e): bool
+    {
+        return $e instanceof Operator || $e instanceof F\Not;
+    }
+
     /**
      * @param list<Plain\Value> $arguments
      *
@@ -1429,6 +1439,20 @@ abstract class Writer
             return array_map(fn (string $sql, Expression $a): string => $this->constant($sql, $a->sqlType(), self::valueOf($a)), $raw, $of);
         }
 
+        // 3 IN (10, id), 3 BETWEEN id AND 10: compared with a constant first, it would be a text there and a number beside the column
+        if (($c instanceof F\In || $c instanceof F\Between) && self::saysType($of[0]) && !self::isFraction($of[0]) || $c instanceof F\IsNull && self::saysType($of[0])) {
+            $raw[0] = $this->constantOf($raw[0], $of[0]->sqlType(), [$of[0]]);
+        }
+
+        if ($c instanceof Operator && !$c instanceof F\IsNull || $c instanceof F\Like || $c instanceof F\Call && in_array($c->fn, [Func::Nullif, Func::Same, Func::Greatest, Func::Least], true)) {
+            $raw = $this->comparedText($of, $raw);
+        }
+
+        // looked for by the rules of what it is looked for in
+        if ($c instanceof F\Call && $c->fn === Func::Position) {
+            $raw[1] = $this->comparedText([$of[1]], [$raw[1]])[0];
+        }
+
         // total > 5.5, total * 1.5: next to a whole number PostgreSQL would read the parameter as a whole one too
         if ($c instanceof Operator || $c instanceof F\Coalesce || $c instanceof F\CaseWhen || $extreme || $c instanceof F\Call && in_array($c->fn, [Func::Nullif, Func::Same], true)) {
             $known = array_filter($of, static fn (Expression $a): bool => $a instanceof Field && in_array($a->columnType()?->sqlType(), [SqlType::Numeric, SqlType::Float], true)) !== [];
@@ -1436,8 +1460,13 @@ abstract class Writer
             return $this->ofOneType($c, $of, array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->fraction($sql, self::valueOf($a), $known) : $sql, $raw, $of));
         }
 
-        // ROUND('12345678901234567.05', 1): of a text it would be a float
-        return array_map(fn (string $sql, Expression $a): string => self::isLong($a) ? $this->fraction($sql, self::valueOf($a), false) : $sql, $raw, $of);
+        // ABS(10): of a parameter alone a function of floats is taken
+        if ($c instanceof F\Call && in_array($c->fn, [Func::Abs, Func::Sign, Func::Mod, Func::Floor, Func::Ceil], true) && self::saysType($of[0]) && in_array($of[0]->sqlType(), self::NUMBERS, true) && !self::isFraction($of[0])) {
+            $raw[0] = $this->constantOf($raw[0], $of[0]->sqlType(), [$of[0]]);
+        }
+
+        // ROUND(0.25, 1), ROUND('12345678901234567.05', 1): of a text it would be a float
+        return array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->fraction($sql, self::valueOf($a), false) : $sql, $raw, $of);
     }
 
     /** A value as the text the database would answer with; of bytes — in hex. */
@@ -1470,7 +1499,7 @@ abstract class Writer
         }
 
         foreach ($taken as $i => $value) {
-            if ($value->sqlType() !== SqlType::Unknown && (!$value instanceof Literal || $value->value !== null)) {
+            if ($value->sqlType() !== SqlType::Unknown && $c->sqlType() !== SqlType::String && (!$value instanceof Literal || $value->value !== null)) {
                 $sql[$i] = $this->constantOf($sql[$i], $c->sqlType(), array_values($taken));
 
                 break;
@@ -1478,6 +1507,37 @@ abstract class Writer
         }
 
         return array_values($sql);
+    }
+
+    /** What an aggregate is of: SUM(1) is of a number, though nothing but the parameter is there to say so. */
+    private function ofRows(Plain\Value $value, bool $compares = false): string
+    {
+        $sql = $this->value($value);
+        $of = $value->of;
+
+        return match (true) {
+            $value instanceof Plain\Constant && self::saysType($of) => $this->constantOf($sql, $of->sqlType(), [$of]),
+            $compares && !$of instanceof Literal => $this->comparedText([$of], [$sql])[0],
+            default => $sql,
+        };
+    }
+
+    private static function saysType(Expression $value): bool
+    {
+        return ($value instanceof Param || $value instanceof Literal && $value->value !== null && $value->written === null) && $value->sqlType() !== SqlType::Unknown;
+    }
+
+    /**
+     * Texts compared with one another: by the rules of a column among them; where there is none, case counts.
+     *
+     * @param list<Expression> $of
+     * @param list<string> $sql
+     *
+     * @return list<string>
+     */
+    protected function comparedText(array $of, array $sql): array
+    {
+        return $sql;
     }
 
     /**
@@ -1568,7 +1628,7 @@ abstract class Writer
     {
         return in_array($value->sqlType(), self::NUMBERS, true) && match (true) {
             $value instanceof Param => $value->sqlType() !== SqlType::Integer,
-            $value instanceof Literal => $value->value !== null && !is_int($value->value) && preg_match('/^-?\d{1,18}$/', (string) $value->value) !== 1,
+            $value instanceof Literal => is_float($value->value) || $value->value !== null && !is_int($value->value) && preg_match('/^-?\d{1,18}$/', (string) $value->value) !== 1,
             default => false,
         };
     }

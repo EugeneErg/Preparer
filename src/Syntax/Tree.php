@@ -126,7 +126,8 @@ final class Tree
     public function unwrap(Node $node): Node
     {
         while (in_array($node->name, ['or', 'and', 'not', 'compare', 'bits', 'sum', 'product', 'unary', 'paren'], true)
-            && count($this->nodes($node)) === 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null) {
+            && count($this->nodes($node)) === 1 && $node->get('minus') === null && $node->get('negate') === null && $node->get('op') === null
+            && $node->get('isNull') === null && $node->get('isJson') === null && $node->get('truth') === null) {
             $node = $this->nodes($node)[0];
         }
 
