@@ -1461,7 +1461,7 @@ final class SqlGrammar
                 Peg::node('userCall', Peg::ref('object'), self::sym('('), Peg::optional(Peg::ref('expr'), Peg::many(self::sym(','), Peg::ref('expr'))), self::sym(')')),
                 Peg::node('reference', Peg::ref('object'), Peg::many(Peg::ref('member'))),
                 Peg::node('param', self::ws(Peg::token('param', Peg::pattern(':(?<name>[A-Za-z_]\w*)')))),
-                Peg::node('number', self::ws(Peg::token('number', Peg::pattern('\d+(?:\.\d+)?')))),
+                Peg::node('number', self::ws(Peg::token('number', Peg::pattern('\d+(?:\.\d+)?(?:e[+-]?\d+\b)?', 'i')))),
                 Peg::node('string', self::ws(Peg::token('string', Peg::pattern("'(?<value>(?:[^']|'')*+)'")))),
                 Peg::node('constant', self::ws(Peg::token('constant', Peg::pattern('(?:true|false|null)\b', 'i')))),
                 // (SELECT …).every(condition), (SELECT …).some(…): a query written in place, then its method

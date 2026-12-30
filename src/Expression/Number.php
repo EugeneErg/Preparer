@@ -39,10 +39,25 @@ final class Number
     /** 1.5 of a string of SQL: a number of PHP when that is the same number. */
     public static function written(string $digits): Literal
     {
+        if (preg_match('/^(\d+)(?:\.(\d+))?e([+-]?\d{1,3})$/Di', $digits, $m) === 1) {
+            return self::shifted($m[1], $m[2], (int) $m[3]);
+        }
+
         $float = (float) $digits;
         $same = str_contains($digits, '.') && json_encode($float) === (rtrim(rtrim($digits, '0'), '.') ?: '0');
 
         return $same ? new Literal($float) : self::of($digits);
+    }
+
+    /** 1.5e3 is 1500.0, of all its digits: a decimal, as PostgreSQL has it. */
+    private static function shifted(string $whole, string $fraction, int $by): Literal
+    {
+        $digits = str_pad($whole . $fraction, strlen($whole) + $by, '0');
+        $point = strlen($whole) + $by;
+        $digits = $point < 1 ? str_repeat('0', 1 - $point) . $digits : $digits;
+        $point = max($point, 1);
+
+        return self::written((ltrim(substr($digits, 0, $point), '0') ?: '0') . '.' . (substr($digits, $point) ?: '0'));
     }
 
     /**
