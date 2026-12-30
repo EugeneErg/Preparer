@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Query;
 
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Source\Source;

@@ -12,10 +12,15 @@ use EugeneErg\Preparer\Source\Rows;
  * when there are none. $query selects one value, the ARRAY_AGG over the query asked for; like EXISTS, it
  * lives inside the expression and may refer to the query that uses it.
  */
-final readonly class ArrayQuery implements Expression
+final readonly class ArrayQuery implements OfQuery
 {
     public function __construct(public Rows $query, public ArrayOf $of)
     {
+    }
+
+    public function query(): Rows
+    {
+        return $this->query;
     }
 
     public function sqlType(): SqlType

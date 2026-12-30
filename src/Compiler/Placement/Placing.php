@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\Into;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Source\Changed;
 use EugeneErg\Preparer\Expression\Returned;
 use EugeneErg\Preparer\Expression\Function\UserCall;

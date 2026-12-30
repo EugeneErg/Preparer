@@ -40,15 +40,15 @@
 
 - **How old values become new ones** when a column changes its type: `Column::integer()->change(using: fn ($old) => $old->replace(' y', '')->toInteger())`, in strings `SET DATA TYPE integer USING …`; in MySQL too, by a column beside.
 - Fixed: a number with an exponent, `1e5`, was not read in strings.
-- Fixed: `.5` and `5.` were not read in strings.
-- Fixed: an aggregate of an aggregate of the same query, `$q->max($q->count())`, was sent as `MAX(COUNT(*))`, which no database takes; it is refused, with what to write.
-- `NOT (a OR COUNT(*) > 4)`: the condition on `a` stands in `WHERE`, so fewer rows are grouped.
 - Fixed: `ALTER TABLE` of a table not described with another type and a `CHECK` in one statement failed in PostgreSQL.
 
 - Fixed in MySQL: a change of type with `using:` that has failed is undone, and `isAtomic()` tells so now; a migration stopped as interrupted.
 - Fixed in PostgreSQL: a range of dates given as texts, `Range::of('2026-05-01', '2026-05-04')`, was refused when written into a column; its ends were taken for numbers. A text with an offset, `'2026-05-01 10:00:00+03:00'`, in a range of moments kept no offset.
 - Fixed: in strings `ORDER BY name …`, `DISTINCT ON (name …)` with a selected column lost what stands after its name: `COLLATE`, `->`, `[i]`, `AT TIME ZONE`. The rows came in another order.
 - Fixed: `FROM ONLY orders` was read as a table named ONLY; now it is refused.
+- Fixed: `.5` and `5.` were not read in strings.
+- Fixed: an aggregate of an aggregate of the same query, `$q->max($q->count())`, was sent as `MAX(COUNT(*))`, which no database takes; it is refused, with what to write.
+- `NOT (a OR COUNT(*) > 4)`: the condition on `a` stands in `WHERE`, so fewer rows are grouped.
 - Fixed: `LOCK TABLE` refused in MySQL at READ COMMITTED says how to set the connection; its former advice did not help.
 - **Times of day** are a type of their own, `TimeType`: `$shops->opens->less('10:00')`, `->hour()`, `->plus(1, TimeUnit::Hour)` on around the clock, `$closes->since($opens)`, `->format('H:i')`, `$at->time()`, `Sql::currentTime()`; in strings `TIME '10:00'`, `CURRENT_TIME`, `CAST(at AS time)`.
 - Changed: a column of `time` is no more a text: `->like()` and others of texts are after `->toString()`. A fraction is read without zeros at its end, `10:00:00.5` in both databases.
