@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Enum\SqlType;
+use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Query\Window;
 
 /**
  * name(arguments) OVER (window): a value per row of the window's query, computed over the rows around
  * it (docs/queries.md, §3). Integer arguments (offsets, bucket counts) are written into the text.
  */
-final readonly class WindowFunction implements Expression
+final readonly class WindowFunction implements Composed
 {
     /**
      * @param list<Expression> $arguments
@@ -30,6 +31,17 @@ final readonly class WindowFunction implements Expression
         /** LAG, LEAD, FIRST_VALUE, LAST_VALUE, NTH_VALUE: as if the rows without the value were not there. */
         public bool $ignoreNulls = false,
     ) {
+    }
+
+    /** What it reads: its arguments, partition and order. */
+    public function parts(): array
+    {
+        return [
+            ...$this->arguments,
+            ...array_filter([$this->default, $this->filter]),
+            ...$this->window->partition,
+            ...array_map(static fn (Order $o): Expression => $o->value, $this->window->order),
+        ];
     }
 
     public function sqlType(): SqlType

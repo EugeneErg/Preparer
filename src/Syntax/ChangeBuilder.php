@@ -7,7 +7,7 @@ namespace EugeneErg\Preparer\Syntax;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\Overriding;
 use EugeneErg\Preparer\Enum\SqlType;

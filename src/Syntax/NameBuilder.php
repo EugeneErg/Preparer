@@ -9,7 +9,7 @@ use EugeneErg\Preparer\Enum\SetOperator;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;

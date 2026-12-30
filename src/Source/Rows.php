@@ -46,7 +46,7 @@ use EugeneErg\Preparer\Expression\Aggregate\Max;
 use EugeneErg\Preparer\Expression\Aggregate\Min;
 use EugeneErg\Preparer\Expression\Aggregate\Sum;
 use EugeneErg\Preparer\Expression\Exists;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\WindowFunction;

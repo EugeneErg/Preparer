@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\OfQuery;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\SessionValue;
 use EugeneErg\Preparer\Expression\Function\Call;
-use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\Function\MomentCall;
 use EugeneErg\Preparer\Expression\Function\Now;
 use EugeneErg\Preparer\Expression\Function\UserCall;
@@ -73,12 +73,7 @@ final readonly class FunctionBody
         $all = [];
 
         foreach ($expressions as $e) {
-            $inside = match (true) {
-                $e instanceof FunctionCall => $e->arguments->toArray(),
-                $e instanceof Aggregate => $e->value === null ? [] : [$e->value],
-                default => array_merge(...array_map(Walk::subtreeExpressions(...), Walk::subqueries($e))),
-            };
-            array_push($all, $e, ...self::all($inside));
+            array_push($all, $e, ...self::all([...Walk::parts($e), ...($e instanceof OfQuery ? Walk::subtreeExpressions($e->query()) : [])]));
         }
 
         return $all;

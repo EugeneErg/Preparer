@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\Into;
 use EugeneErg\Preparer\Query\Notify;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Query\CallProcedure;

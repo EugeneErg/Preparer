@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Placement;
 
 use EugeneErg\Preparer\Expression\Function\UserCall;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
-use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\Function\Drawn;
-use EugeneErg\Preparer\Expression\InQuery;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Source\Rows;
@@ -92,24 +90,16 @@ final class Repeat
             if ($byOrder && !self::fullOrder($window->context, [...$window->partition, ...array_map(static fn (Order $o): Expression => $o->value, $window->order)])) {
                 return true;
             }
-
-            return array_filter(Walk::windowParts($expression), static fn (Expression $e): bool => self::volatile($e)) !== [];
         }
 
-        return match (true) {
-            $expression instanceof FunctionCall => $expression->arguments->any(static fn (Expression $a): bool => self::volatile($a)),
-            $expression instanceof Aggregate => $expression->value !== null && self::volatile($expression->value),
-            $expression instanceof InQuery => self::volatile($expression->value),
-            default => false,
-        };
+        return Walk::anyPart($expression, self::volatile(...));
     }
 
     /** Another value each time it is computed, for one row too. */
     public static function random(Expression $expression): bool
     {
         return $expression instanceof Drawn || $expression instanceof UserCall && $expression->function->volatile
-            || $expression instanceof FunctionCall && $expression->arguments->any(static fn (Expression $a): bool => self::random($a))
-            || $expression instanceof Aggregate && $expression->value !== null && self::random($expression->value);
+            || Walk::anyPart($expression, self::random(...));
     }
 
     /** @param list<Expression> $order the rows of $query are fully ordered: the order holds a key of its only table */
