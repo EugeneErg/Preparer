@@ -59,6 +59,14 @@ abstract class NumbersResultsTestCase extends TestCase
     public static function values(): iterable
     {
         yield ['PI()', M_PI];
+        // constants alone in CASE and COALESCE are of their own type, not texts
+        yield ['SUM(CASE WHEN t.a = 12 THEN 1 ELSE 0 END)', 1];
+        yield ['CASE WHEN t.a = 12 THEN 1 ELSE 0 END + 1', 2];
+        yield ['CASE WHEN CASE WHEN t.a = 12 THEN 10 ELSE 9 END > CASE WHEN t.a = 12 THEN 9 ELSE 0 END THEN 1 ELSE 0 END', 1];
+        yield ['ABS(COALESCE(NULL, 0 - 3))', 3];
+        yield ['AVG(COALESCE(NULL, 3000000000))', 3000000000];
+        yield ['LEFT(t.s, CASE WHEN t.a = 12 THEN 2 ELSE 1 END)', 'Жу'];
+        yield ['CASE WHEN CASE WHEN t.a = 12 THEN TRUE ELSE FALSE END THEN 5 END', 5];
         yield ['GCD(t.a, t.b)', 6];
         yield ['GCD(0 - t.a, 18)', 6];
         yield ['GCD(0, 5)', 5];

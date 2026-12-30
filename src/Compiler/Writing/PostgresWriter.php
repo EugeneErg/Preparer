@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Writing;
 
+use Closure;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Schema\Sequence;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresBits;
@@ -43,6 +44,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Field;
+use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Expression\Old;
 use EugeneErg\Preparer\Expression\Param;
@@ -858,6 +860,20 @@ final class PostgresWriter extends Writer
     {
         // bigint: 3000000000 is a constant too
         return 'CAST(' . $sql . ' AS ' . ($type === SqlType::Integer ? 'bigint' : 'numeric') . ')';
+    }
+
+    /** A parameter without a type is a text, and SUM(CASE WHEN … THEN 1 ELSE 0 END) would add texts. */
+    protected function constantOf(string $sql, SqlType $type, array $beside): string
+    {
+        $any = static fn (Closure $is): bool => array_filter($beside, $is) !== [];
+
+        return match (true) {
+            $this->inline, in_array($type, [SqlType::String, SqlType::Unknown, SqlType::Json, SqlType::Array], true) => $sql,
+            $type === SqlType::DateTime && $any(static fn (Expression $e): bool => $e instanceof Literal && $e->moment) => "CAST($sql AS timestamptz)",
+            // functions take integer where bigint is none of theirs: LEFT(name, CASE … END)
+            $type === SqlType::Integer && $any(static fn (Expression $e): bool => !$e instanceof Literal || is_int($e->value) && abs($e->value) > 2147483647) => "CAST($sql AS bigint)",
+            default => "CAST($sql AS " . $this->castType($type) . ')',
+        };
     }
 
     protected function json(bool $object, array $parts): string

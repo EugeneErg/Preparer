@@ -109,7 +109,7 @@ abstract readonly class AbstractType
     protected function operand(self|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         if ($value instanceof self) {
-            return $value->expression;
+            return \EugeneErg\Preparer\Expression\Moment::of($this->expression) ? \EugeneErg\Preparer\Expression\Moment::made($value->expression) : $value->expression;
         }
 
         $literal = new Literal(

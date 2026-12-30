@@ -8,6 +8,7 @@ use DateTimeInterface;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\CaseWhen;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Moment;
 
 /**
  * Sql::case()->when($cond, $then)->when(…)->else($value) — or ->end() for no ELSE (then NULL).
@@ -43,6 +44,6 @@ final class CaseBuilder
             throw new \LogicException('CASE needs at least one when().');
         }
 
-        return AbstractType::of(new CaseWhen(...$arguments));
+        return AbstractType::of(Moment::beside(new CaseWhen(...$arguments)));
     }
 }
