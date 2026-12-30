@@ -89,11 +89,11 @@ SELECT t.a AS a FROM t UNION ALL SELECT u.a AS a FROM u
 
 SELECT a FROM t INTERSECT SELECT a FROM u
     postgres: SELECT "t1"."a" AS "a" FROM (SELECT "t3"."a" AS "a" FROM "t" AS "t3" INTERSECT SELECT "t5"."a" AS "a" FROM "u" AS "t5") AS "t1"
-    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT `t3`.`a` AS `a` FROM `t` AS `t3` INTERSECT SELECT `t5`.`a` AS `a` FROM `u` AS `t5`) AS `t1`
+    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT `a` FROM (SELECT `t3`.`a` AS `a`, `t3`.`a` IS NULL AS `__n0` FROM `t` AS `t3` INTERSECT SELECT `t5`.`a` AS `a`, `t5`.`a` IS NULL AS `__n0` FROM `u` AS `t5`) AS `t6` LIMIT 18446744073709551615) AS `t1`
 
 SELECT a FROM t EXCEPT ALL SELECT a FROM u
     postgres: SELECT "t1"."a" AS "a" FROM (SELECT "t3"."a" AS "a" FROM "t" AS "t3" EXCEPT ALL SELECT "t5"."a" AS "a" FROM "u" AS "t5") AS "t1"
-    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT `t3`.`a` AS `a` FROM `t` AS `t3` EXCEPT ALL SELECT `t5`.`a` AS `a` FROM `u` AS `t5`) AS `t1`
+    mysql:    SELECT `t1`.`a` AS `a` FROM (SELECT `a` FROM (SELECT `t3`.`a` AS `a`, `t3`.`a` IS NULL AS `__n0` FROM `t` AS `t3` EXCEPT ALL SELECT `t5`.`a` AS `a`, `t5`.`a` IS NULL AS `__n0` FROM `u` AS `t5`) AS `t6` LIMIT 18446744073709551615) AS `t1`
 
 WITH x AS (SELECT a FROM t) SELECT x.a FROM x
     not read: A query inside another needs no SELECT: write (FROM orders o WHERE …) x, and what is taken of it outside: x.total, x.total * 2, x.count(). At line 1, column 12: WITH x AS (▸SELECT a FROM t) SELECT x…

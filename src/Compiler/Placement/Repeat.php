@@ -6,16 +6,19 @@ namespace EugeneErg\Preparer\Compiler\Placement;
 
 use EugeneErg\Preparer\Expression\Function\UserCall;
 use EugeneErg\Preparer\Expression\Walk;
+use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\LockWait;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Drawn;
 use EugeneErg\Preparer\Expression\WindowFunction;
+use EugeneErg\Preparer\Query\Join;
 use EugeneErg\Preparer\Query\Order;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Recursive;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Type\AbstractType;
 
 /**
  * Whether a query computed twice could give other rows.
@@ -102,20 +105,42 @@ final class Repeat
             || Walk::anyPart($expression, self::random(...));
     }
 
-    /** @param list<Expression> $order the rows of $query are fully ordered: the order holds a key of its only table */
+    /**
+     * The rows of $query are fully ordered: the order holds what its rows are grouped by, or a key of each of its tables.
+     *
+     * @param list<Expression> $order
+     */
     public static function fullOrder(Rows $query, array $order): bool
     {
-        $joins = $query->getJoins();
-
-        if (count($joins) !== 1 || !$joins[0]->source instanceof Table) {
+        if ($query->getGrouping() !== null) {
             return false;
         }
 
-        $table = $joins[0]->source;
+        if ($query->getGroupBy() !== []) {
+            $ordered = array_map(static fn (Expression $e): string => (string) $e->identity(), $order);
+
+            return array_filter($query->getGroupBy(), static fn (AbstractType $key): bool => !in_array((string) $key->expression->identity(), $ordered, true)) === [];
+        }
+
+        // of an outer join too: where one table has no row, those of the others are told apart by theirs
+        $joins = array_filter($query->getJoins(), static fn (Join $j): bool => $j->type !== JoinType::Correlate);
+
+        return $joins !== [] && array_filter($joins, static fn (Join $j): bool => !match (true) {
+            $j->source instanceof Table => self::byKey($j->source, $order),
+            $j->source instanceof Rows => self::fullOrder($j->source, $order),
+            default => false,
+        }) === [];
+    }
+
+    /** @param list<Expression> $order */
+    private static function byKey(Table $table, array $order): bool
+    {
         $names = [];
+        $columns = $table->getColumns();
 
         foreach ($order as $expression) {
-            if ($expression instanceof Field && $expression->source === $table) {
+            // a unique column may hold many NULLs
+            if ($expression instanceof Field && $expression->source === $table && isset($columns[$expression->name]) && (!$columns[$expression->name]->nullable || $columns[$expression->name]->primaryKey)) {
                 $names[] = $expression->name;
             }
         }

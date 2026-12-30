@@ -50,6 +50,7 @@ use EugeneErg\Preparer\Compiler\Plain\Place;
 use EugeneErg\Preparer\Compiler\Plain\Reading;
 use EugeneErg\Preparer\Compiler\Plain\Value;
 use EugeneErg\Preparer\Expression\Bytes;
+use EugeneErg\Preparer\Expression\Function\IsNull;
 use EugeneErg\Preparer\Enum\DatePart;
 use EugeneErg\Preparer\Enum\Language;
 use EugeneErg\Preparer\Compiler\Dialect\Collations;
@@ -1588,13 +1589,45 @@ final class MySqlWriter extends Writer
     }
 
     /**
+     * Inside another query MySQL (8.0.46) compares a NULL by what was in its place in the row before: among (3, NULL) and
+     * (NULL, 'x') it finds (3, 'x'). Whether each value is NULL is compared too, and is right.
+     */
+    protected function comparable(Plain\Union $union): Plain\Union
+    {
+        if (!$this->spelling->atLeast('8.0.31')) {
+            return $union; // [NOT] EXISTS, see compared()
+        }
+
+        $columns = $union->columns;
+        $parts = array_map(static fn (Plain\Select $p): Plain\Select => clone $p, $union->parts);
+        $mayBeNull = static fn (Plain\Select $p, string $name): bool => !isset($p->list[$name]) || count($p->from) !== 1 || !$p->from[0]->source instanceof Table || !self::withoutNulls($p->list[$name]->of);
+
+        foreach (array_map('strval', array_keys($union->columns)) as $i => $name) {
+            if (array_filter($parts, static fn (Plain\Select $p): bool => $mayBeNull($p, $name)) === []) {
+                continue;
+            }
+
+            foreach ($parts as $part) {
+                $value = $part->list[$name] ?? null;
+                $part->list["__n$i"] = $value === null ? $this->raw('TRUE') : new Plain\Applied(new IsNull($value->of), [$value]);
+            }
+
+            $columns["__n$i"] = SqlType::Boolean;
+        }
+
+        return count($columns) === count($union->columns) ? $union : new Plain\Union($union->operator, $union->distinct, $parts, $columns, $union->numbered);
+    }
+
+    /**
      * MySQL before 8.0.31 has no INTERSECT and EXCEPT: the DISTINCT form is written with [NOT] EXISTS and NULL-safe
      * equality, which means the same; the ALL form has no such equivalent (E15).
      */
     protected function compared(SetOperator $operator, bool $distinct, array $queries, array $columns, Closure $alias): string
     {
         if ($this->spelling->atLeast('8.0.31')) {
-            return parent::compared($operator, $distinct, $queries, $columns, $alias);
+            // joined to by an index it makes for that, the result has the rows taken out of it too: read whole first
+            return 'SELECT ' . implode(', ', array_filter($columns, static fn (string $c): bool => !str_starts_with($c, '`__n')))
+                . ' FROM (' . parent::compared($operator, $distinct, $queries, $columns, $alias) . ') AS ' . $this->spelling->quote($alias()) . ' LIMIT 18446744073709551615';
         }
 
         if (!$distinct) {
