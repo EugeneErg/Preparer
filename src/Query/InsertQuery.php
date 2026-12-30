@@ -85,7 +85,7 @@ final class InsertQuery extends Change
      * $where: update only when it holds (otherwise the row is left as it is).
      *
      * @param non-empty-list<string|AbstractType> $key
-     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|null> $set column => value
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|null> $set column => value
      * @param BooleanType|null $among where the unique index has a condition, the same one: among: $users->deleted_at->isNull()
      */
     #[\NoDiscard('onConflictUpdate() changes nothing here: it returns another insert.')]

@@ -458,7 +458,7 @@ final class Rows implements Source
      *     (new Rows())->insert($orders, ['user_id' => 5, 'total' => 100]);
      *     $old->insert($archive, ['id' => $orders->id, 'total' => $orders->total]);
      *
-     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
      */
     #[\NoDiscard('insert() inserts nothing by itself: it returns the statement to run.')]
     public function insert(Table $table, array $values): InsertQuery
@@ -469,7 +469,7 @@ final class Rows implements Source
     /**
      * new UpdateQuery($table, new SelectQuery($values, $this)): changes the rows of $table that are in these.
      *
-     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values column => value
      */
     #[\NoDiscard('update() changes nothing by itself: it returns the statement to run.')]
     public function update(Table $table, array $values): UpdateQuery

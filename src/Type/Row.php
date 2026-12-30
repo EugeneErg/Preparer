@@ -110,7 +110,7 @@ final readonly class Row
 
     /**
      * @param Side $other
-     * @param Closure(AbstractType, AbstractType|int|float|string|bool|DateTimeInterface): BooleanType $compare
+     * @param Closure(AbstractType, AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum): BooleanType $compare
      * @return non-empty-list<Expression>
      */
     private function pairs(self|array $other, Closure $compare): array

@@ -308,7 +308,7 @@ final readonly class NumericType extends AbstractType
         return abs($digits) <= 30 ? new Call($function, SqlType::Numeric, (string) $digits, $value) : throw new InvalidArgumentException('Digits are up to 30, after the point or before it.');
     }
 
-    protected function operand(AbstractType|int|float|string|bool|\DateTimeInterface $value): Expression
+    protected function operand(AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): Expression
     {
         return Number::beside(parent::operand($value), $this->expression);
     }

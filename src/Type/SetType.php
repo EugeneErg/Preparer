@@ -86,15 +86,15 @@ final readonly class SetType extends AbstractType
     /**
      * The same values, written in any order: equals('c,a') of a set 'a,c' is true.
      *
-     * @param AbstractType|list<string>|int|float|string|bool|DateTimeInterface $value
+     * @param AbstractType|list<string>|int|float|string|bool|DateTimeInterface|\BackedEnum $value
      */
-    public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    /** @param AbstractType|list<string>|int|float|string|bool|DateTimeInterface $value */
-    public function notEquals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    /** @param AbstractType|list<string>|int|float|string|bool|DateTimeInterface|\BackedEnum $value */
+    public function notEquals(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -105,8 +105,8 @@ final readonly class SetType extends AbstractType
         return SetOf::of($this->expression) ?? throw new InvalidArgumentException('A set of no known values: a column of a table.');
     }
 
-    /** @param AbstractType|list<string>|int|float|string|bool|DateTimeInterface $value */
-    protected function operand(AbstractType|array|int|float|string|bool|DateTimeInterface $value): Expression
+    /** @param AbstractType|list<string>|int|float|string|bool|DateTimeInterface|\BackedEnum $value */
+    protected function operand(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return match (true) {
             $value instanceof self => $value->expression,

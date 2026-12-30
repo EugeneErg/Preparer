@@ -73,27 +73,27 @@ abstract readonly class PlaneFigureType extends AbstractType
         return new GeometryType(GeometryType::asFigure($this->expression));
     }
 
-    public function equals(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return parent::equals($this->alike($value));
     }
 
-    public function notEquals(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface $value): BooleanType
+    public function notEquals(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return parent::notEquals($this->alike($value));
     }
 
-    public function same(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|null $value): BooleanType
+    public function same(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|\BackedEnum|null $value): BooleanType
     {
         return parent::same($value === null ? null : $this->alike($value));
     }
 
-    public function nullIf(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface $value): static
+    public function nullIf(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): static
     {
         return parent::nullIf($this->alike($value));
     }
 
-    public function in(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface ...$values): BooleanType
+    public function in(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|\BackedEnum ...$values): BooleanType
     {
         return parent::in(...array_map($this->alike(...), array_values($values)));
     }
@@ -130,7 +130,7 @@ abstract readonly class PlaneFigureType extends AbstractType
         return $this->figure();
     }
 
-    private function alike(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface $value): AbstractType
+    private function alike(AbstractType|PlaneFigure|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): AbstractType
     {
         $value = $value instanceof PlaneFigure ? self::figureValue($value) : $value;
 
