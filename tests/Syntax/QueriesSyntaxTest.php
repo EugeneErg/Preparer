@@ -58,7 +58,7 @@ final class QueriesSyntaxTest extends TestCase
         }
     }
 
-    #[TestDox('A list is no value of a :name; into IN it goes by the object')]
+    #[TestDox('A list is given for :name in IN, and by the object; elsewhere it is no value')]
     public function testListOfIn(): void
     {
         $orders = new Table('orders', columns: ['id' => Column::integer()]);
@@ -67,10 +67,17 @@ final class QueriesSyntaxTest extends TestCase
             static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE o.id IN (1, 2)"),
             static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE {$orders->id->in(...$ids)}"),
         );
+        $this->assertSame2(
+            static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE o.id IN (:ids)", ['ids' => $ids]),
+            static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE {$orders->id->in(...$ids)}"),
+        );
+        $this->assertSame2(
+            static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE o.id NOT IN (:ids)", ['ids' => []]),
+            static fn (): Statement => Sql::statement("SELECT o.id FROM {$orders} o WHERE NOT FALSE"),
+        );
         $this->expectException(SyntaxException::class);
-        $this->expectExceptionMessage('A list is given for :ids, and a parameter is one value. A list for IN goes by the object: {$t->id->in(...$ids)}. At line 1');
-        /** @phpstan-ignore argument.type (what is refused) */
-        Sql::select("SELECT o.id FROM {$orders} o WHERE o.id IN (:ids)", ['ids' => $ids]);
+        $this->expectExceptionMessage('A list is given for :ids, and a parameter is one value. A list is for IN (:ids). At line 1');
+        Sql::select("SELECT o.id FROM {$orders} o WHERE o.id = :ids", ['ids' => $ids]);
     }
 
     #[TestDox('WITH read twice is reuse(): the same rows, one WITH entry; read once it is a subquery')]

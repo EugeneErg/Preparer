@@ -14,6 +14,7 @@ use EugeneErg\Preparer\Schema\Index;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Syntax\SyntaxException;
+use LogicException;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestDox;
@@ -52,6 +53,36 @@ abstract class TypicalQueriesResultsTestCase extends TestCase
             'INSERT INTO orders VALUES (1, 1, 10), (2, 1, 20), (3, 2, 5)',
         ] as $sql) {
             $this->pdo->exec($sql);
+        }
+    }
+
+    #[TestDox('A list for IN is given when the query is run: of any length, of none, inside another; one value is a list of one')]
+    public function testListGivenLater(): void
+    {
+        $db = $this->db();
+        $ids = static fn (array $rows): array => array_column($rows, 'id');
+        $in = Sql::statement('SELECT id FROM orders WHERE id IN (:ids) AND total > :min ORDER BY id');
+        $notIn = Sql::statement('SELECT id FROM orders WHERE id NOT IN (:ids) ORDER BY id');
+        self::assertSame([[1, 2], [], [2], [2]], array_map(static fn (mixed $given): array => $ids($db->fetchAll($in, ['ids' => $given, 'min' => 5])), [[1, 2, 3], [], [2], 2]));
+        self::assertSame([[3], [1, 2, 3]], array_map(static fn (array $given): array => $ids($db->fetchAll($notIn, ['ids' => $given])), [[1, 2], []]));
+
+        $orders = new Table('orders', columns: ['id' => Column::integer()->primaryKey(), 'total' => Column::integer()]);
+        self::assertSame([1, 3], $ids($db->fetchAll((new Rows())->from($orders)->where($orders->total->in(Sql::param('totals')))->orderBy($orders->id)->select(['id' => $orders->id]), ['totals' => [5, 10]])));
+
+        $inside = Sql::statement('SELECT id FROM orders WHERE CASE WHEN id IN (:first) THEN :one ELSE total END IN (:of) ORDER BY id');
+        self::assertSame([1, 2, 3], $ids($db->fetchAll($inside, ['first' => [1, 2], 'one' => 7, 'of' => [5, 7]])));
+        self::assertSame([3], $ids($db->fetchAll($inside, ['first' => [], 'one' => 7, 'of' => [5, 7]])));
+
+        self::assertSame(2, $db->execute(Sql::statement('UPDATE orders SET total = 0 WHERE id IN (:ids)'), ['ids' => [1, 3]]));
+        self::assertSame([1, 3], $ids($db->fetchAll(Sql::statement('DELETE FROM orders WHERE total IN (:totals) RETURNING id'), ['totals' => [0]])));
+
+        foreach ([[$in, ['ids' => [1, null], 'min' => 1], 'The list :ids has NULL in it'], [$in, ['ids' => [1], 'min' => [1]], 'A list is given for :min, and it is one value there']] as [$query, $bind, $message]) {
+            try {
+                $db->fetchAll($query, $bind);
+                self::fail($message);
+            } catch (LogicException $e) {
+                self::assertStringStartsWith($message, $e->getMessage());
+            }
         }
     }
 

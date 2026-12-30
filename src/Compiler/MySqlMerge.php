@@ -44,7 +44,7 @@ use Generator;
  */
 final class MySqlMerge
 {
-    /** @param array<string, int|float|string|bool|\DateInterval|null> $bind */
+    /** @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind */
     public function __construct(private readonly Database $database, private readonly array $bind)
     {
     }

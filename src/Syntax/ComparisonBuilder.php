@@ -473,7 +473,16 @@ final class ComparisonBuilder
                 : throw $this->tree->error($node, 'IN takes a list or a column of a source attached by CORRELATE.');
         }
 
-        return $this->oneOf($node, $left, $this->each($this->tree->nodes($node), $scope));
+        $values = $this->tree->nodes($node);
+        $given = count($values) === 1 ? $this->tree->listGiven($values[0]) : null;
+
+        return match (true) {
+            $given === [] => new Literal(false),
+            $given !== null => $this->oneOf($node, $left, array_map(fn (mixed $value): Expression => $value !== null && (is_scalar($value) || $value instanceof \DateTimeInterface || $value instanceof \DateInterval)
+                ? AbstractType::ofValue($value)->expression
+                : throw $this->tree->error($node, sprintf('A list for IN is of numbers, texts, dates: %s is in it.', get_debug_type($value))), $given)),
+            default => $this->oneOf($node, $left, $this->each($values, $scope)),
+        };
     }
 
     /** @param list<Expression> $values */

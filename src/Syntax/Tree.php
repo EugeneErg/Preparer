@@ -145,6 +145,20 @@ final class Tree
         return $this->bindings[$name];
     }
 
+    /**
+     * The list given for the parameter this is, IN (:ids).
+     *
+     * @return list<mixed>|null
+     */
+    public function listGiven(Node $node): ?array
+    {
+        $param = $this->unwrap($node);
+        $param = $param->name === 'primary' && count($this->nodes($param)) === 1 ? $this->nodes($param)[0] : $param;
+        $list = $param->name === 'param' ? $this->binding($this->token($param, 'param')->groups['name'] ?? '') : null;
+
+        return is_array($list) ? array_values($list) : null;
+    }
+
     public function param(Node $node): Expression
     {
         $name = $this->token($node, 'param')->groups['name'] ?? '';
@@ -153,7 +167,7 @@ final class Tree
             $this->usedBindings[$name] = true;
 
             if (is_array($this->bindings[$name])) {
-                throw $this->error($node, sprintf('A list is given for :%s, and a parameter is one value. A list for IN goes by the object: {$t->id->in(...$%1$s)}.', $name));
+                throw $this->error($node, sprintf('A list is given for :%s, and a parameter is one value. A list is for IN (:%1$s).', $name));
             }
 
             return new Literal($this->bindings[$name]);

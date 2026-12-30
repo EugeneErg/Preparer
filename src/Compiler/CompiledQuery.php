@@ -40,6 +40,8 @@ final readonly class CompiledQuery
         public ?Closure $literal = null,
         public ?bool $searchSeesUncommitted = null,
         public ?string $counted = null,
+        /** Its text where a list is waited for: IN (:ids). */
+        private ?Template $template = null,
     ) {
     }
 
@@ -104,7 +106,7 @@ final readonly class CompiledQuery
     /** Its text after these words, its own answer not coming: EXPLAIN. */
     public function after(string $words): self
     {
-        return new self($words . $this->sql, $this->params, [], [], $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted);
+        return new self($words . $this->sql, $this->params, [], [], $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted, template: $this->template?->after($words));
     }
 
     /** A text of the database with the secret values of this query in it hidden. */
@@ -136,7 +138,7 @@ final readonly class CompiledQuery
     /**
      * To be sent now: all of its parameters are given.
      *
-     * @param array<string, int|float|string|bool|\DateInterval|null> $values
+     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $values
      */
     public function ready(array $values, bool $inTransaction): self
     {
@@ -148,9 +150,17 @@ final readonly class CompiledQuery
         return $values === [] && $this->unbound() === [] ? $this : $this->bind($values);
     }
 
-    /** @param array<string, int|float|string|bool|\DateInterval|null> $values name => value; an interval as its months or microseconds */
+    /** @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $values name => value; an interval as its months or microseconds */
     public function bind(array $values): self
     {
+        if ($this->template !== null) {
+            $template = $this->template->of($values, self::checked(...));
+            [$sql, $params, $secret] = $template->written();
+            $rest = new self($sql, $params, $this->columns, $this->statements, $secret, $this->secretTexts, $this->literal, $this->searchSeesUncommitted, $this->counted);
+
+            return $rest->bind($values);
+        }
+
         $missing = [];
         $params = [];
 
@@ -158,6 +168,10 @@ final readonly class CompiledQuery
             if (!$param instanceof Param) {
                 $params[] = $param;
             } elseif (array_key_exists($param->name, $values)) {
+                if (is_array($values[$param->name])) {
+                    throw new LogicException(sprintf('A list is given for :%s, and it is one value there. A list is for IN (:%1$s), $t->id->in(Sql::param(\'%1$s\')).', $param->name));
+                }
+
                 $params[] = self::checked($param, $values[$param->name]);
             } else {
                 $params[] = $param;

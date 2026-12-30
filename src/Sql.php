@@ -377,13 +377,13 @@ final class Sql
         };
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function statement(#[Language('SQL')] string $sql, array $bindings = []): Statement
     {
         return (new Builder($sql, $bindings))->statement(self::parse($sql, SqlGrammar::statement()));
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function select(#[Language('SQL')] string $sql, array $bindings = []): SelectQuery
     {
         return self::expect(self::statement($sql, $bindings), SelectQuery::class);
@@ -393,26 +393,26 @@ final class Sql
      * Rows for other queries to read, a source as a table is: Sql::rows("FROM {$orders} o WHERE o.total > 100"). What is
      * taken of them is said there, or by new SelectQuery([…], $rows).
      *
-     * @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as ***
+     * @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as ***
      */
     public static function rows(#[Language('SQL')] string $sql, array $bindings = []): Rows
     {
         return (new Builder($sql, $bindings))->source(self::parse($sql, SqlGrammar::statement()));
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function insert(#[Language('SQL')] string $sql, array $bindings = []): InsertQuery
     {
         return self::expect(self::statement($sql, $bindings), InsertQuery::class);
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function update(#[Language('SQL')] string $sql, array $bindings = []): UpdateQuery
     {
         return self::expect(self::statement($sql, $bindings), UpdateQuery::class);
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function delete(#[Language('SQL')] string $sql, array $bindings = []): DeleteQuery
     {
         return self::expect(self::statement($sql, $bindings), DeleteQuery::class);
@@ -428,7 +428,7 @@ final class Sql
         return new BooleanType(self::expr($sql, $bindings)->expression);
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function expr(#[Language('SQL')] string $sql, array $bindings = []): AbstractType
     {
         return (new Builder($sql, $bindings))->fragment(self::parse($sql, SqlGrammar::expression()));

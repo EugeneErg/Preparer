@@ -51,6 +51,7 @@
 - Changed: a column of `time` is no more a text: `->like()` and others of texts are after `->toString()`. A fraction is read without zeros at its end, `10:00:00.5` in both databases.
 - Fixed: a CHECK with `DATE '…'` read from MySQL could not be made anew.
 - Fixed: `DEFAULT DATE '…'` of a column was refused by MySQL.
+- **A list for `IN` given when the query is run**: `IN (:ids)`, `->in(Sql::param('ids'))` with `['ids' => [1, 2]]`; an empty one finds nothing, and `NOT IN` of it everything.
 - **Who is connected**: `Sql::currentUser()`, in strings `CURRENT_USER`: `anna` in PostgreSQL, `anna@localhost` in MySQL.
 - **Messages between connections** (PostgreSQL): `new Notify('orders.paid', '5')`, `new Listen('orders.paid')`, `new Unlisten()`, `$body->notify(…)` in triggers; in strings `NOTIFY "orders.paid", '5'` (docs/notify.md).
 - **ANALYZE**: `new AnalyzeTable($orders)`, in strings `ANALYZE orders`; in MySQL what went wrong is an error and not a row of the answer (docs/explain.md).

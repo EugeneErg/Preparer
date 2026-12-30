@@ -420,7 +420,7 @@ final class MySqlPlanner extends StandardPlanner
     /**
      * What a procedure gives back is left in variables of the connection: SET where it takes a value in one, CALL, SELECT.
      *
-     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind
      *
      * @return Generator<int, CompiledQuery, Answer, Result>
      */
@@ -468,7 +468,7 @@ final class MySqlPlanner extends StandardPlanner
     /**
      * Rows that are not there yet are kept out by locks of the places between rows, and below REPEATABLE READ there are none.
      *
-     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind
      *
      * @return Generator<int, CompiledQuery, Answer, Result>
      */
@@ -492,7 +492,7 @@ final class MySqlPlanner extends StandardPlanner
     /**
      * RETURNING where the database has none: the change and what reads its rows (docs/returning.md).
      *
-     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind
      *
      * @return Generator<int, CompiledQuery, Answer, Result>
      */
@@ -539,7 +539,7 @@ final class MySqlPlanner extends StandardPlanner
     /**
      * WITH d AS (DELETE … RETURNING …) where the database has none: the changes, then the statement (docs/returning.md).
      *
-     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind
      *
      * @return Generator<int, CompiledQuery, Answer, Result>
      */
@@ -555,7 +555,7 @@ final class MySqlPlanner extends StandardPlanner
     }
 
     /**
-     * @param array<string, int|float|string|bool|\DateInterval|null> $bind
+     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind
      *
      * @return Generator<int, CompiledQuery, Answer, MySqlReturning>
      */
