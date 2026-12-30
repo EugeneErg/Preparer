@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
 use EugeneErg\Preparer\Compiler\Dialect\MySqlRefusal;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
 use EugeneErg\Preparer\Expression\Expression;

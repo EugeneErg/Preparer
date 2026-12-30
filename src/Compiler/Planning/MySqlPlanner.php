@@ -10,7 +10,7 @@ use EugeneErg\Preparer\Range;
 use EugeneErg\Preparer\Schema\PartitionKind;
 use EugeneErg\Preparer\Schema\Partition;
 use EugeneErg\Preparer\Compiler\Ddl\MySqlAlterDdl;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Schema\ConstraintKind;
 use EugeneErg\Preparer\Schema\Constraint;
 use EugeneErg\Preparer\Ddl\AnalyzeTable;

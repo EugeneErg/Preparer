@@ -11,10 +11,15 @@ use EugeneErg\Preparer\Source\Rows;
  * EXISTS (subquery). The subquery is not in any from(): it lives inside the expression and may refer
  * to the query that uses it.
  */
-final readonly class Exists implements Expression
+final readonly class Exists implements OfQuery
 {
     public function __construct(public Rows $query)
     {
+    }
+
+    public function query(): Rows
+    {
+        return $this->query;
     }
 
     public function sqlType(): SqlType

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Ddl;
 
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Ddl\AlterTable;
 use EugeneErg\Preparer\Type\AbstractType;
 use EugeneErg\Preparer\Expression\Function\Now;

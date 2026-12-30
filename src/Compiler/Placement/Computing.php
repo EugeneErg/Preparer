@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\OfQuery;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\JoinType;
@@ -177,13 +179,7 @@ final class Computing
         $sometimes = $expression instanceof CaseWhen || $expression instanceof Coalesce || $expression instanceof AllOf || $expression instanceof AnyOf
             || $expression instanceof Aggregate && $expression->filter !== null || $expression instanceof WindowFunction && $expression->filter !== null;
 
-        foreach (match (true) {
-            $sometimes => [],
-            $expression instanceof FunctionCall => $expression->arguments->toArray(),
-            $expression instanceof Aggregate => $expression->parts(),
-            $expression instanceof WindowFunction => Walk::windowParts($expression),
-            default => [],
-        } as $part) {
+        foreach ($sometimes || $expression instanceof OfQuery ? [] : Walk::parts($expression) as $part) {
             self::count($part, $reads);
         }
     }

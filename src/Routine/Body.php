@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Routine;
 
-use EugeneErg\Preparer\Compiler\Placement\Into;
+use EugeneErg\Preparer\Expression\Into;
 use EugeneErg\Preparer\Schema\DbFunction;
 use EugeneErg\Preparer\Type\AbstractType;
 use LogicException;

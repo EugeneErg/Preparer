@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Routine;
 
-use EugeneErg\Preparer\Compiler\Placement\Into;
+use EugeneErg\Preparer\Expression\Into;
 use EugeneErg\Preparer\Expression\Argument;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Source\Table;
