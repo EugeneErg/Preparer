@@ -548,12 +548,13 @@ final class MySqlWriter extends Writer
     }
 
     /**
-     * MySQL 8.0 answers EXISTS / IN over a JSON_TABLE of the outer row wrongly when it makes them a
-     * semijoin (an array with 'c' found in none): such a subquery is kept a subquery.
+     * MySQL 8.0 answers EXISTS / IN wrongly when it makes them a semijoin: over a JSON_TABLE of the outer row (an array with
+     * 'c' found in none), and in an outer join, where the condition is lost: LEFT JOIN b ON b.id = a.n AND EXISTS (…) joins
+     * rows that have none. Such a subquery is kept a subquery.
      */
     protected function semijoin(string $query): string
     {
-        return str_contains($query, 'JSON_TABLE(') ? (string) preg_replace('/^SELECT\b/', 'SELECT /*+ NO_SEMIJOIN() */', $query, 1) : $query;
+        return $this->mayBeMissing || str_contains($query, 'JSON_TABLE(') ? (string) preg_replace('/^SELECT\b/', 'SELECT /*+ NO_SEMIJOIN() */', $query, 1) : $query;
     }
 
     protected function unnest(array $arrays, array $of, string $alias, array $values, string $ordinality): string

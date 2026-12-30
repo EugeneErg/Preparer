@@ -16,12 +16,58 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
 use Tests\Connection;
+use Tests\Random\JoinedQueries;
+use Throwable;
 
-/** Joins and queries inside others that once gave other rows than the same query written by hand, or were refused. */
+/**
+ * Joins and queries inside others: those that once gave other rows than the same query written by hand, or were refused, and
+ * those made at random, the same ones every time. What is right says PostgreSQL, given the query in plain SQL.
+ */
 final class JoinedAnswersTest extends TestCase
 {
+    private const QUERIES = 250;
+
     /** @var array<string, Connection> */
     private array $databases = [];
+
+    private PDO $judge;
+
+    /** @return iterable<array{int}> */
+    public static function seeds(): iterable
+    {
+        $sets = getenv('RANDOM_SETS'); // more than there is time for every day: RANDOM_SETS=100
+
+        for ($seed = 1; $seed <= (int) ($sets === false ? 4 : $sets); $seed++) {
+            yield [$seed];
+        }
+    }
+
+    #[DataProvider('seeds')]
+    #[TestDox('Random joins, set $seed')]
+    public function testRandom(int $seed): void
+    {
+        $queries = new JoinedQueries($seed);
+
+        for ($n = 0; $n < self::QUERIES; $n++) {
+            $query = $queries->next();
+            $answer = $this->judge->query(strtr($query->plain, ['{a}' => 'joined_a', '{b}' => 'joined_b']));
+            self::assertNotFalse($answer);
+            $expected = self::plain($answer->fetchAll(PDO::FETCH_ASSOC));
+
+            $where = "set $seed, query $n\n$query->plain\n$query->ours\n";
+
+            try {
+                $statement = Sql::statement(self::sourced($query->ours)); // @phpstan-ignore preparer.sqlNotLiteral (made by the test)
+                $rows = array_map(static fn (Connection $db): array => self::plain($db->fetchAll($statement)), $this->databases);
+            } catch (Throwable $e) {
+                self::fail($where . $e->getMessage());
+            }
+
+            foreach ($rows as $name => $answer) {
+                self::assertSame($expected, $answer, "$name, $where");
+            }
+        }
+    }
 
     /** @return iterable<string, array{string, list<string>}> */
     public static function queries(): iterable
@@ -51,6 +97,14 @@ final class JoinedAnswersTest extends TestCase
             'SELECT a.id, b.id AS b, c.id AS c FROM (FROM {a} a LEFT JOIN {b} b ON b.g = a.id ORDER BY a.id, b.id FETCH FIRST 2 ROWS ONLY) q FULL JOIN {b} c ON c.id = b.id',
             ['1|1|1', '1|2|2', 'NULL|NULL|3', 'NULL|NULL|4', 'NULL|NULL|5'],
         ];
+        yield 'EXISTS in the condition of LEFT JOIN' => [
+            "SELECT a.id, b.id AS b FROM {a} a LEFT JOIN {b} b ON b.id = a.n AND EXISTS (FROM {a} c WHERE c.k = 'y' AND c.n = b.n)",
+            ['1|NULL', '2|3', '3|3', '4|NULL', '5|NULL', '6|NULL'],
+        ];
+        yield 'IN of an inner query before RIGHT JOIN' => [
+            "SELECT b.id, a.id AS a, c.id AS c FROM (FROM {b} b CORRELATE {a} d ON d.k = 'y' WHERE b.n IN d.n) q INNER JOIN {a} a ON a.n = b.id RIGHT JOIN {a} c ON c.n = a.n",
+            ['3|2|2', '3|2|3', '3|3|2', '3|3|3', 'NULL|NULL|1', 'NULL|NULL|4', 'NULL|NULL|5', 'NULL|NULL|6'],
+        ];
         yield 'ordered by a window of a row that may be missing' => [
             'SELECT b.id, q.count(a.g) OVER (PARTITION BY a.n) AS c FROM {b} b LEFT JOIN (FROM {a} a) q ON a.id = b.g ORDER BY c DESC NULLS LAST, b.id LIMIT 2',
             ['1|2', '2|2'],
@@ -63,18 +117,22 @@ final class JoinedAnswersTest extends TestCase
     public function testQuery(string $sql, array $expected): void
     {
         foreach ($this->databases as $name => $db) {
-            $sources = ['{a}' => (string) self::table('joined_a'), '{b}' => (string) self::table('joined_b')];
-            $rows = array_map(static fn (array $row): string => implode('|', array_map(static fn (mixed $v): string => is_scalar($v) ? (string) $v : 'NULL', $row)), $db->fetchAll(Sql::statement(strtr($sql, $sources)))); // @phpstan-ignore preparer.sqlNotLiteral (made by the test)
-            sort($rows);
+            $rows = self::plain($db->fetchAll(Sql::statement(self::sourced($sql)))); // @phpstan-ignore preparer.sqlNotLiteral (made by the test)
             self::assertSame($expected, $rows, $name);
         }
     }
 
     protected function setUp(): void
     {
-        foreach (['PREPARER_PG_DSN', 'PREPARER_MYSQL_DSN'] as $dsn) {
+        foreach (['PREPARER_MYSQL_DSN', 'PREPARER_PG_DSN'] as $dsn) {
             $of = getenv($dsn);
-            $db = $this->databases[$dsn] = new Connection(new PDO($of !== false && $of !== '' ? $of : self::markTestSkipped("No database configured: $dsn.")));
+            $this->judge = new PDO($of !== false && $of !== '' ? $of : self::markTestSkipped("No database configured: $dsn."));
+            $db = $this->databases[$dsn] = new Connection($this->judge);
+
+            if (!str_starts_with($dsn, 'PREPARER_MYSQL')) {
+                $this->judge->exec('SET jit = off'); // most of the time went to it, for tables of six rows
+            }
+
             $db->execute(new DropTable([self::table('joined_a'), self::table('joined_b')], ifExists: true));
             $row = static fn (int $id, ?int $g, int $n, ?string $k): array => ['id' => $id, 'g' => $g, 'n' => $n, 'k' => $k];
 
@@ -93,6 +151,35 @@ final class JoinedAnswersTest extends TestCase
         foreach ($this->databases as $db) {
             $db->execute(new DropTable([self::table('joined_a'), self::table('joined_b')], ifExists: true));
         }
+    }
+
+    private static function sourced(string $sql): string
+    {
+        return strtr($sql, ['{a}' => (string) self::table('joined_a'), '{b}' => (string) self::table('joined_b')]);
+    }
+
+    /**
+     * The rows as texts, in no order: 2.50 of one database is 2.5 of another where no digits were asked for.
+     *
+     * @param iterable<array<mixed>> $rows
+     *
+     * @return list<string>
+     */
+    private static function plain(iterable $rows): array
+    {
+        $texts = [];
+
+        foreach ($rows as $row) {
+            $texts[] = implode('|', array_map(static fn (mixed $v): string => match (true) {
+                is_numeric($v) => (string) round((float) $v, 6),
+                is_string($v) => $v,
+                default => 'NULL',
+            }, $row));
+        }
+
+        sort($texts);
+
+        return $texts;
     }
 
     /** @return Table<*> */

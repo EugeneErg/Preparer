@@ -49,14 +49,16 @@ final class SameAnswersTest extends TestCase
     /** @return iterable<array{int}> */
     public static function seeds(): iterable
     {
-        for ($seed = 1; $seed <= 4; $seed++) {
+        $sets = getenv('RANDOM_SETS'); // more than there is time for every day: RANDOM_SETS=100
+
+        for ($seed = 1; $seed <= (int) ($sets === false ? 4 : $sets); $seed++) {
             yield [$seed];
         }
     }
 
     #[DataProvider('seeds')]
     #[TestDox('Random queries, set $seed')]
-    public function testQueries(int $seed): void
+    public function testRandom(int $seed): void
     {
         $this->random = new Randomizer(new Mt19937($seed));
 

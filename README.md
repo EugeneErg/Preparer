@@ -62,6 +62,13 @@ PREPARER_MYSQL_DSN="mysql:host=localhost;dbname=preparer_test;user=test;password
 vendor/bin/phpunit
 ```
 
+Some queries are made at random, the same ones every time, and both databases have to give the same rows. After a change in
+how queries are written make many more of them:
+
+```bash
+RANDOM_SETS=100 vendor/bin/phpunit --filter Random tests/Integration
+```
+
 `tests/Coverage/queries.txt` keeps a query for each thing the library can say, with its SQL of both databases. Add a line with
 a query, or change how something is written, and let the file be written anew; what changed is then seen in its diff:
 
