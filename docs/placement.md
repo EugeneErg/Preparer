@@ -284,6 +284,8 @@ $q = new SelectQuery(['id' => $v->id], (new Rows())->from($v)->where($v->is_new)
 SELECT v.id FROM (VALUES (1, false), (2, true)) v(id, is_new) WHERE v.is_new
 ```
 
+Ключи у строк одни и те же, порядок любой. Чего в строке нет, библиотека не угадывает: ошибка назовёт ключ. Общее значение дописывает PHP: `new Values(...array_map(fn (array $r) => $r + ['is_new' => false], $rows))`.
+
 ### C13. Юнион целиком, колонки нет в части веток (Р5)
 
 ```php

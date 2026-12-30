@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Table;
+use EugeneErg\Preparer\Source\Values;
 use EugeneErg\Preparer\Source\Union;
 use PHPUnit\Framework\Attributes\TestDox;
 
@@ -105,5 +106,14 @@ final class ErrorsTest extends PlacementTestCase
         $q = new SelectQuery(['inn' => $u->part(2)->getString('inn')], (new Rows())->from($u));
 
         $this->assertRefuses(PlacementError::AutoColumnInDistinctUnion, $q);
+    }
+
+    #[TestDox('Rows of Values: their keys in any order; one that lacks a key is refused by its name')]
+    public function testKeysOfValues(): void
+    {
+        self::assertSame([['id' => 1, 'name' => 'a'], ['id' => 2, 'name' => 'b']], (new Values(['id' => 1, 'name' => 'a'], ['name' => 'b', 'id' => 2]))->rows);
+
+        $this->expectExceptionMessage('the row 2 has no name and note more');
+        new Values(['id' => 1, 'name' => 'a'], ['id' => 2, 'note' => 'b']);
     }
 }

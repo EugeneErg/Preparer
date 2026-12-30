@@ -16,7 +16,7 @@ use EugeneErg\Preparer\Type\AbstractType;
 use InvalidArgumentException;
 
 /**
- * An array of rows used as a source (П8). Every row has the same keys, in the same order. A cell is a PHP
+ * An array of rows used as a source (П8). Every row has the same keys, in any order. A cell is a PHP
  * value or an expression that reads no source (Sql::now(), Sql::param('x')…).
  *
  * As the source of an InsertQuery it is a multi-row insert: INSERT … VALUES (…), (…), the columns taken by
@@ -44,9 +44,18 @@ final class Values implements Source
         $columns = array_keys($rows[0]);
 
         foreach ($rows as $i => $row) {
-            if (array_keys($row) !== $columns) {
-                throw new InvalidArgumentException(sprintf('Values row %d has other keys than row 0.', $i));
+            $lacking = array_keys(array_diff_key($rows[0], $row));
+            $more = array_keys(array_diff_key($row, $rows[0]));
+
+            if ($lacking !== [] || $more !== []) {
+                throw new InvalidArgumentException(sprintf(
+                    'The rows of Values have the same keys: the row %d has %s, unlike the first one. What stands where there is nothing is yours to say: $row + [\'note\' => null].',
+                    $i + 1,
+                    implode(' and ', array_filter([$lacking === [] ? '' : 'no ' . implode(', ', $lacking), $more === [] ? '' : implode(', ', $more) . ' more'])),
+                ));
             }
+
+            $rows[$i] = array_replace($rows[0], $row); // in the order of the first
         }
 
         // a PHP list is an array (docs/arrays.md)
