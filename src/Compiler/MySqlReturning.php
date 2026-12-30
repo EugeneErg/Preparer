@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Query\SelectQuery;
 use Closure;
 use EugeneErg\Preparer\Compiler\Placement\OldRow;
@@ -210,7 +211,7 @@ final class MySqlReturning
         }
 
         // a query in a value may read a change of WITH
-        return array_filter($query->getSet(), static fn (\EugeneErg\Preparer\Type\AbstractType $v): bool => Placement\Walk::subqueries($v->expression) !== []) === [];
+        return array_filter($query->getSet(), static fn (\EugeneErg\Preparer\Type\AbstractType $v): bool => Walk::subqueries($v->expression) !== []) === [];
     }
 
     // ---------------------------------------------------------------- UPDATE, DELETE

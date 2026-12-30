@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace EugeneErg\Preparer\Compiler\Placement;
+namespace EugeneErg\Preparer\Expression;
 
 use EugeneErg\Preparer\Schema\ColumnType;
 use EugeneErg\Preparer\Schema\Column;
@@ -13,11 +13,9 @@ use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
-use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\ColumnValue;
 use EugeneErg\Preparer\Expression\Function\TypedValue;
-use EugeneErg\Preparer\Expression\Literal;
 use EugeneErg\Preparer\Schema\TypeKind;
 use EugeneErg\Preparer\Source\Table;
 
@@ -31,7 +29,7 @@ final class Into
     /** A value written into $column: of its type, which says how it is kept. */
     public static function into(Table $table, string $column, Expression $value): Expression
     {
-        if ($value instanceof \EugeneErg\Preparer\Expression\DefaultValue) {
+        if ($value instanceof DefaultValue) {
             return $value;
         }
 
