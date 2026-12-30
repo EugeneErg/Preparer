@@ -112,6 +112,9 @@ abstract class CasesResultsTestCase extends TestCase
         self::assertSame([3], $ids((new Rows())->from($o)->where($o->was->equals(Sql::param('was')))->select(['id' => $o->id]), ['was' => Status::Paid]));
         self::assertSame([2], $ids(Sql::statement("SELECT o.id FROM {$o} o WHERE o.status = :status AND o.level = :level"), ['status' => Status::Paid, 'level' => Level::Low]));
         self::assertSame([['status' => Status::Sent]], $this->db->fetchAll(Sql::statement("SELECT o.status FROM {$o} o WHERE o.id = 3")));
+        $of = [Status::Paid, Status::Sent];
+        self::assertSame([2, 3], $ids(Sql::statement("SELECT o.id FROM {$o} o WHERE o.status IN (:of) ORDER BY o.id"), ['of' => $of]));
+        self::assertSame([2, 3], $ids(Sql::statement("SELECT o.id FROM {$o} o WHERE o.status IN (:of) ORDER BY o.id", ['of' => $of])));
     }
 
     #[TestDox('A change of rows, and what it returns')]
