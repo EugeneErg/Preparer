@@ -46,6 +46,8 @@
 - Fixed in PostgreSQL: a range of dates given as texts, `Range::of('2026-05-01', '2026-05-04')`, was refused when written into a column; its ends were taken for numbers. A text with an offset, `'2026-05-01 10:00:00+03:00'`, in a range of moments kept no offset.
 - Fixed: in strings `ORDER BY name …`, `DISTINCT ON (name …)` with a selected column lost what stands after its name: `COLLATE`, `->`, `[i]`, `AT TIME ZONE`. The rows came in another order.
 - Fixed: `FROM ONLY orders` was read as a table named ONLY; now it is refused.
+- Fixed in PostgreSQL: where `CASE`, `COALESCE`, `NULLIF` choose of constants only, `SUM(CASE WHEN … THEN 1 ELSE 0 END)`, they were texts: the query failed, or compared 10 and 9 as texts.
+- Fixed: a PHP date with an offset inside `CASE` or `COALESCE`, written into a column of moments or compared with one, lost the offset: another moment.
 - Fixed: `LOCK TABLE` refused in MySQL at READ COMMITTED says how to set the connection; its former advice did not help.
 - **Times of day** are a type of their own, `TimeType`: `$shops->opens->less('10:00')`, `->hour()`, `->plus(1, TimeUnit::Hour)` on around the clock, `$closes->since($opens)`, `->format('H:i')`, `$at->time()`, `Sql::currentTime()`; in strings `TIME '10:00'`, `CURRENT_TIME`, `CAST(at AS time)`.
 - Changed: a column of `time` is no more a text: `->like()` and others of texts are after `->toString()`. A fraction is read without zeros at its end, `10:00:00.5` in both databases.

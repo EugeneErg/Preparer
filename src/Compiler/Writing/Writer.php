@@ -1435,11 +1435,55 @@ abstract class Writer
         if ($c instanceof Operator || $c instanceof F\Coalesce || $c instanceof F\CaseWhen || $extreme || $c instanceof F\Call && in_array($c->fn, [Func::Nullif, Func::Same], true)) {
             $known = array_filter($of, static fn (Expression $a): bool => $a instanceof Field && in_array($a->columnType()?->sqlType(), [SqlType::Numeric, SqlType::Float], true)) !== [];
 
-            return array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->fraction($sql, self::valueOf($a), $known) : $sql, $raw, $of);
+            return $this->ofOneType($c, $of, array_map(fn (string $sql, Expression $a): string => self::isFraction($a) ? $this->fraction($sql, self::valueOf($a), $known) : $sql, $raw, $of));
         }
 
         // ROUND('12345678901234567.05', 1): of a text it would be a float
         return array_map(fn (string $sql, Expression $a): string => self::isLong($a) ? $this->fraction($sql, self::valueOf($a), false) : $sql, $raw, $of);
+    }
+
+    /**
+     * CASE WHEN … THEN 1 ELSE 0 END, COALESCE(:n, 5): one of the values is taken, and none but constants is there to tell
+     * their type.
+     *
+     * @param list<Expression> $of
+     * @param list<string> $sql
+     *
+     * @return list<string>
+     */
+    private function ofOneType(F\FunctionCall $c, array $of, array $sql): array
+    {
+        $taken = match (true) {
+            $c instanceof F\CaseWhen => Bytes::results($of),
+            $c instanceof F\Coalesce, $c instanceof F\Call => $of,
+            default => [],
+        };
+
+        foreach ($taken as $i => $value) {
+            if (!$value instanceof Literal && !$value instanceof Param || $value instanceof Literal && $value->written !== null) {
+                return $sql;
+            }
+        }
+
+        foreach ($taken as $i => $value) {
+            if ($value->sqlType() !== SqlType::Unknown && (!$value instanceof Literal || $value->value !== null)) {
+                $sql[$i] = $this->constantOf($sql[$i], $c->sqlType(), array_values($taken));
+
+                break;
+            }
+        }
+
+        return array_values($sql);
+    }
+
+    /**
+     * A constant that tells the type of those beside it.
+     *
+     * @param list<Expression> $beside it and they
+     */
+    protected function constantOf(string $sql, SqlType $type, array $beside): string
+    {
+        return $sql;
     }
 
     private function rowsCompared(Plain\Applied $v, F\RowOrder $c): string

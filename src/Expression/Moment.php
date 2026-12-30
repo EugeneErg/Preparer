@@ -71,6 +71,32 @@ final class Moment
         return self::of($peer) ? $literal->asMoment() : $literal;
     }
 
+    /** The PHP dates a value is chosen of, CASE … THEN $date, COALESCE(…, $date), as moments: beside one, or written into a column of them. */
+    public static function made(Expression $value): Expression
+    {
+        if ($value instanceof Literal) {
+            return $value->asMoment();
+        }
+
+        if ($value->sqlType() !== SqlType::DateTime) {
+            return $value;
+        }
+
+        if ($value instanceof CaseWhen) {
+            $arguments = $value->arguments->toArray();
+
+            return new CaseWhen(...array_replace($arguments, array_map(self::made(...), Bytes::results($arguments))));
+        }
+
+        return $value instanceof Coalesce ? new Coalesce(...array_map(self::made(...), $value->arguments->toArray())) : $value;
+    }
+
+    /** CASE of moments of a table and dates of PHP: moments all. */
+    public static function beside(CaseWhen $case): Expression
+    {
+        return array_filter(Bytes::results($case->arguments->toArray()), self::of(...)) === [] ? $case : self::made($case);
+    }
+
     private static function type(?ColumnType $type): bool
     {
         return $type !== null && $type->kind === TypeKind::DateTime && $type->timeZone;
