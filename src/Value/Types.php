@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Value;
 
+use EugeneErg\Preparer\Expression\CasesOf;
 use DateTimeImmutable;
 use EugeneErg\Preparer\Enum\SqlType;
 
@@ -27,7 +28,11 @@ final class Types
     {
         foreach ($row as $name => $value) {
             $type = $columns[$name] ?? SqlType::Unknown;
-            $row[$name] = $value === null ? null : self::value($value, $type);
+            $row[$name] = match (true) {
+                $value === null => null,
+                $type instanceof \EugeneErg\Preparer\Schema\ColumnType && $type->cases !== null && is_scalar($value) => CasesOf::read($type, $value, $name),
+                default => self::value($value, $type),
+            };
         }
 
         return $row;

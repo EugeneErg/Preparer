@@ -88,12 +88,12 @@ final readonly class DurationType extends AbstractType
         return new NumericType(new Divide(new Call(Func::Cast, SqlType::Numeric, SqlType::Numeric->value, $this->expression), new Literal(1_000_000)));
     }
 
-    public function equals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    public function notEquals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function notEquals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -128,7 +128,7 @@ final readonly class DurationType extends AbstractType
         };
     }
 
-    protected function operand(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): Expression
+    protected function operand(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return match (true) {
             $value instanceof self => $value->expression,

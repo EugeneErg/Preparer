@@ -55,6 +55,7 @@ final class Into
             throw self::dateOfUnknown($column, 'written into', 'Column::timestampTz()->value($date) or Column::timestamp()->value($date)');
         }
 
+        \EugeneErg\Preparer\Expression\CasesOf::check($type?->cases, $value, sprintf('"%s"', $column), written: true);
         $of = $type === null ? null : \EugeneErg\Preparer\Expression\ArrayOf::ofColumn($type);
 
         // a date into a column with a time zone: the same moment, its offset kept (docs/functions.md)

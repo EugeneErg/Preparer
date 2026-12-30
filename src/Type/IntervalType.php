@@ -61,12 +61,12 @@ final readonly class IntervalType extends AbstractType
         return new DurationType(new Call(Func::IntervalTime, SqlType::Duration, null, $this->expression));
     }
 
-    public function equals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    public function notEquals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function notEquals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -115,7 +115,7 @@ final readonly class IntervalType extends AbstractType
         };
     }
 
-    protected function operand(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): Expression
+    protected function operand(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return $value instanceof self || $value instanceof MonthsType || $value instanceof DurationType || $value instanceof DateInterval
             ? self::code($value)

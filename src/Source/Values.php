@@ -27,13 +27,13 @@ final class Values implements Source
     use HasFields;
     use Embeddable;
 
-    /** @var list<array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType>> a list given is an array */
+    /** @var list<array<string, int|float|string|bool|\BackedEnum|null|\DateTimeInterface|\DateInterval|AbstractType>> a list given is an array */
     public readonly array $rows;
 
     /** @var list<string> */
     public readonly array $columns;
 
-    /** @param array<string, int|float|string|bool|null|\DateTimeInterface|\DateInterval|AbstractType|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>> ...$rows */
+    /** @param array<string, int|float|string|bool|\BackedEnum|null|\DateTimeInterface|\DateInterval|AbstractType|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>> ...$rows */
     public function __construct(array ...$rows)
     {
         if ($rows === []) {

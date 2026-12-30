@@ -200,10 +200,10 @@ final readonly class JsonType extends AbstractType
      * JSON is joined as || of PostgreSQL does it: of two objects one with the members of both, the other's instead of its
      * own, whole; else one array of the elements of both, what is not an array as one element.
      *
-     * @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface $value
+     * @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface|\BackedEnum $value
      * @return static
      */
-    public function merge(AbstractType|array|int|float|string|bool|DateTimeInterface $value): static
+    public function merge(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): static
     {
         if (is_array($value)) {
             return $value !== [] && array_is_list($value) && JsonMembers::of($this->expression) === []
@@ -258,15 +258,15 @@ final readonly class JsonType extends AbstractType
      * Equal as JSON: 1 = 1.0, the order of keys does not matter, "1" is not 1.
      * A PHP value is the JSON it encodes to: 'a' is the string "a", ['a' => 1] an object.
      *
-     * @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface $value
+     * @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface|\BackedEnum $value
      */
-    public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    /** @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface $value */
-    public function notEquals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    /** @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface|\BackedEnum $value */
+    public function notEquals(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -278,8 +278,8 @@ final readonly class JsonType extends AbstractType
         throw new LogicException('JSON values have no order: compare ->number() or ->string().');
     }
 
-    /** @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface $value */
-    protected function operand(AbstractType|array|int|float|string|bool|DateTimeInterface $value): Expression
+    /** @param AbstractType|array<mixed>|int|float|string|bool|DateTimeInterface|\BackedEnum $value */
+    protected function operand(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return match (true) {
             $value instanceof self => $value->expression,
@@ -287,7 +287,7 @@ final readonly class JsonType extends AbstractType
                 'A JSON value is compared with JSON: ->json() reads text as JSON, Sql::json() makes it of a PHP value.',
             ),
             $value instanceof DateTimeInterface => throw new InvalidArgumentException('JSON has no dates: compare ->string().'),
-            default => Sql::json($value)->expression,
+            default => Sql::json($value instanceof \BackedEnum ? $value->value : $value)->expression,
         };
     }
 }

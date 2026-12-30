@@ -18,6 +18,9 @@ final readonly class Literal implements Expression
 
     public int|float|string|bool|null $value;
 
+    /** The case of a PHP enum it was given as. */
+    public ?\BackedEnum $case;
+
     /** From a Secret: bound as usual, printed as '***'. */
     public bool $secret;
 
@@ -34,12 +37,14 @@ final readonly class Literal implements Expression
      * A date is passed as 'Y-m-d H:i:s[.u]' text, which both PostgreSQL and MySQL read as a timestamp;
      * an interval as its number of months or microseconds.
      */
-    public function __construct(int|float|string|bool|\DateTimeInterface|\DateInterval|Secret|null $value, ?SqlType $type = null, ?string $instant = null, bool $moment = false,
+    public function __construct(int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|Secret|null $value, ?SqlType $type = null, ?string $instant = null, bool $moment = false,
         /** DATE '…', TIMESTAMP '…' or TIME '…' of the string syntax: 'date', 'timestamp' or 'time', the type it is written with, whatever it meets. */
         public ?string $written = null,
         /** A string of bytes, not a text: next to a column of them, or said to be (docs/bytes.md). */
         public bool $bytes = false,
     ) {
+        $this->case = $value instanceof \BackedEnum ? $value : null;
+        $value = $value instanceof \BackedEnum ? $value->value : $value;
         $this->secret = $value instanceof Secret;
         $value = $value instanceof Secret ? $value->reveal() : $value;
 
@@ -79,7 +84,7 @@ final readonly class Literal implements Expression
     /** The same value as another type, its offset kept. */
     public function retyped(SqlType $type): self
     {
-        return new self($this->value, $type, $this->instant, $this->moment, $this->written, $this->bytes);
+        return new self($this->case ?? $this->value, $type, $this->instant, $this->moment, $this->written, $this->bytes);
     }
 
     public function asBytes(): self

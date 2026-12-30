@@ -7,6 +7,7 @@ namespace EugeneErg\Preparer\Type;
 use DateTimeInterface;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Enum\Func;
+use EugeneErg\Preparer\Expression\CasesOf;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\Between;
@@ -30,12 +31,12 @@ abstract readonly class AbstractType
     {
     }
 
-    public function equals(self|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(self|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    public function notEquals(self|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function notEquals(self|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -49,7 +50,7 @@ abstract readonly class AbstractType
      * IN (a, b, …). NOT IN: ->in(…)->not(). Whether rows of a query have it: $orders->some($o->user_id->equals($u->id)).
      * A list of no values, ->in(...[]), is FALSE: nothing is in it; and NOT of it is TRUE, for a NULL too.
      */
-    public function in(self|int|float|string|bool|DateTimeInterface ...$values): BooleanType
+    public function in(self|int|float|string|bool|DateTimeInterface|\BackedEnum ...$values): BooleanType
     {
         if ($values === []) {
             return new BooleanType(new Literal(false));
@@ -67,16 +68,16 @@ abstract readonly class AbstractType
     }
 
     /** The first of this and the others that is not NULL; the type stays this one's. */
-    public function coalesce(self|int|float|string|bool|DateTimeInterface ...$others): static
+    public function coalesce(self|int|float|string|bool|DateTimeInterface|\BackedEnum ...$others): static
     {
-        return new static(new Coalesce($this->expression, ...array_map(fn (self|int|float|string|bool|DateTimeInterface $o): Expression => $this->operand($o), array_values($others))));
+        return new static(new Coalesce($this->expression, ...array_map(fn (self|int|float|string|bool|DateTimeInterface|\BackedEnum $o): Expression => $this->operand($o), array_values($others))));
     }
 
     /**
      * Equal, with NULL as a value: NULL is the same as NULL and not the same as 1 — never unknown.
      * IS NOT DISTINCT FROM / <=>; in PostgreSQL it does not use a plain index, so equals() stays the default.
      */
-    public function same(self|int|float|string|bool|DateTimeInterface|null $value): BooleanType
+    public function same(self|int|float|string|bool|DateTimeInterface|\BackedEnum|null $value): BooleanType
     {
         return new BooleanType(new Call(Func::Same, SqlType::Boolean, null, $this->expression, $value === null ? new Literal(null, $this->expression->sqlType()) : $this->operand($value)));
     }
@@ -100,12 +101,12 @@ abstract readonly class AbstractType
     }
 
     /** NULL when equal to $value, otherwise this value. */
-    public function nullIf(self|int|float|string|bool|DateTimeInterface $value): static
+    public function nullIf(self|int|float|string|bool|DateTimeInterface|\BackedEnum $value): static
     {
         return new static(new Call(Func::Nullif, $this->expression->sqlType(), null, $this->expression, $this->operand($value)));
     }
 
-    protected function operand(self|int|float|string|bool|DateTimeInterface $value): Expression
+    protected function operand(self|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         if ($value instanceof self) {
             return $value->expression;
@@ -113,8 +114,9 @@ abstract readonly class AbstractType
 
         $literal = new Literal(
             $value,
-            is_int($value) || is_float($value) || $value instanceof DateTimeInterface ? null : $this->expression->sqlType(),
+            is_int($value) || is_float($value) || $value instanceof DateTimeInterface || $value instanceof \BackedEnum && is_int($value->value) ? null : $this->expression->sqlType(),
         );
+        CasesOf::check(CasesOf::of($this->expression), $literal, 'What it is compared with');
 
         // a date against a moment: the same moment, its offset kept (docs/functions.md)
         return \EugeneErg\Preparer\Expression\Moment::literal($literal, $this->expression);
@@ -127,9 +129,9 @@ abstract readonly class AbstractType
      * A Range is a range (docs/ranges.md); one of no ends to tell its type (empty, or two missing ends) gets it
      * from the column it goes into.
      *
-     * @param int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null $value
+     * @param int|float|string|bool|DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null $value
      */
-    public static function ofValue(int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|array|null $value, bool $strict = false): self
+    public static function ofValue(int|float|string|bool|DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|array|null $value, bool $strict = false): self
     {
         return match (true) {
             $value instanceof \EugeneErg\Preparer\MultiRange => MultiRangeType::value($value),
@@ -147,7 +149,7 @@ abstract readonly class AbstractType
      *
      * @internal
      *
-     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $values
      * @return array<string, AbstractType>
      */
     public static function ofValues(array $values): array
