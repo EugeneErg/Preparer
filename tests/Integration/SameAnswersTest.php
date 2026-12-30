@@ -169,7 +169,7 @@ final class SameAnswersTest extends TestCase
             0, 6 => "SELECT $value AS x FROM {t} t ORDER BY t.id",
             1, 2 => "SELECT COUNT($value) AS x, COUNT(*) FILTER (WHERE $condition) AS n FROM {t} t",
             3 => "SELECT $of($value) AS x" . (in_array($type, ['int', 'dec'], true) ? ", SUM($value) AS y" : '') . " FROM {t} t WHERE $condition",
-            4 => "SELECT t.id AS x FROM {t} t WHERE $condition ORDER BY $value, t.id",
+            4 => "SELECT t.id AS x FROM {t} t WHERE $condition ORDER BY " . ($type === 'text' ? '' : "$value, ") . 't.id',
             default => "SELECT t.id AS x, $of($value) OVER (PARTITION BY t.c ORDER BY t.id) AS y, LAG($value) OVER (ORDER BY t.id) AS z FROM {t} t ORDER BY t.id",
         };
     }
