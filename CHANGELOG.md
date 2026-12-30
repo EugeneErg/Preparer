@@ -45,6 +45,8 @@
 - Fixed: `ALTER TABLE` of a table not described with another type and a `CHECK` in one statement failed in PostgreSQL.
 
 - Fixed in MySQL: a change of type with `using:` that has failed is undone, and `isAtomic()` tells so now; a migration stopped as interrupted.
+- Fixed in PostgreSQL: where `CASE`, `COALESCE`, `NULLIF` choose of constants only, `SUM(CASE WHEN … THEN 1 ELSE 0 END)`, they were texts: the query failed, or compared 10 and 9 as texts.
+- Fixed: a PHP date with an offset inside `CASE` or `COALESCE`, written into a column of moments or compared with one, lost the offset: another moment.
 - Fixed in PostgreSQL: a range of dates given as texts, `Range::of('2026-05-01', '2026-05-04')`, was refused when written into a column; its ends were taken for numbers. A text with an offset, `'2026-05-01 10:00:00+03:00'`, in a range of moments kept no offset.
 - Fixed: in strings `ORDER BY name …`, `DISTINCT ON (name …)` with a selected column lost what stands after its name: `COLLATE`, `->`, `[i]`, `AT TIME ZONE`. The rows came in another order.
 - Fixed: `FROM ONLY orders` was read as a table named ONLY; now it is refused.

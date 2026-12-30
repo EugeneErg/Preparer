@@ -59,8 +59,8 @@ final class Into
         $of = $type === null ? null : \EugeneErg\Preparer\Expression\ArrayOf::ofColumn($type);
 
         // a date into a column with a time zone: the same moment, its offset kept (docs/functions.md)
-        if ($value instanceof Literal && $type !== null && \EugeneErg\Preparer\Expression\Moment::of(new ColumnValue($type, $value))) {
-            $value = $value->asMoment();
+        if ($type !== null && \EugeneErg\Preparer\Expression\Moment::of(new ColumnValue($type, $value))) {
+            $value = \EugeneErg\Preparer\Expression\Moment::made($value);
         }
 
         // the day of a date and time: MySQL would round 23:59:59.9 up to the next one

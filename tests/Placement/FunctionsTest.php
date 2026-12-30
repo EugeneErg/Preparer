@@ -100,7 +100,7 @@ final class FunctionsTest extends TestCase
     {
         $orders = new Table('orders');
         $this->assertBoth(
-            'SELECT CASE WHEN "t1"."status" = $1 THEN $2 END AS "paid" FROM "orders" AS "t1"',
+            'SELECT CASE WHEN "t1"."status" = $1 THEN CAST($2 AS integer) END AS "paid" FROM "orders" AS "t1"',
             'SELECT CASE WHEN `t1`.`status` = ? THEN ? END AS `paid` FROM `orders` AS `t1`',
             ['paid', 1],
             Sql::select("SELECT CASE {$orders}.status WHEN 'paid' THEN 1 END AS paid FROM {$orders}"),

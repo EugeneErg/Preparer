@@ -59,6 +59,22 @@ abstract class ZonesResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('A PHP date chosen by CASE or COALESCE is the moment it is, beside a column of moments and written into one')]
+    public function testChosen(): void
+    {
+        $e = $this->events();
+        $date = new DateTimeImmutable('2026-01-01 12:00:00+05:00');
+        $db = $this->db();
+        $this->pdo?->exec(static::session('UTC'));
+
+        foreach ([Sql::case()->when($e->id->equals(1), $date)->else($date), Sql::value($date)->coalesce($date)] as $chosen) {
+            $db->execute((new Rows())->from($e)->where($e->id->equals(1))->update($e, ['at' => $chosen]));
+            $one = (new Rows())->from($e)->where($e->id->equals(1))->where($e->at->equals($chosen));
+            $found = $db->fetchOne($one->select(['at' => $e->at, 'same' => Sql::case()->when($e->id->equals(5), $e->at)->else($date)]));
+            self::assertEquals(['at' => $date, 'same' => $date], $found);
+        }
+    }
+
     #[TestDox('A moment is the time on the clocks there, whatever the session; a time there is the moment')]
     public function testZones(): void
     {

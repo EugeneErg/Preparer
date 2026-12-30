@@ -29,6 +29,7 @@ use EugeneErg\Preparer\Expression\Function\Not;
 use EugeneErg\Preparer\Expression\Function\Plus;
 use EugeneErg\Preparer\Expression\Function\Times;
 use EugeneErg\Preparer\Expression\Literal;
+use EugeneErg\Preparer\Expression\Moment;
 use EugeneErg\Preparer\Expression\Number;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -146,7 +147,7 @@ final class ExpressionBuilder
             $arguments[] = $this->expr($this->tree->nodes($else)[0], $scope);
         }
 
-        return new CaseWhen(...$arguments);
+        return Moment::beside(new CaseWhen(...$arguments));
     }
 
     /** @param list<Node> $parts */
