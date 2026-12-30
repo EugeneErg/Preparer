@@ -529,8 +529,16 @@ SELECT RANK(5) WITHIN GROUP (ORDER BY a) AS x FROM t
 SELECT XMLELEMENT(NAME foo) AS x
     not read: Unexpected "f" At line 1, column 24: SELECT XMLELEMENT(NAME ▸foo) AS x
 
+SELECT a FROM t WHERE a = CURRENT_USER
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" WHERE "t1"."a" = CAST(CURRENT_USER AS text)
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WHERE `t1`.`a` = CONVERT(CURRENT_USER() USING utf8mb4) COLLATE utf8mb4_0900_as_cs
+
+SELECT CURRENT_USER() AS x
+    not read: Write CURRENT_USER (one spelling per operation: docs/syntax.md, C5). At line 1, column 8: SELECT ▸CURRENT_USER() AS x
+
 SELECT CURRENT_USER AS x
-    not read: No source here has a column "CURRENT_USER". At line 1, column 8: SELECT ▸CURRENT_USER AS x
+    postgres: SELECT CAST(CURRENT_USER AS text) AS "x"
+    mysql:    SELECT CONVERT(CURRENT_USER() USING utf8mb4) COLLATE utf8mb4_0900_as_cs AS `x`
 
 SELECT CURRENT_SCHEMA AS x
     not read: No source here has a column "CURRENT_SCHEMA". At line 1, column 8: SELECT ▸CURRENT_SCHEMA AS x

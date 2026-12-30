@@ -893,6 +893,8 @@ final class MySqlWriter extends Writer
             Func::Format => MySqlZones::format($a, (string) $option, ($types[0] ?? null) === SqlType::Time),
             Func::CurrentDate => 'CURRENT_DATE',
             Func::CurrentTime => 'CURRENT_TIME(6)',
+            // compared as our columns are: by itself 'ANNA@localhost' would be equal to it
+            Func::CurrentUser => 'CONVERT(CURRENT_USER() USING utf8mb4) COLLATE utf8mb4_0900_as_cs',
             Func::AddTime => MySqlDates::addTime($a, $b, (string) $option),
             Func::TimeDiff => "TIMESTAMPDIFF(MICROSECOND, TIMESTAMP('2000-01-01', $b), TIMESTAMP('2000-01-01', $a))",
             Func::MakeDate, Func::MakeTimestamp, Func::ToTimestamp, Func::LastDay, Func::DateBin, Func::LocalTimestamp => MySqlDates::made($fn, $option, $args),

@@ -11,6 +11,7 @@ use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Aggregate\Aggregate;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\SessionValue;
+use EugeneErg\Preparer\Expression\Function\Call;
 use EugeneErg\Preparer\Expression\Function\FunctionCall;
 use EugeneErg\Preparer\Expression\Function\MomentCall;
 use EugeneErg\Preparer\Expression\Function\Now;
@@ -31,7 +32,7 @@ final readonly class FunctionBody
         public bool $moments,
         /** other functions of the database, what they do is not known */
         public bool $calls,
-        /** variables of the connection */
+        /** variables of the connection, and whose it is */
         public bool $session,
         public bool $changes,
     ) {
@@ -53,7 +54,7 @@ final readonly class FunctionBody
             $some(static fn (Expression $e): bool => $e instanceof Now || $e instanceof MomentCall && $e->fn === Func::LocalTimestamp),
             $some(static fn (Expression $e): bool => $e->sqlType() === SqlType::DateTime),
             $some(static fn (Expression $e): bool => $e instanceof UserCall),
-            $some(static fn (Expression $e): bool => $e instanceof SessionValue),
+            $some(static fn (Expression $e): bool => $e instanceof SessionValue || $e instanceof Call && $e->fn === Func::CurrentUser),
             $changes,
         );
     }

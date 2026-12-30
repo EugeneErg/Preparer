@@ -249,6 +249,12 @@ final class Sql
         return new DateTimeType(new Call(Func::CurrentDate, SqlType::DateTime, null));
     }
 
+    /** Whose rights count here: CURRENT_USER. 'anna' in PostgreSQL, 'anna@localhost' in MySQL (docs/functions.md, Any type). */
+    public static function currentUser(): StringType
+    {
+        return new StringType(new Call(Func::CurrentUser, SqlType::String, null));
+    }
+
     /** What the clock of the session shows now: CURRENT_TIME, without an offset. */
     public static function currentTime(): TimeType
     {
