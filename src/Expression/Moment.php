@@ -65,16 +65,30 @@ final class Moment
         };
     }
 
-    /** A PHP date met by $peer: a moment when $peer is one. */
+    /** What is compared with $peer, chosen or counted with it: its PHP dates are moments or days when $peer is one. */
+    public static function met(Expression $value, Expression $peer): Expression
+    {
+        return match (true) {
+            self::of($peer) => self::made($value),
+            self::isDay($peer) && ($value instanceof Literal || $value instanceof Param) => $value->asDay(),
+            default => $value,
+        };
+    }
+
+    /** A PHP date met by $peer: a moment or a day when $peer is one. */
     public static function literal(Literal $literal, Expression $peer): Literal
     {
-        return self::of($peer) ? $literal->asMoment() : $literal;
+        return match (true) {
+            self::of($peer) => $literal->asMoment(),
+            self::isDay($peer) => $literal->asDay(),
+            default => $literal,
+        };
     }
 
     /** The PHP dates a value is chosen of, CASE … THEN $date, COALESCE(…, $date), as moments: beside one, or written into a column of them. */
     public static function made(Expression $value): Expression
     {
-        if ($value instanceof Literal) {
+        if ($value instanceof Literal || $value instanceof Param) {
             return $value->asMoment();
         }
 
@@ -95,6 +109,14 @@ final class Moment
     public static function beside(CaseWhen $case): Expression
     {
         return array_filter(Bytes::results($case->arguments->toArray()), self::of(...)) === [] ? $case : self::made($case);
+    }
+
+    /** A column of days, or what is made one. */
+    private static function isDay(Expression $value): bool
+    {
+        $type = $value instanceof Field ? $value->columnType() : ($value instanceof OfColumn ? $value->ofColumn() : null);
+
+        return $type?->kind === TypeKind::Date;
     }
 
     private static function type(?ColumnType $type): bool

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Integration;
 
+use EugeneErg\Preparer\Type\BooleanType;
 use EugeneErg\Preparer\Query\SelectQuery;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -56,6 +57,38 @@ abstract class ZonesResultsTestCase extends TestCase
     {
         if ($this->pdo !== null) {
             $this->db()->execute(new DropTable([$this->events()], ifExists: true));
+        }
+    }
+
+    #[TestDox('A PHP date as a parameter: the moment beside a column of moments, its own clock beside a time without a zone, the day beside a day')]
+    public function testParameter(): void
+    {
+        $t = new Table('z_dates', columns: ['id' => Column::integer()->primaryKey(), 'at' => Column::timestampTz(), 'local' => Column::timestamp(), 'day' => Column::date()]);
+        $db = $this->db();
+        $this->pdo?->exec(static::session('-08:00'));
+        $db->execute(new DropTable([$t], ifExists: true));
+        $db->execute(new CreateTable($t));
+        $date = new DateTimeImmutable('2026-01-01 01:30:00.5+05:00');
+
+        try {
+            $db->execute(Sql::statement("INSERT INTO {$t} (id, at, local, day) VALUES (1, :date, :date, :date)"), ['date' => $date]);
+
+            foreach (['at' => $t->at, 'local' => $t->local, 'day' => $t->day] as $column => $of) {
+                $rows = fn (BooleanType $where): SelectQuery => (new Rows())->from($t)->where($where)->select(['id' => $t->id]);
+
+                foreach ([
+                    'a value' => [$rows($of->equals($date)), []],
+                    'a parameter' => [$rows($of->equals(Sql::param('date'))), ['date' => $date]],
+                    'in a string' => [$rows(Sql::condition("{$of} = :date")), ['date' => $date]],
+                    'in a string, at once' => [$rows(Sql::condition("{$of} = :date", ['date' => $date])), []],
+                    'in a list' => [$rows(Sql::condition("{$of} IN (:dates)")), ['dates' => [$date]]],
+                    'of another zone' => [$rows($of->equals(Sql::param('date'))), ['date' => $column === 'at' ? $date->setTimezone(new DateTimeZone('-03:00')) : $date]],
+                ] as $how => [$query, $bind]) {
+                    self::assertSame([['id' => 1]], $db->fetchAll($query, $bind), "$column: $how");
+                }
+            }
+        } finally {
+            $db->execute(new DropTable([$t]));
         }
     }
 

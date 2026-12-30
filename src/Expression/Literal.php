@@ -81,6 +81,13 @@ final readonly class Literal implements Expression
         return $this->instant === null || $this->moment ? $this : new self($this->instant, SqlType::DateTime, $this->instant, true);
     }
 
+    /** The day of a date and time, as a column of days keeps it: MySQL would round 23:59:59.9 up, and equal it to no day. */
+    public function asDay(): self
+    {
+        return is_string($this->value) && $this->type === SqlType::DateTime && $this->written === null && !$this->secret && preg_match('/^(\d{4}-\d\d-\d\d) \d/', $this->value, $m) === 1
+            ? new self($m[1], SqlType::DateTime) : $this;
+    }
+
     /** The same value as another type, its offset kept. */
     public function retyped(SqlType $type): self
     {

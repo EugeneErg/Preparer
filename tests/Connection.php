@@ -60,7 +60,7 @@ final class Connection
     }
 
     /**
-     * @param array<string, int|float|string|bool|list<mixed>|null> $bind
+     * @param array<string, mixed> $bind
      * @return list<array<string, mixed>>
      */
     public function fetchAll(Statement|CompiledQuery $statement, array $bind = []): array
@@ -69,7 +69,7 @@ final class Connection
     }
 
     /**
-     * @param array<string, int|float|string|bool|list<mixed>|null> $bind
+     * @param array<string, mixed> $bind
      * @return array<string, mixed>|null
      */
     public function fetchOne(Statement|CompiledQuery $statement, array $bind = []): ?array
@@ -77,13 +77,13 @@ final class Connection
         return $this->fetchAll($statement, $bind)[0] ?? null;
     }
 
-    /** @param array<string, int|float|string|bool|list<mixed>|null> $bind */
+    /** @param array<string, mixed> $bind */
     public function fetchValue(Statement|CompiledQuery $statement, array $bind = []): mixed
     {
         return array_values($this->fetchOne($statement, $bind) ?? [null])[0];
     }
 
-    /** @param array<string, int|float|string|bool|list<mixed>|null> $bind */
+    /** @param array<string, mixed> $bind */
     public function execute(Statement|CompiledQuery $statement, array $bind = []): int
     {
         return $this->run($statement, $bind)->count;
@@ -142,7 +142,7 @@ final class Connection
         return $this->compiler->plan($statement)->isAtomic($this->send(...));
     }
 
-    /** @param array<string, int|float|string|bool|list<mixed>|null> $bind */
+    /** @param array<string, mixed> $bind */
     private function run(Statement|CompiledQuery $statement, array $bind): Result
     {
         $plan = $this->compiler->plan($statement);

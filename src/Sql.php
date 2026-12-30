@@ -421,7 +421,7 @@ final class Sql
     /**
      * A fragment for the object API: $query->where(Sql::condition("{$t}.a > 1 OR {$t}.b IS NULL")).
      *
-     * @param array<string, int|float|string|bool|null> $bindings
+     * @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings
      */
     public static function condition(#[Language('SQL')] string $sql, array $bindings = []): BooleanType
     {

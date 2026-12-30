@@ -17,7 +17,21 @@ final readonly class Param implements Expression
         public bool $bytes = false,
         /** They are sent as PostgreSQL reads them in a text: in hex. */
         public bool $hex = false,
+        /** Beside a moment, or written into a column of them: a PHP date is sent with its offset. */
+        public bool $moment = false,
+        /** Beside a day, or written into a column of them: a PHP date is sent without its time. */
+        public bool $day = false,
     ) {
+    }
+
+    public function asDay(): self
+    {
+        return in_array($this->type, [SqlType::DateTime, SqlType::Unknown], true) ? new self($this->name, SqlType::DateTime, $this->bytes, $this->hex, day: true) : $this;
+    }
+
+    public function asMoment(): self
+    {
+        return $this->moment || !in_array($this->type, [SqlType::DateTime, SqlType::Unknown], true) ? $this : new self($this->name, SqlType::DateTime, $this->bytes, $this->hex, true);
     }
 
     /** How many rows: a number, or one given when the query is run; there is no row to count it of. */
@@ -53,7 +67,7 @@ final readonly class Param implements Expression
 
     public function asHex(): self
     {
-        return new self($this->name, $this->type, $this->bytes, true);
+        return new self($this->name, $this->type, $this->bytes, true, $this->moment);
     }
 
     public function sqlType(): SqlType
