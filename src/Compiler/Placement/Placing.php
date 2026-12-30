@@ -180,12 +180,13 @@ final class Placing
         ), array_values($orders));
     }
 
-    /** A column or an aggregate whose row an outer join between it and $q may lack: NULL there, though it is never NULL itself. */
+    /** A column, an aggregate or a value of a window whose row an outer join between it and $q may lack: NULL there, though it is never NULL itself. */
     private function lacking(Node $q, Expression $value): bool
     {
         $source = match (true) {
             $value instanceof Field => $value->source,
             $value instanceof Aggregate => $value->context,
+            $value instanceof WindowFunction => $value->window->context,
             default => null,
         };
 
@@ -314,12 +315,10 @@ final class Placing
         $parent = $context->parent ?? throw new LogicException('An aggregate of the root used outside it.');
 
         if ($parent !== $q) {
-            if (!$q->isAncestorOrSelfOf($parent)) {
-                throw new LogicException('Not supported yet: an aggregate of a query from another branch.');
-            }
+            $common = $q->isAncestorOrSelfOf($parent) ? $q : $this->unwinding->tree->commonAncestor($q, $parent);
 
-            // One value per row of the context's parent, lifted from there like a field (C18).
-            return $this->from($this->unwinding->tree->childToward($q, $parent), $aggregate);
+            // One value per row of the context's parent: read from a query beside it, or lifted from there like a field (C18).
+            return $common === $parent ? $this->at($parent, $aggregate) : $this->from($this->unwinding->tree->childToward($common, $parent), $aggregate);
         }
 
         if ($context->inline) {

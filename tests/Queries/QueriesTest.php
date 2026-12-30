@@ -51,7 +51,7 @@ final class QueriesTest extends TestCase
     {
         $this->assertBoth(
             'SELECT "t1"."x" AS "x" FROM (SELECT "t3"."x" AS "x", "t3"."y" AS "y" FROM "a" AS "t3" EXCEPT SELECT "t5"."x" AS "x", "t5"."y" AS "y" FROM "b" AS "t5") AS "t1"',
-            'SELECT `t1`.`x` AS `x` FROM (SELECT `t3`.`x` AS `x`, `t3`.`y` AS `y` FROM `a` AS `t3` EXCEPT SELECT `t5`.`x` AS `x`, `t5`.`y` AS `y` FROM `b` AS `t5`) AS `t1`',
+            'SELECT `t1`.`x` AS `x` FROM (SELECT `x`, `y` FROM (SELECT `t3`.`x` AS `x`, `t3`.`y` AS `y`, `t3`.`x` IS NULL AS `__n0`, `t3`.`y` IS NULL AS `__n1` FROM `a` AS `t3` EXCEPT SELECT `t5`.`x` AS `x`, `t5`.`y` AS `y`, `t5`.`x` IS NULL AS `__n0`, `t5`.`y` IS NULL AS `__n1` FROM `b` AS `t5`) AS `t6` LIMIT 18446744073709551615) AS `t1`',
             [],
             Cases::except(...),
         );

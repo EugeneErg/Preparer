@@ -117,7 +117,14 @@ final class Scope
             }
         }
 
-        return $this->inner(strtolower($alias));
+        // the nearest query that has such a name inside: EXISTS (FROM items i WHERE i.order_id = o.id) beside (FROM orders o) x
+        for ($scope = $this; $scope !== null; $scope = $scope->parent) {
+            if (($found = $scope->inner(strtolower($alias))) !== []) {
+                return $found;
+            }
+        }
+
+        return [];
     }
 
     /** @return list<Source> */

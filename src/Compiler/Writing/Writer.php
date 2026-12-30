@@ -527,7 +527,7 @@ abstract class Writer
             . ($entry->distinct ? ' UNION ' : ' UNION ALL ') . $this->select($step) . ')';
     }
 
-    private function raw(string $sql): Plain\Constant
+    protected function raw(string $sql): Plain\Constant
     {
         return new Plain\Constant(new RawSql($sql, $this->spelling->family()));
     }
@@ -742,6 +742,7 @@ abstract class Writer
 
     private function union(Plain\Union $union): string
     {
+        $union = $union->operator === SetOperator::Union ? $union : $this->comparable($union);
         $parts = [];
 
         foreach ($union->parts as $i => $part) {
@@ -753,6 +754,12 @@ abstract class Writer
         return $union->operator === SetOperator::Union
             ? implode($union->distinct ? ' UNION ' : ' UNION ALL ', $parts)
             : $this->compared($union->operator, $union->distinct, $parts, array_map(fn ($c): string => $this->spelling->quote((string) $c), array_keys($union->columns)), fn (): string => $this->alias());
+    }
+
+    /** INTERSECT, EXCEPT: with what the database needs to tell their rows apart. */
+    protected function comparable(Plain\Union $union): Plain\Union
+    {
+        return $union;
     }
 
     private function typedCell(Plain\Value $cell, ?Expression $typical): string
@@ -792,12 +799,7 @@ abstract class Writer
     protected function key(Plain\Order $order, array $positions = [], bool $grouped = false, bool $distinct = false, bool $inSets = false): SortKey
     {
         $of = $order->value->of;
-        $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
-        // what has no NULLs needs nothing for them: a NOT NULL column, a value, random(), COUNT
-        $known = ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Drawn || $of instanceof A\Count || $of instanceof F\IsNull
-            || $of instanceof Field && $of->source instanceof Recursive && Field::ofOrder($of)
-            || $of instanceof WindowFunction && in_array($of->name, ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'COUNT'], true);
-        $nullable = !$known || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
+        $nullable = !self::withoutNulls($of) || $order->lacking && !$order->value instanceof Plain\ZeroIfNull;
         $plain = self::isPlain($of);
         $position = $plain ? $positions[(string) $of->identity()] ?? null : null;
 
@@ -812,6 +814,16 @@ abstract class Writer
             $inSets,
             $of instanceof F\Not || $of instanceof F\AnyOf || $of instanceof F\AllOf || $of instanceof F\Between,
         );
+    }
+
+    /** Known to have no NULLs: a NOT NULL column (of a table joined by LEFT JOIN it may have them), a value, random(), COUNT. */
+    protected static function withoutNulls(Expression $of): bool
+    {
+        $column = $of instanceof Field && $of->source instanceof Table ? ($of->source->getColumns()[$of->name] ?? null) : null;
+
+        return ($column !== null && !$column->nullable) || ($of instanceof Literal && $of->value !== null) || $of instanceof F\Drawn || $of instanceof A\Count || $of instanceof F\IsNull
+            || $of instanceof Field && $of->source instanceof Recursive && Field::ofOrder($of)
+            || $of instanceof WindowFunction && in_array($of->name, ['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'COUNT'], true);
     }
 
     /** Sorted by itself, so its number in the list will do. */
