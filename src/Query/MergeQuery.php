@@ -46,7 +46,7 @@ final class MergeQuery extends Change
         return [$this->into];
     }
 
-    /** @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value */
+    /** @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value */
     #[\NoDiscard('whenMatchedUpdate() changes nothing here: it returns another query.')]
     public function whenMatchedUpdate(array $set, ?BooleanType $when = null): self
     {
@@ -67,7 +67,7 @@ final class MergeQuery extends Change
     }
 
     /**
-     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value, of the source only; none — a row of defaults
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value, of the source only; none — a row of defaults
      * @param Overriding|null $overriding whose number an identity column takes, as overriding() of an insert
      */
     #[\NoDiscard('whenNotMatchedInsert() changes nothing here: it returns another query.')]
@@ -86,7 +86,7 @@ final class MergeQuery extends Change
     /**
      * A row of the table that the source has not: what is gone from a full list.
      *
-     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value, of the table only
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set column => value, of the table only
      */
     #[\NoDiscard('whenNotMatchedBySourceUpdate() changes nothing here: it returns another query.')]
     public function whenNotMatchedBySourceUpdate(array $set, ?BooleanType $when = null): self
@@ -121,7 +121,7 @@ final class MergeQuery extends Change
             throw new InvalidArgumentException(sprintf('An update sets at least one column; to leave the row as it is — %s.', $nothing));
         }
 
-        /** @var array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set */
+        /** @var array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null> $set */
         return $this->clause(new MergeClause($case, $when, AbstractType::ofValues($set)));
     }
 

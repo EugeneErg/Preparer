@@ -202,12 +202,12 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** The same figure: point for point, in the same order and SRID. A string is WKT. */
-    public function equals(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals(...$this->pair($value)));
     }
 
-    public function notEquals(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface $value): BooleanType
+    public function notEquals(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals(...$this->pair($value)));
     }
@@ -326,7 +326,7 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** equals() with NULL as a value: NULL is the same as NULL. */
-    public function same(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|null $value): BooleanType
+    public function same(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\BackedEnum|null $value): BooleanType
     {
         return $value === null
             ? parent::same(null)
@@ -334,7 +334,7 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** NULL when it is that figure, otherwise it. */
-    public function nullIf(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface $value): static
+    public function nullIf(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): static
     {
         [$a, $b] = $this->pair($value);
 
@@ -342,7 +342,7 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** One of these figures, as equals() compares. */
-    public function in(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface ...$values): BooleanType
+    public function in(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\BackedEnum ...$values): BooleanType
     {
         $values = array_values($values);
 
@@ -370,7 +370,7 @@ final readonly class GeometryType extends AbstractType
     }
 
     /** @return array{Expression, Expression} this and the other, to be compared */
-    private function pair(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface $value): array
+    private function pair(AbstractType|Geometry|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): array
     {
         $other = $this->figure($value)->expression;
         self::comparable($this->expression, $other);
@@ -399,7 +399,7 @@ final readonly class GeometryType extends AbstractType
         return new NumericType(new Call($fn, $type, $where, ...$args));
     }
 
-    private function figure(AbstractType|Geometry|\EugeneErg\Preparer\PlaneFigure|int|float|string|bool|\DateTimeInterface $value): AbstractType
+    private function figure(AbstractType|Geometry|\EugeneErg\Preparer\PlaneFigure|int|float|string|bool|\DateTimeInterface|\BackedEnum $value): AbstractType
     {
         return match (true) {
             $value instanceof PointType => new self($value->expression), // unify() sees what it meets

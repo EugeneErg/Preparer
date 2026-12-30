@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Value;
 
+use EugeneErg\Preparer\Expression\CasesOf;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\ArrayOf;
 use UnexpectedValueException;
@@ -38,7 +39,8 @@ final class ArrayText
         }
 
         return array_map(static fn (mixed $item): mixed => $item === null ? null : match ($type) {
-            SqlType::Integer => (int) $item,
+            SqlType::Integer, SqlType::String => $of->element->cases !== null && is_scalar($item) ? CasesOf::read($of->element, $item, 'an element')
+                : ($type === SqlType::Integer ? (int) $item : (is_scalar($item) ? (string) $item : throw new UnexpectedValueException('An array element is not a value of the array\'s type.'))),
             SqlType::Numeric => $of->element->unscaled() ? Types::trimmed(is_scalar($item) ? (string) $item : '') : (string) $item,
             SqlType::Float => (float) $item,
             SqlType::Boolean => is_bool($item) ? $item : in_array($item, ['t', 'true', '1'], true),

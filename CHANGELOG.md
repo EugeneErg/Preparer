@@ -53,6 +53,8 @@
 - Fixed: `DEFAULT DATE '…'` of a column was refused by MySQL.
 - **A list for `IN` given when the query is run**: `IN (:ids)`, `->in(Sql::param('ids'))` with `['ids' => [1, 2]]`; an empty one finds nothing, and `NOT IN` of it everything.
 - **Who is connected**: `Sql::currentUser()`, in strings `CURRENT_USER`: `anna` in PostgreSQL, `anna@localhost` in MySQL.
+- **Enums of PHP** (docs/enums.md): `Column::enum(Status::class)`, `Column::integer()->cases(Level::class)`; `->equals(Status::Paid)`, `->in(…)`, `insert()`, `update()`, `['status' => Status::Paid]` of a parameter take a case, and rows come with cases.
+
 - **Messages between connections** (PostgreSQL): `new Notify('orders.paid', '5')`, `new Listen('orders.paid')`, `new Unlisten()`, `$body->notify(…)` in triggers; in strings `NOTIFY "orders.paid", '5'` (docs/notify.md).
 - **ANALYZE**: `new AnalyzeTable($orders)`, in strings `ANALYZE orders`; in MySQL what went wrong is an error and not a row of the answer (docs/explain.md).
 - **LOCK TABLE**: `new LockTable($orders)`, `new LockTable($orders, TableLock::Share, noWait: true)`, in strings `LOCK TABLE orders IN EXCLUSIVE MODE`; in MySQL by a locking read of the whole table (docs/locks.md).

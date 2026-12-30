@@ -32,7 +32,7 @@ abstract class StandardPlanner
     abstract public function plan(Statement|CompiledQuery $statement): Plan;
 
     /**
-     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind
+     * @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|list<mixed>|null> $bind
      *
      * @return Generator<int, CompiledQuery, Answer, Result>
      */

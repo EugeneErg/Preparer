@@ -35,6 +35,7 @@ Values come back by their column type, the same on every database: integer → `
 - Functions, aggregates, ROLLUP / CUBE: [docs/functions.md](docs/functions.md)
 - Query copies and recursion, INTERSECT/EXCEPT, windows, upsert, locks: [docs/queries.md](docs/queries.md)
 - How a statement is carried out, by any driver: [docs/plan.md](docs/plan.md)
+- Enums of PHP as values: [docs/enums.md](docs/enums.md)
 - Bytes: [docs/bytes.md](docs/bytes.md)
 - Functions and procedures of the database: [docs/routines.md](docs/routines.md); triggers: [docs/triggers.md](docs/triggers.md)
 - Users, roles, rights; secrets in printed queries: [docs/access.md](docs/access.md); rights on rows: [docs/policies.md](docs/policies.md)

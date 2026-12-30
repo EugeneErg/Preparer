@@ -478,7 +478,7 @@ final class ComparisonBuilder
 
         return match (true) {
             $given === [] => new Literal(false),
-            $given !== null => $this->oneOf($node, $left, array_map(fn (mixed $value): Expression => $value !== null && (is_scalar($value) || $value instanceof \DateTimeInterface || $value instanceof \DateInterval)
+            $given !== null => $this->oneOf($node, $left, array_map(fn (mixed $value): Expression => $value !== null && (is_scalar($value) || $value instanceof \DateTimeInterface || $value instanceof \DateInterval || $value instanceof \BackedEnum)
                 ? AbstractType::ofValue($value)->expression
                 : throw $this->tree->error($node, sprintf('A list for IN is of numbers, texts, dates: %s is in it.', get_debug_type($value))), $given)),
             default => $this->oneOf($node, $left, $this->each($values, $scope)),

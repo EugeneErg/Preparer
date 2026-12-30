@@ -52,7 +52,7 @@ use EugeneErg\Preparer\Type\MixedType;
 final class Sql
 {
     /** "{$q($value)}": the value as a parameter, never as text. */
-    public function __invoke(int|float|string|bool|\DateTimeInterface|null $value): AbstractType
+    public function __invoke(int|float|string|bool|\DateTimeInterface|\BackedEnum|null $value): AbstractType
     {
         return self::value($value);
     }
@@ -60,11 +60,11 @@ final class Sql
     /**
      * Typed by the PHP value: a number, a string, a boolean, a date; a list is an array (docs/arrays.md).
      *
-     * @param int|float|string|bool|\DateTimeInterface|list<mixed>|null $value
+     * @param int|float|string|bool|\DateTimeInterface|\BackedEnum|list<mixed>|null $value
      * @return ($value is int|float ? NumericType : ($value is string ? StringType : ($value is bool ? BooleanType
      *     : ($value is \DateTimeInterface ? DateTimeType : ($value is array ? \EugeneErg\Preparer\Type\ArrayType<AbstractType> : AbstractType)))))
      */
-    public static function value(int|float|string|bool|\DateTimeInterface|array|null $value): AbstractType
+    public static function value(int|float|string|bool|\DateTimeInterface|\BackedEnum|array|null $value): AbstractType
     {
         return AbstractType::ofValue($value, true);
     }
@@ -75,7 +75,7 @@ final class Sql
      *
      * @return \EugeneErg\Preparer\Type\ArrayType<AbstractType>
      */
-    public static function array(AbstractType|\DateTimeInterface|\DateInterval|int|float|string|bool|null ...$elements): \EugeneErg\Preparer\Type\ArrayType
+    public static function array(AbstractType|\DateTimeInterface|\DateInterval|int|float|string|bool|\BackedEnum|null ...$elements): \EugeneErg\Preparer\Type\ArrayType
     {
         $elements = array_values($elements);
         $typed = array_values(array_filter($elements, static fn ($e): bool => $e instanceof AbstractType && $e->expression->sqlType() !== SqlType::Unknown));
@@ -117,7 +117,7 @@ final class Sql
     /**
      * JSON_OBJECT of the standard: Sql::jsonObject(['id' => $o->id, 'paid' => true]). NULL is null, or left out with $absent.
      *
-     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|null> $values
+     * @param array<string, AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|null> $values
      */
     public static function jsonObject(array $values, bool $absent = false): JsonType
     {
@@ -133,7 +133,7 @@ final class Sql
     /**
      * JSON_ARRAY of the standard: Sql::jsonArray([$o->id, 'a']). NULL is left out, or null with $nulls.
      *
-     * @param list<AbstractType|int|float|string|bool|\DateTimeInterface|null> $values
+     * @param list<AbstractType|int|float|string|bool|\DateTimeInterface|\BackedEnum|null> $values
      */
     public static function jsonArray(array $values, bool $nulls = false): JsonType
     {
@@ -377,13 +377,13 @@ final class Sql
         };
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function statement(#[Language('SQL')] string $sql, array $bindings = []): Statement
     {
         return (new Builder($sql, $bindings))->statement(self::parse($sql, SqlGrammar::statement()));
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function select(#[Language('SQL')] string $sql, array $bindings = []): SelectQuery
     {
         return self::expect(self::statement($sql, $bindings), SelectQuery::class);
@@ -393,26 +393,26 @@ final class Sql
      * Rows for other queries to read, a source as a table is: Sql::rows("FROM {$orders} o WHERE o.total > 100"). What is
      * taken of them is said there, or by new SelectQuery([…], $rows).
      *
-     * @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as ***
+     * @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings values; a Secret is printed as ***
      */
     public static function rows(#[Language('SQL')] string $sql, array $bindings = []): Rows
     {
         return (new Builder($sql, $bindings))->source(self::parse($sql, SqlGrammar::statement()));
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function insert(#[Language('SQL')] string $sql, array $bindings = []): InsertQuery
     {
         return self::expect(self::statement($sql, $bindings), InsertQuery::class);
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function update(#[Language('SQL')] string $sql, array $bindings = []): UpdateQuery
     {
         return self::expect(self::statement($sql, $bindings), UpdateQuery::class);
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function delete(#[Language('SQL')] string $sql, array $bindings = []): DeleteQuery
     {
         return self::expect(self::statement($sql, $bindings), DeleteQuery::class);
@@ -428,7 +428,7 @@ final class Sql
         return new BooleanType(self::expr($sql, $bindings)->expression);
     }
 
-    /** @param array<string, int|float|string|bool|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
+    /** @param array<string, int|float|string|bool|\DateTimeInterface|\BackedEnum|null|Secret|list<mixed>> $bindings values; a Secret is printed as *** */
     public static function expr(#[Language('SQL')] string $sql, array $bindings = []): AbstractType
     {
         return (new Builder($sql, $bindings))->fragment(self::parse($sql, SqlGrammar::expression()));

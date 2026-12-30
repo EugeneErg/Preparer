@@ -138,7 +138,7 @@ final readonly class CompiledQuery
     /**
      * To be sent now: all of its parameters are given.
      *
-     * @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $values
+     * @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|list<mixed>|null> $values
      */
     public function ready(array $values, bool $inTransaction): self
     {
@@ -150,7 +150,7 @@ final readonly class CompiledQuery
         return $values === [] && $this->unbound() === [] ? $this : $this->bind($values);
     }
 
-    /** @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $values name => value; an interval as its months or microseconds */
+    /** @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|list<mixed>|null> $values name => value; an interval as its months or microseconds */
     public function bind(array $values): self
     {
         if ($this->template !== null) {
@@ -187,8 +187,10 @@ final readonly class CompiledQuery
     }
 
     /** A value of the kind its parameter was declared with (Sql::param('n', SqlType::Integer)): not converted, refused. */
-    private static function checked(Param $param, int|float|string|bool|\DateInterval|null $value): int|float|string|bool|null
+    private static function checked(Param $param, int|float|string|bool|\BackedEnum|\DateInterval|null $value): int|float|string|bool|null
     {
+        $value = $value instanceof \BackedEnum ? $value->value : $value;
+
         if ($value instanceof \DateInterval) {
             [$family, $value] = \EugeneErg\Preparer\Value\Intervals::of($value);
 

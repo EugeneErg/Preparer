@@ -269,12 +269,15 @@ final readonly class Column
     }
 
     /**
-     * One of $values, sorted in their order.
+     * One of $values, sorted in their order: ['new', 'paid'], or a PHP enum, whose cases are read and written then:
      *
-     * @param non-empty-list<string> $values
+     *     'status' => Column::enum(Status::class)
+     *     $orders->status->equals(Status::Paid)
+     *
+     * @param non-empty-list<string>|class-string<\BackedEnum> $values
      * @return self<StringType>
      */
-    public static function enum(array $values): self
+    public static function enum(array|string $values): self
     {
         /** @var self<StringType> */
         return new self(ColumnType::enum($values));
@@ -526,10 +529,10 @@ final readonly class Column
      *
      * Only in set() of INSERT and UPDATE; in conditions the column says its type: $table->column('at', Column::point()).
      *
-     * @param AbstractType|int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null $value
+     * @param AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|list<mixed>|null $value
      * @return T
      */
-    public function value(AbstractType|int|float|string|bool|DateTimeInterface|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|array|null $value): AbstractType
+    public function value(AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum|\DateInterval|\EugeneErg\Preparer\Range|\EugeneErg\Preparer\MultiRange|\EugeneErg\Preparer\Inet|\EugeneErg\Preparer\Geometry|\EugeneErg\Preparer\PlaneFigure|array|null $value): AbstractType
     {
         /** @var T */
         return AbstractType::of(new TypedValue($this->type, ($value instanceof AbstractType ? $value : AbstractType::ofValue($value))->expression));
@@ -609,6 +612,18 @@ final readonly class Column
         return $this->with(nullable: false);
     }
 
+    /**
+     * Its values are the cases of a PHP enum, while the column is an ordinary one: Column::integer()->cases(Level::class).
+     *
+     * @param class-string<\BackedEnum> $enum
+     *
+     * @return self<T>
+     */
+    public function cases(string $enum): self
+    {
+        return $this->with(type: $this->type->cases($enum));
+    }
+
     /** NULL allowed: columns are required unless they say so. */
     /** @return self<T> */
     public function nullable(): self
@@ -621,7 +636,7 @@ final readonly class Column
      *
      * @return self<T>
      */
-    public function default(AbstractType|int|float|string|bool|DateTimeInterface|null $value): self
+    public function default(AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum|null $value): self
     {
         return $this->with(default: $value instanceof AbstractType ? $value->expression : new Literal($value));
     }

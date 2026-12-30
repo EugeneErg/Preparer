@@ -135,18 +135,18 @@ final readonly class InetType extends AbstractType
     }
 
     /** The same address and mask: 10.0.0.1 is 10.0.0.1/32, not 10.0.0.1/24. */
-    public function equals(AbstractType|Inet|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|Inet|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    public function notEquals(AbstractType|Inet|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function notEquals(AbstractType|Inet|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
 
     /** A string or an Inet is an address, checked now. */
-    protected function operand(AbstractType|Inet|int|float|string|bool|DateTimeInterface $value): Expression
+    protected function operand(AbstractType|Inet|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return match (true) {
             $value instanceof Inet, is_string($value) => self::value($value)->expression,

@@ -53,7 +53,7 @@ final class MySqlReturning
     /** A column of the key in what is read beside the user's own columns. */
     public const KEY = '__k';
 
-    /** @param array<string, int|float|string|bool|\DateInterval|list<mixed>|null> $bind */
+    /** @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|list<mixed>|null> $bind */
     public function __construct(private readonly Database $database, private readonly array $bind)
     {
         $this->made = new WeakMap();
