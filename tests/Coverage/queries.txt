@@ -566,8 +566,13 @@ SELECT -a AS x FROM t
     postgres: SELECT $1 - "t1"."a" AS "x" FROM "t" AS "t1"
     mysql:    SELECT ? - `t1`.`a` AS `x` FROM `t` AS `t1`
 
+SELECT a FROM t WHERE a < 1.5E-3
+    postgres: SELECT "t1"."a" AS "a" FROM "t" AS "t1" WHERE "t1"."a" < CAST($1 AS numeric)
+    mysql:    SELECT `t1`.`a` AS `a` FROM `t` AS `t1` WHERE `t1`.`a` < CAST(? AS DECIMAL(5, 4))
+
 SELECT 1e5 AS x
-    not read: Unexpected "A" At line 1, column 12: SELECT 1e5 ▸AS x
+    postgres: SELECT $1 AS "x"
+    mysql:    SELECT ? AS `x`
 
 SELECT 0x1F AS x
     not read: Unexpected "A" At line 1, column 13: SELECT 0x1F ▸AS x

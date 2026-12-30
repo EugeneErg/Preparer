@@ -39,6 +39,7 @@
 - Changed: `CHECK (…)` of a column in strings is named after it, `orders_total_check`, not by a hash. `MODIFY COLUMN … CHECK (…)` lost its CHECK; it does not now.
 
 - **How old values become new ones** when a column changes its type: `Column::integer()->change(using: fn ($old) => $old->replace(' y', '')->toInteger())`, in strings `SET DATA TYPE integer USING …`; in MySQL too, by a column beside.
+- Fixed: a number with an exponent, `1e5`, was not read in strings.
 - Fixed: `ALTER TABLE` of a table not described with another type and a `CHECK` in one statement failed in PostgreSQL.
 
 - Fixed in MySQL: a change of type with `using:` that has failed is undone, and `isAtomic()` tells so now; a migration stopped as interrupted.

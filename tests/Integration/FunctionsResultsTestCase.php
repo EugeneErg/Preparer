@@ -1673,6 +1673,21 @@ abstract class FunctionsResultsTestCase extends TestCase
         return $t;
     }
 
+    #[TestDox('1.5e3 is 1500: a decimal of all its digits')]
+    public function testExponent(): void
+    {
+        $db = $this->db ?? self::fail();
+
+        foreach ([
+            '1e5' => '100000', '1.5E+3' => '1500', '1.5e-3' => '0.0015', '0e0' => '0', '12.345e1' => '123.45', '12345678901234567.25e2' => '1234567890123456725', '-2e0' => '-2',
+            '1e30' => '1' . str_repeat('0', 30), '1e-10' => '0.0000000001', '7e0 / 2' => '3.5', '1.25e1' => '12.5',
+        ] as $sql => $expected) {
+            $x = $db->fetchValue(Sql::statement("SELECT CAST($sql AS numeric(50, 12)) AS x")); // @phpstan-ignore preparer.rawInterpolation (the test passes strings through)
+            self::assertIsScalar($x);
+            self::assertSame($expected, rtrim(rtrim((string) $x, '0'), '.') === '' ? '0' : rtrim(str_contains((string) $x, '.') ? rtrim((string) $x, '0') : (string) $x, '.'), $sql);
+        }
+    }
+
     /** @return list<array<string, mixed>> numbers as floats and dates as text, so both databases compare alike */
     private function rows(SelectQuery $q): array
     {
