@@ -39,6 +39,7 @@ final class Number
     /** 1.5 of a string of SQL: a number of PHP when that is the same number. */
     public static function written(string $digits): Literal
     {
+        $digits = (string) preg_replace(['/^\./', '/\.(?=e|$)/Di'], ['0.', '.0'], $digits); // .5 and 5. of SQL
         if (preg_match('/^(\d+)(?:\.(\d+))?e([+-]?\d{1,3})$/Di', $digits, $m) === 1) {
             return self::shifted($m[1], $m[2], (int) $m[3]);
         }
