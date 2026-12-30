@@ -1538,7 +1538,7 @@ final class MySqlWriter extends Writer
 
     protected function adapted(Plain\Select $select): Plain\Select
     {
-        $select = MySqlFrames::ranked(parent::adapted($select), fn (): string => $this->alias());
+        $select = MySqlFrames::ranked(UnreadJoins::without(parent::adapted($select)), fn (): string => $this->alias());
         $select = (new FullJoin(fn (): string => $this->alias()))->replace($select);
         $select = $select->grouping !== null && !$this->writesGrouping($select->grouping[0], $select->keys !== [])
             ? (new SpreadGrouping())->spread($select)

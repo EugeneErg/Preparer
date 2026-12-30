@@ -8,10 +8,13 @@ use EugeneErg\Preparer\Compiler\MySqlCompiler;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Schema\Column;
+use EugeneErg\Preparer\Sql;
 use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Source\Values;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestDox;
 use PHPUnit\Framework\TestCase;
 
@@ -124,5 +127,37 @@ final class MySqlTest extends TestCase
         }
 
         self::fail('Expected ' . $expected->value . ', the query compiled.');
+    }
+
+    /**
+     * @param string $joins what follows orders AS o
+     */
+    #[DataProvider('joins')]
+    #[TestDox('A LEFT JOIN by a whole key, nothing of it read, is not written')]
+    public function testUnreadJoin(string $joins, bool $left): void
+    {
+        $id = Column::integer()->primaryKey();
+        $users = new Table('users', columns: ['id' => $id, 'code' => Column::varchar(9)->unique(), 'city_id' => Column::integer()]);
+        $cities = new Table('cities', columns: ['id' => $id, 'name' => Column::text()]);
+        $orders = new Table('orders', columns: ['id' => $id, 'user_id' => Column::integer(), 'code' => Column::varchar(9)]);
+        $sql = (new MySqlCompiler())->compile(Sql::statement(strtr('SELECT o.id AS id FROM {orders} o ' . $joins, ['{orders}' => (string) $orders, '{users}' => (string) $users, '{cities}' => (string) $cities])))->sql; // @phpstan-ignore preparer.sqlNotLiteral (the test passes strings through)
+
+        self::assertSame($left, !str_contains($sql, 'users'), $sql);
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function joins(): iterable
+    {
+        $user = 'LEFT JOIN {users} u ON u.id = o.user_id';
+        yield 'by the primary key' => [$user, true];
+        yield 'by a unique one, with more conditions' => ['LEFT JOIN {users} u ON u.code = o.code AND u.city_id > 3', true];
+        yield 'read only by another that is unread' => ["$user LEFT JOIN {cities} c ON c.id = u.city_id", true];
+        yield 'read by a condition' => ["$user WHERE u.city_id = 1", false];
+        yield 'read through another' => ["$user LEFT JOIN {cities} c ON c.id = u.city_id WHERE c.name IS NULL", false];
+        yield 'not by a key: rows may be several' => ['LEFT JOIN {users} u ON u.city_id = o.user_id', false];
+        yield 'one of two' => ["$user OR u.id = 3", false];
+        yield 'a text and a number may be equal twice' => ['LEFT JOIN {users} u ON u.code = o.user_id', false];
+        yield 'an inner one filters' => ['JOIN {users} u ON u.id = o.user_id', false];
+        yield 'its rows are locked' => ["$user FOR UPDATE", false];
     }
 }
