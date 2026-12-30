@@ -46,10 +46,10 @@ final class Recursive implements Source
      */
     public static function of(SelectQuery $anchor, Closure $step, bool $distinct = false, ?string $name = null, array $cycle = []): self
     {
-        $definition = new RecursiveDefinition($anchor->query, $distinct, $name, $cycle);
+        $definition = new RecursiveDefinition($anchor->flat('a recursive query')->query, $distinct, $name, $cycle);
         $definition->check($cycle);
         $self = new self($definition);
-        $definition->step = $step($self)->query;
+        $definition->step = $step($self)->flat('a recursive query')->query;
         $columns = array_keys($anchor->getSelect());
         $stepColumns = array_keys($definition->step->getSelect());
         sort($columns);

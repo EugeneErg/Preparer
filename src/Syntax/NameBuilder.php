@@ -418,7 +418,7 @@ final class NameBuilder
                 throw $this->tree->error($node, 'The parts of the union have no list of columns, and one is of several tables: name them, SELECT a, b FROM ….');
             }
 
-            $part->list($name, AbstractType::of($this->property($source, $name, $node)));
+            $part->listMore($name, AbstractType::of($this->property($source, $name, $node)));
         }
 
         $this->asked[$union] = true;

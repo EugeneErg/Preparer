@@ -1457,6 +1457,11 @@ final class MySqlWriter extends Writer
             ));
     }
 
+    protected function textOf(string $sql, bool $bytes): string
+    {
+        return $bytes ? "HEX($sql)" : parent::textOf($sql, $bytes);
+    }
+
     protected function jsonObjectAgg(string $key, string $value, ?string $filter): string
     {
         return $filter === null ? "JSON_OBJECTAGG($key, $value)" : MySqlJsonBuild::object($key, $value, $filter);

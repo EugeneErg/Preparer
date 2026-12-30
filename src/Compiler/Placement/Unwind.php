@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Query\Change;
 use EugeneErg\Preparer\Expression\Into;
 use EugeneErg\Preparer\Query\Notify;
 use EugeneErg\Preparer\Type\AbstractType;
@@ -78,7 +79,7 @@ final class Unwind
             default => throw new LogicException('Unknown statement ' . $statement::class),
         };
 
-        return new Plain\Statement($body, $unwinding->entries->entries(), $unwinding->entries->isRecursive(), $unwinding->aliases->taken(), ResultColumns::of($statement));
+        return new Plain\Statement($body, $unwinding->entries->entries(), $unwinding->entries->isRecursive(), $unwinding->aliases->taken(), ResultColumns::of($statement), $statement instanceof SelectQuery || $statement instanceof Change ? $statement->shape : null);
     }
 
     /** An expression over one table, its columns bare: for CHECK, DEFAULT and indexes; over none: the body of a function. */

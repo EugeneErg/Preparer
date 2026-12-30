@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Expression\Function\RowValue;
+use EugeneErg\Preparer\Type\RowsType;
+use EugeneErg\Preparer\Query\Shape;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
@@ -35,6 +38,9 @@ final class QueryBuilder
     /** The SELECT of IN (SELECT …): nobody reads its columns by name. */
     public ?Node $namelessSelect = null;
 
+    /** @var array{Rows, Shape}|null the last list with arrays inside its rows, and its query: it is to be the query that is run */
+    private ?array $shaped = null;
+
     public function __construct(private readonly Builder $builder, private readonly Tree $tree)
     {
     }
@@ -48,10 +54,29 @@ final class QueryBuilder
     /** What is read of the rows is said: a query to run, a view, a loop. */
     public function selection(Rows $query, Node $at): SelectQuery
     {
-        return $query->getSelect() !== [] ? SelectQuery::of($query) : throw $this->tree->error(
+        $shape = $this->shaped !== null && $this->shaped[0] === $query ? $this->shaped[1] : null;
+
+        if ($shape !== null) {
+            $this->shaped = null;
+        }
+
+        return $query->getSelect() !== [] ? SelectQuery::of($query, $shape) : throw $this->tree->error(
             $at,
             'Which columns? Write SELECT …. Rows without a list are read by another query: Sql::rows(\'FROM orders o WHERE …\').',
         );
+    }
+
+    /** Arrays inside a row are for who reads the result: inside a query, a part of UNION, INSERT … SELECT there is none. */
+    public function checkShaped(Node $at): void
+    {
+        if ($this->shaped !== null) {
+            throw $this->notInside($at);
+        }
+    }
+
+    private function notInside(Node $at): SyntaxException
+    {
+        return $this->tree->error($at, 'ROW (…) of a list is an array inside a row of the result: only in the list of the query itself (docs/nested.md).');
     }
 
     public function query(Node $node, ?Scope $outer): Rows|Union
@@ -371,22 +396,22 @@ final class QueryBuilder
             static fn (Join $j): Source => $j->source,
             array_filter($query->getJoins(), static fn (Join $j): bool => $j->type !== JoinType::Correlate),
         ))) as $item) {
-            if (!$exists || !$item[0]->expression instanceof Literal) {
+            if (!$exists || is_array($item[0]) || !$item[0]->expression instanceof Literal) {
                 $list[] = $item;
             }
         }
 
         if ($items !== null) {
-            $items = $list;
+            $items = array_map(fn (array $item): array => [$item[0] instanceof AbstractType ? $item[0] : throw $this->notInside($node), $item[1]], $list);
         } else {
             $selected = $this->selected($list, $node);
         }
 
         // the names of the list, for WHERE, GROUP BY, HAVING and ORDER BY
         foreach ($list as [$value, $alias]) {
-            $scope->list[] = $value->expression;
+            $scope->list[] = is_array($value) ? new RowValue(...array_map(static fn (AbstractType $v): Expression => $v->expression, array_values(Shape::of($value)->values))) : $value->expression;
 
-            if ($alias !== null) {
+            if ($alias !== null && !is_array($value)) {
                 $scope->selected[strtolower($alias)] = $value->expression;
             }
         }
@@ -447,14 +472,26 @@ final class QueryBuilder
             }
         }
 
-        return ($selected ?? []) === [] ? $query : $query->listed($selected);
+        if (($selected ?? []) === []) {
+            return $query;
+        }
+
+        $shape = Shape::of($selected);
+        $listed = $query->listed($shape->values);
+
+        if (!$shape->isFlat) {
+            $this->checkShaped($node);
+            $this->shaped = [$listed, $shape];
+        }
+
+        return $listed;
     }
 
     /**
      * The columns of a list, * and u.* written out: value, its name, null for a computed one without.
      *
      * @param list<Source> $all what * alone is of: the sources of FROM and JOIN — the rows of CORRELATE are many to a row
-     * @return list<array{AbstractType, ?string}>
+     * @return list<array{AbstractType|array<string, mixed>, ?string}>
      */
     public function items(?Node $items, Scope $scope, bool $exists, array $all): array
     {
@@ -464,12 +501,13 @@ final class QueryBuilder
             if ($item->name !== 'star') {
                 // total * 2 AS d, d + 1 AS e: a name of the list is read by what stands after it
                 $scope->reading = $scope->again = $scope->columnsFirst = true;
-                $value = AbstractType::of($this->builder->expressions->expr($this->tree->nodes($item)[0], $scope));
+                $of = $this->tree->nodes($item)[0];
+                $value = in_array($of->name, ['arrayOf', 'listOf'], true) ? $this->inside($of, $scope, $all) : AbstractType::of($this->builder->expressions->expr($of, $scope));
                 $scope->reading = $scope->again = $scope->columnsFirst = false;
-                $name = $this->tree->nameOf($item) ?? $this->tree->writtenName($item) ?? ($value->expression instanceof Field ? $value->expression->name : null);
+                $name = $this->tree->nameOf($item) ?? (is_array($value) || $value instanceof RowsType ? null : $this->tree->writtenName($item) ?? ($value->expression instanceof Field ? $value->expression->name : null));
                 $result[] = [$value, $name];
 
-                if ($name !== null) {
+                if ($name !== null && !is_array($value)) {
                     $scope->selected[strtolower($name)] ??= $value->expression;
                 }
                 continue;
@@ -508,6 +546,34 @@ final class QueryBuilder
         return $result;
     }
 
+    /**
+     * ROW(u.id, u.name): an array; o.list(o.id, o.total): the rows of o, attached by CORRELATE.
+     *
+     * @param list<Source> $all
+     *
+     * @return RowsType|array<string, mixed>
+     */
+    private function inside(Node $node, Scope $scope, array $all): RowsType|array
+    {
+        $object = $node->get('object');
+        $names = $this->tree->tokens($node, 'name');
+        [$source, $rows] = match (true) {
+            $node->name === 'arrayOf' => [null, null],
+            $object instanceof Token => [$of = $this->builder->names->meant($node, $this->tree->object($object), $scope), $of instanceof Rows ? $of : null],
+            count($names) === 2 => $this->builder->names->sourceInside($node, $this->tree->unquote($names[0]->value), $this->tree->unquote($names[1]->value), $scope),
+            default => [$this->builder->names->sourceNamed($node, $this->tree->unquote($names[0]->value), $scope), null],
+        };
+        $rows = $source instanceof Source ? $rows ?? $scope->rowsOf($source) : null;
+
+        if ($node->name === 'listOf' && $rows === null) {
+            throw $this->tree->error($node, 'list(…) is of rows attached by CORRELATE orders o ON …: those of each row.');
+        }
+
+        $values = $this->selected($this->items($this->tree->first($node, 'items'), $scope, false, $source instanceof Source ? [$source] : $all), $node);
+
+        return $rows === null ? $values : $rows->list($values);
+    }
+
     /** @return array<string, AbstractType> */
     private function allColumns(Source $source, Node $at): array
     {
@@ -535,8 +601,8 @@ final class QueryBuilder
     }
 
     /**
-     * @param list<array{AbstractType, ?string}> $list
-     * @return array<string, AbstractType>
+     * @param list<array{AbstractType|array<string, mixed>, ?string}> $list
+     * @return array<string, AbstractType|array<string, mixed>>
      */
     public function selected(array $list, Node $at): array
     {

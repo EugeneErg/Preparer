@@ -871,7 +871,14 @@ final class SqlGrammar
             'item' => Peg::choice(
                 // *, u.*, {$u}.*
                 Peg::node('star', Peg::optional(Peg::choice(Peg::ref('object'), Peg::ref('name')), self::sym('.')), self::sym('*')),
-                Peg::node('item', Peg::ref('expr'), Peg::optional(Peg::ref('alias'))),
+                Peg::node('item', Peg::choice(Peg::ref('inside'), Peg::ref('expr')), Peg::optional(Peg::ref('alias'))),
+            ),
+            // ROW(u.id, u.name) AS user, o.list(o.id, o.total) AS orders: an array and a list of rows in a row (docs/nested.md)
+            'inside' => Peg::choice(
+                Peg::node('arrayOf', self::ws(Peg::token('rowWord', Peg::pattern('row(?=\s*\()', 'i'))), self::sym('('), Peg::ref('items'), self::sym(')')),
+                Peg::node('listOf', Peg::choice(Peg::ref('object'), Peg::ref('name')), self::sym('.'), self::kw('list'), self::sym('('), Peg::ref('items'), self::sym(')')),
+                // x.o.list(…): of o inside the query x
+                Peg::node('listOf', Peg::ref('name'), self::sym('.'), Peg::ref('member name'), self::sym('.'), self::kw('list'), self::sym('('), Peg::ref('items'), self::sym(')')),
             ),
             'alias' => Peg::seq(Peg::optional(self::kw('as')), Peg::ref('name')),
             'groupItem' => Peg::choice(

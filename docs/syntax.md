@@ -55,6 +55,7 @@ $q = Sql::select("
 | `{$t}.col` | колонка источника; альяс не нужен | `$t->get…('col')` |
 | `FROM {$sub}` / `JOIN {$sub}` | подзапрос-объект как источник | `->from($sub)` |
 | `JOIN (FROM orders o WHERE …) x` | подзапрос прямо в строке, без списка: что из него нужно, видно снаружи — `x.total`, `x.total * 2`, `x.count()` | вложенный `Rows` |
+| `ROW(u.id, u.name) AS "user"`, `o.list(o.id, o.total) AS orders` | массив и список строк внутри строки ответа (docs/nested.md) | `'user' => ['id' => $u->id, …]`, `$o->list([…])` |
 | `x.id`, `x.o.id`, `x.o.count()` | колонка подзапроса `x`. Если внутри несколько таблиц и колонка может быть не одной из них, — с именем источника внутри: `(FROM orders o JOIN users u ON …) x`, `x.o.id` | `$orders->id`; в повторном чтении — `$x->of($orders)->id` |
 | `CORRELATE orders o ON o.user_id = u.id` | связанные строки: «заказы каждого `u`»; не фильтрует и не размножает. `o.count()`, `o.sum(o.total)`, `o.some(…)`, `o.every(…)`, `EXISTS o`, `x IN o.col`; `o.total` — значение, если строка одна (иначе ошибка базы). Без `ON` — все заказы у каждого `u`: `WHERE` отбирает уже `u`, а не заказы | `$o = $q->correlate($orders, …)`, `$o->count()`, `$o->exists()`, `$o->some(…)` |
 | `CORRELATE (FROM orders o WHERE o.user_id = u.id ORDER BY o.id DESC FETCH FIRST 1 ROW ONLY)` | одна строка по порядку: последний заказ каждого; связь — внутри | `$q->correlate((new Rows(limit: 1))->from(…)->where(…)->orderBy(…))` |

@@ -42,7 +42,7 @@ final class InsertQuery extends Change
             return;
         }
 
-        $rows = $values->query->getListed();
+        $rows = $values->flat('INSERT')->query->getListed();
         $this->set = $values->getSelect();
         $only = $rows->only();
         // rows of nothing are one row; those of Values alone are written as they are

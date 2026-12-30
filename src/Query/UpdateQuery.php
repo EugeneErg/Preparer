@@ -36,7 +36,7 @@ final class UpdateQuery extends ModifyingQuery
     {
         parent::__construct($target, $rows ?? $values->query->getListed());
         $this->of = $rows === null ? clone $values->query->getListed() : null; // later changes of the rows are not in it
-        $this->set = $values->getSelect() ?: throw new InvalidArgumentException('An update needs at least one column.');
+        $this->set = $values->flat('UPDATE')->getSelect() ?: throw new InvalidArgumentException('An update needs at least one column.');
     }
 
     /**

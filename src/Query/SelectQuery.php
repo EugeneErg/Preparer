@@ -8,6 +8,7 @@ use EugeneErg\Preparer\Source\Rows;
 use EugeneErg\Preparer\Source\Source;
 use EugeneErg\Preparer\Syntax\Embeddable;
 use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Type\RowsType;
 use InvalidArgumentException;
 
 /**
@@ -33,17 +34,18 @@ final readonly class SelectQuery implements Statement
     /** @internal of the rows of a change alone: the change itself, returning the list */
     public ?Change $change;
 
-    /** @param array<string, AbstractType> $values alias => value */
-    public function __construct(array $values, Source|Change|null $rows = null)
-    {
-        $this->change = $rows instanceof Change ? $rows->returning($values) : null;
+    /** @internal how its rows look: with arrays inside (docs/nested.md) */
+    public Shape $shape;
 
-        foreach ($values as $name => $value) {
-            // @phpstan-ignore instanceof.alwaysTrue (what a list is given without PHPStan)
-            if (!$value instanceof AbstractType) {
-                throw new InvalidArgumentException(sprintf('"%s" of the list is %s, not a value: a column, an aggregate, Sql::value(1).', $name, get_debug_type($value)));
-            }
-        }
+    /**
+     * @param array<string, AbstractType|array<array-key, mixed>>|Shape $values key => a value, or an array of them, to any depth:
+     *        ['id' => $orders->id, 'user' => ['id' => $users->id, 'name' => $users->name]]
+     */
+    public function __construct(array|Shape $values, Source|Change|null $rows = null)
+    {
+        $this->shape = $values instanceof Shape ? $values : Shape::of($values);
+        $values = $this->shape->values;
+        $this->change = $rows instanceof Change ? $rows->returning($values, $this->shape) : null;
 
         $rows = $rows === null || $rows instanceof Rows ? $rows ?? new Rows() : (new Rows())->from($rows);
         // rows of this very list, read from a string, stay themselves: their columns point at them
@@ -51,9 +53,9 @@ final readonly class SelectQuery implements Statement
     }
 
     /** @internal of rows that have a list already: SQL read from a string */
-    public static function of(Rows $listed): self
+    public static function of(Rows $listed, ?Shape $shape = null): self
     {
-        return new self($listed->getSelect(), $listed);
+        return new self($shape ?? $listed->getSelect(), $listed);
     }
 
     /** @internal what is run: itself, or the change it is of */
@@ -62,7 +64,17 @@ final readonly class SelectQuery implements Statement
         return $this->change ?? $this;
     }
 
-    /** @return array<string, AbstractType> alias => value */
+    /** @internal itself, where a row is a row of a table: $where names the place */
+    public function flat(string $where): self
+    {
+        if (!$this->shape->isFlat || array_filter($this->getSelect(), static fn (AbstractType $v): bool => $v instanceof RowsType) !== []) {
+            throw new InvalidArgumentException(sprintf('The list of %s is of columns: arrays and lists of rows inside a row are for who reads the result (docs/nested.md).', $where));
+        }
+
+        return $this;
+    }
+
+    /** @return array<string, AbstractType> the columns the database gives => value */
     public function getSelect(): array
     {
         return $this->query->getSelect();

@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Source;
 
+use EugeneErg\Preparer\Expression\Expression;
+use EugeneErg\Preparer\Type\RowsType;
+use EugeneErg\Preparer\Query\Shape;
+use EugeneErg\Preparer\Expression\Function\RowsList;
+use EugeneErg\Preparer\Expression\Function\RowTexts;
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Query\DeleteQuery;
 use EugeneErg\Preparer\Query\Change;
@@ -444,7 +449,7 @@ final class Rows implements Source
      * new SelectQuery($values, $this), at the end of a chain: the query to run. It is no source and no value, so there is
      * nowhere to put it inside another query.
      *
-     * @param array<string, AbstractType> $values alias => value
+     * @param array<string, AbstractType|array<array-key, mixed>> $values alias => value
      */
     #[\NoDiscard('select() changes nothing here: it returns the query to run.')]
     public function select(array $values): SelectQuery
@@ -523,7 +528,7 @@ final class Rows implements Source
      *
      * @internal
      */
-    public function list(string $name, AbstractType $value): void
+    public function listMore(string $name, AbstractType $value): void
     {
         $this->select[$name] = $value;
     }
@@ -663,6 +668,27 @@ final class Rows implements Source
         );
 
         return new StringType(new StringAgg($this, $value->expression, $separator, $order, $distinct, $filter?->expression));
+    }
+
+    /**
+     * These rows as one value of a list, an array of them in their order; of no rows it is empty (docs/nested.md):
+     *
+     *     $own = $q->correlate($orders, $orders->user_id->equals($users->id));
+     *     $q->select(['name' => $users->name, 'orders' => $own->list(['id' => $orders->id, 'total' => $orders->total])]);
+     *
+     * @param array<string, AbstractType|array<array-key, mixed>> $values as select() takes them
+     */
+    public function list(array $values): RowsType
+    {
+        $shape = Shape::of($values);
+
+        if ($shape->values === []) {
+            throw new InvalidArgumentException('list() of nothing: name what each row has.');
+        }
+
+        $row = new RowTexts(...array_map(static fn (AbstractType $v): Expression => $v->expression, array_values($shape->values)));
+
+        return new RowsType(new RowsList($shape, new JsonArrayAgg($this, $row, $this->getOrderBy(), true)));
     }
 
     /**

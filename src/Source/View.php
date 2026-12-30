@@ -51,7 +51,7 @@ final class View implements Source
         }
 
         $this->viewName = $name;
-        $this->viewQuery = $query;
+        $this->viewQuery = $query instanceof SelectQuery ? $query->flat('a view') : $query;
         $this->viewSchema = $schema;
         $this->viewMaterialized = $materialized;
         $this->viewColumns = $columns;

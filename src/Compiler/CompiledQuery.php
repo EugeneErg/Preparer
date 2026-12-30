@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler;
 
+use EugeneErg\Preparer\Query\Shape;
 use EugeneErg\Preparer\Compiler\Dialect\PostgresSpelling;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Expression\Param;
@@ -18,7 +19,7 @@ final readonly class CompiledQuery
 {
     /**
      * @param list<int|float|string|bool|null|Param> $params
-     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> $columns what the statement returns (select list or RETURNING): alias => type
+     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType|\EugeneErg\Preparer\Value\RowsText> $columns what the statement returns (select list or RETURNING): alias => type
      * @param list<string> $statements when the database needs several statements for it (DDL): all of them, in order;
      *        $sql is then them joined by ";\n", for reading
      * @param list<int> $secretParams positions in $params of secret values
@@ -42,6 +43,8 @@ final readonly class CompiledQuery
         public ?string $counted = null,
         /** Its text where a list is waited for: IN (:ids). */
         private ?Template $template = null,
+        /** How its rows look: with arrays inside (docs/nested.md). */
+        public ?Shape $shape = null,
     ) {
     }
 
@@ -156,7 +159,7 @@ final readonly class CompiledQuery
         if ($this->template !== null) {
             $template = $this->template->of($values, self::checked(...));
             [$sql, $params, $secret] = $template->written();
-            $rest = new self($sql, $params, $this->columns, $this->statements, $secret, $this->secretTexts, $this->literal, $this->searchSeesUncommitted, $this->counted);
+            $rest = new self($sql, $params, $this->columns, $this->statements, $secret, $this->secretTexts, $this->literal, $this->searchSeesUncommitted, $this->counted, shape: $this->shape);
 
             return $rest->bind($values);
         }
@@ -183,7 +186,7 @@ final readonly class CompiledQuery
             throw new LogicException('No value for: ' . implode(', ', $missing) . '.');
         }
 
-        return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted, $this->counted);
+        return new self($this->sql, $params, $this->columns, $this->statements, $this->secretParams, $this->secretTexts, $this->literal, $this->searchSeesUncommitted, $this->counted, shape: $this->shape);
     }
 
     /** A value of the kind its parameter was declared with (Sql::param('n', SqlType::Integer)): not converted, refused. */

@@ -30,10 +30,13 @@ abstract class Change implements Statement
 
     private ?self $read = null;
 
+    /** @internal how the rows it returns look (docs/nested.md) */
+    public ?Shape $shape = null;
+
     /**
      * new SelectQuery($values, $this): what the rows are now, or were before a DELETE.
      *
-     * @param array<string, AbstractType> $values alias => value
+     * @param array<string, AbstractType|array<array-key, mixed>> $values key => a value, or an array of them
      */
     #[\NoDiscard('select() changes nothing here: it returns the query to run.')]
     public function select(array $values): SelectQuery
@@ -53,10 +56,10 @@ abstract class Change implements Statement
      *
      * @param array<string, AbstractType> $values alias => value
      */
-    public function returning(array $values): static
+    public function returning(array $values, ?Shape $shape = null): static
     {
         $change = clone $this;
-        [$change->returning, $change->taken, $change->read] = [$values, [], null];
+        [$change->returning, $change->taken, $change->read, $change->shape] = [$values, [], null, $shape];
 
         return $change;
     }

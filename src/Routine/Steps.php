@@ -128,7 +128,7 @@ abstract class Steps
      */
     public function forEach(SelectQuery $query, Closure $steps): void
     {
-        $row = array_values(array_map(fn (AbstractType $column): AbstractType => $this->declare(self::typeOf($column->expression), null), $query->getSelect()));
+        $row = array_values(array_map(fn (AbstractType $column): AbstractType => $this->declare(self::typeOf($column->expression), null), $query->flat('a loop')->getSelect()));
 
         if ($row === []) {
             throw new InvalidArgumentException('The query of a loop names its columns: new SelectQuery([…], $rows).');
@@ -326,7 +326,7 @@ abstract class Steps
     protected function value(mixed $value): Expression
     {
         return match (true) {
-            $value instanceof SelectQuery => new ValueQuery($value->query),
+            $value instanceof SelectQuery => new ValueQuery($value->flat('a value')->query),
             $value instanceof AbstractType => $value->expression,
             default => AbstractType::ofValue($value)->expression,
         };

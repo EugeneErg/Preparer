@@ -44,7 +44,7 @@ final class Union implements Source
             throw new InvalidArgumentException('A union needs at least two parts.');
         }
 
-        $this->parts = array_map(static fn (SelectQuery $part): Rows => $part->query, array_values($parts));
+        $this->parts = array_map(static fn (SelectQuery $part): Rows => $part->flat('a part of a union')->query, array_values($parts));
     }
 
     /** Rows found in every part. $distinct: INTERSECT, otherwise INTERSECT ALL (as many as the fewest part has). */
