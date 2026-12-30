@@ -390,7 +390,8 @@ JOIN employees b ON b.id = e.boss_id
 | Идентификаторы, параметры | `"x"`, `$1…` | `` `x` ``, `?` |
 | LATERAL | есть | с 8.0.14, ниже — E7 |
 | Values | `VALUES (…)` | `VALUES ROW(…)` с 8.0.19, ниже — `SELECT … UNION ALL SELECT …` |
-| FULL JOIN | есть | `LEFT JOIN … UNION ALL` строки второй стороны без пары (`NOT EXISTS`); обе стороны читаются дважды, поэтому строки, которые могли бы отличаться (`random()`, `limit` без полного порядка), и `FOR UPDATE` — E15 |
+| FULL JOIN | есть | `LEFT JOIN … UNION ALL` строки второй стороны без пары (`NOT EXISTS`); обе стороны читаются дважды, поэтому строки, которые могли бы отличаться (`random()`, `limit` без полного порядка), и `FOR UPDATE` — E15. Полный порядок — по ключу каждой таблицы запроса или по всему, по чему сгруппировано |
+| `EXISTS` и `IN` во внешнем соединении | как есть | `/*+ NO_SEMIJOIN() */`: в `LEFT JOIN b ON … AND EXISTS (…)` и в подзапросе перед `RIGHT JOIN` MySQL 8.0.46 теряет условие |
 | OFFSET без LIMIT | есть | `LIMIT 18446744073709551615 OFFSET n` |
 | Деление | `CAST(a AS numeric) / b` | `a / b` |
 
