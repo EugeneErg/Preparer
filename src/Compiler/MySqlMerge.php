@@ -6,7 +6,7 @@ namespace EugeneErg\Preparer\Compiler;
 
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Placement\Unwind;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Exception\QueryException;
 use EugeneErg\Preparer\Enum\LockMode;
 use EugeneErg\Preparer\Enum\LockWait;

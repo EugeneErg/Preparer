@@ -12,7 +12,7 @@ use LogicException;
  * (SELECT x …): the one value of a query of one row, NULL when it has none; more rows are the database's error.
  * Like EXISTS, the query lives inside the expression and may refer to the query that uses it.
  */
-final readonly class ValueQuery implements Expression
+final readonly class ValueQuery implements OfQuery
 {
     /** What the query selects: it says the type. */
     public Expression $value;
@@ -26,6 +26,11 @@ final readonly class ValueQuery implements Expression
         }
 
         $this->value = $select[0]->expression;
+    }
+
+    public function query(): Rows
+    {
+        return $this->query;
     }
 
     public function sqlType(): SqlType

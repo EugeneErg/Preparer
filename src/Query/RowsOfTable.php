@@ -6,7 +6,7 @@ namespace EugeneErg\Preparer\Query;
 
 use EugeneErg\Preparer\Expression\Param;
 use EugeneErg\Preparer\Source\Rows;
-use EugeneErg\Preparer\Compiler\Placement\Walk;
+use EugeneErg\Preparer\Expression\Walk;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Source\Table;
 use EugeneErg\Preparer\Type\BooleanType;
