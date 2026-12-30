@@ -58,6 +58,7 @@
 - Changed: a column of `time` is no more a text: `->like()` and others of texts are after `->toString()`. A fraction is read without zeros at its end, `10:00:00.5` in both databases.
 - Fixed: a CHECK with `DATE '…'` read from MySQL could not be made anew.
 - Fixed: `DEFAULT DATE '…'` of a column was refused by MySQL.
+- **A list for `IN` given when the query is run**: `IN (:ids)`, `->in(Sql::param('ids'))` with `['ids' => [1, 2]]`; an empty one finds nothing, and `NOT IN` of it everything.
 - **Who is connected**: `Sql::currentUser()`, in strings `CURRENT_USER`: `anna` in PostgreSQL, `anna@localhost` in MySQL.
 - **Enums of PHP** (docs/enums.md): `Column::enum(Status::class)`, `Column::integer()->cases(Level::class)`; `->equals(Status::Paid)`, `->in(…)`, `insert()`, `update()`, `['status' => Status::Paid]` of a parameter take a case, and rows come with cases.
 

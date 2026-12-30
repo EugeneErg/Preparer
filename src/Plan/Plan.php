@@ -41,7 +41,7 @@ final readonly class Plan
      * even if the connection is lost between them.
      *
      * @param Closure(CompiledQuery): Answer $send
-     * @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|null> $bind values for :name parameters left open
+     * @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|list<mixed>|null> $bind values for :name parameters left open
      * @param bool $inTransaction whether one is open: a query may be written otherwise in it (docs/search.md)
      */
     public function run(Closure $send, array $bind = [], bool $inTransaction = false): Result
@@ -53,7 +53,7 @@ final readonly class Plan
      * The same by hand, to go through it otherwise: current() is the query, send() takes its answer, throw() its
      * failure, getReturn() is the result. It is to be gone through to its end.
      *
-     * @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|null> $bind
+     * @param array<string, int|float|string|bool|\BackedEnum|\DateInterval|list<mixed>|null> $bind
      *
      * @return Generator<int, CompiledQuery, Answer, Result>
      */

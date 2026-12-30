@@ -15,6 +15,7 @@ use EugeneErg\Preparer\Compiler\CompiledQuery;
 use EugeneErg\Preparer\Compiler\Dialect\Spelling;
 use EugeneErg\Preparer\Compiler\Placement\Repeat;
 use EugeneErg\Preparer\Compiler\Plain;
+use EugeneErg\Preparer\Compiler\Template;
 use EugeneErg\Preparer\Compiler\Plain\Place;
 use EugeneErg\Preparer\Compiler\Plain\Value;
 use EugeneErg\Preparer\Enum\DatePart;
@@ -114,20 +115,12 @@ abstract class Writer
 
     public function write(Plain\Statement $statement): CompiledQuery
     {
-        $params = $secret = [];
-        // placeholders are numbered in text order, whatever order they were created in
-        $sql = (string) preg_replace_callback('/\x00(\d+)\x00/', function (array $m) use (&$params, &$secret): string {
-            if (isset($this->secrets[(int) $m[1]])) {
-                $secret[] = count($params);
-            }
-
-            $params[] = $this->params[(int) $m[1]];
-
-            return $this->placeholder(count($params));
-        }, $this->apart($this->text($statement), fn (int $n): string => match (true) {
+        $text = $this->apart($this->text($statement), fn (int $n): string => match (true) {
             $this->params[$n] instanceof Param => ':' . $this->params[$n]->name,
             default => serialize($this->params[$n]),
-        }));
+        });
+        $template = new Template($text, $this->params, $this->secrets, $this->placeholder(...), $this->spelling->literal(false));
+        [$sql, $params, $secret] = $template->written();
 
         return new CompiledQuery(
             $sql,
@@ -139,6 +132,7 @@ abstract class Writer
             $this->spelling->literal(...),
             $this->searches ? $this->searchSeesUncommitted() : null,
             $statement->body instanceof Plain\Several ? $this->counted() : null,
+            $template->hasLists() ? $template : null,
         );
     }
 
@@ -1374,6 +1368,7 @@ abstract class Writer
             $c instanceof F\Minus => "$args[0] - $args[1]",
             $c instanceof F\Times => "$args[0] * $args[1]",
             $c instanceof F\Divide => $this->divide($args[0], $args[1], $of[1] instanceof Literal && is_numeric($of[1]->value) && (float) $of[1]->value !== 0.0),
+            $c instanceof F\In && count($raw) === 2 && $of[1] instanceof Param && !$this->inline => Template::listed($args[0] . ' IN (', $raw[1], ')'),
             $c instanceof F\In => $args[0] . ' IN (' . implode(', ', array_slice($raw, 1)) . ')',
             $c instanceof F\Like => "$args[0] LIKE $args[1]" . (isset($args[2]) ? " ESCAPE $args[2]" : ''),
             $c instanceof F\Between => "$args[0] BETWEEN $args[1] AND $args[2]",
