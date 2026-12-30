@@ -198,6 +198,18 @@ abstract class NestedResultsTestCase extends TestCase
         }
     }
 
+    #[TestDox('A query of the same list and one value more keeps its arrays: for reading in portions')]
+    public function testAlso(): void
+    {
+        $u = $this->t['users'];
+        $query = (new Rows())->from($u)->select(['user' => ['id' => $u->id]]);
+        $page = $query->also('key', $u->id, (new Rows(limit: 1))->from($query->query->getListed())->orderBy($u->id));
+        self::assertSame([['user' => ['id' => 1], 'key' => 1]], $this->db->fetchAll($page));
+
+        $this->expectExceptionMessage('"user" is in the list twice.');
+        $query->also('user', $u->id, $query->query);
+    }
+
     #[TestDox('What a change returns has arrays too')]
     public function testReturning(): void
     {

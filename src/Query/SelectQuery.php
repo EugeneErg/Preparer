@@ -58,6 +58,16 @@ final readonly class SelectQuery implements Statement
         return new self($shape ?? $listed->getSelect(), $listed);
     }
 
+    /**
+     * The same list, arrays inside it too, and one value more, of these rows: for who reads a query in portions.
+     *
+     *     $page = $query->also('key', $orders->id, (new Rows(limit: 100))->from($query->query->getListed())->orderBy($orders->id));
+     */
+    public function also(string $name, AbstractType $value, Rows $rows): self
+    {
+        return new self($this->shape->also($name, $value), $rows);
+    }
+
     /** @internal what is run: itself, or the change it is of */
     public function statement(): self|Change
     {
