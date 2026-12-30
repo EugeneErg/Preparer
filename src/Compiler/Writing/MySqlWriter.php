@@ -864,6 +864,8 @@ final class MySqlWriter extends Writer
             Func::RegexSubstr => "REGEXP_SUBSTR($a, $b, 1, 1, '" . ($option === 'i' ? 'i' : 'c') . "')",
             // GREATEST/LEAST are NULL when any value is NULL in MySQL; PostgreSQL skips NULLs: each value
             // stands in for itself or, when NULL, for the others
+            // NULLIF of its own forgets that there are parts of a second, and counted from it they are rounded up
+            Func::Nullif => ($types[0] ?? null) === SqlType::DateTime ? "CASE WHEN $args[0] = $args[1] THEN NULL ELSE $args[0] END" : "NULLIF($args[0], $args[1])",
             Func::Greatest, Func::Least => strtoupper($fn->value) . '(' . implode(', ', array_map(
                 static fn (int $i): string => count($args) === 1 ? $args[0] : 'COALESCE(' . implode(', ', [$args[$i], ...array_values(array_diff_key($args, [$i => true]))]) . ')',
                 array_keys($args),
@@ -1149,7 +1151,7 @@ final class MySqlWriter extends Writer
         $own = $key->descending ? Nulls::Last : Nulls::First;
         $plain = $key . ($key->descending ? ' DESC' : '');
         // a grouped expression is known by itself, not inside x IS NULL; of a DISTINCT query — by its name
-        $test = ($key->grouped ? 'ANY_VALUE(' . $key->sql . ')' : $key->listed ?? $key->sql) . ' IS NULL';
+        $test = ($key->grouped ? 'ANY_VALUE(' . $key->sql . ')' : $key->listed ?? ($key->loose ? "($key->sql)" : $key->sql)) . ' IS NULL';
         // the total row of ROLLUP is NULL where the column never is: MySQL takes x IS NULL for false there
         $test = $key->inSets ? "(GROUPING($key->sql) = 1 OR $test)" : $test;
 
@@ -1455,6 +1457,19 @@ final class MySqlWriter extends Writer
             : MySqlJsonBuild::array($value, array_map(static fn (SortKey $k): string => $k->sql, $order), $types, $nulls, $filter, fn (array $columns): string => $this->orderBy(
                 array_map(static fn (SortKey $k, string $column): SortKey => $k->readAs($column), $order, $columns),
             ));
+    }
+
+    protected function comparedText(array $of, array $sql): array
+    {
+        foreach ($of as $value) {
+            if ($value->sqlType() !== SqlType::String || Bytes::of($value) || MySqlText::isRuled($value) || $value instanceof Literal && $value->value === null) {
+                return $sql;
+            }
+        }
+
+        $sql[0] = MySqlText::computed($sql[0]);
+
+        return $sql;
     }
 
     protected function textOf(string $sql, bool $bytes): string

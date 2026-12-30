@@ -180,6 +180,11 @@
 
 - **Mathematics** (docs/functions.md): `->ln()`, `->exp()`, `->log(10)`, `->root(3)`; angles, `$t->lat->degrees()->sin()`, `$x->asin()->toDegrees()`; rounding to a side, `->floor(2)`, `->ceil(2)`, `->truncate(2)`. In a string `LN(x)`, `LOG(10, x)`, `SIN(RADIANS(lat))`, `FLOOR(x, 2)`, `TRUNC(x, 2)`, `ROOT(x, 3)`.
 - **Changed: division by zero fails in MySQL**, as in PostgreSQL, and `mod()` by zero; it was NULL. Where NULL is wanted: `$a->divide($b->nullIf(0))`.
+- **Fixed: `(NOT a) IS NULL` was written as `NOT a IS NULL`**, which is of the opposite meaning; `c = (NOT a)` was an error of PostgreSQL. NOT is in parentheses beside another operator.
+- **Fixed: `ORDER BY name IS NULL` (and GROUP BY) lost `IS NULL`** when `name` was selected.
+- **Fixed: constants with no column beside them.** `SUM(10)`, `COUNT(3)`, `3 IN (10, id)`, `'ab' IS NULL`, `ABS(-2)`, `ORDER BY FALSE`, a constant in GROUP BY were errors of PostgreSQL; `ROUND(0.25, 1)` was rounded there as a float.
+- **Fixed: `MIN` and `MAX` of a boolean** in PostgreSQL, also in a window; the place of NULL in `ORDER BY a OR b` in MySQL.
+- **Fixed: texts with no column beside them were compared in MySQL without case**: `'Ann' LIKE '%a%'`, `POSITION('A' IN 'ab')`. `NULLIF` of two times lost parts of a second there.
 - **Fixed: a quotient and `avg()` in MySQL had 4 digits after the point**, and what was counted of them was wrong: `ROUND(2 / 3, 6)` was 0.666700. They have 30.
 - Changed: a quotient and an average are read without zeros at the end, `6 / 3` is `'2'` in both databases.
 - Fixed: `CASE`, `COALESCE`, `GREATEST` and `LEAST` of a whole number first and a fraction after it were read as whole numbers: 0.5 was 0.

@@ -27,6 +27,8 @@ final readonly class SortKey
         public bool $grouped = false,
         /** One of the values of ROLLUP, CUBE, GROUPING SETS: GROUPING() of it can be asked. */
         public bool $inSets = false,
+        /** NOT x, x OR y: IS NULL after it would be of its last part. */
+        public bool $loose = false,
     ) {
     }
 
@@ -39,7 +41,7 @@ final readonly class SortKey
     /** The value itself, not its place in the list. */
     public function written(): self
     {
-        return new self($this->sql, $this->descending, $this->nulls, $this->nullable, grouped: $this->grouped, inSets: $this->inSets);
+        return new self($this->sql, $this->descending, $this->nulls, $this->nullable, grouped: $this->grouped, inSets: $this->inSets, loose: $this->loose);
     }
 
     public function __toString(): string

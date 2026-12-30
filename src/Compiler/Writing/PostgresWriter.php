@@ -530,6 +530,7 @@ final class PostgresWriter extends Writer
             Func::Sha2 => sprintf("ENCODE(SHA%d(%s), 'hex')", (int) $option, self::bytesOf((string) $option, $args[0])),
             Func::Repeat, Func::SplitPart, Func::SplitToArray, Func::JoinArray, Func::ConcatWs, Func::Overlay, Func::Translate, Func::Initcap, Func::Encode, Func::Decode, Func::OctetLength, Func::Ascii, Func::Chr => PostgresStrings::call($fn, $option, $args, self::bytesOf(...)),
             Func::Sha1 => throw new PlacementException(PlacementError::FeatureNotSupported, 'SHA1(): PostgreSQL has it in an extension only, pgcrypto. SHA2(x, 256) is in both.'),
+            Func::Sign => "CAST(SIGN($args[0]) AS integer)",
             default => strtoupper($fn->value) . '(' . implode(', ', $args) . ')',
         };
     }
@@ -868,7 +869,7 @@ final class PostgresWriter extends Writer
         $any = static fn (Closure $is): bool => array_filter($beside, $is) !== [];
 
         return match (true) {
-            $this->inline, in_array($type, [SqlType::String, SqlType::Unknown, SqlType::Json, SqlType::Array], true) => $sql,
+            $this->inline, in_array($type, [SqlType::Unknown, SqlType::Json, SqlType::Array], true) => $sql,
             $type === SqlType::DateTime && $any(static fn (Expression $e): bool => $e instanceof Literal && $e->moment) => "CAST($sql AS timestamptz)",
             // functions take integer where bigint is none of theirs: LEFT(name, CASE … END)
             $type === SqlType::Integer && $any(static fn (Expression $e): bool => !$e instanceof Literal || is_int($e->value) && abs($e->value) > 2147483647) => "CAST($sql AS bigint)",
