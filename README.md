@@ -69,6 +69,9 @@ how queries are written make many more of them:
 RANDOM_SETS=100 vendor/bin/phpunit --filter Random tests/Integration
 ```
 
+What changes is written under "Unreleased" of `CHANGELOG.md`; from time to time it is put under the versions it came out in:
+`git fetch --tags && php scripts/changelog.php`.
+
 `tests/Coverage/queries.txt` keeps a query for each thing the library can say, with its SQL of both databases. Add a line with
 a query, or change how something is written, and let the file be written anew; what changed is then seen in its diff:
 
