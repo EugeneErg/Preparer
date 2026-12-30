@@ -21,7 +21,7 @@ final class Types
 {
     /**
      * @param array<string, mixed> $row
-     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> $columns
+     * @param array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType|\EugeneErg\Preparer\Value\RowsText> $columns
      * @return array<string, mixed>
      */
     public static function row(array $row, array $columns): array
@@ -29,6 +29,7 @@ final class Types
         foreach ($row as $name => $value) {
             $type = $columns[$name] ?? SqlType::Unknown;
             $row[$name] = match (true) {
+                $type instanceof RowsText => $type->read(is_string($value) ? $value : null),
                 $value === null => null,
                 $type instanceof \EugeneErg\Preparer\Schema\ColumnType && $type->cases !== null && is_scalar($value) => CasesOf::read($type, $value, $name),
                 default => self::value($value, $type),

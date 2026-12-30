@@ -4,6 +4,18 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\Function\Arithmetic;
+use EugeneErg\Preparer\Expression\Function\JsonMember;
+use EugeneErg\Preparer\Source\Unnest;
+use EugeneErg\Preparer\Value\RowsText;
+use EugeneErg\Preparer\Type\RowsType;
+use EugeneErg\Preparer\Type\AbstractType;
+use EugeneErg\Preparer\Expression\Function\RowsList;
+use EugeneErg\Preparer\Expression\Walk;
+use EugeneErg\Preparer\Expression\Bytes;
+use EugeneErg\Preparer\Expression\SetOf;
+use EugeneErg\Preparer\Expression\RangeOf;
+use EugeneErg\Preparer\Expression\ArrayOf;
 use EugeneErg\Preparer\Expression\WindowFunction;
 use EugeneErg\Preparer\Expression\Aggregate\Avg;
 use EugeneErg\Preparer\Expression\Function\Divide;
@@ -28,7 +40,7 @@ use EugeneErg\Preparer\Schema\ColumnType;
  */
 final class ResultColumns
 {
-    /** @return array<string, SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|\EugeneErg\Preparer\Schema\ColumnType> the columns a statement returns: its select list or RETURNING */
+    /** @return array<string, SqlType|ArrayOf|RangeOf|ColumnType|RowsText> the columns a statement returns: its select list or RETURNING */
     public static function of(Statement $statement): array
     {
         $values = match (true) {
@@ -44,13 +56,54 @@ final class ResultColumns
             }
         }
 
-        return array_map(
-            static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|ColumnType => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression)
-                ?? \EugeneErg\Preparer\Expression\RangeOf::of($v->expression) ?? self::ofCases($v->expression) ?? self::unscaled($v->expression)
-                ?? (($set = \EugeneErg\Preparer\Expression\SetOf::of($v->expression)) !== null && $set->values !== [] && $v->expression->sqlType() === SqlType::Set ? ColumnType::set($set->values) : null)
-                ?? $v->expression->sqlType(),
-            $values,
-        );
+        foreach ($values as $name => $value) {
+            if (!$value instanceof RowsType && self::hasRows($value->expression)) {
+                throw new PlacementException(PlacementError::FeatureNotSupported, sprintf('"%s" is made of a list of rows: list() is selected as it is, nothing is counted of it.', $name));
+            }
+        }
+
+        return array_map(static fn (AbstractType $v): SqlType|ArrayOf|RangeOf|ColumnType|RowsText => self::type($v->expression), $values);
+    }
+
+    private static function type(Expression $value): SqlType|ArrayOf|RangeOf|ColumnType|RowsText
+    {
+        if (($rows = self::rows($value)) !== null) {
+            return $rows;
+        }
+
+        return ArrayOf::of($value)
+            ?? RangeOf::of($value) ?? self::ofCases($value) ?? self::unscaled($value)
+            ?? (($set = SetOf::of($value)) !== null && $set->values !== [] && $value->sqlType() === SqlType::Set ? ColumnType::set($set->values) : null)
+            ?? $value->sqlType();
+    }
+
+    /** What the texts of a list of rows are read as. */
+    private static function rows(Expression $value): ?RowsText
+    {
+        if (!$value instanceof RowsList) {
+            return $value instanceof Field && ($of = $value->madeOf()) !== null ? self::rows($of) : null;
+        }
+
+        $types = $bytes = [];
+
+        foreach ($value->shape->values as $name => $of) {
+            $types[$name] = self::type($of->expression);
+
+            if ($types[$name] === SqlType::Unknown) {
+                throw new PlacementException(PlacementError::TypeUnknown, sprintf('"%s" of a list of rows: its type is not known, and the database does not tell it there.', $name));
+            }
+
+            if (Bytes::of($of->expression)) {
+                $bytes[$name] = true;
+            }
+        }
+
+        return new RowsText($value->shape, $types, $bytes);
+    }
+
+    private static function hasRows(Expression $value): bool
+    {
+        return $value instanceof RowsList || Walk::anyPart($value, self::hasRows(...));
     }
 
     private static function ofCases(Expression $value): ?ColumnType
@@ -73,7 +126,7 @@ final class ResultColumns
         }
 
         // what is counted from one is of no set digits too: 1.5 * 2 is 3.0 in PostgreSQL, 3.000… in MySQL — 3 in both
-        if ($value instanceof \EugeneErg\Preparer\Expression\Function\Arithmetic && $value->sqlType() === SqlType::Numeric) {
+        if ($value instanceof Arithmetic && $value->sqlType() === SqlType::Numeric) {
             foreach ($value->arguments as $argument) {
                 if (self::unscaled($argument) !== null) {
                     return ColumnType::numeric();
@@ -83,12 +136,12 @@ final class ResultColumns
             return null;
         }
 
-        if ($value instanceof \EugeneErg\Preparer\Expression\Function\JsonMember) {
+        if ($value instanceof JsonMember) {
             return $value->as->unscaled() ? $value->as : null;
         }
 
         // UNNEST's value of an array of numeric()
-        if ($value instanceof \EugeneErg\Preparer\Expression\Field && $value->source instanceof \EugeneErg\Preparer\Source\Unnest) {
+        if ($value instanceof Field && $value->source instanceof Unnest) {
             $of = $value->source->arrayOf($value->name);
 
             return $of !== null && !$of->nested() && $of->element->unscaled() ? $of->element : null;
@@ -104,8 +157,8 @@ final class ResultColumns
         }
 
         $element = in_array($value->fn, [Func::ArrayAt, Func::JsonArrayAt], true)
-            ? \EugeneErg\Preparer\Expression\ArrayOf::parse($value->option)->element
-            : \EugeneErg\Preparer\Expression\RangeOf::parse(explode('|', $value->option)[0])->element;
+            ? ArrayOf::parse($value->option)->element
+            : RangeOf::parse(explode('|', $value->option)[0])->element;
 
         return $element->unscaled() ? $element : null;
     }

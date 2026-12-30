@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Syntax;
 
+use EugeneErg\Preparer\Query\Shape;
 use EugeneErg\Preparer\Query\SelectQuery;
 use EugeneErg\PegParser\Nodes\Node;
 use EugeneErg\PegParser\Nodes\Token;
@@ -122,7 +123,9 @@ final class ChangeBuilder
         $scope->add($table, $this->tree->aliasOf($this->tree->first($node, 'target')) ?? $table->getName());
         $insert = $this->conflict($node, $insert, $scope);
 
-        return $insert->returning($this->returned($node, $scope, $table));
+        $shape = $this->returned($node, $scope, $table);
+
+        return $insert->returning($shape->values, $shape);
     }
 
     /** ON CONFLICT [(key)] DO NOTHING | DO UPDATE SET … [WHERE …]; excluded.col is the row not inserted. */
@@ -244,7 +247,9 @@ final class ChangeBuilder
             throw $this->tree->error($node, $e->getMessage());
         }
 
-        return $changes[0]->returning($this->returned($node, $scope, $changes[0]->target));
+        $shape = $this->returned($node, $scope, $changes[0]->target);
+
+        return $changes[0]->returning($shape->values, $shape);
     }
 
     /**
@@ -367,7 +372,9 @@ final class ChangeBuilder
             }
         }
 
-        return $merge->returning($this->returned($node, $scope, $table));
+        $shape = $this->returned($node, $scope, $table);
+
+        return $merge->returning($shape->values, $shape);
     }
 
     /** @return array<string, AbstractType> */
@@ -573,20 +580,19 @@ final class ChangeBuilder
         return [$table, $alias];
     }
 
-    /** @return array<string, AbstractType> */
-    private function returned(Node $node, Scope $scope, Table $table): array
+    private function returned(Node $node, Scope $scope, Table $table): Shape
     {
         $list = $this->tree->first($node, 'returning', false);
 
         if ($list === null) {
-            return [];
+            return Shape::of([]);
         }
 
         $new = new Row($table, static fn (string $name): never => throw new \InvalidArgumentException(sprintf('Write "%1$s": a column is what the row has now, of one deleted — what it had; old.%1$s is what it was before.', $name)));
 
-        return $this->builder->names->withRows(
+        return Shape::of($this->builder->names->withRows(
             ['old' => $table->old(), 'new' => $new],
             fn (): array => $this->builder->queries->selected($this->builder->queries->items($this->tree->first($list, 'items'), $scope, false, $scope->sources), $node),
-        );
+        ));
     }
 }

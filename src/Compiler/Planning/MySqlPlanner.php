@@ -510,7 +510,9 @@ final class MySqlPlanner extends StandardPlanner
 
             $names = array_keys($statement->getReturning());
 
-            return new Result([Types::row(array_fill_keys($names, $number), array_fill_keys($names, SqlType::Integer))], 1);
+            $row = Types::row(array_fill_keys($names, $number), array_fill_keys($names, SqlType::Integer));
+
+            return new Result([$statement->shape?->put($row) ?? $row], 1);
         }
 
         $returning = yield from $this->begun($statement, $bind);
@@ -529,7 +531,8 @@ final class MySqlPlanner extends StandardPlanner
             $types = Result::types($answer->columns(), $query->columns, $this->mysql->schema());
 
             foreach ($rows as $row) {
-                $result[] = Types::row(array_intersect_key($row, $statement->getReturning()), $types);
+                $row = Types::row(array_intersect_key($row, $statement->getReturning()), $types);
+                $result[] = $statement->shape?->put($row) ?? $row;
             }
         }
 

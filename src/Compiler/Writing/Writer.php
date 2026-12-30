@@ -133,6 +133,7 @@ abstract class Writer
             $this->searches ? $this->searchSeesUncommitted() : null,
             $statement->body instanceof Plain\Several ? $this->counted() : null,
             $template->hasLists() ? $template : null,
+            $statement->shape,
         );
     }
 
@@ -1377,6 +1378,8 @@ abstract class Writer
                 array_chunk($raw, 2),
             )) . ' END',
             $c instanceof F\Coalesce => 'COALESCE(' . implode(', ', $raw) . ')',
+            $c instanceof F\RowsList => $raw[0],
+            $c instanceof F\RowTexts => $this->json(false, array_map(fn (string $sql, Expression $e): string => $this->textOf($sql, Bytes::of($e)), $raw, $of)),
             $c instanceof F\Lower => "LOWER($raw[0])",
             $c instanceof F\Upper => "UPPER($raw[0])",
             $c instanceof F\Length => $this->length($raw[0]),
@@ -1435,6 +1438,12 @@ abstract class Writer
 
         // ROUND('12345678901234567.05', 1): of a text it would be a float
         return array_map(fn (string $sql, Expression $a): string => self::isLong($a) ? $this->fraction($sql, self::valueOf($a), false) : $sql, $raw, $of);
+    }
+
+    /** A value as the text the database would answer with; of bytes — in hex. */
+    protected function textOf(string $sql, bool $bytes): string
+    {
+        return "CAST($sql AS " . $this->castType(SqlType::String) . ')';
     }
 
     /**

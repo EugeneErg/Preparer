@@ -48,7 +48,11 @@ final class Result
     {
         $types = self::types($answer->columns(), $query->columns, $reading);
 
-        return static fn (array $row): array => Types::row($row, $types);
+        $shape = $query->shape;
+
+        return $shape === null || $shape->isFlat
+            ? static fn (array $row): array => Types::row($row, $types)
+            : static fn (array $row): array => $shape->put(Types::row($row, $types));
     }
 
     /**
@@ -58,8 +62,8 @@ final class Result
      * @internal
      *
      * @param array<string, array<string, mixed>> $columns see Answer::columns()
-     * @param array<string, SqlType|ArrayOf|RangeOf|ColumnType> $known
-     * @return array<string, SqlType|ArrayOf|RangeOf|ColumnType>
+     * @param array<string, SqlType|ArrayOf|RangeOf|ColumnType|\EugeneErg\Preparer\Value\RowsText> $known
+     * @return array<string, SqlType|ArrayOf|RangeOf|ColumnType|\EugeneErg\Preparer\Value\RowsText>
      */
     public static function types(array $columns, array $known, SchemaReading $reading): array
     {

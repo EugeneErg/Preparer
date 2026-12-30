@@ -202,7 +202,7 @@ SELECT ARRAY(SELECT a FROM u) AS m
     not read: A query stands in FROM and JOIN only. Write CORRELATE orders o ON …, then o.array_agg(o.total ORDER BY o.id): NULL, not an empty array, when there are no rows. At line 1, column 8: SELECT ▸ARRAY(SELECT a FROM u) AS…
 
 SELECT ROW(1, 2) AS r
-    not read: (a, b) is compared: =, <>, <, <=, >, >=, IN. It is no value by itself. At line 1, column 8: SELECT ▸ROW(1, 2) AS r
+    not read: A computed column needs a name: write … AS name. At line 1, column 8: SELECT ▸ROW(1, 2) AS r
 
 SELECT a FROM f(1) x (a)
     not read: Unexpected "(" At line 1, column 16: SELECT a FROM f▸(1) x (a)

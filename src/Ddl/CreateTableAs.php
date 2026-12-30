@@ -20,6 +20,8 @@ final readonly class CreateTableAs implements DdlStatement
         public bool $temporary = false,
         public ?OnCommit $onCommit = null,
     ) {
+        $query->flat('CREATE TABLE … AS');
+
         if ($onCommit !== null && !$temporary) {
             throw new InvalidArgumentException('ON COMMIT is of a temporary table: temporary: true.');
         }
