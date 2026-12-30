@@ -2,7 +2,14 @@
 
 Typed SQL query builder for PHP 8.2+. Sources (tables, arrays, unions, subqueries) and functions are objects; aliases, lifting values out of subqueries, correlation and LATERAL are computed by the compiler. Where a query is ambiguous, the compiler refuses instead of guessing.
 
-Status: SELECT (with query copies and recursion, INTERSECT/EXCEPT, window functions, locking), INSERT (with upsert), UPDATE, DELETE, DDL (tables, views, indexes, schemas) and access (users, roles, rights) compile for PostgreSQL and MySQL 8.0; every case of the spec is also run on real PostgreSQL 16, 18 and MySQL 8.0.
+Status: compiled for PostgreSQL and MySQL 8.0, and what one of them lacks is made of what it has or refused:
+
+- SELECT with copies of a query and recursion, INTERSECT and EXCEPT, window functions, locks;
+- INSERT with upsert, UPDATE, DELETE, MERGE, and the rows they changed (RETURNING);
+- tables, views, indexes, partitions, sequences, triggers, functions and procedures;
+- users, roles, rights, rights on rows.
+
+Every case of the spec is also run on real PostgreSQL 16, 18 and MySQL 8.0, and queries made at random have to give the same rows in both.
 
 ```php
 $query = Sql::select("
@@ -34,6 +41,9 @@ Values come back by their column type, the same on every database: integer → `
 - Tables in partitions: [docs/partitions.md](docs/partitions.md)
 - Functions, aggregates, ROLLUP / CUBE: [docs/functions.md](docs/functions.md)
 - Query copies and recursion, INTERSECT/EXCEPT, windows, upsert, locks: [docs/queries.md](docs/queries.md)
+- MERGE: [docs/merge.md](docs/merge.md); rows a change returns: [docs/returning.md](docs/returning.md)
+- Ranges: [docs/ranges.md](docs/ranges.md); intervals: [docs/intervals.md](docs/intervals.md); arrays: [docs/arrays.md](docs/arrays.md); addresses: [docs/inet.md](docs/inet.md); SET: [docs/set.md](docs/set.md); figures: [docs/geometry.md](docs/geometry.md)
+- Search in texts: [docs/search.md](docs/search.md)
 - How a statement is carried out, by any driver: [docs/plan.md](docs/plan.md)
 - Arrays and lists of rows inside a row of the result: [docs/nested.md](docs/nested.md)
 - Enums of PHP as values: [docs/enums.md](docs/enums.md)
