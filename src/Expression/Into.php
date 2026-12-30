@@ -64,8 +64,8 @@ final class Into
         }
 
         // the day of a date and time: MySQL would round 23:59:59.9 up to the next one
-        if ($value instanceof Literal && $type?->kind === TypeKind::Date && is_string($value->value) && preg_match('/^(\d{4}-\d\d-\d\d) \d/', $value->value, $m) === 1) {
-            $value = new Literal($m[1], SqlType::DateTime);
+        if ($type?->kind === TypeKind::Date && ($value instanceof Literal || $value instanceof Param)) {
+            $value = $value->asDay();
         }
 
         // an array of PHP values takes the column's element type: numbers into decimals stay exact

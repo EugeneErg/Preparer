@@ -60,6 +60,9 @@
 - Fixed: `DEFAULT DATE '…'` of a column was refused by MySQL.
 - **A list for `IN` given when the query is run**: `IN (:ids)`, `->in(Sql::param('ids'))` with `['ids' => [1, 2]]`; an empty one finds nothing, and `NOT IN` of it everything.
 - **Who is connected**: `Sql::currentUser()`, in strings `CURRENT_USER`: `anna` in PostgreSQL, `anna@localhost` in MySQL.
+- **A PHP date as a parameter**: `at > :since` with `['since' => new DateTimeImmutable('-1 day')]`, refused before; given with the string at once it lost its offset beside a column of moments.
+- Fixed in MySQL: a PHP date with a time was equal to no day of a `date()` column; it is its day, as in PostgreSQL.
+
 - **Arrays and lists inside a row of the result** (docs/nested.md): `$q->select(['id' => $o->id, 'user' => ['id' => $u->id, 'name' => $u->name]])`; `$own->list(['id' => $o->id])` — the rows attached by `correlate()` as a list, each value of its type; in strings `ROW(u.id, u.name) AS "user"`, `o.list(o.id, o.total) AS orders`.
 
 - **Enums of PHP** (docs/enums.md): `Column::enum(Status::class)`, `Column::integer()->cases(Level::class)`; `->equals(Status::Paid)`, `->in(…)`, `insert()`, `update()`, `['status' => Status::Paid]` of a parameter take a case, and rows come with cases.

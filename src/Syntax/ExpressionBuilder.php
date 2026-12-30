@@ -340,14 +340,14 @@ final class ExpressionBuilder
     }
 
     /**
-     * total > '12.50': a text beside a number is a number.
+     * total > '12.50': a text beside a number is a number; at > :since, a date beside a moment is one.
      *
      * @return array{Expression, Expression}
      */
     public function numbers(Node $node, Expression $a, Expression $b): array
     {
         try {
-            return [Number::beside($a, $b), Number::beside($b, $a)];
+            return [Moment::met(Number::beside($a, $b), $b), Moment::met(Number::beside($b, $a), $a)];
         } catch (\InvalidArgumentException $e) {
             throw $this->tree->error($node, $e->getMessage());
         }

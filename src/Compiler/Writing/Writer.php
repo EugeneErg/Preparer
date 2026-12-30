@@ -902,7 +902,7 @@ abstract class Writer
             $e instanceof Literal && $e->written !== null => $this->dateOf($this->param($e->value), $e->written === 'date'),
             ($e instanceof Literal || $e instanceof Param) && $e->bytes => $this->bytes($e),
             $e instanceof Literal => $e->moment ? $this->moment($this->param($e->value, $e->secret)) : $this->param($e->value, $e->secret),
-            $e instanceof Param => $this->param($e),
+            $e instanceof Param => $e->moment ? $this->moment($this->param($e)) : $this->param($e),
             $e instanceof Argument => $this->readColumn($e->type, implode('.', array_map($this->spelling->quote(...), $e->path))),
             $e instanceof SessionValue => $this->readColumn($e->ofColumn(), $this->sessionValue($e->variable->name, $e->ofColumn())),
             $e instanceof Returned => $this->readColumn($e->type, $this->returned($e)),
@@ -1087,7 +1087,7 @@ abstract class Writer
         $sql = $this->value($value);
 
         // a parameter says its type: a function of any value cannot guess it
-        if ($value->of instanceof Param || $value->of instanceof Literal && !$value->of->moment && $value->of->written === null) {
+        if ($value->of instanceof Param && !$value->of->moment || $value->of instanceof Literal && !$value->of->moment && $value->of->written === null) {
             $sql = $value->of instanceof Literal && $value->of->value === null ? 'NULL' : (self::isLong($value->of) ? $this->fraction($sql, self::valueOf($value->of), false) : $this->jsonParam($sql, $type === SqlType::Unknown ? SqlType::String : $type));
         }
 
@@ -1349,7 +1349,7 @@ abstract class Writer
         // Operators nested in operators get parentheses; arguments of function-style calls need none.
         $args = array_map(static fn (Expression $a, string $sql): string => $a instanceof Operator ? '(' . $sql . ')' : $sql, $of, $raw);
         $typed = fn (array $sql): array => array_map(
-            fn (string $sql, Expression $e): string => !Bytes::of($e) && ($e instanceof Literal && !$e->moment || $e instanceof Param) ? $this->typedValue($sql, $e->sqlType()) : $sql,
+            fn (string $sql, Expression $e): string => !Bytes::of($e) && ($e instanceof Literal || $e instanceof Param) && !$e->moment ? $this->typedValue($sql, $e->sqlType()) : $sql,
             $sql,
             $of,
         );
