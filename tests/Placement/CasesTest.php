@@ -399,4 +399,19 @@ final class CasesTest extends PlacementTestCase
             $q,
         );
     }
+
+    #[TestDox('NOT (a OR an aggregate): what counts nothing filters the rows before they are grouped')]
+    public function testNotOfOrIsTakenApart(): void
+    {
+        $orders = new Table('orders');
+        $user = $orders->getInteger('user_id');
+        $q = (new Rows())->from($orders)->groupBy($user);
+        $q = $q->where($orders->getString('status')->equals('new')->or($q->count()->greater(4))->not());
+
+        $this->assertCompiles(
+            'SELECT "t1"."user_id" AS "user" FROM "orders" AS "t1" WHERE NOT ("t1"."status" = $1) GROUP BY "t1"."user_id" HAVING NOT (COUNT(*) > $2)',
+            ['new', 4],
+            $q->select(['user' => $user]),
+        );
+    }
 }

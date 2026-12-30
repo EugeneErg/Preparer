@@ -261,6 +261,7 @@ abstract class FunctionsResultsTestCase extends TestCase
         foreach ([
             '1e5' => '100000', '1.5E+3' => '1500', '1.5e-3' => '0.0015', '0e0' => '0', '12.345e1' => '123.45', '12345678901234567.25e2' => '1234567890123456725', '-2e0' => '-2',
             '1e30' => '1' . str_repeat('0', 30), '1e-10' => '0.0000000001', '7e0 / 2' => '3.5', '1.25e1' => '12.5',
+            '.5' => '0.5', '5.' => '5', '-.25' => '-0.25', '.5e1' => '5', '5.e1' => '50', '5. / 2' => '2.5', '1+.5' => '1.5',
         ] as $sql => $expected) {
             $x = $db->fetchValue(Sql::statement("SELECT CAST($sql AS numeric(50, 12)) AS x")); // @phpstan-ignore preparer.rawInterpolation (the test passes strings through)
             self::assertIsScalar($x);

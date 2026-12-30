@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace EugeneErg\Preparer\Compiler\Placement;
 
+use EugeneErg\Preparer\Expression\Function\Not;
+use EugeneErg\Preparer\Expression\Function\AnyOf;
 use EugeneErg\Preparer\Compiler\Plain;
 use EugeneErg\Preparer\Enum\JoinType;
 use EugeneErg\Preparer\Enum\SetOperator;
@@ -96,6 +98,7 @@ final class Queries
 
         array_push($conditions, ...($q->within === null ? [] : Walk::conjuncts($q->within)));
 
+        $conditions = array_merge([], ...array_map(static fn (Expression $e): array => self::apart($e, $query), $conditions));
         $values = static fn (array $all): array => array_map(static fn ($v): Expression => $v->expression, $all);
 
         foreach ([...$conditions, ...$values($query->getGroupBy()), ...$values($query->getHaving())] as $expression) {
@@ -241,5 +244,24 @@ final class Queries
         }
 
         return $this->unwinding->values->at(new Node(new Rows(), null, null), $value);
+    }
+
+    /**
+     * NOT (a OR COUNT(*) > 4) is NOT a AND NOT COUNT(*) > 4, with NULLs too: what counts nothing filters the rows before
+     * they are grouped, as written with AND it does.
+     *
+     * @return list<Expression>
+     */
+    private static function apart(Expression $condition, Rows $query): array
+    {
+        if (!$condition instanceof Not || !Walk::countsOf($condition, $query)) {
+            return [$condition];
+        }
+
+        $of = $condition->arguments->toArray()[0];
+
+        return $of instanceof AnyOf
+            ? array_merge([], ...array_map(static fn (Expression $e): array => self::apart(new Not($e), $query), $of->arguments->toArray()))
+            : [$condition];
     }
 }

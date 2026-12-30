@@ -77,6 +77,21 @@ final class ErrorsTest extends PlacementTestCase
         $this->assertRefuses(PlacementError::AggregateInsideOwnContext, $q);
     }
 
+    #[TestDox('E6 / C10. An aggregate of an aggregate of the same query; of a query of groups it is taken')]
+    public function testE6AggregateOfAggregate(): void
+    {
+        $orders = new Table('orders');
+        $q = (new Rows())->from($orders)->groupBy($orders->getInteger('user_id'));
+        $over = (new Rows())->from($q);
+
+        $this->assertRefuses(PlacementError::AggregateInsideOwnContext, $q->select(['top' => $q->max($q->count())]));
+        $this->assertCompiles(
+            'SELECT MAX("t1"."c1") AS "top" FROM (SELECT COUNT(*) AS "c1" FROM "orders" AS "t2" GROUP BY "t2"."user_id") AS "t1"',
+            [],
+            $over->select(['top' => $over->max($q->count())]),
+        );
+    }
+
     #[TestDox('E8 / C13. No part of the union has the column')]
     public function testE8NoSuchUnionColumn(): void
     {

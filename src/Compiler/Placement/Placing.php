@@ -298,6 +298,10 @@ final class Placing
         $context = $context->tally ?? $context;
 
         if ($context === $q || $context === $q->originalOf) {
+            if ($this->counted === $q) {
+                throw new PlacementException(PlacementError::AggregateInsideOwnContext, 'An aggregate of an aggregate of the same query, MAX(COUNT(*)). The groups are one query and what is counted of them another: $g = (new Rows())->from($orders)->groupBy($orders->user_id); $q = (new Rows())->from($g); $q->max($g->count()); in a string, SELECT MAX(g.count()) AS top FROM (FROM orders o GROUP BY o.user_id) g.');
+            }
+
             return $this->aggregated($q, $aggregate);
         }
 
