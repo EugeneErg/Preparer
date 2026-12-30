@@ -285,6 +285,28 @@ abstract class FunctionsResultsTestCase extends TestCase
         ], $this->rows($q));
     }
 
+    #[TestDox('Texts cut and filled on one side; a condition that is false for sure; the place of a row among all, as a part of one')]
+    public function testSides(): void
+    {
+        $text = Sql::value('  ab ');
+        $day = $this->rows(new SelectQuery(['day' => Sql::currentDate()]))[0]['day'];
+
+        self::assertIsString($day);
+        self::assertMatchesRegularExpression('/^\d{4}-\d\d-\d\d 00:00:00$/', $day);
+        self::assertSame([['left' => 'ab ', 'right' => '  ab', 'filled' => 'ab---', 'no' => true, 'unknown' => false]], $this->rows(new SelectQuery([
+            'left' => $text->trimLeft(), 'right' => $text->trimRight(), 'filled' => $text->trim()->padRight(5, '-'),
+            'no' => Sql::value(1)->greater(2)->isFalse(), 'unknown' => Sql::value(1)->equals(Sql::value(null))->isFalse(),
+        ])));
+
+        $values = new Values(['id' => 1, 'x' => 10], ['id' => 2, 'x' => 10], ['id' => 3, 'x' => 20], ['id' => 4, 'x' => 30], ['id' => 5, 'x' => 40]);
+        $q = (new Rows())->from($values)->orderBy($values->getInteger('id'));
+        $w = $q->window()->orderBy($values->getInteger('x'));
+        self::assertSame([[0.0, 0.4], [0.0, 0.4], [0.5, 0.6], [0.75, 0.8], [1.0, 1.0]], array_map(
+            static fn (array $row): array => array_values($row),
+            $this->rows(new SelectQuery(['percent' => $w->percentRank(), 'part' => $w->cumeDist()], $q)),
+        ));
+    }
+
     #[TestDox('Rounding to a side, to digits after the point and before it; a double as the decimal it is written as')]
     public function testCuts(): void
     {

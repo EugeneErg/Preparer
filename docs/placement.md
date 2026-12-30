@@ -454,9 +454,3 @@ SELECT t2.g1 * 2 FROM (SELECT t1.n + 1 AS g1 FROM o AS t1) AS t2 GROUP BY t2.g1
 | `->year()`…`->second()`, `->extract(DatePart)`: ещё `Quarter`, `Week`, `IsoYear`, `DayOfYear`, `Epoch`, `Microsecond` (docs/functions.md) — целое | `EXTRACT(YEAR FROM x)` | `CAST(FLOOR(EXTRACT(…)) AS integer)` | `EXTRACT(…)` |
 
 Тип «дата-время»: `$t->getDateTime('at')`, PHP-даты (`DateTimeInterface`) уходят параметром `'Y-m-d H:i:s'`.
-
-## 10. Идеи на потом (не в первой версии)
-
-Черновик строкового синтаксиса — [docs/syntax.md](syntax.md).
-
-**И1. Свой строковый синтаксис запросов.** Запрос можно описать строкой, которая разбирается в то же дерево объектов (те же правила размещения, та же типизация). Зачатки — в SQLPreprocessor (2019: блоки `from … endfrom`, `select`, `groupBy`, `if/switch` через `Structure`). Парсер — на `eugeneerg/peg-parser`. Начинать после того, как объектный API и компилятор PG пройдут все случаи раздела 5: строка — лишь ещё один способ построить дерево.
