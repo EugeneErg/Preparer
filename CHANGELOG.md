@@ -184,6 +184,7 @@
 
 - **An aggregate of groups is read by the queries beside them**: `EXISTS (FROM returns r WHERE r.total = x.max(o.total))`, also in the condition of `CORRELATE`; it was refused as not supported yet. A source inside a query of FROM is named in EXISTS by its own name.
 - `FULL JOIN` in MySQL with the first rows of a join: ordered by the keys of all its tables they are always the same, and are not refused.
+- **Fixed in MySQL: `EXISTS` and `IN` of an outer join.** `LEFT JOIN b ON b.id = a.n AND EXISTS (…)`, and an inner query with them before `RIGHT JOIN`, gave rows that do not meet the condition. The fault is of MySQL itself (8.0.46); it is written around.
 - **Fixed in MySQL: `INTERSECT` and `EXCEPT` with NULLs, or joined to other tables, gave rows they do not have.** The fault is of MySQL itself (8.0.46); it is written around.
 - **Fixed in PostgreSQL: the place of NULL in ORDER BY of a window function** of a query joined by `LEFT JOIN`.
 

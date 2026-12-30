@@ -85,6 +85,9 @@ abstract class Writer
 
     protected bool $inTable = false;
 
+    /** What is written is of an outer join: a source that may have no row for those beside it, or a condition of the join. */
+    protected bool $mayBeMissing = false;
+
     /** @var array<int, Plain\Applied> conditions rows are chosen by */
     private array $holds = [];
 
@@ -616,7 +619,7 @@ abstract class Writer
         $inSets = array_fill_keys(array_map(static fn (Plain\Value $v): string => (string) $v->of->identity(), $sets), true);
         $key = fn (Plain\Order $o): SortKey => $this->key($o, $positions, $s->grouped, $s->distinct, isset($inSets[(string) $o->value->of->identity()]));
 
-        $from = implode('', array_map(fn (Plain\Join $j, int $i): string => $this->join($j, $i), $s->from, array_keys($s->from)));
+        $from = $this->joins($s->from);
         $where = $this->allOf($s->where);
         $having = $this->allOf($s->having);
         // a constant orders nothing, and FALSE written in place is a number of a column for MySQL
@@ -665,6 +668,24 @@ abstract class Writer
 
         return $value instanceof Plain\Constant && $value->of instanceof Literal && !$value->of->moment && $value->of->written === null && !$this->inline
             && in_array($value->of->sqlType(), [...self::NUMBERS, SqlType::Boolean], true) ? $this->constantCell($sql, $value->of->sqlType()) : $sql;
+    }
+
+    /** @param list<Plain\Join> $joins */
+    private function joins(array $joins): string
+    {
+        $around = $this->mayBeMissing;
+        $sql = '';
+
+        foreach ($joins as $i => $join) {
+            // joined by LEFT JOIN, or before a RIGHT JOIN
+            $this->mayBeMissing = $around || in_array($join->type, [JoinType::Left, JoinType::Full], true)
+                || array_filter(array_slice($joins, $i), static fn (Plain\Join $j): bool => in_array($j->type, [JoinType::Right, JoinType::Full], true)) !== [];
+            $sql .= $this->join($join, $i);
+        }
+
+        $this->mayBeMissing = $around;
+
+        return $sql;
     }
 
     private function join(Plain\Join $join, int $i): string
