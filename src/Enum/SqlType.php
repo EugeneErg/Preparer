@@ -47,9 +47,10 @@ enum SqlType: string
     /** A column written in the string syntax without a type ({$t}.col): fine until a type is required (E14). */
     case Unknown = 'unknown';
 
-    public static function ofValue(int|float|string|bool|\DateTimeInterface|\DateInterval $value): self
+    public static function ofValue(int|float|string|bool|\DateTimeInterface|\BackedEnum|\DateInterval $value): self
     {
         return match (true) {
+            $value instanceof \BackedEnum => self::ofValue($value->value),
             $value instanceof \DateInterval => \EugeneErg\Preparer\Value\Intervals::of($value)[0],
             $value instanceof \DateTimeInterface => self::DateTime,
             is_int($value) => self::Integer,

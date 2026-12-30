@@ -71,7 +71,7 @@ final readonly class ColumnChange
     }
 
     /** A literal, or an expression such as Sql::now(). */
-    public function default(AbstractType|int|float|string|bool|DateTimeInterface|null $value): self
+    public function default(AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum|null $value): self
     {
         return $this->with(new self(default: $value instanceof AbstractType ? $value->expression : new Literal($value)));
     }

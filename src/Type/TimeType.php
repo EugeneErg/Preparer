@@ -129,7 +129,7 @@ final readonly class TimeType extends AbstractType
         return preg_match('/^(([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,6})?)?|24:00(:00(\.0{1,6})?)?)$/D', trim($value)) === 1;
     }
 
-    protected function operand(AbstractType|int|float|string|bool|DateTimeInterface $value): Expression
+    protected function operand(AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return match (true) {
             $value instanceof AbstractType => $value->expression,

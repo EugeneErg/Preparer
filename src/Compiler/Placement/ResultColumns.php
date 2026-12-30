@@ -12,6 +12,7 @@ use EugeneErg\Preparer\Enum\Func;
 use EugeneErg\Preparer\Enum\SqlType;
 use EugeneErg\Preparer\Exception\PlacementError;
 use EugeneErg\Preparer\Exception\PlacementException;
+use EugeneErg\Preparer\Expression\CasesOf;
 use EugeneErg\Preparer\Expression\Expression;
 use EugeneErg\Preparer\Expression\Field;
 use EugeneErg\Preparer\Expression\Function\Call;
@@ -45,11 +46,18 @@ final class ResultColumns
 
         return array_map(
             static fn ($v): SqlType|\EugeneErg\Preparer\Expression\ArrayOf|\EugeneErg\Preparer\Expression\RangeOf|ColumnType => \EugeneErg\Preparer\Expression\ArrayOf::of($v->expression)
-                ?? \EugeneErg\Preparer\Expression\RangeOf::of($v->expression) ?? self::unscaled($v->expression)
+                ?? \EugeneErg\Preparer\Expression\RangeOf::of($v->expression) ?? self::ofCases($v->expression) ?? self::unscaled($v->expression)
                 ?? (($set = \EugeneErg\Preparer\Expression\SetOf::of($v->expression)) !== null && $set->values !== [] && $v->expression->sqlType() === SqlType::Set ? ColumnType::set($set->values) : null)
                 ?? $v->expression->sqlType(),
             $values,
         );
+    }
+
+    private static function ofCases(Expression $value): ?ColumnType
+    {
+        $enum = CasesOf::of($value);
+
+        return $enum === null ? null : ($value->sqlType() === SqlType::Integer ? ColumnType::bigInt() : ColumnType::text())->cases($enum);
     }
 
     /**

@@ -221,6 +221,7 @@ final class JsonPatch
      */
     private function value(?ColumnType $type, mixed $value, array $path): Expression
     {
+        $value = $value instanceof \BackedEnum ? $value->value : $value;
         $expression = match (true) {
             $value instanceof AbstractType => $value->expression,
             $value === null => new Literal(null),

@@ -84,10 +84,10 @@ final readonly class ArrayType extends AbstractType
      *
      *     $rows->update($t, ['tags' => $t->tags->with(3, 'new')]);
      *
-     * @param AbstractType|list<mixed>|DateTimeInterface|\DateInterval|int|float|string|bool|null $value
+     * @param AbstractType|list<mixed>|DateTimeInterface|\DateInterval|int|float|string|bool|\BackedEnum|null $value
      * @return self<T>
      */
-    public function with(NumericType|int $index, AbstractType|array|DateTimeInterface|\DateInterval|int|float|string|bool|null $value): self
+    public function with(NumericType|int $index, AbstractType|array|DateTimeInterface|\DateInterval|int|float|string|bool|\BackedEnum|null $value): self
     {
         // a row of another length would be no matrix: the array of arrays of the standard
         if ($this->elements()->matrix) {
@@ -126,9 +126,9 @@ final readonly class ArrayType extends AbstractType
      * The first that is not NULL; a list is an array of the same elements: $own->arrayAgg($o->id)->coalesce([]) is empty
      * where there are no rows.
      *
-     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool ...$others
+     * @param AbstractType|list<mixed>|DateTimeInterface|int|float|string|bool|\BackedEnum ...$others
      */
-    public function coalesce(AbstractType|array|DateTimeInterface|int|float|string|bool ...$others): static
+    public function coalesce(AbstractType|array|DateTimeInterface|int|float|string|bool|\BackedEnum ...$others): static
     {
         return new static(new Coalesce($this->loose()->expression, ...array_map($this->arrayOperand(...), array_values($others))));
     }
@@ -210,7 +210,7 @@ final readonly class ArrayType extends AbstractType
      *
      * @param AbstractType|list<mixed> $value
      */
-    public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         if ($this->elements()->matrix) {
             return $this->loose()->equals($value);
@@ -220,7 +220,7 @@ final readonly class ArrayType extends AbstractType
     }
 
     /** @param AbstractType|list<mixed> $value */
-    public function notEquals(AbstractType|array|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function notEquals(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Not($this->equals($value)->expression));
     }
@@ -258,9 +258,9 @@ final readonly class ArrayType extends AbstractType
      * x = ANY (a): TRUE if an element equals $value; NULL if none does but one is NULL; else FALSE — as IN.
      * In an array of arrays $value is an array, equal as equals() says.
      *
-     * @param AbstractType|list<mixed>|DateTimeInterface|\DateInterval|int|float|string|bool $value
+     * @param AbstractType|list<mixed>|DateTimeInterface|\DateInterval|int|float|string|bool|\BackedEnum $value
      */
-    public function has(AbstractType|array|DateTimeInterface|\DateInterval|int|float|string|bool $value): BooleanType
+    public function has(AbstractType|array|DateTimeInterface|\DateInterval|int|float|string|bool|\BackedEnum $value): BooleanType
     {
         $of = $this->elements();
 
@@ -371,7 +371,7 @@ final readonly class ArrayType extends AbstractType
     }
 
     /** @param AbstractType|list<mixed> $value */
-    private function arrayOperand(AbstractType|array|int|float|string|bool|DateTimeInterface $value): Expression
+    private function arrayOperand(AbstractType|array|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return match (true) {
             $value instanceof self, is_array($value) => $this->array($value),

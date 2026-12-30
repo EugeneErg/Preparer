@@ -89,12 +89,12 @@ final readonly class MonthsType extends AbstractType
         return new NumericType(new Call(Func::Cast, SqlType::Integer, SqlType::Integer->value, $this->expression));
     }
 
-    public function equals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function equals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new Equals($this->expression, $this->operand($value)));
     }
 
-    public function notEquals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): BooleanType
+    public function notEquals(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): BooleanType
     {
         return new BooleanType(new NotEquals($this->expression, $this->operand($value)));
     }
@@ -125,7 +125,7 @@ final readonly class MonthsType extends AbstractType
         return new self($months instanceof NumericType ? new Call(Func::Whole, SqlType::Months, null, $months->expression) : new Literal($months, SqlType::Months));
     }
 
-    protected function operand(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface $value): Expression
+    protected function operand(AbstractType|DateInterval|int|float|string|bool|DateTimeInterface|\BackedEnum $value): Expression
     {
         return match (true) {
             $value instanceof self => $value->expression,

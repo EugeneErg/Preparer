@@ -36,7 +36,7 @@ final readonly class ArrayValue extends FunctionCall
                 $value instanceof Expression => $of->held($value),
                 is_array($value) && $of->nested() => self::ofList($value, $of->inner(), $strict),
                 $value === null && $of->nested() => new Literal(null, SqlType::Array),
-                is_int($value) || is_float($value) || is_string($value) || is_bool($value) || $value === null => new Literal($value, $type),
+                is_int($value) || is_float($value) || is_string($value) || is_bool($value) || $value instanceof \BackedEnum || $value === null => new Literal($value, $type),
                 $value instanceof \DateTimeInterface => $of->element->timeZone ? (new Literal($value))->asMoment() : new Literal($value),
                 $value instanceof \DateInterval => self::interval(new Literal($value), $type),
                 default => throw new \InvalidArgumentException('An array element is an integer, a float, a string, a boolean, a date, an interval or null (docs/arrays.md).'),

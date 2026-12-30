@@ -18,7 +18,7 @@ final class CaseBuilder
     /** @var list<Expression> */
     private array $arguments = [];
 
-    public function when(BooleanType $condition, AbstractType|int|float|string|bool|DateTimeInterface|null $then): self
+    public function when(BooleanType $condition, AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum|null $then): self
     {
         $this->arguments[] = $condition->expression;
         $this->arguments[] = $then instanceof AbstractType ? $then->expression : new Literal($then);
@@ -26,7 +26,7 @@ final class CaseBuilder
         return $this;
     }
 
-    public function else(AbstractType|int|float|string|bool|DateTimeInterface|null $value): AbstractType
+    public function else(AbstractType|int|float|string|bool|DateTimeInterface|\BackedEnum|null $value): AbstractType
     {
         return $this->build([...$this->arguments, $value instanceof AbstractType ? $value->expression : new Literal($value)]);
     }

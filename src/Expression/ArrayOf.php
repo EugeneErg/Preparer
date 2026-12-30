@@ -144,6 +144,8 @@ final readonly class ArrayOf
         $lists = [];
 
         foreach ($values as $value) {
+            $value = $value instanceof \BackedEnum ? $value->value : $value;
+
             if (is_array($value)) {
                 array_push($lists, ...$value);
             }
